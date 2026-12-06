@@ -1095,6 +1095,18 @@
                 ? ` · Auto-reloading in ${this._autoReloadRemainingSec}s`
                 : '';
 
+            let tvRawVer = '';
+            try {
+                if (typeof window !== 'undefined' && window.TradingView && typeof window.TradingView.version === 'function') {
+                    tvRawVer = String(window.TradingView.version() || '').trim();
+                }
+            } catch (_) {}
+            const tvMatch = tvRawVer.match(/^([^\s(]+(?:\s+v?[0-9][^\s(]*)?)(?:\s*\(internal id ([0-9a-f]+)\s*@\s*([^)]+)\))?/i);
+            const tvShortVer = tvMatch ? tvMatch[1].trim() : (tvRawVer || 'Unknown');
+            const tvInternalDate = (tvMatch && tvMatch[3]) ? tvMatch[3].slice(0, 10) : '';
+            const tvInternalId = (tvMatch && tvMatch[2]) ? tvMatch[2].slice(0, 7) : '';
+            const tvMeta = [tvInternalDate, tvInternalId].filter(Boolean).join(' · ');
+
             this.popover.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                     <div style="font-weight:800;font-size:13px;color:#ffffff;display:flex;align-items:center;gap:6px;">
@@ -1138,6 +1150,11 @@
                             ${wf.html_url
                                 ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:#d1d4dc;text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
                                 : `<span style="color:#9ca3af;">${escapeHtml(wfLabel)}</span>`}
+                        </div>
+
+                        <span style="color:#8b949e;">Chart Engine:</span>
+                        <div style="min-width:0;overflow-wrap:anywhere;" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}">
+                            <code style="color:#ffffff;font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:#9ca3af;margin-left:5px;">(${escapeHtml(tvMeta)})</span>` : ''}
                         </div>
                     </div>
                 </div>
