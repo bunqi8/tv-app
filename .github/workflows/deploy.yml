@@ -3,6 +3,8 @@ name: Deploy App JS Bundle to GitHub Pages
 on:
   push:
     branches: ["main"]
+  schedule:
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -68,6 +70,9 @@ jobs:
               json.dump(payload, f, indent=2)
           print("Stamped public/build_info.json:", payload["short_sha"], payload["committed_at"])
           PY
+
+      - name: Refresh TradingView Charting Library Release Info
+        run: python3 scripts/fetch_tv_releases.py --out public/tv_release_info.json
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

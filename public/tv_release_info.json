@@ -1,0 +1,310 @@
+{
+  "source_url": "https://www.tradingview.com/charting-library-docs/latest/releases/release-notes",
+  "fetched_at": "2026-12-06T23:04:52Z",
+  "latest_version": "33.1.0",
+  "latest_date": "Tue Nov 10 2026",
+  "releases": [
+    {
+      "version": "33.1.0",
+      "date": "Tue Nov 10 2026",
+      "summary": "Welcome to Version 33.1.0. This release adds a 24-hour session for symbols that trade overnight and makes drawing restrictions work in every chart language. The documentation gets a UI map that links each part of the interface to the settings that customize it. In Trading Platform, your Broker API can now release its resources when the widget is removed. The release also extends the indicator overrides types and includes several bug fixes.",
+      "blog_url": "https://www.tradingview.com/charting-library-docs/blog/version-3310",
+      "sections": [
+        {
+          "title": "New Features",
+          "items": [
+            "Added support for the 24-hour overnight session.",
+            "[Trading Platform] Added the destroy method to the Broker API."
+          ]
+        },
+        {
+          "title": "Improvements",
+          "items": [
+            "Extended the indicator overrides types with the 52 Week High/Low and Pivot Points Standard style properties.",
+            "Added support for tool ids in drawings_access.",
+            "Added date formats without the apostrophe before the year.",
+            "Improved the accessible names of the legend More buttons.",
+            "Improved keyboard and screen reader access to the navigation buttons.",
+            "[Trading Platform] Extended custom order dialogs to focus a specific exit level."
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed study_count_limit being ignored. The study_count_limit option was accepted but never applied, so the chart always allowed up to 210 indicators.",
+            "Fixed developing POC and Value Area lines extending past the Fixed Range Volume Profile. Previously, the lines continued to the latest bar. They now end at the right edge of the profile range.",
+            "Fixed indicator error messages being cut off at the first colon.",
+            "Fixed the VWAP indicator with the Session anchor period not restarting on each trading day.",
+            "Fixed the pointer cursor shown over an order line body that cannot be moved. The body of an order line created without an onMove callback now shows the default cursor instead of a pointer.",
+            "Fixed a false \"template already exists\" prompt when saving a new chart template.",
+            "Fixed the \"time order violation\" console error when using has_empty_bars. The error appeared when the datafeed sent real-time updates for a bar that follows a gap in the data."
+          ]
+        },
+        {
+          "title": "Documentation",
+          "items": [
+            "Rewrote the custom indicators defaults article.",
+            "Added a UI map of the library interface. The UI map shows the Advanced Charts and Trading Platform interface: the chart, its context menus, the Symbol Search and Indicators dialogs, and the Settings tabs."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "33.0.0",
+      "date": "Tue Oct 13 2026",
+      "summary": "Welcome to Version 33.0.0. This major release adds Session Volume Profile as a chart type and an indicator, lets custom indicators sit under the price action the way the built-in Volume does, and ships a datafeed skill your coding assistant can load. Three breaking changes need your attention: shortcuts, custom fields on trading entities, and grid line visibility.",
+      "blog_url": "https://www.tradingview.com/charting-library-docs/blog/version-3300",
+      "sections": [
+        {
+          "title": "Breaking Changes",
+          "items": [
+            "Removed support for string key names in shortcuts.",
+            "Replaced the paneProperties.gridLinesMode override with visibility flags.",
+            "[Trading Platform] Replaced the CustomFields interface with WithExtraData."
+          ]
+        },
+        {
+          "title": "New Features",
+          "items": [
+            "Added the volume_profile Widget Constructor property.",
+            "Added the scalesProperties.axisHoverHighlightColor chart override.",
+            "Added the overlayScaleMargins property to the custom indicator metainfo.",
+            "Added the ability to disable and enable all shortcuts at once.",
+            "Added an agent skill for datafeed integration.",
+            "[Trading Platform] Added the Session Volume Profile chart type and indicator.",
+            "[Trading Platform] The chart type can be preset through the mainSeriesProperties.svpStyle overrides.",
+            "[Trading Platform] The indicator requires volume data, supports intraday resolutions and 1D, and may request an additional series at a finer resolution through getBars.",
+            "[Trading Platform] Added the dom_raw_volume_values featureset for unabbreviated volumes in the DOM.",
+            "[Trading Platform] Disabled by default, so existing integrations are unaffected.",
+            "[Trading Platform] Locale grouping and the quantity precision derived from the symbol's quantity step still apply — only the suffix is dropped.",
+            "[Trading Platform] Added the always_require_order_confirmation featureset."
+          ]
+        },
+        {
+          "title": "Improvements",
+          "items": [
+            "Reduced the number of network requests the chart makes on load.",
+            "Extended the symbol display mode to overlay and compare legends.",
+            "Unified the symbol hit area in the legend for overlay and compare symbols."
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed changeTheme discarding chart property overrides.",
+            "Fixed the custom interval dialog not offering seconds or ticks.",
+            "Removed the exchange name from the overnight market status.",
+            "Fixed the datafeed's supported_resolutions being ignored in worker mode.",
+            "Fixed a crash when converting times while the time scale had no bars. It happened when a range-anchored indicator recalculated on a switch to a longer resolution, before any bars had loaded.",
+            "Fixed nextTime in milliseconds being ignored.",
+            "Fixed the drawing order after cloning a drawing inside a group.",
+            "Removed the non-functional \"Add symbol to watchlist\" item from Advanced Charts.",
+            "[Trading Platform] Fixed the order ticket not opening when a risk-based quantity unit was saved.",
+            "[Trading Platform] Fixed the order ticket saving broker settings on every price update."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "32.2.0",
+      "date": "Fri Sep 11 2026",
+      "summary": "Welcome to Version 32.2.0. This release adds a way to read series and indicator values at any time, without waiting for the crosshair to move, brings the session highlight properties into the overrides types, and lets you hide and show trading primitives instead of removing them.",
+      "blog_url": "https://www.tradingview.com/charting-library-docs/blog/version-3220",
+      "sections": [
+        {
+          "title": "New Features",
+          "items": [
+            "Added the getEntityValues method and value colors to the crosshair data.",
+            "[Trading Platform] Added setVisible and getVisible to the order, position, and execution adapters."
+          ]
+        },
+        {
+          "title": "Improvements",
+          "items": [
+            "Extended the overrides types with session highlight properties.",
+            "The overrides property of the Widget Constructor now references chart property names via ChartPropertiesOverrides in addition to drawing overrides.",
+            "[Trading Platform] Improved the error reported when a broker integration supplies a non-string id value."
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed Pivot Points Standard not plotting on intraday resolutions until the chart was scrolled back.",
+            "Fixed the bar countdown ignoring the session close time.",
+            "Fixed a corrupted parallel channel when both of its base points are on the same bar.",
+            "Fixed the custom symbol status not following the symbol on the chart.",
+            "Fixed stored chart colors being replaced by the default theme on start-up.",
+            "[Trading Platform] Fixed the dragged chart showing a different bar spacing than the other charts when Date Range Sync was enabled.",
+            "[Trading Platform] Fixed the bracket profit and loss setting being shown for brokers without bracket support.",
+            "[Trading Platform] Fixed synced drawings jumping when a point lies in the future."
+          ]
+        },
+        {
+          "title": "Documentation",
+          "items": [
+            "Added a section on why gaps appear on the chart.",
+            "Added a Bar alignment section for multi-period resolutions.",
+            "Added a Build with AI documentation section.",
+            "[Trading Platform] Added a guide to multiple-chart layouts. Multiple-chart layout shows a diagram for every MultipleChartsLayoutType value, including the index that each chart position corresponds to."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "32.1.0",
+      "date": "Mon Aug 17 2026",
+      "summary": "Welcome to Version 32.1.0. This release lets you render fully custom mark tooltips with your own web components, adds collapsible Watchlist sections, and allows keeping the Buy/Sell buttons visible on resolutions a symbol does not support. On the documentation side, every page is now available as Markdown for AI assistants, and the API Reference got a readability overhaul.",
+      "blog_url": "https://www.tradingview.com/charting-library-docs/blog/version-3210",
+      "sections": [
+        {
+          "title": "New Features",
+          "items": [
+            "Added featureset that lets users pin a tooltip open by clicking the mark.",
+            "[Trading Platform] Added support for custom timescale mark tooltips.",
+            "[Trading Platform] Added support for custom bar mark tooltips and click-to-pin.",
+            "[Trading Platform] Added the show_buy_sell_buttons_on_unsupported_resolution featureset.",
+            "[Trading Platform] Added the ability to collapse and expand Watchlist sections.",
+            "[Trading Platform] Added the tradedSourcesVisibility method to the Trading Host."
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed incorrect market status when the user's machine clock is misconfigured.",
+            "Fixed an issue where a time_frames entry with a tick or seconds resolution and no description broke the date range toolbar.",
+            "Fixed the Heikin-Ashi price line disappearing when real prices are shown on the price scale.",
+            "Fixed a broken series after calling load with an undefined state.",
+            "Fixed a crash when switching chart types with a Volume Profile indicator on the chart.",
+            "Fixed the emoji option being ignored when creating emoji drawings. The option passed to createMultipointShape and createShape is now correctly applied.",
+            "Use the emoji character directly (e.g., '😂'). For more information, see Drawing overrides.",
+            "Invalid emoji values now log a warning instead of silently falling back to the default emoji.",
+            "Fixed the Moving Average Adaptive indicator producing extreme values on Renko charts.",
+            "Fixed frozen countdown to bar close and clock.",
+            "Fixed the VWAP indicator anchor periods for symbols whose trading day starts on the previous calendar day.",
+            "Fixed the Anchored VWAP drawing starting from the bar next to the selected one.",
+            "Saving a chart layout while a drawing is still being created no longer breaks that layout.",
+            "The \"Make copy of chart layout\" dialog is no longer pre-filled with the literal text \" {title} copy\" for unsaved layouts.",
+            "[Trading Platform] Fixed console errors and chart blinking when Date Range Sync was used in a multi-chart layout with different resolutions.",
+            "[Trading Platform] Fixed order type tabs not being shown when modifying an order.",
+            "[Trading Platform] Fixed missing bracket properties in the custom showPositionDialog handler.",
+            "[Trading Platform] Fixed the order quantity on the chart not being clickable."
+          ]
+        },
+        {
+          "title": "Documentation",
+          "items": [
+            "Added Markdown versions of the documentation pages for AI assistants.",
+            "Each page shows *Copy as Markdown* and *View as Markdown* controls under its title.",
+            "The docs root serves llms.txt with the list of all pages and docs_map.md with a full page map including headings.",
+            "The TypeScript definition files are hosted next to the docs and always match the documented version. Links to them are available on the API Reference overview page.",
+            "Improved readability of the API Reference pages.",
+            "New article. Indicator placement explains how the library selects a pane and a price scale for an indicator, documents the forceOverlay parameter and every value of the priceScale option, and describes how to…"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "32.0.0",
+      "date": "Wed Jul 01 2026",
+      "summary": "Welcome to Version 32.0.0. This release introduces worker-based chart processing for improved performance, migrates core widget methods to a Promise-based API, extends countdown support to daily, weekly, and monthly bars, and includes updates to drawing tool names and availability.",
+      "blog_url": "https://www.tradingview.com/charting-library-docs/blog/version-3200",
+      "sections": [
+        {
+          "title": "Breaking Changes",
+          "items": [
+            "Changed return values for dataReady, setChartType, and saveChartToServer. Calling these methods without callbacks now returns a promise instead of the previous fire-and-forget behavior.",
+            "widget.activeChart().dataReady() without arguments now returns Promise<boolean> instead of a synchronous boolean.",
+            "widget.activeChart().setChartType(type) now returns Promise<void> and rejects with an Error if the chart type change cannot load data. The deprecated callback overload keeps the previous callback behavior.",
+            "widget.saveChartToServer() called without arguments now returns a Promise<void> that rejects with a SaveChartError when saving fails.",
+            "Renamed drawing tool names in custom_translate_function and drawings_access.",
+            "Removed the Anchored Text drawing tool from the left panel. Use the *Text* tool with the *Anchor* option switched on to get the same results."
+          ]
+        },
+        {
+          "title": "New Features",
+          "items": [
+            "Added countdown support for DWM resolutions. The countdown to bar close can now be displayed for daily, weekly, and monthly resolutions.",
+            "Added the workers widget option for worker-based chart calculations and processing.",
+            "Added Promise-based alternatives for callback widget API methods.",
+            "The callback-based overloads remain available for backward compatibility and emit a one-time deprecation warning per widget/API instance.",
+            "widget.setSymbol(symbol, interval, callback) is deprecated in favour of the existing widget.activeChart().setSymbol(symbol, options?) method.",
+            "The Promise-based saveChartToServer rejects with a SaveChartError (available as TradingView.SaveChartError) — an Error subclass that carries the same SaveChartErrorInfo object the deprecated onFail callback re…",
+            "Important: these methods will be removed in a future major release — migrate to the Promise-based API to avoid breakage when that happens.",
+            "Added the keep_selected_group_on_tool_creation featureset.",
+            "[Trading Platform] Added the supportUnpairedExitLevels flag to allow single-sided exit levels within brackets."
+          ]
+        },
+        {
+          "title": "Improvements",
+          "items": [
+            "Renamed legend display labels on the Status line settings tab. The following labels in the Settings → Status line dialog have been updated:",
+            "Symbol → Instrument",
+            "Description → Name",
+            "Ticker → Symbol",
+            "Ticker and description → Symbol and name",
+            "Long Description (requires the symbol_info_long_description featureset) → Description"
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed an issue where timescale marks would not render on slow network connection.",
+            "Fixed realtime DWM bar alignment when disable_resolution_rebuild is enabled.",
+            "Fixed header toolbar crash when the use_symbol_name_for_header_toolbar featureset was enabled alongside the saved_data widget option.",
+            "Fixed Risk/Reward drawings with custom price formatters. Risk/Reward drawings now use custom priceFormatterFactory values in the default formatter path, preventing NaN or Infinity labels on small-price symbols.",
+            "Fixed repeated no-data requests on monthly resolutions. The library now correctly stops requesting older history when a datafeed returns noData: true for an empty monthly series.",
+            "Fixed chart freezing when adding indicators that request daily data, such as Pivot Points Standard.",
+            "Fixed crosshair appearing on mobile after switching timeframes.",
+            "[Trading Platform] Fixed an issue where \"Add symbol to watchlist\" appeared in the legend menu when the add_to_watchlist featureset is disabled.",
+            "[Trading Platform] Fixed DOM order drag-and-drop sending the wrong price at non-default step sizes."
+          ]
+        },
+        {
+          "title": "Documentation",
+          "items": [
+            "Updated the Implement Datafeed tutorial to use the Binance REST API.",
+            "Added a guide for enabling the margin meter in the Order Ticket."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "31.2.0",
+      "date": "Tue May 05 2026",
+      "summary": "",
+      "blog_url": "",
+      "sections": [
+        {
+          "title": "New Features",
+          "items": [
+            "Added the group property to custom indicator input metainfo."
+          ]
+        },
+        {
+          "title": "Improvements",
+          "items": [
+            "[Trading Platform] Added optional listId parameter to createList watchlist API method.",
+            "[Trading Platform] Improved account selection behavior in the Account Manager. The account selection dropdown now automatically closes after an account is selected.",
+            "[Trading Platform] Added UI support for multiple exit levels on the chart."
+          ]
+        },
+        {
+          "title": "Bug Fixes",
+          "items": [
+            "Fixed resetData breaking timescale display on multichart layout.",
+            "Fixed the factor applied to the True Strength Index indicator. The indicator now correctly returns values within the -100 to +100 range, instead of the previous -1 to +1 range.",
+            "[Trading Platform] Fixed cross-tab watchlist pollution when watchlist_cross_tab_sync and use_localstorage_for_settings are disabled.",
+            "[Trading Platform] Fixed broker custom UI position dialogs receiving incomplete exit level data.",
+            "[Trading Platform] Fixed delayed chart refresh when applying trading property overrides."
+          ]
+        },
+        {
+          "title": "Documentation",
+          "items": [
+            "New datafeed subscriptions guide. Added an article detailing datafeed subscriptions lifecycle."
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -218,6 +218,9 @@
             this.unfocusedSince = (typeof document !== 'undefined' && (document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus()))) ? Date.now() : 0;
             this.isChecking = false;
             this.isPopoverOpen = false;
+            this.isChangelogExpanded = false;
+            this.tvReleaseInfo = null;
+            this._tvReleaseFetching = false;
             this.isHovered = false;
             this.isPinned = (() => {
                 try { return localStorage.getItem('tv_commit_pill_pinned') === '1'; } catch (_) { return false; }
@@ -700,6 +703,11 @@
                 } else {
                     this.bridgeBuild = null;
                 }
+
+                // 4. Lazily fetch cached TradingView Charting Library release notes when modal is open
+                if (this.isPopoverOpen || (checkRemote && !this.tvReleaseInfo)) {
+                    await this._fetchTvReleaseInfo(Boolean(force));
+                }
             } finally {
                 this.lastCheckedAt = Date.now();
                 this.isChecking = false;
@@ -1103,9 +1111,15 @@
             } catch (_) {}
             const tvMatch = tvRawVer.match(/^([^\s(]+(?:\s+v?[0-9][^\s(]*)?)(?:\s*\(internal id ([0-9a-f]+)\s*@\s*([^)]+)\))?/i);
             const tvShortVer = tvMatch ? tvMatch[1].trim() : (tvRawVer || 'Unknown');
+            const tvSemverMatch = tvShortVer.match(/([0-9]+\.[0-9]+\.[0-9]+)/);
+            const tvLoadedSemver = tvSemverMatch ? tvSemverMatch[1] : '';
             const tvInternalDate = (tvMatch && tvMatch[3]) ? tvMatch[3].slice(0, 10) : '';
             const tvInternalId = (tvMatch && tvMatch[2]) ? tvMatch[2].slice(0, 7) : '';
             const tvMeta = [tvInternalDate, tvInternalId].filter(Boolean).join(' · ');
+            const tvInfo = this.tvReleaseInfo;
+            const tvLatestVer = (tvInfo && tvInfo.latest_version) ? String(tvInfo.latest_version) : '';
+            const tvCmp = (tvLatestVer && tvLoadedSemver) ? this._compareSemver(tvLatestVer, tvLoadedSemver) : 0;
+            const tvDocsUrl = (tvInfo && tvInfo.source_url) || 'https://www.tradingview.com/charting-library-docs/latest/releases/release-notes';
 
             this.popover.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
@@ -1154,9 +1168,21 @@
 
                         <span style="color:#8b949e;">Chart Engine:</span>
                         <div style="min-width:0;overflow-wrap:anywhere;" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}">
-                            <code style="color:#ffffff;font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:#9ca3af;margin-left:5px;">(${escapeHtml(tvMeta)})</span>` : ''}
+                            <div>
+                                <code style="color:#ffffff;font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:#9ca3af;margin-left:5px;">(${escapeHtml(tvMeta)})</span>` : ''}
+                            </div>
+                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;">
+                                ${tvLatestVer
+                                    ? (tvCmp > 0
+                                        ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(59,130,246,0.18);border:1px solid rgba(59,130,246,0.4);color:#60a5fa;">Latest: v${escapeHtml(tvLatestVer)}${tvInfo.latest_date ? ` (${escapeHtml(tvInfo.latest_date.replace(/^[A-Za-z]+\s+/, ''))})` : ''}</span>`
+                                        : `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.38);color:#34d399;">✓ Up to date (v${escapeHtml(tvLatestVer)})</span>`)
+                                    : `<span style="font-size:10px;color:#8b949e;">${this._tvReleaseFetching ? 'Checking latest…' : 'Latest check unavailable'}</span>`}
+                                <button id="tv-cl-changelog-btn" type="button" style="font-size:10px;font-weight:600;padding:1px 7px;border-radius:4px;border:1px solid #363c4e;background:${this.isChangelogExpanded ? '#232837' : '#131722'};color:#d1d4dc;cursor:pointer;">${this.isChangelogExpanded ? 'Hide Changelog ▴' : 'Changelog ▾'}</button>
+                                <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10px;color:#60a5fa;text-decoration:none;">Docs ↗</a>
+                            </div>
                         </div>
                     </div>
+                    ${this.isChangelogExpanded ? this._renderChartEngineChangelog(tvLoadedSemver, tvInfo, tvDocsUrl) : ''}
                 </div>
 
                 <div style="border:1px solid #2a2e39;border-radius:7px;padding:8px 10px;margin-bottom:10px;background:#1a1e2b;box-sizing:border-box;overflow:hidden;">
@@ -1271,6 +1297,116 @@
                     this.renderPopover(st);
                 };
             }
+            const clChangelogBtn = document.getElementById('tv-cl-changelog-btn');
+            if (clChangelogBtn) {
+                clChangelogBtn.onclick = (ev) => {
+                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                    this.isChangelogExpanded = !this.isChangelogExpanded;
+                    if (this.isChangelogExpanded && !this.tvReleaseInfo) {
+                        this._fetchTvReleaseInfo(true).then(() => {
+                            if (this.isPopoverOpen) this.renderPopover(this.computeFrontendState());
+                        });
+                    }
+                    this.renderPopover(this.computeFrontendState());
+                };
+            }
+        }
+
+        _compareSemver(a, b) {
+            const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0);
+            const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0);
+            const len = Math.max(pa.length, pb.length);
+            for (let i = 0; i < len; i++) {
+                const va = pa[i] || 0;
+                const vb = pb[i] || 0;
+                if (va > vb) return 1;
+                if (va < vb) return -1;
+            }
+            return 0;
+        }
+
+        async _fetchTvReleaseInfo(force = false) {
+            if (this._tvReleaseFetching) return this.tvReleaseInfo;
+            if (this.tvReleaseInfo && !force) return this.tvReleaseInfo;
+            this._tvReleaseFetching = true;
+            try {
+                const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
+                const res = await fetch(`${appBase}tv_release_info.json?_=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+                if (res && res.ok) {
+                    const data = await res.json().catch(() => null);
+                    if (data && Array.isArray(data.releases)) {
+                        this.tvReleaseInfo = data;
+                    }
+                }
+            } finally {
+                this._tvReleaseFetching = false;
+            }
+            return this.tvReleaseInfo;
+        }
+
+        _renderChartEngineChangelog(loadedSemver, tvInfo, tvDocsUrl) {
+            const releases = (tvInfo && Array.isArray(tvInfo.releases)) ? tvInfo.releases : [];
+            if (!releases.length) {
+                return `
+                    <div style="margin-top:8px;padding:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:10.5px;color:#9ca3af;">
+                        ${this._tvReleaseFetching ? 'Loading TradingView release notes…' : `No cached release notes found. <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">Open TradingView Release Notes ↗</a>`}
+                    </div>
+                `;
+            }
+
+            const rowsHtml = releases.map(rel => {
+                const ver = String(rel.version || '');
+                const cmp = loadedSemver ? this._compareSemver(ver, loadedSemver) : 0;
+                const badge = cmp > 0
+                    ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(59,130,246,0.2);color:#60a5fa;">NEW</span>`
+                    : (cmp === 0 && loadedSemver
+                        ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.18);color:#34d399;">INSTALLED</span>`
+                        : '');
+                const sections = Array.isArray(rel.sections)
+                    ? rel.sections.filter(sec => String(sec.title || '').toLowerCase() !== 'documentation')
+                    : [];
+                const secHtml = sections.map(sec => {
+                    const titleLower = String(sec.title || '').toLowerCase();
+                    const titleColor = titleLower.includes('breaking')
+                        ? '#f87171'
+                        : (titleLower.includes('feature') ? '#34d399' : (titleLower.includes('fix') ? '#fbbf24' : '#93c5fd'));
+                    const items = Array.isArray(sec.items) ? sec.items.slice(0, 6) : [];
+                    return `
+                        <div style="margin-top:4px;">
+                            <div style="font-size:9.5px;font-weight:700;color:${titleColor};text-transform:uppercase;letter-spacing:0.3px;">${escapeHtml(sec.title || '')}</div>
+                            <ul style="margin:2px 0 0 14px;padding:0;list-style:disc;color:#cbd5e1;font-size:10px;line-height:1.38;">
+                                ${items.map(it => `<li style="margin-bottom:2px;">${escapeHtml(it)}</li>`).join('')}
+                            </ul>
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <div style="padding:7px 8px;border:1px solid rgba(255,255,255,0.07);border-radius:6px;background:#131722;margin-bottom:6px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                                <code style="color:#ffffff;font-weight:700;font-size:11px;">v${escapeHtml(ver)}</code>
+                                ${badge}
+                                ${rel.date ? `<span style="font-size:9.5px;color:#8b949e;">${escapeHtml(rel.date)}</span>` : ''}
+                            </div>
+                            ${rel.blog_url ? `<a href="${escapeHtml(rel.blog_url)}" target="_blank" rel="noopener noreferrer" style="font-size:9.5px;color:#60a5fa;text-decoration:none;white-space:nowrap;">Walkthrough ↗</a>` : ''}
+                        </div>
+                        ${secHtml || (rel.summary ? `<div style="margin-top:4px;font-size:10px;color:#9ca3af;line-height:1.35;">${escapeHtml(rel.summary)}</div>` : '')}
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div style="margin-top:9px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                        <span style="font-size:10px;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:0.3px;">Charting Library Releases</span>
+                        ${tvInfo && tvInfo.fetched_at ? `<span style="font-size:9.5px;color:#6b7280;">Synced ${escapeHtml(formatAge(tvInfo.fetched_at))}</span>` : ''}
+                    </div>
+                    <div style="max-height:220px;overflow-y:auto;padding-right:2px;">
+                        ${rowsHtml}
+                    </div>
+                </div>
+            `;
         }
 
         _renderGitHubQuotaCard() {
