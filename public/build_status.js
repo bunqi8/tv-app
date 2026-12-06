@@ -283,6 +283,13 @@
         _triggerReloadNow(targetSha) {
             this._cancelAutoReloadTimer();
             try {
+                const verTok = String(
+                    targetSha ||
+                    (this.liveDeployedBuild && (this.liveDeployedBuild.short_sha || this.liveDeployedBuild.sha)) ||
+                    (this.remoteCommit && (this.remoteCommit.short_sha || this.remoteCommit.sha)) ||
+                    Date.now()
+                ).slice(0, 12);
+                localStorage.setItem('tv_app_ver', verTok);
                 sessionStorage.setItem('tv_commit_last_autoreload_sha', String(targetSha || ''));
                 sessionStorage.setItem('tv_commit_last_autoreload_ts', String(Date.now()));
             } catch (_) {}
@@ -623,6 +630,10 @@
                             window.__TV_LOADED_BUILD__ = this.loadedBuild;
                         }
                         this.liveDeployedBuild = data;
+                        try {
+                            const liveVer = String(data.short_sha || data.sha || '').slice(0, 12);
+                            if (liveVer) localStorage.setItem('tv_app_ver', liveVer);
+                        } catch (_) {}
                     }
                 }
 
