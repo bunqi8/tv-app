@@ -1,0 +1,1958 @@
+// Smooth vertical-only price-scale auto-fit on order/position hover.
+// Expands only the main right price scale via official IPriceScaleApi when an hovered order's TP/SL/DynSL
+// lies outside the visible price range, and smoothly restores the user's prior scale on unhover.
+(function () {
+    'use strict';
+
+    function getMainPriceScaleApi() {
+        try {
+            if (!window.tvWidget) return null;
+            const chart = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
+            if (!chart || typeof chart.getPanes !== 'function') return null;
+            const pane = (chart.getPanes() || [])[0];
+            if (!pane) return null;
+            const psApi = (typeof pane.getMainSourcePriceScale === 'function' && pane.getMainSourcePriceScale())
+                || (typeof pane.getRightPriceScales === 'function' && pane.getRightPriceScales()[0])
+                || null;
+            if (!psApi || typeof psApi.getVisiblePriceRange !== 'function' || typeof psApi.setVisiblePriceRange !== 'function') {
+                return null;
+            }
+            if (typeof psApi.isLocked === 'function' && psApi.isLocked()) return null;
+            const mode = typeof psApi.getMode === 'function' ? psApi.getMode() : 0;
+            // Mode 2 = Percentage, Mode 3 = IndexedTo100 (TradingView ignores setVisiblePriceRange on both)
+            if (mode === 2 || mode === 3) return null;
+            const mainPw = chart._chartWidget && Array.isArray(chart._chartWidget._paneWidgets)
+                ? chart._chartWidget._paneWidgets[0]
+                : null;
+            const canvas = mainPw && (typeof mainPw.canvas === 'function' ? mainPw.canvas() : mainPw._canvas);
+            const h = (canvas && canvas.clientHeight > 0)
+                ? canvas.clientHeight
+                : ((pane._pane && pane._pane._size && Number(pane._pane._size.height)) || 480);
+            return { psApi, paneHeight: h, isLog: mode === 1 };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function collectOrderScalePrices(ui, ticket) {
+        const prices = [];
+        if (!ui || ticket == null) return prices;
+
+        const pushPx = (v) => {
+            const n = Number(v);
+            if (Number.isFinite(n) && n > 0) prices.push(n);
+        };
+
+        const tStr = String(ticket);
+        if (tStr === '__FLEET_ALL__' || tStr.startsWith('__FLEET__:')) {
+            const fm = window.TVFleetMirror;
+            if (!fm) return prices;
+            const addFleetItem = (item) => {
+                const t = item && item.targets;
+                if (!t) return;
+                pushPx(t.entry);
+                pushPx(t.tp);
+                pushPx(t.sl);
+                if (t.dynRule) pushPx(t.dynRule.trigger_price);
+            };
+            if (tStr === '__FLEET_ALL__') {
+                if (fm.plottedGhosts) {
+                    for (const item of fm.plottedGhosts.values()) addFleetItem(item);
+                }
+            } else {
+                const k = tStr.slice('__FLEET__:'.length);
+                const item = (fm.plottedGhosts && fm.plottedGhosts.get(k))
+                    || (fm._lastDiscovery && fm._lastDiscovery.allByKey && fm._lastDiscovery.allByKey.get(k))
+                    || null;
+                addFleetItem(item);
+            }
+            return prices;
+        }
+
+        if (typeof ui._getAllChartGroupEntries !== 'function') return prices;
+        const found = ui._getAllChartGroupEntries().find(([t]) => String(t) === tStr);
+        const entry = found && found[1];
+        if (!entry || entry.destroyed) return prices;
+
+        const posLike = entry.pos || (entry.ord && typeof ui._asPositionLikeForOrd === 'function' ? ui._asPositionLikeForOrd(entry.ord) : null);
+
+        if (entry.posLine && typeof entry.posLine.getPrice === 'function') pushPx(entry.posLine.getPrice());
+        if (entry.line && typeof entry.line.getPrice === 'function') pushPx(entry.line.getPrice());
+        if (posLike) {
+            pushPx(posLike.open_price);
+            if (!entry.pendingTpCancel) pushPx(posLike.tp);
+            if (!entry.pendingSlCancel) pushPx(posLike.sl);
+        }
+        if (entry.ord) pushPx(entry.ord.price);
+        pushPx(entry.lastPrice);
+        pushPx(entry.pendingTpPrice);
+        pushPx(entry.pendingSlPrice);
+        pushPx(entry.pendingDynSlPrice);
+
+        if (entry.tpLine && typeof entry.tpLine.getPrice === 'function') pushPx(entry.tpLine.getPrice());
+        if (entry.slLine && typeof entry.slLine.getPrice === 'function') pushPx(entry.slLine.getPrice());
+        if (entry.dynSlLine && typeof entry.dynSlLine.getPrice === 'function') pushPx(entry.dynSlLine.getPrice());
+        if (entry.projTpLine && typeof entry.projTpLine.getPrice === 'function') pushPx(entry.projTpLine.getPrice());
+        if (entry.tpArmLine && typeof entry.tpArmLine.getPrice === 'function') pushPx(entry.tpArmLine.getPrice());
+        if (entry.slArmLine && typeof entry.slArmLine.getPrice === 'function') pushPx(entry.slArmLine.getPrice());
+
+        if (posLike && !posLike.isDraft) {
+            if (!entry.pendingDynSlCancel && typeof ui._getDynamicSlRuleForPos === 'function') {
+                const dynRule = ui._getDynamicSlRuleForPos(posLike);
+                if (dynRule) pushPx(dynRule.trigger_price);
+            }
+            if (typeof ui._resolveStealthTriggerLineInfo === 'function') {
+                const stTp = !entry.pendingTpCancel ? ui._resolveStealthTriggerLineInfo(posLike, 'tp') : null;
+                if (stTp) pushPx(stTp.price);
+                const stSl = !entry.pendingSlCancel ? ui._resolveStealthTriggerLineInfo(posLike, 'sl') : null;
+                if (stSl) pushPx(stSl.price);
+            }
+        }
+        return prices;
+    }
+
+    function computeExpandedPriceRange(baseRange, orderPrices, paneHeight, isLog) {
+        if (!baseRange || !Number.isFinite(baseRange.from) || !Number.isFinite(baseRange.to) || !orderPrices || orderPrices.length === 0) {
+            return null;
+        }
+        const inverted = baseRange.to < baseRange.from;
+        const lo = Math.min(baseRange.from, baseRange.to);
+        const hi = Math.max(baseRange.from, baseRange.to);
+        if (!(hi > lo) || (isLog && lo <= 0)) return null;
+
+        const toS = (v) => (isLog ? Math.log(v) : v);
+        const fromS = (u) => (isLog ? Math.exp(u) : u);
+        const uLo = toS(lo);
+        const uHi = toS(hi);
+        const uSpan = uHi - uLo;
+        if (!(uSpan > 0)) return null;
+
+        // Reserve ~30px top/bottom margin so 22px target pills + axis badges never clip at pane edges
+        const padFrac = Math.min(0.11, Math.max(0.065, 30 / Math.max(240, paneHeight || 500)));
+        const uPrices = orderPrices.map(toS).filter(Number.isFinite);
+        if (uPrices.length === 0) return null;
+
+        const uOrdMin = Math.min(...uPrices);
+        const uOrdMax = Math.max(...uPrices);
+        if (uOrdMin >= uLo + padFrac * uSpan && uOrdMax <= uHi - padFrac * uSpan) {
+            return null;
+        }
+
+        // Fixed-point expansion: never crop existing visible candles, while ensuring both min & max keep padFrac headroom
+        let a = uLo;
+        let b = uHi;
+        for (let i = 0; i < 10; i++) {
+            const span = b - a;
+            if (uOrdMin < a + padFrac * span) a = Math.min(a, uOrdMin - padFrac * span);
+            if (uOrdMax > b - padFrac * span) b = Math.max(b, uOrdMax + padFrac * span);
+        }
+        const outLo = fromS(a);
+        const outHi = fromS(b);
+        if (!Number.isFinite(outLo) || !Number.isFinite(outHi) || !(outHi > outLo)) return null;
+        return inverted ? { from: outHi, to: outLo } : { from: outLo, to: outHi };
+    }
+
+    function cancel(ui) {
+        if (!ui || !ui._hoverScaleState) return;
+        ui._hoverScaleState.animToken = (ui._hoverScaleState.animToken || 0) + 1;
+        if (ui._hoverScaleState.animRaf != null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(ui._hoverScaleState.animRaf);
+        }
+        ui._hoverScaleState.animRaf = null;
+    }
+
+    function runAnim(ui, psApi, targetRange, isLog, opts) {
+        const state = ui && ui._hoverScaleState;
+        if (!state || !psApi || !targetRange) return;
+        const cur = psApi.getVisiblePriceRange();
+        if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
+
+        cancel(ui);
+        const token = ++state.animToken;
+        const startFrom = cur.from;
+        const startTo = cur.to;
+        const toS = (v) => (isLog ? Math.log(v) : v);
+        const fromS = (u) => (isLog ? Math.exp(u) : u);
+        const uStartF = toS(startFrom);
+        const uStartT = toS(startTo);
+        const uEndF = toS(targetRange.from);
+        const uEndT = toS(targetRange.to);
+        if (!Number.isFinite(uStartF) || !Number.isFinite(uStartT) || !Number.isFinite(uEndF) || !Number.isFinite(uEndT)) return;
+
+        const spanDiff = Math.max(Math.abs(uEndF - uStartF), Math.abs(uEndT - uStartT));
+        const curSpan = Math.abs(uStartT - uStartF) || 1;
+        if (spanDiff / curSpan < 0.002) {
+            psApi.setVisiblePriceRange({ from: targetRange.from, to: targetRange.to });
+            if (opts && opts.restoreAutoScale && typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
+            if (opts && typeof opts.onDone === 'function') opts.onDone();
+            if (typeof ui._layoutOverlappingChartLines === 'function') ui._layoutOverlappingChartLines();
+            return;
+        }
+
+        const durationMs = (opts && opts.durationMs) || 240;
+        const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+
+        const step = () => {
+            if (!ui._hoverScaleState || ui._hoverScaleState.animToken !== token || ui._hoverScaleState.userModifiedScale) return;
+            const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+            const rawT = Math.min(1, Math.max(0, (now - t0) / durationMs));
+            const ease = 1 - Math.pow(1 - rawT, 3);
+            const f = rawT >= 1 ? targetRange.from : fromS(uStartF + (uEndF - uStartF) * ease);
+            const t = rawT >= 1 ? targetRange.to : fromS(uStartT + (uEndT - uStartT) * ease);
+            if (Number.isFinite(f) && Number.isFinite(t)) {
+                psApi.setVisiblePriceRange({ from: f, to: t });
+            }
+            if (!state.restoring && ui._hoveredOrderTicket != null && typeof ui._renderOrderGroupBracket === 'function') {
+                ui._renderOrderGroupBracket(null, ui._hoveredOrderTicket);
+            }
+            if (rawT < 1) {
+                ui._hoverScaleState.animRaf = requestAnimationFrame(step);
+            } else {
+                ui._hoverScaleState.animRaf = null;
+                if (opts && opts.restoreAutoScale && typeof psApi.setAutoScale === 'function') {
+                    psApi.setAutoScale(true);
+                }
+                if (opts && typeof opts.onDone === 'function') opts.onDone();
+                requestAnimationFrame(() => {
+                    if (typeof ui._renderOrderGroupBracket === 'function') {
+                        ui._renderOrderGroupBracket(null, ui._hoveredOrderTicket ?? null);
+                    }
+                    if (typeof ui._layoutOverlappingChartLines === 'function') {
+                        ui._layoutOverlappingChartLines();
+                    }
+                });
+            }
+        };
+
+        state.animRaf = requestAnimationFrame(step);
+    }
+
+    function hasActiveInteractionLock(ui) {
+        if (!ui) return false;
+        return Boolean(
+            ui._isDraggingTargetLine
+            || ui._mouseIsDownInChart
+            || (ui._posDragSession && ui._posDragSession.activated)
+            || ui._pendingTargetConfirm
+        );
+    }
+
+    function getMainSeriesPriceToY(ui) {
+        try {
+            if (!window.tvWidget) return null;
+            const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
+            const model = ch && ch._chartWidget && ch._chartWidget.model ? ch._chartWidget.model().model() : null;
+            const ms = model && typeof model.mainSeries === 'function' ? model.mainSeries() : null;
+            const ps = ms && typeof ms.priceScale === 'function' ? ms.priceScale() : null;
+            const firstVal = ms && typeof ms.firstValue === 'function' ? ms.firstValue() : NaN;
+            if (!ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) return null;
+            return (px) => {
+                const n = Number(px);
+                if (!Number.isFinite(n) || n <= 0) return NaN;
+                const y = ps.priceToCoordinate(n, firstVal);
+                return Number.isFinite(y) ? y : NaN;
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function getOrderCorridorBounds(ui, ticket) {
+        if (!ui || ticket == null || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') {
+            return null;
+        }
+        const found = ui._getAllChartGroupEntries().find(([t]) => String(t) === String(ticket));
+        const data = found && found[1];
+        if (!data || data.destroyed) return null;
+        const isLeft = (typeof ui._isLeftSideOrderData === 'function')
+            ? ui._isLeftSideOrderData(data)
+            : Boolean(data.isPendingOrderData && !(data.ord && data.ord.isDraft));
+        const adapters = [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine, data.projTpLine, data.tpArmLine, data.slArmLine];
+        let minTop = Infinity;
+        let maxBottom = -Infinity;
+        let minLeft = Infinity;
+        let maxRight = -Infinity;
+        let paneW = 0;
+        let paneH = 0;
+        let count = 0;
+
+        for (const a of adapters) {
+            if (!a) continue;
+            const m = ui._getLineCanvasHitMetrics(a);
+            if (m && Number.isFinite(m.y)) {
+                if (m.y - 10 < minTop) minTop = m.y - 10;
+                if (m.y + 10 > maxBottom) maxBottom = m.y + 10;
+            }
+            const c = m && m.cache;
+            if (m && m.pane) {
+                if (typeof m.pane.width === 'function' && Number.isFinite(m.pane.width())) {
+                    paneW = Math.max(paneW, Number(m.pane.width()));
+                }
+                if (typeof m.pane.height === 'function' && Number.isFinite(m.pane.height())) {
+                    paneH = Math.max(paneH, Number(m.pane.height()));
+                }
+            }
+            if (!c || !Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
+            count++;
+            if (c.top < minTop) minTop = c.top;
+            if (c.bottom > maxBottom) maxBottom = c.bottom;
+            if (c.left < minLeft) minLeft = c.left;
+            if (c.right > maxRight) maxRight = c.right;
+        }
+
+        // Also include exact price->Y coordinates for all order targets so off-screen/unpainted TP/SL anchors still guard corridor
+        const isExpanded = Boolean(ui._hoverScaleState && ui._hoverScaleState.isExpanded && !ui._hoverScaleState.restoring);
+        if (isExpanded) {
+            const p2y = getMainSeriesPriceToY(ui);
+            if (p2y) {
+                for (const px of collectOrderScalePrices(ui, ticket)) {
+                    const cy = p2y(px);
+                    if (Number.isFinite(cy)) {
+                        if (cy - 12 < minTop) minTop = cy - 12;
+                        if (cy + 12 > maxBottom) maxBottom = cy + 12;
+                    }
+                }
+            }
+        }
+
+        if (count === 0 && !Number.isFinite(minTop)) return null;
+        if (!(paneW > 0)) paneW = Math.max(820, (Number.isFinite(maxRight) ? maxRight + 32 : 820));
+        if (!(paneH > 0)) paneH = Math.max(400, (Number.isFinite(maxBottom) ? maxBottom + 32 : 400));
+        if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
+        if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
+
+        const padX = isLeft ? (isExpanded ? 72 : 36) : (isExpanded ? 320 : 64);
+        const padY = isExpanded ? 52 : 36;
+        const corrLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
+        const corrRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
+        const corrTop = minTop - padY;
+        const corrBottom = maxBottom + padY;
+        return { corrLeft, corrRight, corrTop, corrBottom, paneW, paneH, isLeft, isExpanded };
+    }
+
+    function isInOrderCorridor(ui, ticket, localX, localY) {
+        const b = getOrderCorridorBounds(ui, ticket);
+        if (!b) return false;
+        return localX >= b.corrLeft && localX <= b.corrRight && localY >= b.corrTop && localY <= b.corrBottom;
+    }
+
+    function sync(ui, ticketOrNull, hoverOrigRect) {
+        if (!ui) return;
+        const st = ui._hoverScaleState;
+        if (st && st.symbol !== ui.currentSymbol) {
+            cancel(ui);
+            ui._hoverScaleState = null;
+        }
+        const psCtx = getMainPriceScaleApi();
+        if (!psCtx) return;
+
+        if (ticketOrNull == null) {
+            if (hasActiveInteractionLock(ui)) return;
+            const fm = window.TVFleetMirror;
+            if (fm && fm.plottedGhosts && fm.plottedGhosts.size > 0 && !(ui._hoverScaleState && ui._hoverScaleState.userModifiedScale)) {
+                ticketOrNull = '__FLEET_ALL__';
+            }
+        }
+        if (ticketOrNull == null) {
+            if (hasActiveInteractionLock(ui)) return;
+            if (!ui._hoverScaleState || !ui._hoverScaleState.isExpanded || ui._hoverScaleState.userModifiedScale) {
+                cancel(ui);
+                ui._hoverScaleState = null;
+                return;
+            }
+            const restoreState = ui._hoverScaleState;
+            restoreState.restoring = true;
+            restoreState.hoverOrigRect = null;
+            renderOrderGroupBrackets(ui, null, null);
+            runAnim(ui, psCtx.psApi, { from: restoreState.baselineFrom, to: restoreState.baselineTo }, psCtx.isLog, {
+                durationMs: 220,
+                restoreAutoScale: Boolean(restoreState.baselineAutoScale),
+                onDone: () => {
+                    if (ui._hoverScaleState === restoreState) ui._hoverScaleState = null;
+                    renderOrderGroupBrackets(ui, null, null);
+                },
+            });
+            return;
+        }
+
+        if (ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
+        if (ui._hoverScaleState && ui._hoverScaleState.userModifiedScale) return;
+        if (!ui._hoverScaleState) {
+            const cur = psCtx.psApi.getVisiblePriceRange();
+            if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
+            const autoScale = typeof psCtx.psApi.isAutoScale === 'function' ? Boolean(psCtx.psApi.isAutoScale()) : true;
+            ui._hoverScaleState = {
+                symbol: ui.currentSymbol,
+                ticket: String(ticketOrNull),
+                baselineFrom: cur.from,
+                baselineTo: cur.to,
+                baselineAutoScale: autoScale,
+                isExpanded: false,
+                restoring: false,
+                animRaf: null,
+                animToken: 0,
+                userModifiedScale: false,
+                hoverOrigRect: null,
+            };
+        }
+
+        const curState = ui._hoverScaleState;
+        curState.ticket = String(ticketOrNull);
+        curState.restoring = false;
+        if (hoverOrigRect && (!curState.hoverOrigRect || !curState.isExpanded)) {
+            curState.hoverOrigRect = hoverOrigRect;
+        }
+
+        const prices = collectOrderScalePrices(ui, ticketOrNull);
+        const target = computeExpandedPriceRange(
+            { from: curState.baselineFrom, to: curState.baselineTo },
+            prices,
+            psCtx.paneHeight,
+            psCtx.isLog
+        );
+
+        if (!target) {
+            if (curState.isExpanded) {
+                curState.restoring = true;
+                curState.hoverOrigRect = null;
+                renderOrderGroupBrackets(ui, null, null);
+                runAnim(ui, psCtx.psApi, { from: curState.baselineFrom, to: curState.baselineTo }, psCtx.isLog, {
+                    durationMs: 220,
+                    restoreAutoScale: Boolean(curState.baselineAutoScale),
+                    onDone: () => {
+                        if (ui._hoverScaleState === curState) ui._hoverScaleState = null;
+                        renderOrderGroupBrackets(ui, null, null);
+                    },
+                });
+            } else {
+                ui._hoverScaleState = null;
+            }
+            return;
+        }
+
+        curState.isExpanded = true;
+        renderOrderGroupBrackets(ui, null, ticketOrNull);
+        runAnim(ui, psCtx.psApi, target, psCtx.isLog, {
+            durationMs: 240,
+            restoreAutoScale: false,
+        });
+    }
+
+    function markUserOverride(ui) {
+        if (!ui || !ui._hoverScaleState) return;
+        ui._hoverScaleState.userModifiedScale = true;
+        cancel(ui);
+    }
+
+    function onDrawFrame(ui, lineAdapter) {
+        if (!ui || !lineAdapter || !ui._hoverScaleState || ui._hoverScaleState.animRaf == null || ui._bracketMicrotaskPending) return;
+        const hoverT = typeof ui._getIsolateOrderTicket === 'function' ? ui._getIsolateOrderTicket() : ui._hoveredOrderTicket;
+        if (hoverT != null && String(lineAdapter._tvGroupTicket) === String(hoverT)) {
+            ui._bracketMicrotaskPending = true;
+            queueMicrotask(() => {
+                ui._bracketMicrotaskPending = false;
+                if (typeof ui._renderOrderGroupBracket === 'function') {
+                    ui._renderOrderGroupBracket(null, hoverT);
+                }
+            });
+        }
+    }
+
+    function setCardSqueezeTier(ui, adapter, tier) {
+        if (!adapter) return false;
+        const nextTier = Math.max(0, Math.min(2, Number(tier) || 0));
+        const curTier = Number(adapter._tvSqueezeTier || 0);
+        if (!adapter._tvCompactTarget && adapter._tvOrigBodyFont === undefined) {
+            try {
+                adapter._tvOrigBodyFont = typeof adapter.getBodyFont === 'function' ? (adapter.getBodyFont() || 'bold 11px Verdana') : 'bold 11px Verdana';
+                adapter._tvOrigQtyFont = typeof adapter.getQuantityFont === 'function' ? (adapter.getQuantityFont() || 'bold 11px Verdana') : 'bold 11px Verdana';
+            } catch (_) {
+                adapter._tvOrigBodyFont = 'bold 11px Verdana';
+                adapter._tvOrigQtyFont = 'bold 11px Verdana';
+            }
+        }
+        if (curTier === nextTier) return false;
+        adapter._tvSqueezeTier = nextTier;
+        const isCmp = Boolean(adapter._tvCompactTarget);
+        // Never shrink font below crisp 9px Verdana; compacting height & padding reduces card box size while preserving readability
+        const font = isCmp
+            ? 'bold 9px Verdana'
+            : (nextTier >= 1 ? 'bold 9px Verdana' : (adapter._tvOrigBodyFont || 'bold 11px Verdana'));
+        const qFont = isCmp ? 'bold 9px Verdana' : (nextTier >= 1 ? 'bold 9px Verdana' : (adapter._tvOrigQtyFont || font));
+        try {
+            if (typeof adapter.setBodyFont === 'function') adapter.setBodyFont(font);
+            if (typeof adapter.setQuantityFont === 'function') adapter.setQuantityFont(qFont);
+        } catch (_) {}
+        if (ui && typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(adapter);
+        return true;
+    }
+
+    function layoutOverlappingChartLines(ui) {
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return;
+        const allEntries = ui._getAllChartGroupEntries();
+        if (allEntries.length === 0) return;
+        if (ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._pendingTargetConfirm) return;
+        try {
+            const restoreAdapterLayout = (adapter, data) => {
+                if (!adapter || !adapter._tvStaggerApplied || !adapter._tvBaseLineLoc || typeof adapter.setLineLength !== 'function') return false;
+                if (data && adapter === data.projTpLine && data.lastProjTpSameAsTrig) return false;
+                adapter.setLineLength(adapter._tvBaseLineLoc.len, adapter._tvBaseLineLoc.unit);
+                adapter._tvStaggerApplied = false;
+                ui._forceLineRedraw(adapter);
+                return true;
+            };
+
+            const isolateTarget = ui._getIsolateOrderTicket();
+            const visibleEntries = isolateTarget != null
+                ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || ui._isDraftGroupEntry(d))
+                : allEntries;
+
+            const railRes = computeSideRailReserves(ui, visibleEntries, isolateTarget);
+            const rightReserve = railRes.rightDist;
+            const leftReserve = railRes.leftDist;
+            ui._tvRightRailReserve = rightReserve;
+            ui._tvLeftRailReserve = leftReserve;
+
+            let layoutChanged = false;
+            const ensureBaseLoc = (adapter, isLeftSide) => {
+                const dist = isLeftSide ? leftReserve : rightReserve;
+                if (!adapter) return;
+                if (!adapter._tvBaseLineLoc) {
+                    adapter._tvBaseLineLoc = isLeftSide
+                        ? { len: -dist, unit: 'pixel', leftDist: dist, isLeft: true }
+                        : { len: dist, unit: 'pixel', rightDist: dist, isLeft: false };
+                    if (!adapter._tvStaggerApplied && typeof adapter.setLineLength === 'function') {
+                        const curLen = typeof adapter.getLineLength === 'function' ? Number(adapter.getLineLength()) : null;
+                        const wantLen = isLeftSide ? -dist : dist;
+                        if (curLen == null || Math.abs(curLen - wantLen) > 1) {
+                            adapter.setLineLength(wantLen, 'pixel');
+                            ui._forceLineRedraw(adapter);
+                            layoutChanged = true;
+                        }
+                    }
+                    return;
+                }
+                if (isLeftSide && adapter._tvBaseLineLoc.leftDist !== dist) {
+                    adapter._tvBaseLineLoc.leftDist = dist;
+                    adapter._tvBaseLineLoc.len = -dist;
+                    if (!adapter._tvStaggerApplied && typeof adapter.setLineLength === 'function') {
+                        adapter.setLineLength(-dist, 'pixel');
+                        ui._forceLineRedraw(adapter);
+                        layoutChanged = true;
+                    }
+                } else if (!isLeftSide && adapter._tvBaseLineLoc.rightDist !== dist) {
+                    adapter._tvBaseLineLoc.rightDist = dist;
+                    adapter._tvBaseLineLoc.len = dist;
+                    if (!adapter._tvStaggerApplied && typeof adapter.setLineLength === 'function') {
+                        adapter.setLineLength(dist, 'pixel');
+                        ui._forceLineRedraw(adapter);
+                        layoutChanged = true;
+                    }
+                }
+            };
+
+            const roleRank = { pos: 0, tp: 1, sl: 2, dyn: 3, proj_tp: 4 };
+            const isSingleOrderHover = isolateTarget != null;
+            const layoutSide = (sideItems, isLeftSide) => {
+                if (sideItems.length === 0) return;
+                if (isSingleOrderHover) {
+                    // Single hovered/focused order hides all other orders — show its cards at full normal size
+                    for (const it of sideItems) {
+                        const prevTier = Number(it.adapter._tvSqueezeTier || 0);
+                        if (setCardSqueezeTier(ui, it.adapter, 0)) layoutChanged = true;
+                        const isCmp = Boolean(it.adapter._tvCompactTarget);
+                        it.h = isCmp ? 16 : 22;
+                        if (prevTier !== 0) {
+                            it.width = Math.max(50, Math.round(it.width * 1.18));
+                        }
+                    }
+                } else {
+                    const byY = [...sideItems].sort((a, b) => a.y - b.y);
+                    for (let i = 0; i < byY.length; i++) {
+                        const it = byY[i];
+                        let minDy = Infinity;
+                        let clusterCnt = 0;
+                        for (let j = 0; j < byY.length; j++) {
+                            if (i === j) continue;
+                            const dy = Math.abs(byY[j].y - it.y);
+                            if (dy < minDy) minDy = dy;
+                            if (dy <= 22) clusterCnt++;
+                        }
+                        const tier = (minDy < 15 || clusterCnt >= 3) ? 2 : ((minDy <= 23 || clusterCnt >= 1) ? 1 : 0);
+                        const prevTier = Number(it.adapter._tvSqueezeTier || 0);
+                        if (setCardSqueezeTier(ui, it.adapter, tier)) layoutChanged = true;
+                        const isCmp = Boolean(it.adapter._tvCompactTarget);
+                        it.h = tier >= 2 ? 14 : (tier === 1 ? 15 : (isCmp ? 16 : 22));
+                        if (prevTier !== tier) {
+                            const scale = tier >= 2 ? (prevTier === 0 ? 0.78 : 0.92) : (tier === 1 ? (prevTier === 0 ? 0.84 : 1.08) : 1.18);
+                            it.width = Math.max(44, Math.round(it.width * scale));
+                        }
+                    }
+                }
+
+                if (sideItems.length <= 1) {
+                    for (const it of sideItems) {
+                        if (restoreAdapterLayout(it.adapter, it.data)) layoutChanged = true;
+                    }
+                    return;
+                }
+
+                // Order-focused layout: Entry cards (pos on right, pending Entry on left) ALWAYS claim edge lane first;
+                // TP / SL / Dyn SL fit in any open edge slot or step inward cleanly around Entries without cascading into Lane 3.
+                sideItems.sort((a, b) => {
+                    const ra = roleRank[a.role] ?? 9;
+                    const rb = roleRank[b.role] ?? 9;
+                    if ((ra === 0) !== (rb === 0)) return ra === 0 ? -1 : 1;
+                    if (Math.abs(a.y - b.y) > 2) return a.y - b.y;
+                    const otA = Number((a.pos && a.pos.open_time) || 0);
+                    const otB = Number((b.pos && b.pos.open_time) || 0);
+                    if (otA !== otB) return otB - otA;
+                    if (String(a.ticket) !== String(b.ticket)) return Number(b.ticket) - Number(a.ticket);
+                    return ra - rb;
+                });
+
+                const placed = [];
+                const vertOverlap = (a, b) => Math.abs(a.y - b.y) < ((a.h + b.h) * 0.5 + 2);
+                for (const it of sideItems) {
+                    const isEntry = (roleRank[it.role] ?? 9) === 0;
+                    const gap = (it.adapter._tvSqueezeTier || 0) >= 1 ? 5 : 7;
+                    const peers = placed.filter(p => vertOverlap(p, it));
+
+                    if (isLeftSide) {
+                        const maxLeftDist = Math.max(16, it.paneW - it.width - 16);
+                        const overlapsLeft = (candLeft) => {
+                            const clampedLeft = Math.min(Math.max(12, candLeft), Math.max(12, it.paneW - it.width - 12));
+                            const candRight = clampedLeft + it.width;
+                            return peers.some(p => !(candRight <= p.left - gap || clampedLeft >= p.right + gap));
+                        };
+                        if (peers.length === 0 || !overlapsLeft(it.natDist)) {
+                            if (restoreAdapterLayout(it.adapter, it.data)) layoutChanged = true;
+                            placed.push({ y: it.y, h: it.h, isEntry, left: it.natDist, right: it.natDist + it.width });
+                            continue;
+                        }
+                        const cands = [it.natDist, ...peers.map(p => p.right + gap)]
+                            .filter(c => c >= it.natDist - 0.5)
+                            .sort((a, b) => a - b);
+                        let chosenLeft = null;
+                        for (const cLeft of cands) {
+                        const clamped = Math.round(Math.max(leftReserve, Math.min(maxLeftDist, cLeft)));
+                        if (!overlapsLeft(clamped)) { chosenLeft = clamped; break; }
+                        }
+                        if (chosenLeft === null) chosenLeft = Math.round(Math.max(leftReserve, Math.min(maxLeftDist, cands[0] || it.natDist)));
+                        const targetLen = -chosenLeft;
+                        const curLen = typeof it.adapter.getLineLength === 'function' ? it.adapter.getLineLength() : null;
+                        const curUnit = typeof it.adapter.getLineLengthUnit === 'function' ? it.adapter.getLineLengthUnit() : null;
+                        if (curUnit !== 'pixel' || Math.abs(Number(curLen) - targetLen) > 2) {
+                            it.adapter.setLineLength(targetLen, 'pixel');
+                            it.adapter._tvStaggerApplied = true;
+                            ui._forceLineRedraw(it.adapter);
+                            layoutChanged = true;
+                        }
+                        placed.push({ y: it.y, h: it.h, isEntry, left: chosenLeft, right: chosenLeft + it.width });
+                        continue;
+                    }
+
+                    const maxRightDist = Math.max(16, it.paneW - it.width - 16);
+                    const overlapsRight = (candDist) => {
+                        const candRight = it.paneW - Math.min(it.paneW - it.width, candDist);
+                        const candLeft = candRight - it.width;
+                        return peers.some(p => !(candRight <= p.left - gap || candLeft >= p.right + gap));
+                    };
+                    if (peers.length === 0 || !overlapsRight(it.natDist)) {
+                        if (restoreAdapterLayout(it.adapter, it.data)) layoutChanged = true;
+                        const natRight = it.paneW - Math.min(it.paneW - it.width, it.natDist);
+                        placed.push({ y: it.y, h: it.h, isEntry, left: natRight - it.width, right: natRight });
+                        continue;
+                    }
+                    const cands = [it.natDist, ...peers.map(p => (it.paneW - p.left) + gap)]
+                        .filter(c => c >= it.natDist - 0.5)
+                        .sort((a, b) => a - b);
+                    let chosenDist = null;
+                    for (const cDist of cands) {
+                        const clamped = Math.round(Math.max(rightReserve, Math.min(maxRightDist, cDist)));
+                        if (!overlapsRight(clamped)) { chosenDist = clamped; break; }
+                    }
+                    if (chosenDist === null) chosenDist = Math.round(Math.max(rightReserve, Math.min(maxRightDist, cands[0] || it.natDist)));
+                    const curLen = typeof it.adapter.getLineLength === 'function' ? it.adapter.getLineLength() : null;
+                    const curUnit = typeof it.adapter.getLineLengthUnit === 'function' ? it.adapter.getLineLengthUnit() : null;
+                    if (curUnit !== 'pixel' || Math.abs(Number(curLen) - chosenDist) > 2) {
+                        it.adapter.setLineLength(chosenDist, 'pixel');
+                        it.adapter._tvStaggerApplied = true;
+                        ui._forceLineRedraw(it.adapter);
+                        layoutChanged = true;
+                    }
+                    const finalRight = it.paneW - Math.min(it.paneW - it.width, chosenDist);
+                    placed.push({ y: it.y, h: it.h, isEntry, left: finalRight - it.width, right: finalRight });
+                }
+            };
+
+            const rightItems = [];
+            const leftItems = [];
+            let tierChanged = false;
+            const layoutSideTracked = (items, isLeft) => {
+                const prevMap = new Map(items.map(it => [it.adapter, Number(it.adapter._tvSqueezeTier || 0)]));
+                layoutSide(items, isLeft);
+                for (const it of items) {
+                    if (Number(it.adapter._tvSqueezeTier || 0) !== prevMap.get(it.adapter)) tierChanged = true;
+                }
+            };
+            for (const [ticket, data] of visibleEntries) {
+                if (!data || data.destroyed) continue;
+                const isLeftSide = (typeof ui._isLeftSideOrderData === 'function')
+                    ? ui._isLeftSideOrderData(data)
+                    : Boolean(data.isPendingOrderData && !(data.ord && data.ord.isDraft));
+                const entryAdapter = data.posLine || data.line;
+                const entryPos = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+                // Note: tpArmLine / slArmLine keep their dedicated 36% offset and must NEVER displace tpLine/slLine on hover
+                for (const [role, adapter] of [['pos', entryAdapter], ['tp', data.tpLine], ['sl', data.slLine], ['dyn', data.dynSlLine], ['proj_tp', data.projTpLine]]) {
+                    if (!adapter || typeof adapter.setLineLength !== 'function') continue;
+                    if (!adapter._tvOrderRendererPatched) {
+                        ui._patchLineOrderIdCanvasRenderer(adapter, ticket);
+                    }
+                    ensureBaseLoc(adapter, isLeftSide);
+                    const m = ui._getLineCanvasHitMetrics(adapter);
+                    if (!m || !Number.isFinite(m.y)) continue;
+                    const c = m.cache;
+                    if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
+                    const width = Math.max(44, Math.round(c.right - c.left));
+                    const paneW = (m.pane && typeof m.pane.width === 'function' && Number.isFinite(m.pane.width()))
+                        ? Number(m.pane.width())
+                        : Math.max(820, Math.round(c.right * 1.9));
+                    const natDist = isLeftSide ? (adapter._tvBaseLineLoc.leftDist || 16) : (adapter._tvBaseLineLoc.rightDist || 16);
+                    const item = { ticket, pos: entryPos, data, role, adapter, y: m.y, width, paneW, natDist };
+                    if (isLeftSide) leftItems.push(item);
+                    else rightItems.push(item);
+                }
+            }
+            layoutSideTracked(rightItems, false);
+            layoutSideTracked(leftItems, true);
+            if (layoutChanged) {
+                requestAnimationFrame(() => ui._refreshOrderGroupHighlight());
+                if (tierChanged && !ui._tvTierRelayoutQueued) {
+                    ui._tvTierRelayoutQueued = true;
+                    setTimeout(() => {
+                        ui._tvTierRelayoutQueued = false;
+                        layoutOverlappingChartLines(ui);
+                    }, 40);
+                }
+            }
+        } catch (_) {}
+    }
+
+    function collectRailSpecs(ui, entries, primaryTicket) {
+        const specs = [];
+        const isVis = (ad) => ad && (!Number.isFinite(ad._tvGroupOpacity) || ad._tvGroupOpacity > 0.05);
+        const multi = entries.length > 1;
+        const stealthTarget = ui._hoveredStealthTarget;
+
+        for (const [ticket, data] of entries) {
+            if (!data || data.destroyed) continue;
+            const entryAd = data.posLine || data.line;
+            if (!isVis(entryAd)) continue;
+            const pm = ui._getLineCanvasHitMetrics(entryAd);
+            if (!pm || !Number.isFinite(pm.y)) continue;
+
+            const stealthFocus = Boolean(stealthTarget && String(stealthTarget.ticket) === String(ticket));
+            const tm = isVis(data.tpLine) ? ui._getLineCanvasHitMetrics(data.tpLine) : null;
+            const sm = isVis(data.slLine) ? ui._getLineCanvasHitMetrics(data.slLine) : null;
+            const dm = isVis(data.dynSlLine) ? ui._getLineCanvasHitMetrics(data.dynSlLine) : null;
+            const prm = isVis(data.projTpLine) ? ui._getLineCanvasHitMetrics(data.projTpLine) : null;
+            const tam = isVis(data.tpArmLine) ? ui._getLineCanvasHitMetrics(data.tpArmLine) : null;
+            const sam = isVis(data.slArmLine) ? ui._getLineCanvasHitMetrics(data.slArmLine) : null;
+
+            const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+            const isBuy = String((posLike && posLike.type) || 'BUY').toUpperCase().includes('BUY');
+            const sideColor = isBuy ? '#2962ff' : '#f23645';
+
+            let rawDots = [];
+            if (!multi && stealthFocus) {
+                rawDots = stealthTarget.field === 'tp'
+                    ? [
+                        tm && Number.isFinite(tm.y) ? { y: tm.y, m: tm, color: '#089981' } : null,
+                        tam && Number.isFinite(tam.y) ? { y: tam.y, m: tam, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null
+                    ].filter(Boolean)
+                    : [
+                        sm && Number.isFinite(sm.y) ? { y: sm.y, m: sm, color: '#f97316' } : null,
+                        dm && Number.isFinite(dm.y) ? { y: dm.y, m: dm, color: '#8b5cf6' } : null,
+                        sam && Number.isFinite(sam.y) ? { y: sam.y, m: sam, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
+                    ].filter(Boolean);
+            } else {
+                rawDots = [
+                    { y: pm.y, m: pm, color: sideColor, isEntry: true },
+                    tm && Number.isFinite(tm.y) ? { y: tm.y, m: tm, color: '#089981' } : null,
+                    tam && Number.isFinite(tam.y) ? { y: tam.y, m: tam, color: (data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9') } : null,
+                    sm && Number.isFinite(sm.y) ? { y: sm.y, m: sm, color: '#f97316' } : null,
+                    dm && Number.isFinite(dm.y) ? { y: dm.y, m: dm, color: '#8b5cf6' } : null,
+                    prm && Number.isFinite(prm.y) ? { y: prm.y, m: prm, color: '#0d9488' } : null,
+                    sam && Number.isFinite(sam.y) ? { y: sam.y, m: sam, color: (data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b') } : null
+                ].filter(Boolean);
+            }
+            if (rawDots.length < 2) continue;
+
+            const ys = rawDots.map(d => d.y);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            const rightEdges = rawDots.map(d => d.m && d.m.cache ? d.m.cache.right : NaN).filter(Number.isFinite);
+            const leftEdges = rawDots.map(d => d.m && d.m.cache ? d.m.cache.left : NaN).filter(Number.isFinite);
+            const isPrimary = primaryTicket != null && String(ticket) === String(primaryTicket);
+
+            specs.push({
+                ticket,
+                data,
+                isLeft: (typeof ui._isLeftSideOrderData === 'function')
+                    ? ui._isLeftSideOrderData(data)
+                    : Boolean(data.isPendingOrderData && !(data.ord && data.ord.isDraft)),
+                isPrimary,
+                sideColor,
+                minY,
+                maxY,
+                dots: rawDots,
+                rightEdges,
+                leftEdges,
+                sampleMetric: pm
+            });
+        }
+        return specs;
+    }
+
+    function assignRailLanes(sideSpecs) {
+        if (!sideSpecs.length) return 0;
+        sideSpecs.sort((a, b) => {
+            if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+            const spanA = a.maxY - a.minY;
+            const spanB = b.maxY - b.minY;
+            if (Math.abs(spanA - spanB) > 4) return spanA - spanB;
+            return a.minY - b.minY;
+        });
+        const laneSpans = [];
+        for (const spec of sideSpecs) {
+            let chosen = -1;
+            for (let li = 0; li < laneSpans.length; li++) {
+                const conflicts = laneSpans[li].some(iv => !(spec.maxY < iv.minY - 8 || spec.minY > iv.maxY + 8));
+                if (!conflicts) { chosen = li; break; }
+            }
+            if (chosen < 0) {
+                chosen = laneSpans.length;
+                laneSpans.push([]);
+            }
+            laneSpans[chosen].push({ minY: spec.minY, maxY: spec.maxY });
+            spec.lane = chosen;
+        }
+        return laneSpans.length;
+    }
+
+    function computeSideRailReserves(ui, visibleEntries, isolateTarget) {
+        if (isolateTarget != null || !visibleEntries || visibleEntries.length <= 1) {
+            return { rightDist: 16, leftDist: 16, rightLanes: 1, leftLanes: 1 };
+        }
+        const primaryT = (typeof ui._getIsolateOrderTicket === 'function' ? ui._getIsolateOrderTicket() : null) ?? ui._focusedOrderTicket ?? null;
+        const specs = collectRailSpecs(ui, visibleEntries, primaryT);
+        const rightLanes = assignRailLanes(specs.filter(s => !s.isLeft));
+        const leftLanes = assignRailLanes(specs.filter(s => s.isLeft));
+        const rightDist = rightLanes >= 2 ? Math.min(44, 8 + rightLanes * 9) : 16;
+        const leftDist = leftLanes >= 2 ? Math.min(44, 8 + leftLanes * 9) : 16;
+        return { rightDist, leftDist, rightLanes, leftLanes };
+    }
+
+    function renderOrderGroupBrackets(ui, iframeDocOverride = null, activeTicket = null) {
+        try {
+            if (!ui) return;
+            const iframeDoc = ui._resolveIframeDoc(iframeDocOverride);
+            if (!iframeDoc) return;
+            let rail = iframeDoc.getElementById('tv-order-group-bracket');
+            const allEntries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
+            if (!allEntries.length) {
+                if (rail) rail.style.display = 'none';
+                return;
+            }
+            const isolateTarget = ui._hoveredOrderTicket ?? ((ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket) || ui._draggingTargetTicket || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket) || null);
+            const entries = isolateTarget != null
+                ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || ui._isDraftGroupEntry(d))
+                : allEntries;
+            const primaryT = activeTicket ?? isolateTarget ?? ui._focusedOrderTicket ?? null;
+            const specs = collectRailSpecs(ui, entries, primaryT);
+            if (!specs.length) {
+                if (rail) rail.style.display = 'none';
+                return;
+            }
+
+            const sampleM = specs[0].sampleMetric;
+            const canvas = ui._getMainChartPaneCanvas(iframeDoc, sampleM);
+            const cRect = canvas && typeof canvas.getBoundingClientRect === 'function'
+                ? canvas.getBoundingClientRect()
+                : { top: 0, left: 0, width: 800, height: 500 };
+
+            const rightSpecs = specs.filter(s => !s.isLeft);
+            const leftSpecs = specs.filter(s => s.isLeft);
+            const rightLanes = assignRailLanes(rightSpecs);
+            const leftLanes = assignRailLanes(leftSpecs);
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const haloBg = isDark ? '#131722' : '#ffffff';
+
+            if (!rail) {
+                rail = iframeDoc.createElement('div');
+                rail.id = 'tv-order-group-bracket';
+                iframeDoc.body.appendChild(rail);
+            }
+            rail.style.cssText = `
+                position: fixed;
+                pointer-events: none;
+                z-index: 9992;
+                top: ${Math.round(cRect.top)}px;
+                left: ${Math.round(cRect.left)}px;
+                width: ${Math.round(cRect.width)}px;
+                height: ${Math.round(cRect.height)}px;
+                display: block;
+                overflow: hidden;
+            `;
+
+            const paneW = Math.max(0, Math.round(cRect.width));
+            const paneH = Math.max(0, Math.round(cRect.height));
+            let safeZoneHtml = '';
+            const hSt = ui._hoverScaleState;
+            if (hSt && hSt.isExpanded && !hSt.restoring && !hSt.userModifiedScale && isolateTarget != null) {
+                const zb = getOrderCorridorBounds(ui, isolateTarget);
+                if (zb && paneW > 40 && paneH > 40) {
+                    const bx = Math.max(2, Math.round(zb.corrLeft));
+                    const bRight = Math.min(paneW - 2, Math.round(Math.min(paneW - 2, zb.corrRight)));
+                    const by = Math.max(2, Math.round(zb.corrTop));
+                    const bBot = Math.min(paneH - 2, Math.round(zb.corrBottom));
+                    const bw = bRight - bx;
+                    const bh = bBot - by;
+                    if (bw >= 24 && bh >= 24) {
+                        const spec0 = specs[0];
+                        const baseCol = (spec0 && spec0.sideColor) ? spec0.sideColor : '#2962ff';
+                        const isSellTint = String(baseCol).toLowerCase().includes('f23645');
+                        const tintRgb = isSellTint ? '242,54,69' : (zb.isLeft ? '245,158,11' : '41,98,255');
+                        const brdCol = `rgba(${tintRgb},${isDark ? '0.44' : '0.36'})`;
+                        const tickCol = `rgba(${tintRgb},${isDark ? '0.75' : '0.68'})`;
+                        const bgCol = `rgba(${tintRgb},${isDark ? '0.028' : '0.020'})`;
+                        const chipBg = isDark ? 'rgba(19,23,34,0.82)' : 'rgba(255,255,255,0.88)';
+                        const chipPos = zb.isLeft ? 'bottom:5px;right:6px;' : 'bottom:5px;left:6px;';
+                        safeZoneHtml = `<div id="tv-hover-safe-zone" style="position:absolute;left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;border:1px dashed ${brdCol};background:${bgCol};border-radius:8px;box-sizing:border-box;pointer-events:none;">
+                            <span style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${tickCol};border-left:2px solid ${tickCol};border-top-left-radius:7px;"></span>
+                            <span style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${tickCol};border-right:2px solid ${tickCol};border-top-right-radius:7px;"></span>
+                            <span style="position:absolute;bottom:-1px;left:-1px;width:8px;height:8px;border-bottom:2px solid ${tickCol};border-left:2px solid ${tickCol};border-bottom-left-radius:7px;"></span>
+                            <span style="position:absolute;bottom:-1px;right:-1px;width:8px;height:8px;border-bottom:2px solid ${tickCol};border-right:2px solid ${tickCol};border-bottom-right-radius:7px;"></span>
+                            <span style="position:absolute;${chipPos}padding:1px 6px;border-radius:4px;background:${chipBg};border:1px solid ${brdCol};color:${tickCol};font-size:9.5px;font-weight:600;line-height:14px;white-space:nowrap;backdrop-filter:blur(3px);">Safe hover zone</span>
+                        </div>`;
+                    }
+                }
+            }
+            const renderSide = (list, laneTotal, isLeftSide) => list.map((s) => {
+                const rawTop = Math.round(s.minY);
+                const rawBot = Math.round(s.maxY);
+                if (rawBot < 0 || rawTop > paneH) return '';
+                const stepPx = 9;
+                const x = isLeftSide
+                    ? Math.max(4, Math.min(Math.round(cRect.width - 8), (laneTotal <= 1 ? (s.leftEdges.length ? Math.min(...s.leftEdges) - 8 : 8) : (4 + (laneTotal - 1 - s.lane) * stepPx))))
+                    : Math.min(Math.round(cRect.width - 4), Math.max(20, (laneTotal <= 1 ? (s.rightEdges.length ? Math.max(...s.rightEdges) + 6 : cRect.width - 10) : (cRect.width - 5 - s.lane * stepPx))));
+                const top = Math.max(0, rawTop);
+                const bot = Math.min(paneH, rawBot);
+                const h = Math.max(2, bot - top);
+                const multiRailOp = (isolateTarget == null && specs.length > 1 && !s.isPrimary && primaryT != null) ? 0.86 : 1;
+                const lineW = (s.isPrimary || specs.length === 1) ? 1.5 : 1;
+                const dotsHtml = s.dots
+                    .filter((d) => d.y >= -4 && d.y <= paneH + 4)
+                    .map((d) => {
+                        const dy = Math.round(d.y - top);
+                        return `<span style="position:absolute;left:-3px;top:${dy - 3}px;width:6px;height:6px;border-radius:50%;background:${d.color};box-shadow:0 0 0 1px ${s.sideColor},0 0 0 2px ${haloBg};"></span>`;
+                    }).join('');
+                return `<div style="position:absolute;left:${Math.round(x)}px;top:${top}px;width:2px;height:${h}px;opacity:${multiRailOp};">
+                    <div style="position:absolute;left:0;top:0;bottom:0;width:${lineW}px;background:${s.sideColor};"></div>
+                    ${dotsHtml}
+                </div>`;
+            }).join('');
+
+            rail.innerHTML = safeZoneHtml + renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
+        } catch (_) {}
+    }
+
+    function isCardHoveredForClose(r) {
+        const mgr = (r && r._tvGroupMgr) || window.TradeUI;
+        const la = r && r._tvLineAdapter;
+        if (la && String(la._tvGroupTicket) === '__DRAFT__') return true;
+        if (r && r._adapter && mgr && mgr.nativeOrderLines) {
+            const d = mgr.nativeOrderLines.get('__DRAFT__');
+            if (d && d.line && (d.line._line === r._adapter || d.line === la)) return true;
+        }
+        if (!mgr || !la) return false;
+        const t = la._tvGroupTicket;
+        if (String(t) === '__DRAFT__') return true;
+        if (mgr._hoveredOrderTicket != null && String(mgr._hoveredOrderTicket) === String(t)) return true;
+        if (mgr._pendingTargetConfirm && String(mgr._pendingTargetConfirm.ticket) === String(t)) return true;
+        if (mgr._hoveredLineAdapter === la) return true;
+        return false;
+    }
+
+    function computeOrderLineLoc(adapter, availW, totalW) {
+        const rem = availW - totalW;
+        const unit = adapter && typeof adapter.getLineLengthUnit === 'function' ? adapter.getLineLengthUnit() : 'pixel';
+        const len = adapter && typeof adapter.getLineLength === 'function' ? Number(adapter.getLineLength()) : 16;
+        if (unit === 'percentage') {
+            const dist = Math.max((len / 100) * availW, 1);
+            const right = Math.round(availW - Math.min(rem, dist));
+            return { left: right - totalW, right };
+        }
+        if (len < 0) {
+            const left = Math.round(Math.min(rem, -len));
+            return { left, right: left + totalW };
+        }
+        const right = Math.round(availW - Math.min(rem, len));
+        return { left: right - totalW, right };
+    }
+
+    function buildRoundRectPath(ctx, x, y, w, h, radii) {
+        const [tl, tr, br, bl] = radii;
+        ctx.beginPath();
+        ctx.moveTo(x + tl, y);
+        ctx.lineTo(x + w - tr, y);
+        if (tr > 0) ctx.arcTo(x + w, y, x + w, y + tr, tr);
+        else ctx.lineTo(x + w, y);
+        ctx.lineTo(x + w, y + h - br);
+        if (br > 0) ctx.arcTo(x + w, y + h, x + w - br, y + h, br);
+        else ctx.lineTo(x + w, y + h);
+        ctx.lineTo(x + bl, y + h);
+        if (bl > 0) ctx.arcTo(x, y + h, x, y + h - bl, bl);
+        else ctx.lineTo(x, y + h);
+        ctx.lineTo(x, y + tl);
+        if (tl > 0) ctx.arcTo(x, y, x + tl, y, tl);
+        else ctx.lineTo(x, y);
+        ctx.closePath();
+    }
+
+    function buildChevronTagPath(ctx, x, y, w, h, rad, tipW) {
+        const r = Math.min(rad, Math.floor(h / 2));
+        const tw = tipW > 0 ? Math.min(tipW, Math.max(4, Math.floor(w * 0.25))) : 0;
+        const midY = y + h / 2;
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - tw, y);
+        if (tw > 0) {
+            ctx.lineTo(x + w, midY);
+            ctx.lineTo(x + w - tw, y + h);
+        } else {
+            ctx.lineTo(x + w, y + h);
+        }
+        ctx.lineTo(x + r, y + h);
+        ctx.arcTo(x, y + h, x, y + h - r, r);
+        ctx.lineTo(x, y + r);
+        ctx.arcTo(x, y, x + r, y, r);
+        ctx.closePath();
+    }
+
+    function drawCrossIcon(ctx, x, y, w, h, color) {
+        if (!(w > 4 && h > 4)) return;
+        const padX = Math.min(6.5, (w - 8) / 2);
+        const padY = Math.min(6.5, (h - 8) / 2);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + padX, y + padY);
+        ctx.lineTo(x + w - padX, y + h - padY);
+        ctx.moveTo(x + w - padX, y + padY);
+        ctx.lineTo(x + padX, y + h - padY);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function patchRoundedCardRenderer(r) {
+        if (!r || r._tvPatchedRoundedCard) return false;
+        r._tvPatchedRoundedCard = true;
+        r._tvSs2Layout = true;
+        const isOrder = typeof r._drawCancelButton === 'function';
+        if (typeof r._cancelButtonWidth === 'function' && !r._tvOrigCancelWidth) {
+            r._tvOrigCancelWidth = r._cancelButtonWidth;
+            r._cancelButtonWidth = function () {
+                if (!this._adapter?.isOnCancelCallbackPresent?.()) return 0;
+                return isCardHoveredForClose(this) ? this._tvOrigCancelWidth.apply(this, arguments) : 0;
+            };
+        }
+        if (typeof r._closeButtonWidth === 'function' && !r._tvOrigCloseWidth) {
+            r._tvOrigCloseWidth = r._closeButtonWidth;
+            r._closeButtonWidth = function () {
+                if (!this._adapter?.isOnCloseCallbackPresent?.()) return 0;
+                return isCardHoveredForClose(this) ? this._tvOrigCloseWidth.apply(this, arguments) : 0;
+            };
+        }
+        if (isOrder && typeof r._bodyWidth === 'function' && !r._tvOrigSs2BodyWidth) {
+            r._tvOrigSs2BodyWidth = r._bodyWidth;
+            r._bodyWidth = function (ctx) {
+                const base = this._tvOrigSs2BodyWidth.call(this, ctx);
+                return base > 0 ? base + 5 : 0;
+            };
+        }
+        if (typeof r._drawImpl === 'function' && !r._tvOrigDrawImpl) {
+            r._tvOrigDrawImpl = r._drawImpl;
+            r._drawImpl = function (target) {
+                if (!this._data || !this._data.points || this._data.points.length < 1) return;
+                const ctx = target.context;
+                const availW = (target.mediaSize && Number.isFinite(target.mediaSize.width))
+                    ? target.mediaSize.width
+                    : Number(this._data.width || 0);
+                if (!(availW > 0)) return;
+                const la = this._adapter;
+                const h = this._height();
+                const qtyW = this._quantityWidth(ctx);
+                const bodyW = this._bodyWidth(ctx);
+                const revW = (typeof this._reverseButtonWidth === 'function') ? this._reverseButtonWidth(ctx) : 0;
+                const closeW = isOrder ? this._cancelButtonWidth() : this._closeButtonWidth();
+                const totalW = qtyW + bodyW + revW + closeW;
+                if (!(totalW > 0)) return;
+                const { left, right } = computeOrderLineLoc(la, availW, totalW);
+                const centerY = Math.round(this._data.points[0].y);
+                const top = Math.round(centerY - (h + 1) / 2);
+                const rad = Math.min(4, Math.floor((h - 1) / 2));
+                const tipW = isOrder ? Math.min(6, Math.max(4, Math.round(h * 0.34))) : 0;
+                this._tvSs2TipW = tipW;
+
+                // Keep _cache.left/_cache.right exact for chart layout + populate mapped hitTest offsets
+                this._cache.left = left;
+                this._cache.right = right;
+                this._cache.top = top;
+                this._cache.bottom = top + h;
+                this._cache._uiQtyLeft = left;
+                this._cache._uiQtyRight = left + qtyW;
+                this._cache._uiBodyRight = left + qtyW + bodyW;
+                this._cache._uiBodyW = bodyW;
+                this._cache._uiQtyW = qtyW;
+                this._cache._uiHasClose = closeW > 0;
+                this._cache.bodyRight = left + bodyW;
+                this._cache.quantityRight = left + bodyW + qtyW;
+                this._cache.reverseButtonRight = left + bodyW + qtyW + revW;
+
+                this._drawLines(ctx, left, right, centerY, availW);
+
+                const xQty = left;
+                const xBody = left + qtyW;
+                const xRev = left + qtyW + bodyW;
+                const xClose = xRev + revW;
+
+                if (isOrder) {
+                    const bx = left + 0.5;
+                    const by = top + 0.5;
+                    const bw = totalW - 1;
+                    const bh = h - 1;
+                    const borderColor = la.getBodyBorderColor();
+                    const bodyBg = la.getBodyBackgroundColor();
+                    const isDraftMktOrDisc = Boolean(
+                        this._tvLineAdapter &&
+                        this._tvLineAdapter._tvGroupTicket === '__DRAFT__' &&
+                        la.getQuantityBackgroundColor() &&
+                        la.getBodyBackgroundColor() !== '#ffffff' &&
+                        la.getBodyBackgroundColor() !== '#1e222d'
+                    );
+                    ctx.save();
+                    buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                    ctx.fillStyle = bodyBg;
+                    ctx.fill();
+                    if (qtyW > 0) {
+                        if (isDraftMktOrDisc) {
+                            ctx.save();
+                            buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                            ctx.clip();
+                            ctx.fillStyle = la.getQuantityBackgroundColor();
+                            ctx.fillRect(bx, by, qtyW - 0.5, bh);
+                            ctx.restore();
+                            this._drawQuantityText(ctx, xQty, top);
+                        } else {
+                            // Draw Qty using crisp accent text & soft hairline divider matching ss2
+                            ctx.save();
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            ctx.font = la.getQuantityFont();
+                            ctx.fillStyle = borderColor;
+                            ctx.fillText(String(this._getQuantity()), xQty + qtyW / 2, top + h / 2);
+                            ctx.restore();
+                        }
+                        if (bodyW > 0) {
+                            ctx.save();
+                            ctx.strokeStyle = borderColor;
+                            ctx.globalAlpha = 0.32;
+                            ctx.lineWidth = 1;
+                            ctx.beginPath();
+                            ctx.moveTo(xBody + 0.5, top + 4);
+                            ctx.lineTo(xBody + 0.5, top + h - 4);
+                            ctx.stroke();
+                            ctx.restore();
+                        }
+                    }
+                    if (bodyW > 0) {
+                        this._drawBodyText(ctx, xBody - 3 - Math.round(tipW / 2), top);
+                    }
+                    if (closeW > 0) {
+                        ctx.save();
+                        ctx.strokeStyle = borderColor;
+                        ctx.globalAlpha = 0.28;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(xClose + 0.5, top + 3);
+                        ctx.lineTo(xClose + 0.5, top + h - 3);
+                        ctx.stroke();
+                        ctx.restore();
+                        drawCrossIcon(ctx, xClose - Math.round(tipW * 0.2), top, closeW, h, la.getCancelButtonIconColor());
+                        if (la.getBlocked && la.getBlocked()) {
+                            ctx.save();
+                            buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                            ctx.clip();
+                            ctx.fillStyle = 'rgba(140, 140, 140, 0.75)';
+                            ctx.fillRect(xClose, by, closeW, bh);
+                            ctx.restore();
+                        }
+                    }
+                    buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                    ctx.strokeStyle = borderColor;
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                    ctx.restore();
+                } else {
+                    const bx = left + 0.5;
+                    const by = top + 0.5;
+                    const bw = totalW - 1;
+                    const bh = h - 1;
+                    const borderColor = la.getBodyBorderColor();
+                    ctx.save();
+                    buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                    ctx.fillStyle = la.getBodyBackgroundColor();
+                    ctx.fill();
+                    if (qtyW > 0) {
+                        ctx.save();
+                        buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                        ctx.clip();
+                        ctx.fillStyle = la.getQuantityBackgroundColor();
+                        ctx.fillRect(bx, by, qtyW - 0.5, bh);
+                        ctx.restore();
+                        this._drawQuantityText(ctx, xQty, top);
+                    }
+                    if (bodyW > 0) {
+                        this._drawBodyText(ctx, xBody, top);
+                    }
+                    if (revW > 0 && typeof this._drawReverseButton === 'function') {
+                        ctx.save();
+                        buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                        ctx.clip();
+                        this._drawReverseButton(ctx, xRev, top);
+                        ctx.restore();
+                    }
+                    if (closeW > 0) {
+                        ctx.save();
+                        ctx.strokeStyle = borderColor;
+                        ctx.globalAlpha = 0.3;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(xClose + 0.5, top + 3);
+                        ctx.lineTo(xClose + 0.5, top + h - 3);
+                        ctx.stroke();
+                        ctx.restore();
+                        drawCrossIcon(ctx, xClose, top, closeW, h, la.getCloseButtonIconColor());
+                        if (la._blocked) {
+                            ctx.save();
+                            buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                            ctx.clip();
+                            ctx.fillStyle = 'rgba(140, 140, 140, 0.75)';
+                            ctx.fillRect(xClose, by, closeW, bh);
+                            ctx.restore();
+                        }
+                    }
+                    buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                    ctx.strokeStyle = borderColor;
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            };
+        }
+        if (typeof r.hitTest === 'function' && !r._tvSs2HitPatched) {
+            const origHit = r.hitTest;
+            r._tvSs2HitPatched = true;
+            r.hitTest = function (pt) {
+                const c = this._cache;
+                if (!c || !pt || !Number.isFinite(c._uiQtyRight) || !Number.isFinite(c._uiBodyRight)) {
+                    return origHit.apply(this, arguments);
+                }
+                if (pt.y < c.top || pt.y > c.bottom || pt.x < c.left || pt.x > c.right) {
+                    return null;
+                }
+                if (pt.x < c._uiQtyRight) {
+                    const mapped = { x: c.bodyRight + (pt.x - c.left), y: pt.y };
+                    return origHit.call(this, mapped);
+                }
+                if (pt.x < c._uiBodyRight) {
+                    const mapped = { x: c.left + (pt.x - c._uiQtyRight), y: pt.y };
+                    return origHit.call(this, mapped);
+                }
+                if (!c._uiHasClose && pt.x >= c.reverseButtonRight) {
+                    return null;
+                }
+                return origHit.call(this, pt);
+            };
+        }
+        if (isOrder) {
+            const proto = Object.getPrototypeOf(r);
+            if (proto && proto !== Object.prototype && typeof proto._drawImpl === 'function' && !proto._tvSs2ProtoHooked) {
+                proto._tvSs2ProtoHooked = true;
+                const protoOrigDraw = proto._drawImpl;
+                proto._drawImpl = function (target) {
+                    if (!this._tvPatchedRoundedCard && this._adapter) {
+                        patchRoundedCardRenderer(this);
+                        if (this._tvPatchedRoundedCard) return this._drawImpl(target);
+                    }
+                    return protoOrigDraw.apply(this, arguments);
+                };
+            }
+        }
+        return true;
+    }
+
+    function handleChartTouchTap(ui, e, iframeDoc) {
+        try {
+            if (!ui || !e) return null;
+            ui._lastTouchInteractAt = Date.now();
+            if (ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return null;
+            if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) {
+                return null;
+            }
+            const rect = e.target.getBoundingClientRect();
+            const localX = e.clientX - rect.left;
+            const localY = e.clientY - rect.top;
+            if (!Number.isFinite(localX) || !Number.isFinite(localY)) return null;
+
+            const activeHoverTicket = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null;
+            const entries = typeof ui._getAllChartGroupEntries === 'function' ? [...ui._getAllChartGroupEntries()] : [];
+            if (activeHoverTicket != null) {
+                entries.sort((a, b) => {
+                    const aAct = String(a[0]) === activeHoverTicket ? 0 : (String(a[0]) === '__DRAFT__' ? 1 : 2);
+                    const bAct = String(b[0]) === activeHoverTicket ? 0 : (String(b[0]) === '__DRAFT__' ? 1 : 2);
+                    return aAct - bAct;
+                });
+            }
+
+            let match = null;
+            for (const [ticket, data] of entries) {
+                if (!data || data.destroyed) continue;
+                const entryAdapter = data.posLine || data.line;
+                const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+                const candidates = [
+                    { adapter: data.tpLine, kind: 'tp', projKind: 'tp', stealthField: 'tp' },
+                    { adapter: data.slLine, kind: 'sl', projKind: 'sl', stealthField: 'sl' },
+                    { adapter: data.dynSlLine, kind: 'dyn_sl', projKind: 'dyn', stealthField: 'sl' },
+                    { adapter: data.tpArmLine, kind: 'tp', projKind: null, stealthField: 'tp' },
+                    { adapter: data.slArmLine, kind: 'sl', projKind: null, stealthField: 'sl' },
+                    { adapter: entryAdapter, kind: 'main', projKind: data.pos ? 'pos' : null, stealthField: null },
+                ];
+
+                for (const item of candidates) {
+                    const ad = item.adapter;
+                    if (!ad) continue;
+                    if (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01) continue;
+                    const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(ad) : null;
+                    if (!m || !m.cache) continue;
+                    const c = m.cache;
+                    if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 6 || localY > c.bottom + 6) {
+                        continue;
+                    }
+                    if (!Number.isFinite(c.left) || !Number.isFinite(c.right) || localX < c.left - 4 || localX > c.right + 4) {
+                        continue;
+                    }
+                    const isCloseVisible = String(ticket) === '__DRAFT__'
+                        || (ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket))
+                        || (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
+                    if (isCloseVisible) {
+                        const closeBtnLeft = Number.isFinite(c.reverseButtonRight)
+                            ? c.reverseButtonRight
+                            : (Number.isFinite(c.quantityRight) && typeof ad.getCancellable === 'function' && ad.getCancellable()
+                                ? c.quantityRight
+                                : (c.right - 24));
+                        if (Number.isFinite(closeBtnLeft) && localX >= closeBtnLeft) {
+                            return { action: 'close_button', ticket };
+                        }
+                    }
+                    const stealthTarget = (item.stealthField && posLike && typeof ui._resolveStealthTriggerLineInfo === 'function' && ui._resolveStealthTriggerLineInfo(posLike, item.stealthField))
+                        ? { ticket, field: item.stealthField }
+                        : null;
+                    const projTarget = (item.projKind && posLike)
+                        ? { kind: item.projKind, data, pos: posLike, lineObj: ad }
+                        : null;
+                    match = { ticket, data, kind: item.kind, adapter: ad, stealthTarget, projTarget };
+                    break;
+                }
+                if (match) break;
+            }
+
+            if (!match) {
+                if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._hoveredOrderTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null)) {
+                    ui._touchHoverPinned = false;
+                    ui._touchPinnedKind = null;
+                    ui._hoveredLineTarget = null;
+                    if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                    if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, iframeDoc, null);
+                    return { action: 'clear_hover' };
+                }
+                return null;
+            }
+
+            const { ticket, data, kind, adapter, stealthTarget, projTarget } = match;
+            const isDraft = String(ticket) === '__DRAFT__' || Boolean(data.ord && data.ord.isDraft);
+
+            if (isDraft) {
+                ui._touchHoverPinned = true;
+                ui._touchPinnedKind = kind;
+                ui._hoveredLineTarget = null;
+                if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                const alreadyOpenDraft = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === '__DRAFT__' && ui._pendingTargetConfirm.actionType === 'edit_pending_order');
+                if (!alreadyOpenDraft) ui._draftHoverAutoOpened = false;
+                if (typeof ui._applyChartHoverState === 'function') {
+                    ui._applyChartHoverState(ticket, stealthTarget, iframeDoc, adapter);
+                }
+                return { action: 'draft_open', ticket };
+            }
+
+            const wasSameTicket = ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket);
+            const wasSameKind = !ui._touchPinnedKind || ui._touchPinnedKind === kind;
+
+            if (!wasSameTicket || !wasSameKind) {
+                ui._touchHoverPinned = true;
+                ui._touchPinnedKind = kind;
+                if (projTarget && kind !== 'main') {
+                    ui._hoveredLineTarget = projTarget;
+                    if (typeof ui._renderLineHoverProjection === 'function') ui._renderLineHoverProjection(projTarget);
+                } else {
+                    ui._hoveredLineTarget = null;
+                    if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                }
+                if (typeof ui._applyChartHoverState === 'function') {
+                    ui._applyChartHoverState(ticket, stealthTarget, iframeDoc, adapter);
+                }
+                return { action: 'pin_hover', ticket, kind };
+            }
+
+            // Second tap on the already-pinned pill opens the matching editor directly (replaces mobile dblclick)
+            ui._touchHoverPinned = true;
+            ui._touchPinnedKind = kind;
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            if (data.pos) {
+                if (kind === 'tp' || kind === 'sl' || kind === 'dyn_sl') {
+                    ui._openTargetPriceEditor(data, data.pos, kind, adapter);
+                } else {
+                    ui._openProtectionModalSafe(data.pos, data, data.posLine);
+                }
+            } else if (data.ord) {
+                if (kind === 'tp' || kind === 'sl' || kind === 'dyn_sl') {
+                    ui._openPendingTargetPriceEditor(data, data.ord, kind, adapter);
+                } else {
+                    ui.openPendingOrderInlineEditor(data.ord, data, data.line, { force: true });
+                }
+            }
+            return { action: 'open_editor', ticket, kind };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function positionCompactConfirmBar(ui, bar, actionsEl, coords, hasActions) {
+        try {
+            if (!bar) return false;
+            const prevStyle = document.getElementById('tv-confirm-mobile-styles');
+            const cssVersion = 'mobdrag1';
+            if ((!prevStyle || prevStyle.dataset.v !== cssVersion) && document.head) {
+                const st = prevStyle || document.createElement('style');
+                st.id = 'tv-confirm-mobile-styles';
+                st.dataset.v = cssVersion;
+                st.textContent = `
+                    #tv-target-confirm-bar.tv-confirm-compact {
+                        flex-wrap: wrap !important;
+                        white-space: normal !important;
+                        height: auto !important;
+                        min-height: 32px !important;
+                        max-height: calc(100vh - 108px) !important;
+                        padding: 6px 8px !important;
+                        gap: 6px 5px !important;
+                        overflow-y: auto !important;
+                        overflow-x: hidden !important;
+                        align-content: flex-start !important;
+                        overscroll-behavior: contain;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact input {
+                        height: 26px !important;
+                        font-size: 12px !important;
+                        min-width: 60px !important;
+                        max-width: 100% !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact select {
+                        height: 26px !important;
+                        font-size: 11px !important;
+                        max-width: 100% !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact button {
+                        height: 26px !important;
+                        font-size: 11px !important;
+                        touch-action: manipulation;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact {
+                        height: 34px !important;
+                        padding: 0 !important;
+                        justify-content: space-between !important;
+                        overflow: hidden !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-apply {
+                        flex: 1 1 auto !important;
+                        height: 100% !important;
+                        font-size: 11.5px !important;
+                        padding: 0 12px !important;
+                        touch-action: manipulation;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-cancel,
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-edit,
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-reject-unlink,
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-close-last-close {
+                        height: 100% !important;
+                        padding: 0 12px !important;
+                        touch-action: manipulation;
+                    }
+                `;
+                if (!prevStyle) document.head.appendChild(st);
+            }
+
+            const vw = window.innerWidth || 1200;
+            const vh = window.innerHeight || 800;
+            bar.classList.remove('tv-confirm-compact');
+            if (actionsEl) actionsEl.classList.remove('tv-confirm-compact');
+            bar.style.width = '';
+            if (actionsEl) actionsEl.style.width = '';
+
+            const rawBarRect = typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect() : null;
+            const rawBarW = Math.max((rawBarRect && rawBarRect.width > 0) ? rawBarRect.width : 170, bar.scrollWidth || 0);
+            const rawActRect = (hasActions && typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
+            const rawActW = hasActions
+                ? Math.max((rawActRect && rawActRect.width > 0) ? rawActRect.width : 60, (actionsEl && actionsEl.scrollWidth) || 0)
+                : 0;
+            if (!(vw <= 680 || (rawBarW + rawActW + 20 > vw))) {
+                return false;
+            }
+
+            const isDarkPos = Boolean(ui && ui.getTheme && ui.getTheme().isDark);
+            const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+            const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
+            const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
+            const cardW = Math.max(240, Math.min(vw - 16, vw <= 680 ? 440 : 520));
+            const startLeft = Math.max(8, Math.round((vw - cardW) / 2));
+
+            bar.classList.add('tv-confirm-compact');
+            bar.style.width = `${cardW}px`;
+            bar.style.maxWidth = `${cardW}px`;
+            bar.style.left = `${startLeft}px`;
+            bar.style.transform = 'none';
+            bar.style.bottom = 'auto';
+            bar.style.flexDirection = 'row';
+            bar.style.borderRadius = hasActions ? '10px 10px 0px 0px' : '10px';
+            bar.style.borderLeft = `1px solid ${borderC}`;
+            bar.style.borderRight = `1px solid ${borderC}`;
+            bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+
+            if (hasActions) {
+                actionsEl.classList.add('tv-confirm-compact');
+                actionsEl.style.width = `${cardW}px`;
+                actionsEl.style.maxWidth = `${cardW}px`;
+                actionsEl.style.left = `${startLeft}px`;
+                actionsEl.style.transform = 'none';
+                actionsEl.style.bottom = 'auto';
+                actionsEl.style.flexDirection = 'row-reverse';
+                actionsEl.style.borderRadius = '0px 0px 10px 10px';
+                actionsEl.style.borderLeft = `1px solid ${actBorderC}`;
+                actionsEl.style.borderRight = `1px solid ${actBorderC}`;
+                actionsEl.style.borderTop = `1px solid ${hairC}`;
+            }
+
+            const barH = Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || 40);
+            const actH = hasActions ? 34 : 0;
+            const totalH = barH + actH;
+            const dockEl = window.TVBottomDock && window.TVBottomDock.root;
+            const dockH = (dockEl && typeof dockEl.getBoundingClientRect === 'function') ? Math.round(dockEl.getBoundingClientRect().height) : 36;
+            const minTop = (coords && Number.isFinite(coords.minTop)) ? coords.minTop : 46;
+            const maxBottom = Math.max(minTop + totalH, vh - Math.max(36, dockH) - 8);
+            let topPos = maxBottom - totalH;
+            if (coords && Number.isFinite(coords.boxBottom) && Number.isFinite(coords.boxTop)) {
+                if (coords.boxBottom + 10 + totalH <= maxBottom) {
+                    topPos = Math.round(coords.boxBottom + 10);
+                } else if (coords.boxTop - 10 - totalH >= minTop) {
+                    topPos = Math.round(coords.boxTop - 10 - totalH);
+                }
+            }
+            topPos = Math.max(minTop, Math.min(maxBottom - totalH, Math.round(topPos)));
+            bar.style.top = `${topPos}px`;
+            if (hasActions) {
+                actionsEl.style.top = `${topPos + barH - 1}px`;
+            }
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function _clearTouchHoldTimer(sess) {
+        if (sess && sess.holdTimer) {
+            clearTimeout(sess.holdTimer);
+            sess.holdTimer = null;
+        }
+    }
+
+    function _hideConfirmBarDuringTouchDrag(ui) {
+        try {
+            if (typeof ui._stopConfirmAnchorTracker === 'function') ui._stopConfirmAnchorTracker();
+            const bar = document.getElementById('tv-target-confirm-bar');
+            const actionsEl = document.getElementById('tv-target-confirm-actions');
+            if (actionsEl && actionsEl.style.display !== 'none') actionsEl.style.display = 'none';
+            if (bar && bar.style.display !== 'none') {
+                if (document.activeElement && bar.contains(document.activeElement)) {
+                    document.activeElement.blur();
+                }
+                bar.style.display = 'none';
+            }
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+        } catch (_) {}
+    }
+
+    function _findTouchDragCandidate(ui, canvas, localX, localY) {
+        const entries = typeof ui._getAllChartGroupEntries === 'function' ? [...ui._getAllChartGroupEntries()] : [];
+        if (entries.length === 0) return null;
+
+        const priTicket = ui._hoveredOrderTicket != null
+            ? String(ui._hoveredOrderTicket)
+            : (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket != null
+                ? String(ui._pendingTargetConfirm.ticket)
+                : (ui._focusedOrderTicket != null ? String(ui._focusedOrderTicket) : ''));
+
+        entries.sort((a, b) => {
+            const aPri = (priTicket && String(a[0]) === priTicket) ? 0 : (String(a[0]) === '__DRAFT__' ? 1 : 2);
+            const bPri = (priTicket && String(b[0]) === priTicket) ? 0 : (String(b[0]) === '__DRAFT__' ? 1 : 2);
+            return aPri - bPri;
+        });
+
+        const getPaneState = () => {
+            try {
+                const chart = window.tvWidget
+                    ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart())
+                    : null;
+                const pws = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+                if (Array.isArray(pws) && pws.length > 0) {
+                    const matched = pws.find((pw) => (typeof pw.hasCanvas === 'function' && pw.hasCanvas(canvas))
+                        || pw._canvas === canvas || (typeof pw.canvas === 'function' && pw.canvas() === canvas));
+                    return matched ? matched._state : null;
+                }
+            } catch (_) {}
+            return null;
+        };
+        const targetPane = getPaneState();
+
+        const itemList = [];
+        for (const [ticket, data] of entries) {
+            if (!data || data.destroyed) continue;
+            const entryAdapter = data.posLine || data.line;
+            const defs = [
+                { adapter: data.tpLine, kind: 'tp' },
+                { adapter: data.slLine, kind: 'sl' },
+                { adapter: data.dynSlLine, kind: 'dyn_sl' },
+                { adapter: entryAdapter, kind: data.pos ? 'pos' : 'entry' },
+            ];
+            for (const def of defs) {
+                if (!def.adapter) continue;
+                if (Number.isFinite(def.adapter._tvGroupOpacity) && def.adapter._tvGroupOpacity <= 0.01) continue;
+                const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(def.adapter) : null;
+                if (!m || !m.cache) continue;
+                if (targetPane && m.pane && targetPane !== m.pane) continue;
+                const c = m.cache;
+                if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
+                const closeBtnLeft = Number.isFinite(c.reverseButtonRight)
+                    ? c.reverseButtonRight
+                    : (Number.isFinite(c.quantityRight) && typeof def.adapter.getCancellable === 'function' && def.adapter.getCancellable()
+                        ? c.quantityRight
+                        : (c.right - 24));
+                // Never hijack taps/drags inside the close (✕) button
+                if (localY >= c.top - 8 && localY <= c.bottom + 8 && Number.isFinite(closeBtnLeft) && localX >= closeBtnLeft && localX <= c.right + 8) {
+                    return null;
+                }
+                itemList.push({ ticket, data, kind: def.kind, adapter: def.adapter, m, c, closeBtnLeft });
+            }
+        }
+
+        // Pass 1: Touch inside/near pill card (immediate vertical drag)
+        for (const it of itemList) {
+            const { c, closeBtnLeft } = it;
+            const maxX = Number.isFinite(closeBtnLeft) ? (closeBtnLeft - 2) : (c.right + 6);
+            if (localY >= c.top - 12 && localY <= c.bottom + 12 && localX >= c.left - 18 && localX <= maxX) {
+                return { ...it, immediate: true };
+            }
+        }
+
+        // Pass 2: Touch anywhere along horizontal line body (long-press 240ms to drag without blocking chart pan)
+        let bestLine = null;
+        let bestDist = 14;
+        for (const it of itemList) {
+            const d = Math.abs(localY - it.m.y);
+            if (d <= bestDist) {
+                bestDist = d;
+                bestLine = it;
+            }
+        }
+        return bestLine ? { ...bestLine, immediate: false } : null;
+    }
+
+    function _activateTouchDragSession(ui, sess, iframeDoc) {
+        if (!sess || sess.activated) return;
+        _clearTouchHoldTimer(sess);
+        sess.activated = true;
+        ui._touchTapCandidate = null;
+        if (ui._pendingLineClick) ui._pendingLineClick = null;
+
+        if (sess.kind === 'pos' && ui._posDragSession) {
+            ui._posDragSession.activated = true;
+        }
+        ui._isDraggingTargetLine = true;
+        ui._draggingTargetTicket = sess.ticket;
+        if (typeof ui._stopConfirmAnchorTracker === 'function') ui._stopConfirmAnchorTracker();
+        if (ui.nativeLines && ui.nativeLines.size > 1 && sess.data && sess.data.pos && String(ui._focusedOrderTicket) !== String(sess.data.pos.ticket)) {
+            ui._focusedOrderTicket = sess.data.pos.ticket;
+            if (typeof ui._syncFocusedOrderVisualsOnly === 'function') ui._syncFocusedOrderVisualsOnly();
+        }
+        _hideConfirmBarDuringTouchDrag(ui);
+        if (typeof ui._refreshOrderGroupHighlight === 'function') ui._refreshOrderGroupHighlight(iframeDoc);
+    }
+
+    function shouldBlockTouchScroll(ui) {
+        return Boolean(ui && ((ui._touchDragSession && ui._touchDragSession.activated) || (ui._posDragSession && ui._posDragSession.activated)));
+    }
+
+    function handleTouchDragStart(ui, e, iframeDoc) {
+        try {
+            if (!ui || !e || e.pointerType !== 'touch' || e.isPrimary === false) return false;
+            if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) return false;
+            if (ui._touchDragSession) {
+                _clearTouchHoldTimer(ui._touchDragSession);
+                ui._touchDragSession = null;
+            }
+
+            const rect = e.target.getBoundingClientRect();
+            const localX = e.clientX - rect.left;
+            const localY = e.clientY - rect.top;
+            if (!Number.isFinite(localX) || !Number.isFinite(localY)) return false;
+
+            const hit = _findTouchDragCandidate(ui, e.target, localX, localY);
+            if (!hit) return false;
+
+            const sess = {
+                pointerId: e.pointerId,
+                canvas: e.target,
+                ticket: hit.ticket,
+                data: hit.data,
+                kind: hit.kind,
+                adapter: hit.adapter,
+                immediate: hit.immediate,
+                armedByHold: hit.immediate,
+                activated: false,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                latestPrice: 0,
+                prevEntryPrice: hit.kind === 'entry' && hit.data && hit.data.ord ? Number(hit.data.ord.price || 0) : 0,
+                hadOpenConfirm: Boolean(ui._pendingTargetConfirm),
+                holdTimer: null,
+            };
+
+            if (hit.kind === 'pos' && hit.data && hit.data.pos && typeof ui._getEffectiveTargetPrice === 'function') {
+                ui._posDragSession = {
+                    data: hit.data,
+                    pos: hit.data.pos,
+                    canvas: e.target,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startTargetTp: ui._getEffectiveTargetPrice(hit.data.pos, 'tp'),
+                    startTargetSl: ui._getEffectiveTargetPrice(hit.data.pos, 'sl'),
+                    activeTargetType: null,
+                    activated: false,
+                    latestPrice: 0,
+                };
+            }
+
+            if (!hit.immediate) {
+                sess.holdTimer = setTimeout(() => {
+                    if (ui._touchDragSession !== sess) return;
+                    sess.armedByHold = true;
+                    _activateTouchDragSession(ui, sess, iframeDoc);
+                    try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+                }, 240);
+            }
+
+            ui._touchDragSession = sess;
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function handleTouchDragMove(ui, e, iframeDoc) {
+        const sess = ui && ui._touchDragSession;
+        if (!sess || !e || e.pointerId !== sess.pointerId) return false;
+        if (!sess.data || sess.data.destroyed) {
+            _clearTouchHoldTimer(sess);
+            ui._touchDragSession = null;
+            return false;
+        }
+
+        const dx = Math.abs(e.clientX - sess.startClientX);
+        const dy = Math.abs(e.clientY - sess.startClientY);
+
+        if (!sess.armedByHold) {
+            // Finger moved before long-press armed on bare line -> yield to normal TradingView pan/scroll
+            if (Math.hypot(dx, dy) > 8) {
+                _clearTouchHoldTimer(sess);
+                ui._touchDragSession = null;
+                if (sess.kind === 'pos') ui._posDragSession = null;
+            }
+            return false;
+        }
+
+        if (!sess.activated) {
+            if (dy < 6 && dx < 6) return false;
+            if (dx > dy * 1.4 && dy < 10) {
+                // Predominantly horizontal pan when starting on edge
+                ui._touchDragSession = null;
+                if (sess.kind === 'pos') ui._posDragSession = null;
+                return false;
+            }
+            _activateTouchDragSession(ui, sess, iframeDoc);
+        }
+
+        try {
+            e.preventDefault();
+            e.stopPropagation();
+        } catch (_) {}
+
+        if (sess.kind === 'pos' && ui._posDragSession) {
+            if (typeof ui._onPosLineDragMove === 'function') {
+                ui._onPosLineDragMove(e, iframeDoc);
+            }
+            return true;
+        }
+
+        const rect = sess.canvas.getBoundingClientRect();
+        const localY = e.clientY - rect.top;
+        const rawPrice = typeof ui._coordinateToChartPrice === 'function' ? ui._coordinateToChartPrice(sess.adapter, localY) : 0;
+        if (!(rawPrice > 0)) return true;
+
+        const subj = sess.data.pos || sess.data.ord;
+        const sym = (subj && subj.symbol) || ui.currentSymbol;
+        const rounded = typeof ui._roundTargetPrice === 'function' ? ui._roundTargetPrice(rawPrice, sym) : rawPrice;
+        if (!(rounded > 0)) return true;
+
+        sess.latestPrice = rounded;
+        try { sess.adapter.setPrice(rounded); } catch (_) {}
+
+        if (sess.kind === 'entry') {
+            if (typeof sess.data._syncEntryDragMove === 'function') {
+                sess.data._syncEntryDragMove(false);
+            }
+        } else if (sess.data.pos) {
+            if (typeof ui._onTargetLineMoving === 'function') {
+                ui._onTargetLineMoving(sess.data, sess.data.pos, sess.kind, sess.adapter);
+            }
+        } else if (sess.data.ord) {
+            if (sess.kind === 'dyn_sl' && typeof ui._onTargetLineMoving === 'function') {
+                ui._onTargetLineMoving(sess.data, ui._asPositionLikeForOrd(sess.data.ord), 'dyn_sl', sess.adapter);
+            } else if (typeof ui._onPendingTargetLineMoving === 'function') {
+                ui._onPendingTargetLineMoving(sess.data, sess.data.ord, sess.kind === 'tp' ? 'tp' : 'sl', sess.adapter);
+            }
+        }
+        return true;
+    }
+
+    function handleTouchDragEnd(ui, e, iframeDoc, { cancelled = false } = {}) {
+        const sess = ui && ui._touchDragSession;
+        if (!sess || (e && e.pointerId != null && e.pointerId !== sess.pointerId)) return false;
+        _clearTouchHoldTimer(sess);
+        ui._touchDragSession = null;
+
+        if (!sess.activated) {
+            if (sess.kind === 'pos') ui._posDragSession = null;
+            return false;
+        }
+
+        if (e) {
+            try {
+                e.preventDefault();
+                e.stopPropagation();
+            } catch (_) {}
+        }
+
+        if (sess.kind === 'pos' && ui._posDragSession) {
+            if (cancelled) {
+                if (typeof ui._onPosLineDragEnd === 'function') ui._onPosLineDragEnd(null, iframeDoc);
+            } else if (typeof ui._onPosLineDragEnd === 'function') {
+                ui._onPosLineDragEnd(e, iframeDoc);
+            }
+            if (!ui._pendingTargetConfirm && sess.hadOpenConfirm) {
+                // no-op
+            } else if (ui._pendingTargetConfirm) {
+                ui._renderTargetConfirmBar({ skipFocus: true });
+            }
+            return true;
+        }
+
+        ui._isDraggingTargetLine = false;
+        ui._draggingTargetTicket = null;
+
+        if (!cancelled && sess.latestPrice > 0 && sess.data && !sess.data.destroyed) {
+            if (sess.kind === 'entry') {
+                if (typeof sess.data._commitEntryDragMove === 'function') {
+                    sess.data._commitEntryDragMove(sess.latestPrice, sess.prevEntryPrice);
+                }
+            } else if (sess.data.pos) {
+                const curPos = sess.data.pos;
+                if (sess.kind === 'dyn_sl') {
+                    if (typeof ui._queueDynSlConfirm === 'function') ui._queueDynSlConfirm(sess.data, curPos, sess.latestPrice, sess.adapter);
+                } else {
+                    const patch = sess.kind === 'tp' ? { tp: sess.latestPrice } : { sl: sess.latestPrice };
+                    if (typeof ui._queueTargetConfirm === 'function') ui._queueTargetConfirm(sess.data, curPos, patch, sess.adapter);
+                }
+            } else if (sess.data.ord) {
+                const curOrd = sess.data.ord;
+                if (sess.kind === 'dyn_sl') {
+                    if (typeof ui._queueDynSlConfirm === 'function') ui._queueDynSlConfirm(sess.data, ui._asPositionLikeForOrd(curOrd), sess.latestPrice, sess.adapter);
+                } else {
+                    const patch = sess.kind === 'tp' ? { tp: sess.latestPrice } : { sl: sess.latestPrice };
+                    if (typeof ui._queuePendingTargetConfirm === 'function') ui._queuePendingTargetConfirm(sess.data, curOrd, patch, sess.adapter);
+                }
+            }
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+        } else {
+            if (typeof ui._refreshOrderGroupHighlight === 'function') ui._refreshOrderGroupHighlight(iframeDoc);
+        }
+
+        if (ui._pendingTargetConfirm) {
+            ui._renderTargetConfirmBar({ skipFocus: true });
+        }
+        return true;
+    }
+
+    window.TVHoverPriceScale = {
+        sync,
+        cancel,
+        markUserOverride,
+        onDrawFrame,
+        getOrderCorridorBounds,
+        isInOrderCorridor,
+        hasActiveInteractionLock,
+        setCardSqueezeTier,
+        layoutOverlappingChartLines,
+        renderOrderGroupBrackets,
+        computeExpandedPriceRange,
+        patchRoundedCardRenderer,
+        isCardHoveredForClose,
+        collectOrderScalePrices,
+        handleChartTouchTap,
+        positionCompactConfirmBar,
+        shouldBlockTouchScroll,
+        handleTouchDragStart,
+        handleTouchDragMove,
+        handleTouchDragEnd,
+    };
+})();

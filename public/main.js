@@ -1,0 +1,925 @@
+// Targeted suppression for high-frequency TradingView internal tick spam
+(function() {
+    function patchTarget(win) {
+        if (!win || !win.console || win.__tv_tick_spam_filter_installed) return;
+        try {
+            win.__tv_tick_spam_filter_installed = true;
+            const _origLog = win.console.log;
+            const _origInfo = win.console.info;
+            const _origDebug = win.console.debug;
+            const SPAM_PATTERNS = [
+                /Last bar update:/i,
+                /Event\s+["']?onTick["']?/i,
+                /New bar arrived:/i
+            ];
+
+            function isSpam(args) {
+                if (!args || !args.length) return false;
+                for (let i = 0; i < args.length; i++) {
+                    const item = args[i];
+                    if (typeof item === 'string') {
+                        for (let j = 0; j < SPAM_PATTERNS.length; j++) {
+                            if (SPAM_PATTERNS[j].test(item)) return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            win.console.log = function(...args) {
+                if (isSpam(args)) return;
+                return _origLog.apply(win.console, args);
+            };
+            win.console.info = function(...args) {
+                if (isSpam(args)) return;
+                return _origInfo.apply(win.console, args);
+            };
+            win.console.debug = function(...args) {
+                if (isSpam(args)) return;
+                return _origDebug.apply(win.console, args);
+            };
+        } catch (_) {}
+    }
+
+    patchTarget(window);
+
+    // Also observe and patch any iframe created by TradingView
+    try {
+        const obs = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                for (const node of m.addedNodes) {
+                    if (node && node.tagName === 'IFRAME') {
+                        try {
+                            if (node.contentWindow) patchTarget(node.contentWindow);
+                            node.addEventListener('load', () => {
+                                try { if (node.contentWindow) patchTarget(node.contentWindow); } catch (_) {}
+                            });
+                        } catch (_) {}
+                    }
+                }
+            }
+        });
+        if (document.documentElement) {
+            obs.observe(document.documentElement, { childList: true, subtree: true });
+        }
+    } catch (_) {}
+
+    // Check periodically for iframe
+    setInterval(() => {
+        try {
+            const iframes = document.querySelectorAll('iframe');
+            iframes.forEach(iframe => {
+                if (iframe.contentWindow) patchTarget(iframe.contentWindow);
+            });
+        } catch (_) {}
+    }, 1000);
+})();
+
+// -----------------------------------------------------------------------
+// LocalStorage Save/Load Adapter
+// This ensures all user drawings and layouts are saved directly in their browser.
+// -----------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Official IExternalSaveLoadAdapter Implementation
+// Complies strictly with TradingView Advanced Charts Documentation
+// -----------------------------------------------------------------------
+
+const STORAGE_PREFIX = 'tv_';
+
+function safeGet(key, defaultValue = '[]') {
+    try {
+        return JSON.parse(localStorage.getItem(STORAGE_PREFIX + key) || defaultValue);
+    } catch (e) {
+        console.warn(`[SaveLoadAdapter] Corrupt cache for ${key}, resetting.`);
+        return JSON.parse(defaultValue);
+    }
+}
+
+function safeSet(key, value) {
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+}
+
+const TRANSIENT_TRADING_TOOL_TYPES = new Set([
+    'LineToolPosition',
+    'LineToolOrder',
+    'LineToolExecution'
+]);
+
+/** Strips ephemeral broker position/order lines from saved chart layouts so ghost "position | 0" lines never accumulate across reloads. */
+function stripTransientTradingPrimitives(rawContent) {
+    if (!rawContent) return { content: rawContent, changed: false };
+    try {
+        const wasString = typeof rawContent === 'string';
+        const parsed = wasString ? JSON.parse(rawContent) : rawContent;
+        if (!parsed || typeof parsed !== 'object') return { content: rawContent, changed: false };
+
+        let changed = false;
+        const cleanNode = (node) => {
+            if (!node || typeof node !== 'object') return;
+            if (Array.isArray(node)) {
+                for (let i = 0; i < node.length; i++) cleanNode(node[i]);
+                return;
+            }
+            if (Array.isArray(node.sources)) {
+                const filtered = node.sources.filter((src) => {
+                    if (src && TRANSIENT_TRADING_TOOL_TYPES.has(src.type)) {
+                        changed = true;
+                        return false;
+                    }
+                    return true;
+                });
+                node.sources = filtered;
+            }
+            if (typeof node.content === 'string' && node.content.includes('LineTool')) {
+                const nested = stripTransientTradingPrimitives(node.content);
+                if (nested.changed) {
+                    node.content = nested.content;
+                    changed = true;
+                }
+            }
+            for (const key of Object.keys(node)) {
+                if (key !== 'sources' && node[key] && typeof node[key] === 'object') {
+                    cleanNode(node[key]);
+                }
+            }
+        };
+
+        cleanNode(parsed);
+        return {
+            content: changed ? (wasString ? JSON.stringify(parsed) : parsed) : rawContent,
+            changed
+        };
+    } catch (_) {
+        return { content: rawContent, changed: false };
+    }
+}
+
+const localSaveLoadAdapter = {
+    // ==========================================================
+    // CHARTS
+    // ==========================================================
+    getAllCharts: function() {
+        return new Promise((resolve) => {
+            const charts = safeGet('charts');
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlLayoutId = urlParams.get('layout');
+
+            const metaInfo = charts.map(c => {
+                let ts = c.timestamp;
+                // Native Multi-Tab Hook: If the URL explicitly requests this layout,
+                // temporarily spoof its timestamp to be the newest so `load_last_chart`
+                // naturally picks it during the boot sequence without any manual hack!
+                if (urlLayoutId && String(c.id) === String(urlLayoutId)) {
+                    ts = Math.floor(Date.now() / 1000) + 1000000;
+                }
+                
+                return {
+                    id: c.id,
+                    name: c.name,
+                    symbol: c.symbol,
+                    resolution: c.resolution,
+                    timestamp: ts
+                };
+            });
+            resolve(metaInfo);
+        });
+    },
+
+    removeChart: function(id) {
+        return new Promise((resolve) => {
+            let charts = safeGet('charts');
+            charts = charts.filter(c => String(c.id) !== String(id));
+            safeSet('charts', charts);
+            resolve();
+        });
+    },
+
+    saveChart: function(chartData) {
+        return new Promise((resolve) => {
+            // Intelligent ID Generation
+            if (!chartData.id) {
+                // If it doesn't have a name, it's the universal "Unnamed" draft
+                if (!chartData.name || chartData.name.trim() === '' || chartData.name === 'Unnamed') {
+                    chartData.id = 'default_unnamed';
+                    chartData.name = 'Unnamed';
+                } else {
+                    // User explicitly clicked "Save As" and typed a real name
+                    chartData.id = Math.random().toString(36).substring(2, 15);
+                }
+            }
+            
+            if (chartData && chartData.content) {
+                const stripped = stripTransientTradingPrimitives(chartData.content);
+                if (stripped.changed) {
+                    chartData.content = stripped.content;
+                }
+            }
+
+            chartData.timestamp = Math.floor(Date.now() / 1000);
+            
+            let charts = safeGet('charts');
+            const existingIndex = charts.findIndex(c => String(c.id) === String(chartData.id));
+            
+            if (existingIndex > -1) {
+                charts[existingIndex] = chartData;
+            } else {
+                charts.push(chartData);
+            }
+            
+            safeSet('charts', charts);
+            
+            // Seamless Multi-Tab Sync: Update URL with layout ID
+            const currentUrl = new URL(window.location.origin + window.location.pathname);
+            const existing = new URLSearchParams(window.location.search);
+            const sym = existing.get('symbol') || (window.tvWidget ? window.tvWidget.activeChart().symbol() : null);
+            const intv = existing.get('interval') || (window.tvWidget ? window.tvWidget.activeChart().resolution() : null);
+            const accId = (window.MT5API && window.MT5API.activeAccountId)
+                || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
+                || existing.get('account_id');
+            if (sym) currentUrl.searchParams.set('symbol', sym);
+            if (intv) currentUrl.searchParams.set('interval', intv);
+            if (accId) currentUrl.searchParams.set('account_id', String(accId));
+            currentUrl.searchParams.set('layout', chartData.id);
+            window.history.replaceState({}, '', currentUrl.toString());
+            
+            resolve(chartData.id);
+        });
+    },
+
+    getChartContent: function(chartId) {
+        return new Promise((resolve) => {
+            const charts = safeGet('charts');
+            const chart = charts.find(c => String(c.id) === String(chartId));
+            if (!chart) return resolve(null);
+            if (chart.content) {
+                const stripped = stripTransientTradingPrimitives(chart.content);
+                if (stripped.changed) {
+                    chart.content = stripped.content;
+                    safeSet('charts', charts);
+                }
+            }
+            resolve(chart.content || null);
+        });
+    },
+
+    // ==========================================================
+    // STUDY TEMPLATES
+    // ==========================================================
+    getAllStudyTemplates: function() {
+        return new Promise((resolve) => {
+            const templates = safeGet('study_templates');
+            const metaInfo = templates.map(t => ({ name: t.name }));
+            resolve(metaInfo);
+        });
+    },
+
+    removeStudyTemplate: function(studyTemplateInfo) {
+        return new Promise((resolve) => {
+            let templates = safeGet('study_templates');
+            templates = templates.filter(t => t.name !== studyTemplateInfo.name);
+            safeSet('study_templates', templates);
+            resolve();
+        });
+    },
+
+    saveStudyTemplate: function(studyTemplateData) {
+        return new Promise((resolve) => {
+            let templates = safeGet('study_templates');
+            const existingIndex = templates.findIndex(t => t.name === studyTemplateData.name);
+            if (existingIndex > -1) {
+                templates[existingIndex] = studyTemplateData;
+            } else {
+                templates.push(studyTemplateData);
+            }
+            safeSet('study_templates', templates);
+            resolve();
+        });
+    },
+
+    getStudyTemplateContent: function(studyTemplateInfo) {
+        return new Promise((resolve) => {
+            const templates = safeGet('study_templates');
+            const template = templates.find(t => t.name === studyTemplateInfo.name);
+            resolve(template ? template.content : null);
+        });
+    },
+
+    // ==========================================================
+    // DRAWING TEMPLATES
+    // ==========================================================
+    getDrawingTemplates: function(toolName) {
+        return new Promise((resolve) => {
+            const templates = [];
+            const prefix = STORAGE_PREFIX + `drawing_${toolName}_`;
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key.startsWith(prefix)) {
+                    templates.push(key.replace(prefix, ''));
+                }
+            }
+            resolve(templates);
+        });
+    },
+
+    loadDrawingTemplate: function(toolName, templateName) {
+        return new Promise((resolve) => {
+            const key = STORAGE_PREFIX + `drawing_${toolName}_${templateName}`;
+            const content = localStorage.getItem(key);
+            resolve(content);
+        });
+    },
+
+    saveDrawingTemplate: function(toolName, templateName, content) {
+        return new Promise((resolve) => {
+            const key = STORAGE_PREFIX + `drawing_${toolName}_${templateName}`;
+            localStorage.setItem(key, content);
+            resolve();
+        });
+    },
+
+    removeDrawingTemplate: function(toolName, templateName) {
+        return new Promise((resolve) => {
+            const key = STORAGE_PREFIX + `drawing_${toolName}_${templateName}`;
+            localStorage.removeItem(key);
+            resolve();
+        });
+    }
+};
+
+// -----------------------------------------------------------------------
+// Widget Initialization
+// -----------------------------------------------------------------------
+function bootWidget() {
+    // 1. Read Multi-Tab URL Parameters (Clean & Robust Parsing)
+    const search = window.location.search;
+    const urlParams = new URLSearchParams(search);
+    let urlSymbol = urlParams.get('symbol');
+    let urlInterval = urlParams.get('interval');
+    const urlLayoutId = urlParams.get('layout');
+    const urlAccountId = urlParams.get('account_id');
+    if (urlAccountId && typeof sessionStorage !== 'undefined') {
+        try { sessionStorage.setItem('tv_tab_active_account_id', String(urlAccountId)); } catch (_) {}
+    }
+
+    // Handle any malformed legacy URL artifacts (e.g. "?v=5,symbol=...")
+    if (!urlSymbol && search.includes('symbol=')) {
+        const match = search.match(/symbol=([^&#,]+)/);
+        if (match) urlSymbol = decodeURIComponent(match[1]);
+    }
+    if (!urlInterval && search.includes('interval=')) {
+        const match = search.match(/interval=([^&#,]+)/);
+        if (match) urlInterval = decodeURIComponent(match[1]);
+    }
+    urlSymbol = urlSymbol || 'NIFTY50-INDEX';
+    urlInterval = urlInterval || '1D';
+
+    // 2. Safely clean up any completely corrupted caches from previous crashes
+    try {
+        const charts = safeGet('charts');
+        if (charts.length > 0 && typeof charts[0].content !== 'string') {
+            localStorage.removeItem(STORAGE_PREFIX + 'charts');
+        }
+    } catch (e) {}
+
+    const widgetOptions = {
+        // Prioritize explicit URL symbol/interval over stale layout memory if provided
+        symbol: (urlLayoutId && !urlParams.has('symbol') && !search.includes('symbol=')) ? undefined : urlSymbol,
+        interval: (urlLayoutId && !urlParams.has('interval') && !search.includes('interval=')) ? undefined : urlInterval,
+        container: 'tv_chart_container',
+        library_path: (typeof window !== 'undefined' && window.TV_CHART_ENGINE_PATH) || 'chart_engine/',
+        datafeed: (typeof Datafeed !== 'undefined' ? Datafeed : window.Datafeed),
+        save_load_adapter: localSaveLoadAdapter,
+        locale: 'en',
+        timezone: 'Asia/Kolkata',
+        theme: 'Light',
+        autosize: true,
+        debug: false,
+        
+        custom_indicators_getter: function (PineJS) {
+            return window.getCustomIndicators(PineJS);
+        },
+        
+        // Let the engine natively pull the chart from the adapter without manual JSON parsing!
+        load_last_chart: true,
+        auto_save_delay: 5,
+        symbol_search_request_delay: 100,
+        
+        overrides: {
+            "paneProperties.background": "#ffffff",
+            "paneProperties.backgroundType": "solid",
+            "paneProperties.vertGridProperties.color": "#f0f3fa",
+            "paneProperties.horzGridProperties.color": "#f0f3fa",
+            "scalesProperties.textColor": "#131722",
+            "scalesProperties.lineColor": "#D1D4DC",
+            "tradingProperties.showPositions": true,
+            "tradingProperties.showOrders": true,
+            "tradingProperties.positionPL.visibility": true,
+            "tradingProperties.bracketsPL.visibility": true,
+            "tradingProperties.positionAndBracketsPL": true,
+            "tradingProperties.showReverse": false,
+            "tradingProperties.extendLeft": true
+        },
+        
+        enabled_features: [
+            "seconds_resolution",
+            "study_templates",
+            "use_localstorage_for_settings",
+            "save_chart_properties_to_local_storage",
+            "items_favoriting",
+            "header_widget",
+            "header_chart_type",
+            "header_compare",
+            "header_fullscreen_button",
+            // "header_indicators", // Disabled to use our custom dual-tab UI
+            "header_resolutions",
+            "header_saveload",
+            "header_screenshot",
+            "header_settings",
+            "header_symbol_search",
+            "header_undo_redo",
+            "left_toolbar",
+            "timeframes_toolbar",
+            "control_bar",
+            "display_market_status",
+            
+            // God Mode: Right Toolbar & Sidebar
+            "right_toolbar",
+            "show_object_tree",
+            "show_right_widgets_panel_by_default",
+            "right_bar_stays_on_scroll",
+            
+            // God Mode: Advanced Visuals
+            "show_chart_property_page",
+            "show_symbol_logos",
+            "show_exchange_logos",
+            "show_symbol_logo_in_legend",
+            "header_symbol_search"
+        ],
+        disabled_features: [
+            "charting_library_debug_mode"
+        ]
+    };
+
+    window.__tvChartReady = false;
+    try {
+        if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
+            window.FlightRecorder.markBootPhase('bootWidget_call', { symbol: urlSymbol, interval: urlInterval });
+        }
+    } catch (_) {}
+    const widget = new TradingView.widget(widgetOptions);
+    window.tvWidget = widget;
+    
+    // Set up our custom two-tab Indicators dialog
+    if (typeof setupCustomIndicatorsDialog === 'function') {
+        setupCustomIndicatorsDialog(widget);
+    }
+
+    widget.chartReady().then(() => {
+        console.log("[App] Chart is fully ready and fluid.");
+
+        // Guard chart.removeEntity to silently ignore IDs already removed by TradingView template switches
+        const guardChartRemoveEntity = (c) => {
+            if (!c || c._removeEntityGuarded) return;
+            c._removeEntityGuarded = true;
+            const origRemove = c.removeEntity;
+            if (typeof origRemove === 'function') {
+                c.removeEntity = function(id, options) {
+                    if (!id) return;
+                    try {
+                        if (this._chartWidget && typeof this._chartWidget.model === 'function') {
+                            const m = this._chartWidget.model();
+                            const im = m && typeof m.model === 'function' ? m.model() : m;
+                            if (im && typeof im.dataSourceForId === 'function') {
+                                if (!im.dataSourceForId(id)) {
+                                    // Entity already removed from chart model (e.g. during template switch)
+                                    return;
+                                }
+                            }
+                        }
+                    } catch (_) {}
+                    return origRemove.call(this, id, options);
+                };
+            }
+        };
+
+        try {
+            guardChartRemoveEntity(widget.chart());
+            if (typeof widget.activeChart === 'function') guardChartRemoveEntity(widget.activeChart());
+
+            const origChartFn = widget.chart;
+            if (typeof origChartFn === 'function' && !widget._chartFnGuarded) {
+                widget._chartFnGuarded = true;
+                widget.chart = function(...args) {
+                    const ch = origChartFn.apply(this, args);
+                    guardChartRemoveEntity(ch);
+                    return ch;
+                };
+            }
+
+            const origActiveChartFn = widget.activeChart;
+            if (typeof origActiveChartFn === 'function' && !widget._activeChartFnGuarded) {
+                widget._activeChartFnGuarded = true;
+                widget.activeChart = function(...args) {
+                    const ch = origActiveChartFn.apply(this, args);
+                    guardChartRemoveEntity(ch);
+                    return ch;
+                };
+            }
+        } catch (_) {}
+
+        if (!window._warnGuardedForStaleSource) {
+            window._warnGuardedForStaleSource = true;
+            const origWarn = console.warn;
+            console.warn = function(...args) {
+                if (typeof args[0] === 'string' && args[0].indexOf("Can't find a source with id:") !== -1) {
+                    return;
+                }
+                return origWarn.apply(this, args);
+            };
+        }
+        
+        window.tvWidget.headerReady().then(function() {
+            // Wait for iframe DOM
+            const iframe = document.querySelector('iframe[id^="tradingview_"]');
+            if (!iframe) return;
+            const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+            
+            let attempts = 0;
+            const checkReady = setInterval(() => {
+                attempts++;
+                
+                // Target the symbol search box first (for both mobile and desktop)
+                let targetEl = iframeDoc.getElementById('header-toolbar-symbol-search');
+                
+                // Fallbacks
+                if (!targetEl) targetEl = iframeDoc.getElementById('header-toolbar-indicators');
+                if (!targetEl) targetEl = iframeDoc.querySelector('.group-wWM3zP_M');
+                if (!targetEl) targetEl = iframeDoc.querySelector('.group-MBOVGQRI');
+                
+                if (targetEl || attempts > 10) {
+                    clearInterval(checkReady);
+                    
+                    if (!targetEl) {
+                        // Ultimate fallback using API
+                        const fb = window.tvWidget.createButton();
+                        fb.innerHTML = '<div style="color: #2962FF; display: flex; align-items: center;" title="Option Chain"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><rect x="5.5" y="7.5" width="17" height="13" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect><path stroke="currentColor" stroke-width="1.2" d="M5.5 12.5h17M14 7.5v13"></path></svg></div>';
+                        fb.addEventListener('click', () => { if (window.openOptionsChainModal) window.openOptionsChainModal(); });
+                        return;
+                    }
+                    
+                    const ocBtnHtml = `
+                        <div class="group-MBOVGQRI" id="header-toolbar-option-chain" style="margin: 0 4px;">
+                            <button aria-label="Options Chain" data-role="button" data-tooltip-hotkey='{"keys":["O"],"text":"{0}"}' data-tooltip="Options Chain" tabindex="-1" type="button" class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S" id="btn-option-chain-real">
+                                <span role="img" class="icon-GwQQdU8S" aria-hidden="true">
+                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                        <rect x="5.5" y="7.5" width="17" height="13" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect>
+                                        <path stroke="currentColor" stroke-width="1.2" d="M5.5 12.5h17M14 7.5v13"></path>
+                                    </svg>
+                                </span>
+                            </button>
+                        </div>
+                    `;
+                    
+                    targetEl.insertAdjacentHTML('afterend', ocBtnHtml);
+                    
+                    const realBtn = iframeDoc.getElementById('btn-option-chain-real');
+                    if (realBtn) {
+                        realBtn.addEventListener('click', () => {
+                            if (window.openOptionsChainModal) window.openOptionsChainModal();
+                        });
+                        
+                        // Override TV's internal tooltip listener since we injected raw HTML
+                        realBtn.addEventListener('mouseenter', () => {
+                            realBtn.setAttribute('title', 'Options Chain  O');
+                        });
+                        realBtn.addEventListener('mouseleave', () => {
+                            realBtn.removeAttribute('title');
+                        });
+                        
+                        // Explicitly check golden period immediately after button is in DOM
+                        if (window.checkGlobalGoldenPeriod) window.checkGlobalGoldenPeriod();
+                        
+                        if (window.FyersUI) window.FyersUI.injectButton(targetEl, iframeDoc);
+                        if (window.MT5UI) window.MT5UI.injectButton(targetEl, iframeDoc);
+                        if (window.TradeUI && typeof window.TradeUI.injectToolbarButton === 'function') window.TradeUI.injectToolbarButton(targetEl, iframeDoc);
+                        if (window.DatasetTimingUI) window.DatasetTimingUI.injectButton(targetEl, iframeDoc);
+                        if (window.WatchlistUI) window.WatchlistUI.injectButton(targetEl, iframeDoc);
+                        if (window.BarLimitUI) window.BarLimitUI.injectButton(targetEl, iframeDoc);
+                    }
+                }
+            }, 500);
+        });
+
+        // GUARANTEED INITIAL SAVE: If the engine booted up without finding a valid saved layout,
+        // it means this is a fresh chart. We instantly jumpstart the save engine to create the "Unnamed" ID.
+        // We can detect this by checking if the adapter fed the widget a valid layout ID during boot.
+        const charts = safeGet('charts');
+        const isBrandNew = charts.length === 0 || (!urlLayoutId && charts.length > 0 && !widgetOptions.load_last_chart); // actually load_last_chart is true, so if charts.length > 0 it loaded ONE.
+        
+        // A better check: wait 500ms and see if the URL updated to a layout ID, 
+        // but actually if charts.length === 0, we definitively know it's brand new.
+        if (charts.length === 0) {
+            widget.saveChartToServer({ chartName: 'Unnamed' });
+        }
+
+        // GUARANTEED AUTOSAVE: Explicitly hook the library's internal dirty state to force the save immediately!
+        widget.subscribe('onAutoSaveNeeded', () => {
+            console.log("[App] Engine detected changes. Forcing auto-save...");
+            widget.saveChartToServer();
+        });
+
+        const activeChart = widget.activeChart();
+
+        // 4. Bind URL synchronization (Always clean URL parameters)
+        const updateUrl = () => {
+            const currentUrl = new URL(window.location.origin + window.location.pathname);
+            const sym = activeChart.symbol();
+            const res = activeChart.resolution();
+            const existingParams = new URLSearchParams(window.location.search);
+            const layout = existingParams.get('layout');
+            const activeAccId = (window.MT5API && window.MT5API.activeAccountId)
+                || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
+                || existingParams.get('account_id');
+
+            if (sym) currentUrl.searchParams.set('symbol', sym);
+            if (res) currentUrl.searchParams.set('interval', res);
+            if (layout) currentUrl.searchParams.set('layout', layout);
+            if (activeAccId) currentUrl.searchParams.set('account_id', String(activeAccId));
+
+            window.history.replaceState({}, '', currentUrl.toString());
+        };
+        window.__tvUpdateUrlParams = updateUrl;
+
+        const finishReadySync = () => {
+            if (window.__tvChartReady) return;
+            window.__tvChartReady = true;
+            try {
+                if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
+                    window.FlightRecorder.markBootPhase('chart_ready');
+                }
+            } catch (_) {}
+            try {
+                window.dispatchEvent(new CustomEvent('tv:chartReady', {
+                    detail: { chartReadyMs: Math.round((window.performance && performance.now) ? performance.now() : 0) }
+                }));
+            } catch (_) {}
+            updateUrl();
+            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
+            try {
+                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
+                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
+                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
+                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
+                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
+                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
+                    pctWv.setValue(minPct);
+                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
+                }
+                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
+                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
+            } catch (_) {}
+            if (window.TradeUIInstance && typeof window.TradeUIInstance.detectSymbolChange === 'function') {
+                try { window.TradeUIInstance.detectSymbolChange(); } catch (_) {}
+            }
+            if (window.WatchlistUI && typeof window.WatchlistUI.highlightActiveRow === 'function') {
+                try {
+                    window.WatchlistUI.activeChartSymbol = activeChart.symbol().toUpperCase();
+                    window.WatchlistUI.highlightActiveRow();
+                } catch (_) {}
+            }
+            if (window.MT5API && typeof window.MT5API.syncActiveAccountForSymbolExchange === 'function') {
+                try { window.MT5API.syncActiveAccountForSymbolExchange(activeChart.symbol()); } catch (_) {}
+            }
+            if (window.MT5API && typeof window.MT5API.refreshActiveChart === 'function') {
+                setTimeout(() => {
+                    try { window.MT5API.refreshActiveChart(false); } catch (_) {}
+                }, 350);
+            }
+        };
+
+        activeChart.onSymbolChanged().subscribe(null, () => {
+            if (!window.__tvChartReady) return;
+            updateUrl();
+            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
+            try {
+                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
+                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
+                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
+                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
+                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
+                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
+                    pctWv.setValue(minPct);
+                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
+                }
+                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
+                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
+            } catch (_) {}
+        });
+        activeChart.onSymbolChanged().subscribe(null, () => {
+            if (!window.__tvChartReady) return;
+            if (window.TradeUIInstance && typeof window.TradeUIInstance.detectSymbolChange === 'function') {
+                try { window.TradeUIInstance.detectSymbolChange(); } catch (_) {}
+            }
+            if (window.WatchlistUI && typeof window.WatchlistUI.highlightActiveRow === 'function') {
+                try {
+                    window.WatchlistUI.activeChartSymbol = activeChart.symbol().toUpperCase();
+                    window.WatchlistUI.highlightActiveRow();
+                } catch (_) {}
+            }
+        });
+        activeChart.onIntervalChanged().subscribe(null, () => {
+            if (!window.__tvChartReady) return;
+            updateUrl();
+            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
+            try {
+                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
+                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
+                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
+                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
+                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
+                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
+                    pctWv.setValue(minPct);
+                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
+                }
+                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
+                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
+            } catch (_) {}
+        });
+
+        // 3. Force URL overrides before enabling chart-ready URL sync so load_last_chart cannot overwrite URL symbol/account
+        const currentSymbol = activeChart.symbol();
+        const currentInterval = activeChart.resolution();
+        const needSymOverride = Boolean(urlSymbol && currentSymbol !== urlSymbol && (urlParams.has('symbol') || search.includes('symbol=')));
+        const needResOverride = Boolean(urlInterval && currentInterval !== urlInterval && (urlParams.has('interval') || search.includes('interval=')));
+
+        if (needSymOverride) {
+            const safetyTimer = setTimeout(finishReadySync, 2000);
+            try {
+                Promise.resolve(activeChart.setSymbol(urlSymbol, () => {
+                    clearTimeout(safetyTimer);
+                    if (needResOverride) {
+                        try {
+                            Promise.resolve(activeChart.setResolution(urlInterval, finishReadySync)).catch(finishReadySync);
+                        } catch (_) {
+                            finishReadySync();
+                        }
+                    } else {
+                        finishReadySync();
+                    }
+                })).catch(() => {
+                    clearTimeout(safetyTimer);
+                    finishReadySync();
+                });
+            } catch (_) {
+                clearTimeout(safetyTimer);
+                finishReadySync();
+            }
+        } else if (needResOverride) {
+            const safetyTimer = setTimeout(finishReadySync, 2000);
+            try {
+                Promise.resolve(activeChart.setResolution(urlInterval, () => {
+                    clearTimeout(safetyTimer);
+                    finishReadySync();
+                })).catch(() => {
+                    clearTimeout(safetyTimer);
+                    finishReadySync();
+                });
+            } catch (_) {
+                clearTimeout(safetyTimer);
+                finishReadySync();
+            }
+        } else {
+            finishReadySync();
+        }
+    });
+}
+
+const _tvAppBootOnLoad = function() {
+    const ensureDatafeedReady = async () => {
+        if (typeof Datafeed !== 'undefined' || typeof window.Datafeed !== 'undefined') return true;
+        const existingTag = Array.from(document.scripts || []).find(s => /datafeed\.js/i.test(s.getAttribute('src') || ''));
+        const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
+        const baseSrc = (existingTag && existingTag.getAttribute('src')) || `${appBase}datafeed.js`;
+        const delays = [450, 900, 1600, 2500];
+        for (let i = 0; i < delays.length; i++) {
+            await new Promise(r => setTimeout(r, delays[i]));
+            if (typeof Datafeed !== 'undefined' || typeof window.Datafeed !== 'undefined') return true;
+            const sep = baseSrc.includes('?') ? '&' : '?';
+            const ok = await new Promise(resolve => {
+                const sc = document.createElement('script');
+                sc.src = `${baseSrc}${sep}retry=${i + 1}&_=${Date.now()}`;
+                sc.async = false;
+                sc.onload = () => resolve(true);
+                sc.onerror = () => resolve(false);
+                document.head.appendChild(sc);
+            });
+            if (ok && (typeof Datafeed !== 'undefined' || typeof window.Datafeed !== 'undefined')) {
+                return true;
+            }
+        }
+        return (typeof Datafeed !== 'undefined' || typeof window.Datafeed !== 'undefined');
+    };
+
+    window.TVOnChartReady = window.TVOnChartReady || function(fn) {
+        if (typeof fn !== 'function') return;
+        if (window.__tvChartReady) {
+            try { fn(); } catch (err) { console.error('[TVOnChartReady]', err); }
+            return;
+        }
+        window.addEventListener('tv:chartReady', () => {
+            try { fn(); } catch (err) { console.error('[TVOnChartReady]', err); }
+        }, { once: true });
+    };
+
+    window.TVLazyLoadFeature = window.TVLazyLoadFeature || function(relPath) {
+        const clean = String(relPath || '').replace(/^\/+/, '');
+        if (!clean) return Promise.reject(new Error('Invalid feature script path'));
+        window.__tvLazyLoadedScripts = window.__tvLazyLoadedScripts || new Map();
+        if (window.__tvLazyLoadedScripts.has(clean)) return window.__tvLazyLoadedScripts.get(clean);
+        const promise = new Promise((resolve, reject) => {
+            const run = () => {
+                const sc = document.createElement('script');
+                const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
+                sc.src = appBase + clean;
+                sc.async = true;
+                sc.onload = () => resolve(clean);
+                sc.onerror = () => reject(new Error(`Failed to load lazy feature: ${clean}`));
+                document.head.appendChild(sc);
+            };
+            if (typeof window.requestIdleCallback === 'function') {
+                window.requestIdleCallback(() => run(), { timeout: 1500 });
+            } else {
+                setTimeout(run, 0);
+            }
+        });
+        window.__tvLazyLoadedScripts.set(clean, promise);
+        return promise;
+    };
+
+    const bootWhenReady = async () => {
+        try {
+            if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
+                window.FlightRecorder.markBootPhase('bootWhenReady_start');
+            }
+        } catch (_) {}
+        console.log("Waiting for DuckDB-WASM and SyncManager...");
+        
+        // Wait for DuckDB
+        if (!window.db) {
+            await new Promise(r => window.addEventListener('DuckDBReady', r, { once: true }));
+        }
+        
+        // Wait for SyncManager root sync
+        if (window.SyncManager && window.SyncManager._syncPromise) {
+            try {
+                await window.SyncManager._syncPromise;
+            } catch(e) {}
+        }
+
+        const dfReady = await ensureDatafeedReady();
+        if (!dfReady) {
+            console.error("[Boot] Datafeed failed to load after retries (transient 503). Please refresh the page.");
+            return;
+        }
+        
+        bootWidget();
+    };
+    
+    window.TVOnChartReady(() => {
+        window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261207mob13')
+            .then(() => {
+                const ui = window.TradeUIInstance;
+                if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
+                    for (const [ticket, d] of ui._getAllChartGroupEntries()) {
+                        if (!d || d.destroyed) continue;
+                        for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
+                            if (a) { ui._patchLineOrderIdCanvasRenderer(a, ticket, null, role); ui._forceLineRedraw?.(a); }
+                        }
+                    }
+                }
+            })
+            .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
+        window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207mob20')
+            .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
+        Promise.all([
+            window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
+            window.TVLazyLoadFeature('features/broker_panel.js?v=20261206mob6'),
+            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207mob19')
+        ]).then(() => {
+            if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
+                window.TVBottomDock.syncTradingControls();
+            }
+            if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
+                window.TVBottomDock.applyInitialExistingPanels();
+            }
+        }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
+    });
+
+    bootWhenReady();
+};
+
+if (document.readyState === 'complete') {
+    setTimeout(_tvAppBootOnLoad, 0);
+} else {
+    window.addEventListener('load', _tvAppBootOnLoad, { once: true });
+}

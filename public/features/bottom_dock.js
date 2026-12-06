@@ -1,0 +1,1351 @@
+/**
+ * Unified Resizable & Pluggable Bottom Dock (Lazy-Loaded Post-Chart-Ready)
+ *
+ * Key guarantees:
+ *  - Persistent tab buttons (never destroyed/rebuilt on badge/live-PnL ticks -> zero click drops)
+ *  - Dedicated in-place live balance/PnL slot directly on the MT5 tab button
+ *  - Preserves StrategyTesterUI native header/mode UI and independent floating popup across tab switches
+ */
+(function (window) {
+    'use strict';
+
+    if (window.TVBottomDock) return;
+
+    const STORAGE_KEY = 'tv_bottom_dock_state_v2';
+    const STRIP_HEIGHT = 34;
+    const MIN_HEIGHT = 180;
+
+    class BottomDockManager {
+        constructor() {
+            this.tabs = new Map();
+            this.tabOrder = [];
+            this.tabEls = new Map(); // id -> { btn, titleEl, liveEl, badgeEl, subEl }
+            this.activeTabId = 'mt5';
+            this.isOpen = false;
+            this.isFullscreen = false;
+            this.height = 310;
+            this.root = null;
+            this.bodyEl = null;
+            this.tabsEl = null;
+            this.slots = new Map();
+            this._statusObserver = null;
+            this._lastLayoutSig = '';
+            this._renderedOrderSig = '';
+
+            this.loadState();
+            this.injectStyles();
+            this.buildDOM();
+            this.bindResizer();
+            this.registerBuiltInTabs();
+            this.adoptStatusDock();
+            this.bindGlobalSyncEvents();
+
+            window.__tvBottomDockActive = true;
+            this.applyInitialExistingPanels();
+            this.renderTabs(true);
+            if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
+                window.TVBrokerPanel.syncBadgesToDock();
+            }
+            this.syncLayout();
+        }
+
+        loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (typeof parsed.activeTabId === 'string' && parsed.activeTabId) {
+                    this.activeTabId = parsed.activeTabId;
+                }
+                if (typeof parsed.isOpen === 'boolean') {
+                    this.isOpen = parsed.isOpen;
+                }
+                if (Number.isFinite(Number(parsed.height)) && Number(parsed.height) >= MIN_HEIGHT) {
+                    this.height = Number(parsed.height);
+                }
+            } catch (_) {}
+        }
+
+        saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                    activeTabId: this.activeTabId,
+                    isOpen: this.isOpen,
+                    height: Math.round(this.height || 310)
+                }));
+            } catch (_) {}
+        }
+
+        getTheme() {
+            const tradeUI = window.TradeUIInstance;
+            if (tradeUI && typeof tradeUI.getTheme === 'function') {
+                try {
+                    const t = tradeUI.getTheme();
+                    return {
+                        isDark: Boolean(t.isDark),
+                        stripBg: t.isDark ? '#181c27' : '#f1f4f9',
+                        panelBg: t.panelBg || (t.isDark ? '#131722' : '#ffffff'),
+                        text: t.text || (t.isDark ? '#d1d4dc' : '#131722'),
+                        textMuted: t.textMuted || (t.isDark ? '#868993' : '#64748b'),
+                        border: t.border || (t.isDark ? '#2a2e39' : '#e0e3eb'),
+                        hoverBg: t.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)',
+                        accent: '#2962ff'
+                    };
+                } catch (_) {}
+            }
+            const isDark = document.documentElement.classList.contains('theme-dark');
+            return {
+                isDark,
+                stripBg: isDark ? '#181c27' : '#f1f4f9',
+                panelBg: isDark ? '#131722' : '#ffffff',
+                text: isDark ? '#d1d4dc' : '#131722',
+                textMuted: isDark ? '#868993' : '#64748b',
+                border: isDark ? '#2a2e39' : '#e0e3eb',
+                hoverBg: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)',
+                accent: '#2962ff'
+            };
+        }
+
+        injectStyles() {
+            if (document.getElementById('tv-bottom-dock-styles')) return;
+            const style = document.createElement('style');
+            style.id = 'tv-bottom-dock-styles';
+            style.textContent = `
+                #tv-bottom-dock {
+                    position: fixed;
+                    bottom: 0;
+                    left: 0;
+                    right: 0;
+                    z-index: 9998;
+                    display: flex;
+                    flex-direction: column;
+                    box-sizing: border-box;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+                    box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.06);
+                }
+                #tv-bottom-dock.dock-fullscreen {
+                    top: 0 !important;
+                    left: 0 !important;
+                    right: 0 !important;
+                    bottom: 0 !important;
+                    width: 100vw !important;
+                    height: 100vh !important;
+                    z-index: 10005 !important;
+                }
+                #tv-dock-resizer {
+                    position: absolute;
+                    top: -4px;
+                    left: 0;
+                    right: 0;
+                    height: 9px;
+                    cursor: ns-resize;
+                    z-index: 40;
+                    display: none;
+                    touch-action: none;
+                    user-select: none;
+                    -webkit-user-select: none;
+                }
+                #tv-bottom-dock.dock-open:not(.dock-fullscreen) #tv-dock-resizer {
+                    display: block;
+                }
+                #tv-dock-resizer:hover,
+                #tv-dock-resizer.active {
+                    background: linear-gradient(to bottom, transparent 2px, #2962ff 3px, #2962ff 5px, transparent 5px);
+                }
+                @media (max-width: 720px), (pointer: coarse) {
+                    #tv-dock-resizer {
+                        top: -12px;
+                        height: 20px;
+                    }
+                    #tv-dock-resizer::after {
+                        content: '';
+                        position: absolute;
+                        left: 50%;
+                        top: 9px;
+                        transform: translateX(-50%);
+                        width: 40px;
+                        height: 4px;
+                        border-radius: 99px;
+                        background: rgba(100, 116, 139, 0.45);
+                        pointer-events: none;
+                    }
+                    #tv-dock-resizer.active::after {
+                        background: #2962ff;
+                        width: 56px;
+                    }
+                }
+                #tv-dock-strip {
+                    flex: 0 0 ${STRIP_HEIGHT}px;
+                    height: ${STRIP_HEIGHT}px;
+                    min-height: ${STRIP_HEIGHT}px;
+                    max-height: ${STRIP_HEIGHT}px;
+                    display: flex;
+                    align-items: stretch;
+                    justify-content: space-between;
+                    gap: 8px;
+                    padding: 0 8px 0 6px;
+                    box-sizing: border-box;
+                    user-select: none;
+                    position: relative;
+                    z-index: 20;
+                    overflow: hidden;
+                }
+                #tv-dock-tabs {
+                    display: flex;
+                    align-items: flex-end;
+                    gap: 3px;
+                    overflow-x: auto;
+                    overflow-y: hidden;
+                    scrollbar-width: none;
+                    -webkit-overflow-scrolling: touch;
+                    overscroll-behavior-x: contain;
+                    touch-action: pan-x;
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    height: 100%;
+                }
+                #tv-dock-tabs::-webkit-scrollbar { display: none; }
+                .tv-dock-tab-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    height: 29px;
+                    padding: 0 12px;
+                    border: 1px solid transparent;
+                    border-bottom: none;
+                    border-radius: 6px 6px 0 0;
+                    background: transparent;
+                    font-size: 12px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    flex-shrink: 0;
+                    box-sizing: border-box;
+                    touch-action: pan-x;
+                }
+                .tv-dock-tab-live {
+                    display: inline-flex;
+                    align-items: center;
+                    min-width: 108px;
+                    max-width: 210px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    gap: 5px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    font-variant-numeric: tabular-nums;
+                    padding-left: 6px;
+                    margin-left: 2px;
+                    border-left: 1px solid rgba(100, 116, 139, 0.25);
+                }
+                #tv-bottom-dock:not(.dock-open) .tv-dock-tab-live {
+                    min-width: 0;
+                    max-width: 185px;
+                }
+                .tv-dock-quick-jumps {
+                    display: inline-flex;
+                    align-items: center;
+                    align-self: center;
+                    gap: 3px;
+                    padding: 0 6px;
+                    margin: 0 2px;
+                    border-left: 1px solid rgba(100, 116, 139, 0.25);
+                    border-right: 1px solid rgba(100, 116, 139, 0.25);
+                    flex-shrink: 0;
+                }
+                #tv-bottom-dock.dock-open .tv-dock-quick-jumps {
+                    display: none !important;
+                }
+                .tv-dock-qjump-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    gap: 3px;
+                    height: 22px;
+                    min-width: 24px;
+                    padding: 0 6px;
+                    border-radius: 6px;
+                    border: 1px solid transparent;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    font-variant-numeric: tabular-nums;
+                    box-sizing: border-box;
+                    touch-action: pan-x;
+                    transition: background 0.12s ease, border-color 0.12s ease;
+                }
+                .tv-dock-qjump-btn:hover {
+                    border-color: rgba(41, 98, 255, 0.45) !important;
+                }
+                .tv-dock-qjump-cnt {
+                    font-size: 10px;
+                    font-weight: 700;
+                    opacity: 0.85;
+                }
+                .tv-dock-tab-badge {
+                    font-size: 10px;
+                    font-weight: 700;
+                    min-width: 18px;
+                    text-align: center;
+                    padding: 1px 5px;
+                    border-radius: 10px;
+                    line-height: 1.3;
+                    font-variant-numeric: tabular-nums;
+                }
+                .tv-dock-tab-sub {
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    padding: 1px 5px;
+                    border-radius: 4px;
+                    background: rgba(41, 98, 255, 0.12);
+                    color: #2962ff;
+                }
+                #tv-dock-right {
+                    display: flex;
+                    align-items: center;
+                    gap: 5px;
+                    flex-shrink: 0;
+                }
+                #tv-dock-notice-slot {
+                    position: absolute;
+                    bottom: 100%;
+                    left: 0;
+                    right: 0;
+                    width: 100%;
+                    pointer-events: none;
+                    z-index: 25;
+                }
+                #tv-dock-notice-slot #tv-commit-alert-banner,
+                #tv-dock-notice-slot .tv-nb-bar {
+                    pointer-events: auto;
+                }
+                #tv-dock-notice-slot #tv-commit-alert-banner,
+                #tv-dock-notice-slot #tv-app-notice-stack {
+                    position: relative !important;
+                    top: auto !important;
+                    bottom: auto !important;
+                    left: auto !important;
+                    right: auto !important;
+                    transform: none !important;
+                    width: 100% !important;
+                    max-width: none !important;
+                    border-radius: 0 !important;
+                    z-index: 15 !important;
+                }
+                #tv-dock-status-slot {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    flex-shrink: 0;
+                }
+                #tv-dock-status-slot > * {
+                    position: relative !important;
+                    bottom: auto !important;
+                    left: auto !important;
+                    transform: none !important;
+                }
+                .tv-dock-win-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    justify-content: center;
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 4px;
+                    border: none;
+                    background: transparent;
+                    cursor: pointer;
+                    padding: 0;
+                }
+                .tv-dock-win-btn:hover {
+                    background: rgba(100, 116, 139, 0.12);
+                }
+                #tv-dock-body {
+                    flex: 1 1 0%;
+                    min-height: 0;
+                    position: relative;
+                    overflow: hidden;
+                    display: none;
+                }
+                #tv-bottom-dock.dock-open #tv-dock-body {
+                    display: flex;
+                    flex-direction: column;
+                }
+                .tv-dock-slot {
+                    width: 100%;
+                    height: 100%;
+                    display: none;
+                    flex-direction: column;
+                    min-height: 0;
+                    min-width: 0;
+                    overflow: hidden;
+                }
+                .tv-dock-slot.active {
+                    display: flex;
+                }
+                /* Keep Strategy Tester's full original UI intact inside its slot, hiding only outer bottom-edge drag bar */
+                #tv-dock-body #strategy-tester-panel:not(.detached) {
+                    position: relative !important;
+                    left: auto !important;
+                    right: auto !important;
+                    bottom: auto !important;
+                    top: auto !important;
+                    width: 100% !important;
+                    height: 100% !important;
+                    flex: 1 1 auto !important;
+                    border-top: none !important;
+                    box-shadow: none !important;
+                    z-index: 1 !important;
+                }
+                #tv-dock-body #strategy-tester-panel:not(.detached) #st-drag-resizer,
+                #tv-dock-body #strategy-tester-panel:not(.detached) #st-btn-collapse {
+                    display: none !important;
+                }
+                #tv-trade-bottom-launcher,
+                #tv-trade-bottom-panel,
+                #st-launcher-pill {
+                    display: none !important;
+                }
+                @media (max-width: 720px) {
+                    #tv-dock-tabs #tv-dock-status-slot {
+                        align-self: center;
+                        margin-left: auto;
+                        padding: 0 2px 0 4px;
+                    }
+                    #tv-dock-strip { padding: 0 4px; gap: 3px; }
+                    .tv-dock-tab-btn { padding: 0 6px; gap: 4px; font-size: 11px; }
+                    .tv-dock-tab-live { min-width: 0; max-width: 114px; padding-left: 4px; margin-left: 1px; font-size: 10px; }
+                    .tv-dock-quick-jumps { padding: 0 4px; margin: 0 1px; gap: 2px; }
+                    .tv-dock-qjump-btn { min-width: 22px; padding: 0 5px; font-size: 10px; height: 22px; }
+                    .tv-dock-win-btn { width: 24px; height: 24px; }
+                }
+                @media (max-width: 480px) {
+                    #tv-dock-strip { padding: 0 3px; gap: 2px; }
+                    #tv-dock-right { gap: 2px; }
+                    .tv-dock-tab-btn { padding: 0 5px; gap: 3px; font-size: 10.5px; }
+                    .tv-dock-tab-live { max-width: 102px; padding-left: 3px; margin-left: 1px; font-size: 9.5px; }
+                    .tv-dock-tab-badge { min-width: 15px; padding: 1px 4px; font-size: 9.5px; }
+                    .tv-dock-quick-jumps { padding: 0 2px; margin: 0 1px; gap: 2px; }
+                    .tv-dock-qjump-btn { min-width: 19px; padding: 0 4px; gap: 2px; font-size: 9.5px; height: 21px; }
+                    .tv-dock-qjump-cnt { font-size: 9px; }
+                    .tv-dock-win-btn { width: 22px; height: 22px; }
+                }
+            `;
+            document.head.appendChild(style);
+        }
+
+        buildDOM() {
+            const existing = document.getElementById('tv-bottom-dock');
+            if (existing) existing.remove();
+
+            const root = document.createElement('div');
+            root.id = 'tv-bottom-dock';
+            root.innerHTML = `
+                <div id="tv-dock-resizer" title="Drag to resize (Double-click to toggle)"></div>
+                <div id="tv-dock-notice-slot"></div>
+                <div id="tv-dock-strip">
+                    <div id="tv-dock-tabs"></div>
+                    <div id="tv-dock-right">
+                        <div id="tv-dock-status-slot"></div>
+                        <button id="tv-dock-btn-detach" type="button" class="tv-dock-win-btn" title="Float Strategy window" style="display:none;">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        </button>
+                        <button id="tv-dock-btn-maximize" type="button" class="tv-dock-win-btn" title="Maximize panel"></button>
+                        <button id="tv-dock-btn-collapse" type="button" class="tv-dock-win-btn" title="Expand / Collapse panel"></button>
+                    </div>
+                </div>
+                <div id="tv-dock-body"></div>
+            `;
+            document.body.appendChild(root);
+
+            this.root = root;
+            this.tabsEl = root.querySelector('#tv-dock-tabs');
+            this.bodyEl = root.querySelector('#tv-dock-body');
+
+            root.querySelector('#tv-dock-btn-collapse').onclick = () => this.toggleOpen();
+            root.querySelector('#tv-dock-btn-maximize').onclick = () => this.toggleFullscreen();
+            root.querySelector('#tv-dock-btn-detach').onclick = () => this.detachActiveTab();
+
+            this.applyTheme();
+        }
+
+        applyTheme() {
+            if (!this.root) return;
+            const theme = this.getTheme();
+            const strip = this.root.querySelector('#tv-dock-strip');
+            this.root.style.background = theme.panelBg;
+            this.root.style.borderTop = `1px solid ${theme.border}`;
+            this.root.style.color = theme.text;
+            if (strip) {
+                strip.style.background = theme.stripBg;
+                strip.style.borderBottom = this.isOpen ? `1px solid ${theme.border}` : 'none';
+            }
+            this.root.querySelectorAll('.tv-dock-win-btn').forEach((btn) => {
+                btn.style.color = theme.textMuted;
+            });
+            this._renderQuickJumps();
+            this.updateWindowButtons();
+        }
+
+        registerTab(def) {
+            if (!def || !def.id) return;
+            const existing = this.tabs.get(def.id);
+            const merged = Object.assign({
+                order: 50,
+                visible: true,
+                badge: '',
+                subBadge: '',
+                liveText: '',
+                liveColor: '',
+                liveTitle: '',
+                canDetach: false
+            }, existing || {}, def);
+
+            this.tabs.set(def.id, merged);
+            if (!this.tabOrder.includes(def.id)) {
+                this.tabOrder.push(def.id);
+            }
+            this.tabOrder.sort((a, b) => (this.tabs.get(a)?.order || 50) - (this.tabs.get(b)?.order || 50));
+
+            if (!this.slots.has(def.id) && this.bodyEl) {
+                const slot = document.createElement('div');
+                slot.className = 'tv-dock-slot';
+                slot.id = `tv-dock-slot-${def.id}`;
+                this.bodyEl.appendChild(slot);
+                this.slots.set(def.id, slot);
+            }
+            this.renderTabs(true);
+            if (this.isOpen && this.activeTabId === def.id) {
+                this.mountTab(def.id);
+            }
+        }
+
+        /**
+         * Updates tab text/badges/live balance completely IN-PLACE without recreating DOM buttons.
+         */
+        updateTab(id, patch) {
+            const tab = this.tabs.get(id);
+            if (!tab) return;
+            const prevVisible = tab.visible;
+            Object.assign(tab, patch || {});
+            if (prevVisible !== tab.visible) {
+                this.renderTabs(false);
+                this.updateWindowButtons();
+            } else {
+                this._patchTabButton(id);
+            }
+        }
+
+        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null } = {}) {
+            const tab = this.tabs.get(id);
+            if (!tab) return;
+            tab.liveText = liveText;
+            if (closedLiveText !== null) tab.closedLiveText = closedLiveText;
+            else if (tab.closedLiveText === undefined) tab.closedLiveText = liveText;
+            if (openLiveText !== null) tab.openLiveText = openLiveText;
+            else if (tab.openLiveText === undefined) tab.openLiveText = liveText;
+            tab.liveColor = liveColor;
+            tab.liveTitle = liveTitle;
+            if (badge !== null) tab.badge = badge;
+            if (subBadge !== null) tab.subBadge = subBadge;
+            if (algoOff !== null) tab.algoOff = Boolean(algoOff);
+            if (quickJumps !== null) {
+                tab.quickJumps = Array.isArray(quickJumps) ? quickJumps : [];
+                this._renderQuickJumps();
+            }
+            this._patchTabButton(id);
+        }
+
+        _getQuickJumpIconSvg(subId) {
+            const icons = {
+                positions: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 5.5L8 2.5l6 3-6 3-6-3z"/><path d="M2 8.5l6 3 6-3"/><path d="M2 11.5l6 3 6-3"/></svg>',
+                orders: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.4 1.4"/></svg>',
+                fleet: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="4" r="1.7"/><circle cx="12.5" cy="12" r="1.7"/><path d="M5 7.2l5.9-2.5M5 8.8l5.9 2.5"/></svg>',
+                all_accounts: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.5h12M10.5 9.5h2"/></svg>',
+                prop_rules: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
+                history: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
+                activity: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
+            };
+            return icons[subId] || '';
+        }
+
+        _ensureQuickJumpsContainer() {
+            if (!this.tabsEl) return null;
+            if (!this.quickJumpsEl) {
+                const wrap = document.createElement('div');
+                wrap.id = 'tv-dock-quick-jumps';
+                wrap.className = 'tv-dock-quick-jumps';
+                wrap.style.display = 'none';
+                this.quickJumpsEl = wrap;
+                this.quickJumpEls = new Map();
+            }
+            const mt5Refs = this.tabEls.get('mt5');
+            if (mt5Refs && mt5Refs.btn && mt5Refs.btn.parentElement === this.tabsEl) {
+                if (this.quickJumpsEl.previousElementSibling !== mt5Refs.btn) {
+                    this.tabsEl.insertBefore(this.quickJumpsEl, mt5Refs.btn.nextSibling);
+                }
+            } else if (this.quickJumpsEl.parentElement !== this.tabsEl) {
+                this.tabsEl.appendChild(this.quickJumpsEl);
+            }
+            return this.quickJumpsEl;
+        }
+
+        _renderQuickJumps() {
+            const mt5Tab = this.tabs.get('mt5');
+            const items = (mt5Tab && Array.isArray(mt5Tab.quickJumps)) ? mt5Tab.quickJumps : [];
+            const wrap = this._ensureQuickJumpsContainer();
+            if (!wrap) return;
+
+            if (this.isOpen || items.length === 0) {
+                wrap.style.display = 'none';
+                return;
+            }
+            wrap.style.display = 'inline-flex';
+            const theme = this.getTheme();
+
+            const sig = items.map((it) => it.id).join(',');
+            if (this._quickJumpsOrderSig !== sig) {
+                this._quickJumpsOrderSig = sig;
+                wrap.innerHTML = '';
+                this.quickJumpEls.clear();
+                for (const it of items) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'tv-dock-qjump-btn';
+                    btn.dataset.qjump = it.id;
+
+                    const ico = document.createElement('span');
+                    ico.style.cssText = 'display:inline-flex;align-items:center;opacity:0.9;';
+                    ico.innerHTML = this._getQuickJumpIconSvg(it.id);
+
+                    const cnt = document.createElement('span');
+                    cnt.className = 'tv-dock-qjump-cnt';
+
+                    btn.append(ico, cnt);
+                    btn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const subId = btn.dataset.qjump;
+                        const bp = window.TVBrokerPanel;
+                        if (bp && bp.subTabs) {
+                            bp.subTabs.mt5 = subId;
+                        }
+                        this.openTab('mt5');
+                        if (bp && typeof bp.renderOrPatch === 'function') {
+                            bp.renderOrPatch('mt5', true);
+                        }
+                    });
+                    wrap.appendChild(btn);
+                    this.quickJumpEls.set(it.id, { btn, cnt });
+                }
+            }
+
+            for (const it of items) {
+                const refs = this.quickJumpEls.get(it.id);
+                if (!refs) continue;
+                const diffCnt = Number(it.diffCount || 0);
+                const hasNum = it.count !== null && it.count !== undefined;
+                const countNum = hasNum ? Number(it.count || 0) : 0;
+                const lblText = it.label || it.id;
+                const cntText = diffCnt > 0 ? `⚠${diffCnt}` : (hasNum ? `${countNum}` : '');
+                if (refs.cnt.textContent !== cntText) refs.cnt.textContent = cntText;
+                refs.cnt.style.display = cntText ? 'inline' : 'none';
+                refs.btn.title = cntText ? `${lblText} (${cntText})` : lblText;
+                if (diffCnt > 0 || it.alertLevel === 'caution') {
+                    refs.btn.style.background = 'rgba(245,158,11,0.16)';
+                    refs.btn.style.color = '#d97706';
+                    refs.btn.style.borderColor = 'rgba(245,158,11,0.45)';
+                } else if (it.alertLevel === 'critical' || it.alertLevel === 'breached') {
+                    refs.btn.style.background = 'rgba(242,54,69,0.14)';
+                    refs.btn.style.color = '#f23645';
+                    refs.btn.style.borderColor = 'rgba(242,54,69,0.45)';
+                } else {
+                    refs.btn.style.background = theme.isDark ? 'rgba(255,255,255,0.06)' : '#ffffff';
+                    refs.btn.style.color = theme.text;
+                    refs.btn.style.borderColor = theme.border;
+                }
+            }
+        }
+
+        registerBuiltInTabs() {
+            const makeBrokerTab = (id, title, order) => ({
+                id,
+                title,
+                order,
+                visible: true,
+                canDetach: false,
+                icon: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>`,
+                mount: (slot) => {
+                    if (window.TVBrokerPanel) window.TVBrokerPanel.mount(id, slot);
+                },
+                unmount: () => {
+                    if (window.TVBrokerPanel) window.TVBrokerPanel.unmount(id);
+                }
+            });
+
+            this.registerTab(makeBrokerTab('mt5', 'MT5', 10));
+            this.registerTab(makeBrokerTab('fyers', 'Fyers', 20));
+            this.registerTab(makeBrokerTab('paper', 'Paper Trading', 30));
+
+            this.registerTab({
+                id: 'strategy',
+                title: 'Strategy Tester',
+                order: 40,
+                visible: this.hasActiveStrategy(),
+                canDetach: true,
+                icon: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
+                mount: (slot) => {
+                    const st = window.StrategyTesterUI;
+                    if (!st || !st.container) return;
+                    if (st.isDetached) {
+                        st.isDetached = false;
+                        st.isCollapsed = false;
+                        st.isFullscreen = false;
+                        st.container.classList.remove('detached', 'collapsed', 'fullscreen');
+                    }
+                    if (st.container.parentElement !== slot) {
+                        slot.appendChild(st.container);
+                    }
+                    st.container.style.display = 'flex';
+                    st.updateHeaderActionButtons();
+                    if (st.currentData) st.renderActiveTab();
+                    this.updateTab('strategy', { subBadge: '' });
+                },
+                unmount: () => {
+                    const st = window.StrategyTesterUI;
+                    if (!st || !st.container || st.isDetached) return;
+                    st.container.style.display = 'none';
+                },
+                detach: () => {
+                    const st = window.StrategyTesterUI;
+                    if (!st || !st.container) return;
+                    if (!st.isDetached) {
+                        if (st.container.parentElement !== document.body) {
+                            document.body.appendChild(st.container);
+                        }
+                        st.toggleDetach();
+                        st.container.style.display = 'flex';
+                        this.updateTab('strategy', { subBadge: 'Floating' });
+                        this.openTab(this.getPreferredBrokerTabId());
+                    }
+                }
+            });
+        }
+
+        getPreferredBrokerTabId() {
+            const eng = window.TradingEngine;
+            const ui = window.TradeUIInstance;
+            if (eng && typeof eng.getActiveBrokerKey === 'function') {
+                const k = eng.getActiveBrokerKey(ui && ui.currentSymbol);
+                if (this.tabs.has(k)) return k;
+            }
+            return 'mt5';
+        }
+
+        hasActiveStrategy() {
+            const st = window.StrategyTesterUI;
+            if (!st) return false;
+            if (st.currentData) return true;
+            if (window.StrategyEngine && window.StrategyEngine.instances && window.StrategyEngine.instances.size > 0) return true;
+            return Boolean(st.container && st.container.style.display !== 'none');
+        }
+
+        applyInitialExistingPanels() {
+            const st = window.StrategyTesterUI;
+            if (st && st.container && this.hasActiveStrategy()) {
+                this.syncStrategyTab({ name: st.currentData && st.currentData.strategyName, detached: st.isDetached });
+                if (!st.isDetached && st.container.style.display !== 'none' && !st.isCollapsed) {
+                    this.activeTabId = 'strategy';
+                    this.isOpen = true;
+                }
+            }
+            if (!this.tabs.has(this.activeTabId)) {
+                this.activeTabId = this.getPreferredBrokerTabId();
+            }
+            if (this.isOpen) {
+                this.mountTab(this.activeTabId);
+            }
+        }
+
+        getVisibleTabs() {
+            return this.tabOrder
+                .map((id) => this.tabs.get(id))
+                .filter((t) => t && t.visible);
+        }
+
+        _createTabButton(tab) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tv-dock-tab-btn';
+            btn.dataset.dockTab = tab.id;
+
+            const iconSpan = document.createElement('span');
+            iconSpan.style.cssText = 'display:inline-flex;align-items:center;flex-shrink:0;';
+            iconSpan.innerHTML = tab.icon || '';
+
+            const titleEl = document.createElement('span');
+            const liveEl = document.createElement('span');
+            liveEl.className = 'tv-dock-tab-live';
+            liveEl.style.display = 'none';
+
+            const badgeEl = document.createElement('span');
+            badgeEl.className = 'tv-dock-tab-badge';
+            badgeEl.style.display = 'none';
+
+            const subEl = document.createElement('span');
+            subEl.className = 'tv-dock-tab-sub';
+            subEl.style.display = 'none';
+
+            btn.append(iconSpan, titleEl, liveEl, badgeEl, subEl);
+
+            btn.addEventListener('click', () => {
+                const isFloatingStrategy = tab.id === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
+                const isActive = tab.id === this.activeTabId;
+                if (isFloatingStrategy) {
+                    this.openTab('strategy');
+                } else if (isActive && this.isOpen) {
+                    this.collapse();
+                } else {
+                    this.openTab(tab.id);
+                }
+            });
+
+            btn.addEventListener('mouseenter', () => {
+                const isActive = tab.id === this.activeTabId;
+                if (!(isActive && this.isOpen)) {
+                    btn.style.background = this.getTheme().hoverBg;
+                }
+            });
+            btn.addEventListener('mouseleave', () => {
+                const isActive = tab.id === this.activeTabId;
+                if (!(isActive && this.isOpen)) {
+                    btn.style.background = 'transparent';
+                }
+            });
+
+            this.tabEls.set(tab.id, { btn, titleEl, liveEl, badgeEl, subEl });
+            this._patchTabButton(tab.id);
+            return btn;
+        }
+
+        _patchTabButton(id) {
+            const tab = this.tabs.get(id);
+            const refs = this.tabEls.get(id);
+            if (!tab || !refs) return;
+            const theme = this.getTheme();
+            const isActive = id === this.activeTabId;
+
+            refs.btn.style.display = tab.visible ? 'inline-flex' : 'none';
+            refs.btn.classList.toggle('active', isActive);
+            if (tab.liveTitle && refs.btn.title !== tab.liveTitle) {
+                refs.btn.title = tab.liveTitle;
+            }
+
+            if (isActive && this.isOpen) {
+                refs.btn.style.background = theme.panelBg;
+                refs.btn.style.color = theme.accent;
+                refs.btn.style.borderColor = theme.border;
+                refs.btn.style.borderTop = `2px solid ${theme.accent}`;
+                refs.btn.style.borderBottom = 'none';
+            } else if (isActive) {
+                refs.btn.style.background = 'transparent';
+                refs.btn.style.color = theme.text;
+                refs.btn.style.borderColor = 'transparent';
+                refs.btn.style.borderTop = '2px solid transparent';
+                refs.btn.style.borderBottom = `2px solid ${theme.accent}`;
+            } else {
+                refs.btn.style.background = 'transparent';
+                refs.btn.style.color = theme.textMuted;
+                refs.btn.style.borderColor = 'transparent';
+                refs.btn.style.borderTop = '2px solid transparent';
+                refs.btn.style.borderBottom = '2px solid transparent';
+            }
+
+            if (refs.titleEl.textContent !== tab.title) {
+                refs.titleEl.textContent = tab.title;
+            }
+
+            const activeLiveText = this.isOpen
+                ? (tab.openLiveText || tab.liveText)
+                : (tab.closedLiveText || tab.liveText);
+
+            if (activeLiveText) {
+                if (refs.liveEl.textContent !== activeLiveText) refs.liveEl.textContent = activeLiveText;
+                refs.liveEl.style.color = tab.liveColor || theme.text;
+                refs.liveEl.style.display = 'inline-flex';
+            } else {
+                refs.liveEl.style.display = 'none';
+            }
+
+            if (tab.badge) {
+                if (refs.badgeEl.textContent !== tab.badge) refs.badgeEl.textContent = tab.badge;
+                refs.badgeEl.style.background = isActive ? theme.accent : (theme.isDark ? '#2a2e39' : '#131722');
+                refs.badgeEl.style.color = '#ffffff';
+                refs.badgeEl.style.display = 'inline-block';
+            } else {
+                refs.badgeEl.style.display = 'none';
+            }
+
+            if (tab.subBadge) {
+                if (refs.subEl.textContent !== tab.subBadge) refs.subEl.textContent = tab.subBadge;
+                const isAlgoOff = tab.algoOff || String(tab.subBadge).includes('Algo OFF');
+                if (isAlgoOff) {
+                    refs.subEl.style.background = 'rgba(242,54,69,0.14)';
+                    refs.subEl.style.color = '#f23645';
+                    refs.subEl.style.padding = '1px 6px';
+                    refs.subEl.style.borderRadius = '999px';
+                    refs.subEl.style.border = '1px solid rgba(242,54,69,0.4)';
+                    refs.subEl.style.fontWeight = '700';
+                } else if (String(tab.subBadge).startsWith('⚠')) {
+                    refs.subEl.style.background = 'rgba(245,158,11,0.18)';
+                    refs.subEl.style.color = '#d97706';
+                    refs.subEl.style.padding = '1px 6px';
+                    refs.subEl.style.borderRadius = '999px';
+                    refs.subEl.style.border = '1px solid rgba(245,158,11,0.4)';
+                    refs.subEl.style.fontWeight = '700';
+                } else {
+                    refs.subEl.style.background = '';
+                    refs.subEl.style.color = '';
+                    refs.subEl.style.padding = '';
+                    refs.subEl.style.borderRadius = '';
+                    refs.subEl.style.border = '';
+                    refs.subEl.style.fontWeight = '';
+                }
+                refs.subEl.style.display = 'inline-block';
+            } else {
+                refs.subEl.style.display = 'none';
+            }
+        }
+
+        renderTabs(forceOrder = false) {
+            if (!this.tabsEl) return;
+            const visible = this.getVisibleTabs();
+            if (!visible.some((t) => t.id === this.activeTabId) && visible.length) {
+                this.activeTabId = visible[0].id;
+            }
+
+            const orderSig = this.tabOrder.join(',');
+            if (forceOrder || orderSig !== this._renderedOrderSig) {
+                this._renderedOrderSig = orderSig;
+                for (const id of this.tabOrder) {
+                    const tab = this.tabs.get(id);
+                    if (!tab) continue;
+                    let refs = this.tabEls.get(id);
+                    if (!refs) {
+                        this._createTabButton(tab);
+                        refs = this.tabEls.get(id);
+                    }
+                    if (refs && refs.btn.parentElement !== this.tabsEl) {
+                        this.tabsEl.appendChild(refs.btn);
+                    }
+                }
+            }
+            for (const id of this.tabOrder) {
+                this._patchTabButton(id);
+            }
+            this._renderQuickJumps();
+            this.syncResponsiveStatusSlot();
+        }
+
+        mountTab(id) {
+            const target = this.tabs.get(id);
+            if (!target) return;
+            for (const [tid, slot] of this.slots.entries()) {
+                const t = this.tabs.get(tid);
+                if (tid === id) {
+                    slot.classList.add('active');
+                    if (t && typeof t.mount === 'function') {
+                        try { t.mount(slot, this); } catch (err) { console.error(`[TVBottomDock] mount ${tid}:`, err); }
+                    }
+                } else {
+                    slot.classList.remove('active');
+                    if (t && typeof t.unmount === 'function') {
+                        try { t.unmount(slot, this); } catch (_) {}
+                    }
+                }
+            }
+        }
+
+        openTab(id) {
+            const targetId = this.tabs.has(id) ? id : this.getPreferredBrokerTabId();
+            const tab = this.tabs.get(targetId);
+            if (!tab) return;
+            if (!tab.visible) tab.visible = true;
+            const wasSame = this.isOpen && this.activeTabId === targetId;
+            this.activeTabId = targetId;
+            this.isOpen = true;
+            if (!wasSame) {
+                this.applyTheme();
+                this.renderTabs(false);
+                this.mountTab(targetId);
+                this.updateWindowButtons();
+                this.syncLayout();
+                this.saveState();
+            }
+        }
+
+        collapse() {
+            this.isOpen = false;
+            this.isFullscreen = false;
+            if (this.root) this.root.classList.remove('dock-fullscreen');
+            for (const [tid, slot] of this.slots.entries()) {
+                slot.classList.remove('active');
+                const t = this.tabs.get(tid);
+                if (t && typeof t.unmount === 'function') {
+                    try { t.unmount(slot, this); } catch (_) {}
+                }
+            }
+            this.applyTheme();
+            this.renderTabs(false);
+            this.updateWindowButtons();
+            this.syncLayout();
+            this.saveState();
+        }
+
+        toggleOpen() {
+            if (this.isOpen) {
+                this.collapse();
+            } else {
+                this.openTab(this.activeTabId);
+            }
+        }
+
+        toggleFullscreen() {
+            if (!this.isOpen) this.isOpen = true;
+            this.isFullscreen = !this.isFullscreen;
+            if (this.root) {
+                this.root.classList.toggle('dock-fullscreen', this.isFullscreen);
+            }
+            this.mountTab(this.activeTabId);
+            this.updateWindowButtons();
+            this.syncLayout();
+        }
+
+        detachActiveTab() {
+            const tab = this.tabs.get(this.activeTabId);
+            if (tab && tab.canDetach && typeof tab.detach === 'function') {
+                tab.detach(this);
+            }
+        }
+
+        updateWindowButtons() {
+            if (!this.root) return;
+            this.root.classList.toggle('dock-open', this.isOpen);
+
+            const tab = this.tabs.get(this.activeTabId);
+            const detachBtn = this.root.querySelector('#tv-dock-btn-detach');
+            const maxBtn = this.root.querySelector('#tv-dock-btn-maximize');
+            const colBtn = this.root.querySelector('#tv-dock-btn-collapse');
+
+            if (detachBtn) {
+                const canDetach = Boolean(this.isOpen && !this.isFullscreen && tab && tab.canDetach);
+                detachBtn.style.display = canDetach ? 'inline-flex' : 'none';
+            }
+            if (maxBtn) {
+                maxBtn.style.display = this.isOpen ? 'inline-flex' : 'none';
+                maxBtn.innerHTML = this.isFullscreen
+                    ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`
+                    : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>`;
+                maxBtn.title = this.isFullscreen ? 'Restore size' : 'Maximize panel';
+            }
+            if (colBtn) {
+                colBtn.style.display = this.isFullscreen ? 'none' : 'inline-flex';
+                colBtn.innerHTML = this.isOpen
+                    ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`
+                    : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`;
+                colBtn.title = this.isOpen ? 'Collapse to bottom bar' : 'Expand panel';
+            }
+        }
+
+        bindResizer() {
+            const handle = this.root.querySelector('#tv-dock-resizer');
+            if (!handle) return;
+            let dragging = false;
+            let activePointerId = null;
+            let activeTouchId = null;
+            let startY = 0;
+            let startH = 0;
+
+            const beginDrag = (clientY, pointerId = null, touchId = null) => {
+                if (!this.isOpen || this.isFullscreen) return;
+                dragging = true;
+                activePointerId = pointerId;
+                activeTouchId = touchId;
+                startY = Number(clientY) || 0;
+                startH = this.height || 310;
+                handle.classList.add('active');
+                document.body.classList.add('st-resizing', 'st-resizing-ns');
+                document.querySelectorAll('iframe').forEach((f) => { f.style.pointerEvents = 'none'; });
+            };
+
+            const applyDragY = (clientY) => {
+                if (!dragging || !Number.isFinite(clientY)) return;
+                const minH = (window.innerWidth || 1200) <= 720 ? 150 : MIN_HEIGHT;
+                const maxH = Math.floor(window.innerHeight * 0.88);
+                this.height = Math.max(minH, Math.min(maxH, startH + (startY - clientY)));
+                this.syncLayout();
+            };
+
+            const endDrag = () => {
+                if (!dragging) return;
+                dragging = false;
+                if (activePointerId !== null) {
+                    try { handle.releasePointerCapture(activePointerId); } catch (_) {}
+                }
+                activePointerId = null;
+                activeTouchId = null;
+                handle.classList.remove('active');
+                document.body.classList.remove('st-resizing', 'st-resizing-ns');
+                document.querySelectorAll('iframe').forEach((f) => { f.style.pointerEvents = ''; });
+                this.saveState();
+                window.dispatchEvent(new Event('resize'));
+            };
+
+            handle.addEventListener('pointerdown', (e) => {
+                if (!this.isOpen || this.isFullscreen) return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                if (e.pointerType === 'touch') return; // handled by non-passive touchstart below for iOS/Android stability
+                beginDrag(e.clientY, e.pointerId, null);
+                try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+                e.preventDefault();
+                e.stopPropagation();
+            });
+
+            window.addEventListener('pointermove', (e) => {
+                if (!dragging || activeTouchId !== null) return;
+                if (activePointerId !== null && e.pointerId !== activePointerId) return;
+                applyDragY(e.clientY);
+            }, { passive: false });
+
+            window.addEventListener('pointerup', (e) => {
+                if (!dragging || activeTouchId !== null) return;
+                if (activePointerId !== null && e.pointerId !== activePointerId) return;
+                endDrag();
+            });
+
+            window.addEventListener('pointercancel', (e) => {
+                if (!dragging || activeTouchId !== null) return;
+                if (activePointerId !== null && e.pointerId !== activePointerId) return;
+                endDrag();
+            });
+
+            handle.addEventListener('touchstart', (e) => {
+                if (!this.isOpen || this.isFullscreen) return;
+                const t = e.changedTouches && e.changedTouches[0];
+                if (!t) return;
+                beginDrag(t.clientY, null, t.identifier);
+                try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+            }, { passive: false });
+
+            window.addEventListener('touchmove', (e) => {
+                if (!dragging || activeTouchId === null) return;
+                const list = e.touches || e.changedTouches || [];
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i].identifier === activeTouchId) {
+                        applyDragY(list[i].clientY);
+                        try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+                        return;
+                    }
+                }
+            }, { passive: false, capture: true });
+
+            const onTouchEnd = (e) => {
+                if (!dragging || activeTouchId === null) return;
+                const list = e.changedTouches || [];
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i].identifier === activeTouchId) {
+                        endDrag();
+                        return;
+                    }
+                }
+            };
+            window.addEventListener('touchend', onTouchEnd, { passive: true, capture: true });
+            window.addEventListener('touchcancel', onTouchEnd, { passive: true, capture: true });
+            handle.addEventListener('dblclick', () => this.toggleOpen());
+        }
+
+        syncLayout() {
+            if (!this.root) return;
+            const ui = window.TradeUIInstance;
+            const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked');
+            const sideWidth = isSideDocked ? 315 : 0;
+            const dockHeight = this.isFullscreen ? window.innerHeight : (this.isOpen ? Math.round(this.height || 310) : STRIP_HEIGHT);
+
+            if (!this.isFullscreen) {
+                this.root.style.height = `${dockHeight}px`;
+                if (isSideDocked && ui.dockSide === 'right') {
+                    this.root.style.left = '0';
+                    this.root.style.right = `${sideWidth}px`;
+                    this.root.style.width = `calc(100% - ${sideWidth}px)`;
+                } else if (isSideDocked && ui.dockSide === 'left') {
+                    this.root.style.left = `${sideWidth}px`;
+                    this.root.style.right = '0';
+                    this.root.style.width = `calc(100% - ${sideWidth}px)`;
+                } else {
+                    this.root.style.left = '0';
+                    this.root.style.right = '0';
+                    this.root.style.width = '100%';
+                }
+            }
+
+            const chartCont = document.getElementById('tv_chart_container');
+            if (chartCont) {
+                if (this.isFullscreen) {
+                    chartCont.style.display = 'none';
+                } else {
+                    chartCont.style.display = 'block';
+                    if (isSideDocked && ui.dockSide === 'right') {
+                        chartCont.style.width = `calc(100% - ${sideWidth}px)`;
+                        chartCont.style.left = '0';
+                        chartCont.style.right = `${sideWidth}px`;
+                    } else if (isSideDocked && ui.dockSide === 'left') {
+                        chartCont.style.width = `calc(100% - ${sideWidth}px)`;
+                        chartCont.style.left = `${sideWidth}px`;
+                        chartCont.style.right = '0';
+                    } else {
+                        chartCont.style.width = '100%';
+                        chartCont.style.left = '0';
+                        chartCont.style.right = '0';
+                    }
+                    chartCont.style.bottom = `${dockHeight}px`;
+                    chartCont.style.height = `calc(100% - ${dockHeight}px)`;
+                }
+            }
+
+            const layoutSig = `${this.isFullscreen}|${dockHeight}|${isSideDocked ? ui.dockSide : 'none'}`;
+            if (layoutSig !== this._lastLayoutSig) {
+                this._lastLayoutSig = layoutSig;
+                window.dispatchEvent(new Event('resize'));
+            }
+        }
+
+        syncTradingControls() {
+            if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
+                window.TVBrokerPanel.syncBadgesToDock();
+            }
+        }
+
+        syncStrategyTab({ visible, name, activate = false, detached } = {}) {
+            const st = window.StrategyTesterUI;
+            const isVis = typeof visible === 'boolean' ? visible : this.hasActiveStrategy();
+            const title = (name && String(name).trim()) || (st && st.currentData && st.currentData.strategyName) || 'Strategy Tester';
+            const isDet = typeof detached === 'boolean' ? detached : Boolean(st && st.isDetached);
+
+            this.updateTab('strategy', {
+                visible: isVis,
+                title: title.length > 26 ? title.slice(0, 25) + '…' : title,
+                subBadge: isVis && isDet ? 'Floating' : ''
+            });
+
+            if (isVis && isDet) {
+                if (st && st.container && st.container.parentElement !== document.body) {
+                    document.body.appendChild(st.container);
+                    st.container.style.display = 'flex';
+                }
+                if (this.activeTabId === 'strategy') {
+                    this.openTab(this.getPreferredBrokerTabId());
+                }
+                return;
+            }
+
+            if (isVis && activate && !isDet) {
+                this.openTab('strategy');
+            } else if (!isVis && this.activeTabId === 'strategy') {
+                this.openTab(this.getPreferredBrokerTabId());
+            }
+        }
+
+        syncResponsiveStatusSlot() {
+            if (!this.root) return;
+            const slot = this.root.querySelector('#tv-dock-status-slot');
+            const rightEl = this.root.querySelector('#tv-dock-right');
+            if (!slot || !rightEl || !this.tabsEl) return;
+            const isMobile = (window.innerWidth || 1200) <= 720;
+            if (isMobile) {
+                if (slot.parentElement !== this.tabsEl || slot !== this.tabsEl.lastElementChild) {
+                    this.tabsEl.appendChild(slot);
+                }
+            } else {
+                if (slot.parentElement !== rightEl) {
+                    rightEl.insertBefore(slot, rightEl.firstChild);
+                }
+            }
+        }
+
+        adoptStatusDock() {
+            const slot = this.root && this.root.querySelector('#tv-dock-status-slot');
+            const noticeSlot = this.root && this.root.querySelector('#tv-dock-notice-slot');
+            if (!slot) return;
+
+            const movePillsAndBanner = () => {
+                const oldDock = document.getElementById('tv-bottom-status-dock');
+                if (oldDock && oldDock !== slot) {
+                    while (oldDock.firstChild) {
+                        slot.appendChild(oldDock.firstChild);
+                    }
+                    oldDock.style.display = 'none';
+                }
+                const banner = document.getElementById('tv-commit-alert-banner');
+                if (banner && noticeSlot && banner.parentElement !== noticeSlot) {
+                    noticeSlot.appendChild(banner);
+                    this.syncLayout();
+                }
+                if (banner && !banner._dockNoticeObserved) {
+                    banner._dockNoticeObserved = true;
+                    try {
+                        new MutationObserver(() => this.syncLayout()).observe(banner, { attributes: true, attributeFilter: ['style', 'class'] });
+                    } catch (_) {}
+                }
+                const noticeStack = document.getElementById('tv-app-notice-stack');
+                if (noticeStack && noticeSlot && noticeStack.parentElement !== noticeSlot) {
+                    noticeSlot.appendChild(noticeStack);
+                    this.syncLayout();
+                }
+                if (noticeStack && !noticeStack._dockStackObserved) {
+                    noticeStack._dockStackObserved = true;
+                    try {
+                        new MutationObserver(() => this.syncLayout()).observe(noticeStack, { childList: true });
+                    } catch (_) {}
+                }
+                this.syncResponsiveStatusSlot();
+            };
+            movePillsAndBanner();
+
+            try {
+                this._statusObserver = new MutationObserver(() => movePillsAndBanner());
+                this._statusObserver.observe(document.body, { childList: true, subtree: false });
+                const oldDock = document.getElementById('tv-bottom-status-dock');
+                if (oldDock) {
+                    this._statusObserver.observe(oldDock, { childList: true });
+                }
+            } catch (_) {}
+        }
+
+        bindGlobalSyncEvents() {
+            window.addEventListener('strategy_performance_updated', (e) => {
+                const d = e && e.detail;
+                this.syncStrategyTab({
+                    visible: true,
+                    name: d && d.strategyName,
+                    activate: false
+                });
+            });
+            window.addEventListener('strategy_list_updated', (e) => {
+                const d = e && e.detail;
+                const list = d && Array.isArray(d.strategies) ? d.strategies : [];
+                this.syncStrategyTab({
+                    visible: list.length > 0 || this.hasActiveStrategy(),
+                    name: (d && d.activeStrategy) || list[0]
+                });
+            });
+            window.addEventListener('resize', () => {
+                this.syncResponsiveStatusSlot();
+                if (this.isFullscreen && this.root) {
+                    this.root.style.height = `${window.innerHeight}px`;
+                }
+            });
+        }
+    }
+
+    window.TVBottomDock = new BottomDockManager();
+})(window);

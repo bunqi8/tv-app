@@ -1,0 +1,90 @@
+name: Deploy App JS Bundle to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  deployments: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Secret & Zero-Credential Guard
+        run: python3 scripts/secret_guard.py --all
+
+      - name: Run Chart-First Performance Guard
+        run: python3 scripts/perf_guard.py --all
+
+      - name: Setup Node.js for JS Syntax Verification
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify JS Syntax
+        run: |
+          for f in public/*.js public/features/*.js; do
+            node --check "$f"
+          done
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Stamp public/build_info.json
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+
+          def git_out(args):
+              return subprocess.check_output(["git"] + args).decode("utf-8", errors="replace").strip()
+
+          meta = git_out(["log", "-1", "--format=%H%n%h%n%cI%n%an%n%s"]).splitlines()
+          payload = {
+              "repo": os.environ.get("GITHUB_REPOSITORY", "bunqi8/tv-app"),
+              "branch": os.environ.get("GITHUB_REF_NAME", "main"),
+              "sha": meta[0] if len(meta) > 0 else os.environ.get("GITHUB_SHA", ""),
+              "short_sha": meta[1] if len(meta) > 1 else os.environ.get("GITHUB_SHA", "")[:7],
+              "committed_at": meta[2] if len(meta) > 2 else "",
+              "author": meta[3] if len(meta) > 3 else "",
+              "message": meta[4] if len(meta) > 4 else "",
+              "deployed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "run_number": os.environ.get("GITHUB_RUN_NUMBER", ""),
+              "run_id": os.environ.get("GITHUB_RUN_ID", "")
+          }
+          with open("./public/build_info.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
+          print("Stamped public/build_info.json:", payload["short_sha"], payload["committed_at"])
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './public'
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          timeout: 600000
+          error_count: 10

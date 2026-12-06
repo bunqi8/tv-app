@@ -1,0 +1,538 @@
+/**
+ * Broker-Agnostic Trading Engine with Intelligent Multi-Broker Routing
+ * Connects interactive on-chart trading with:
+ *  1. Paper Trading (built-in simulation engine for all markets)
+ *  2. MetaTrader 5 (Forex, Metals, Indices, Crypto)
+ *  3. Fyers (NSE, BSE, MCX Indian equities & derivatives)
+ */
+
+(function(window) {
+    'use strict';
+
+    class TradingEngine {
+        constructor() {
+            this.adapters = {};
+            const savedMode = localStorage.getItem('tv_trading_broker_mode') || 'auto';
+            // Paper trading fallback is disabled for live MT5; coerce stale 'paper' preference back to 'auto'
+            this.activeBrokerMode = (savedMode === 'paper') ? 'auto' : savedMode; // 'auto', 'mt5', 'fyers'
+            this.positionListeners = new Set();
+            this.initAdapters();
+        }
+
+        initAdapters() {
+            // 1. Register Paper Trading Adapter (100% local simulation across any chart)
+            this.registerBroker('paper', {
+                name: 'Paper Trading',
+                isReady: () => true,
+                isConnected: () => true,
+                getActiveAccount: () => window.PaperTrading ? window.PaperTrading.getAccountSummary() : null,
+                getAccountSummary: () => window.PaperTrading ? window.PaperTrading.getAccountSummary() : {
+                    connected: true,
+                    brokerName: 'Paper Trading',
+                    balance: 100000.00,
+                    equity: 100000.00,
+                    floatingPnl: 0.0,
+                    usedMargin: 0.0,
+                    freeMargin: 100000.00,
+                    currency: 'USD'
+                },
+                getPositions: async () => window.PaperTrading ? window.PaperTrading.getPositions() : [],
+                getOrders: async () => window.PaperTrading ? window.PaperTrading.getOrders() : [],
+                cancelOrder: async (ticket) => window.PaperTrading ? window.PaperTrading.cancelOrder(ticket) : { success: false },
+                getHistory: async () => window.PaperTrading ? window.PaperTrading.getHistory() : [],
+                placeOrder: async (params) => {
+                    if (!window.PaperTrading) return { success: false, error: 'Paper trading engine not loaded' };
+                    return window.PaperTrading.placeOrder(params);
+                },
+                modifyPosition: async (params) => {
+                    if (!window.PaperTrading) return { success: false };
+                    return window.PaperTrading.modifyPosition(params);
+                },
+                modifyOrder: async (params) => {
+                    if (!window.PaperTrading) return { success: false };
+                    return window.PaperTrading.modifyOrder(params);
+                },
+                closePosition: async (params) => {
+                    if (!window.PaperTrading) return { success: false };
+                    return window.PaperTrading.closePosition(params.ticket, params.lots);
+                },
+                moveBreakEven: async (position) => {
+                    if (!position || !position.ticket) return { success: false };
+                    return window.PaperTrading.modifyPosition({ ticket: position.ticket, sl: position.open_price });
+                },
+                closePartial: async (position, percent = 50) => {
+                    if (!position || !position.ticket) return { success: false };
+                    const closeLots = Math.max(0.01, Math.round((position.lots * (percent / 100)) * 100) / 100);
+                    return window.PaperTrading.closePosition(position.ticket, closeLots);
+                },
+                onPositionUpdate: (cb) => {
+                    if (window.PaperTrading) {
+                        window.PaperTrading.onUpdate(() => cb(window.PaperTrading.getPositions()));
+                    }
+                }
+            });
+
+            // 2. Register MetaTrader 5 (MT5) Adapter
+            this.registerBroker('mt5', {
+                name: 'MetaTrader 5',
+                isReady: () => Boolean(window.MT5API && window.MT5API.isConnected),
+                isConnected: () => Boolean(window.MT5API && window.MT5API.isConnected && window.MT5API.getActiveAccount()),
+                getActiveAccount: () => window.MT5API ? window.MT5API.getActiveAccount() : null,
+                getAccountSummary: () => {
+                    if (!window.MT5API) return null;
+                    const acc = window.MT5API.getActiveAccount();
+                    if (!acc) return null;
+                    return {
+                        connected: true,
+                        brokerName: 'MetaTrader 5',
+                        accountLogin: acc.login || acc.id,
+                        server: acc.server,
+                        balance: acc.balance || 0.0,
+                        equity: acc.equity || acc.balance || 0.0,
+                        floatingPnl: (acc.equity && acc.balance) ? (acc.equity - acc.balance) : 0.0,
+                        usedMargin: acc.margin || 0.0,
+                        freeMargin: acc.margin_free || acc.balance || 0.0,
+                        currency: acc.currency || 'USD'
+                    };
+                },
+                getPositions: async () => window.MT5API ? await window.MT5API.fetchPositions() : [],
+                getOrders: async () => window.MT5API ? await window.MT5API.fetchOrders() : [],
+                modifyOrder: async (params) => window.MT5API ? await window.MT5API.modifyPendingOrder(params || {}) : { success: false, error: 'MT5 API not initialized' },
+                cancelOrder: async (ticketOrParams, accountId = null) => {
+                    if (!window.MT5API) return { success: false, error: 'MT5 API not initialized' };
+                    const ticket = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams.ticket : ticketOrParams;
+                    const accId = (ticketOrParams && typeof ticketOrParams === 'object') ? (ticketOrParams.accountId || ticketOrParams.account_id || accountId) : accountId;
+                    return await window.MT5API.cancelPendingOrder({ ticket, accountId: accId });
+                },
+                getHistory: async () => window.MT5API ? await window.MT5API.fetchOrderHistory() : [],
+                getSymbolSpec: (symbol, accountId = null) => window.MT5API ? window.MT5API.getSymbolSpec(symbol, accountId) : null,
+                ensureSymbolSpec: async (symbol, accountId = null) => window.MT5API ? await window.MT5API.ensureSymbolSpec(symbol, accountId) : null,
+                placeOrder: async (params) => {
+                    if (!window.MT5API) return { success: false, error: 'MT5 API not initialized' };
+                    const multiAccounts = Array.from(window.MT5API.multiAccountSelection || []);
+                    if (multiAccounts.length > 1 || (params.broadcast && multiAccounts.length > 0)) {
+                        return await window.MT5API.broadcastOrder({
+                            accountIds: multiAccounts,
+                            symbol: params.symbol,
+                            type: params.type,
+                            orderType: params.orderType,
+                            price: params.price,
+                            baseLots: params.lots,
+                            sl: params.sl,
+                            tp: params.tp,
+                            entryTimeframe: params.entryTimeframe || window.MT5API.activeResolution || null
+                        });
+                    }
+                    return await window.MT5API.placeOrder(params);
+                },
+                modifyPosition: async (params) => {
+                    if (!window.MT5API) return { success: false };
+                    return await window.MT5API.modifyPosition(params);
+                },
+                setDynamicSlRule: async (params) => {
+                    if (!window.MT5API) return { success: false };
+                    return await window.MT5API.setDynamicSlRule(params);
+                },
+                deleteDynamicSlRule: async (ticket, accountId = null) => {
+                    if (!window.MT5API) return { success: false };
+                    return await window.MT5API.deleteDynamicSlRule(ticket, accountId);
+                },
+                getDynamicSlRule: (ticket, accountId = null) => {
+                    return window.MT5API ? window.MT5API.getDynamicSlRule(ticket, accountId) : null;
+                },
+                getTradeEntryTimeframe: (ticket, accountId = null) => {
+                    return window.MT5API ? window.MT5API.getTradeEntryTimeframe(ticket, accountId) : null;
+                },
+                isGlobalStealthEnabled: () => window.MT5API ? window.MT5API.isGlobalStealthEnabled() : false,
+                setGlobalStealthEnabled: (enabled) => window.MT5API ? window.MT5API.setGlobalStealthEnabled(Boolean(enabled)) : false,
+                getStealthTarget: (ticket, accountId = null) => window.MT5API ? window.MT5API.getStealthTarget(ticket, accountId) : null,
+                getAllStealthTargets: () => window.MT5API ? window.MT5API.getAllStealthTargets() : [],
+                setStealthTarget: async (params) => window.MT5API ? await window.MT5API.setStealthTarget(params) : { success: false },
+                deleteStealthTarget: async (ticket, accountId = null, restoreToBroker = false) => window.MT5API ? await window.MT5API.deleteStealthTarget(ticket, accountId, restoreToBroker) : { success: false },
+                closePosition: async (params) => {
+                    if (!window.MT5API) return { success: false };
+                    return await window.MT5API.closePosition(params);
+                },
+                moveBreakEven: async (position) => {
+                    if (!position || !position.ticket) return { success: false };
+                    const buffer = (position.type === 'BUY' ? 0.10 : -0.10) * (position.symbol.includes('JPY') ? 0.01 : 0.0001);
+                    const bePrice = roundPrice(position.open_price + buffer, position.symbol);
+                    return await window.MT5API.modifyPosition({
+                        ticket: position.ticket,
+                        sl: bePrice,
+                        tp: position.tp || 0.0,
+                        accountId: position.account_id
+                    });
+                },
+                closePartial: async (position, percent = 50) => {
+                    if (!position || !position.ticket) return { success: false };
+                    const closeLots = Math.max(0.01, Math.round((position.lots * (percent / 100)) * 100) / 100);
+                    return await window.MT5API.closePosition({
+                        ticket: position.ticket,
+                        lots: closeLots,
+                        accountId: position.account_id
+                    });
+                },
+                subscribeQuotes: (symbol, cb) => {
+                    if (window.MT5API) window.MT5API.subscribeQuotes(symbol, cb);
+                },
+                onPositionUpdate: (cb) => {
+                    if (window.MT5API) window.MT5API.onPositionUpdate(cb);
+                },
+                onOrderUpdate: (cb) => {
+                    if (window.MT5API && typeof window.MT5API.onOrderUpdate === 'function') window.MT5API.onOrderUpdate(cb);
+                }
+            });
+
+            // 3. Register Fyers Adapter (Indian Markets)
+            this.registerBroker('fyers', {
+                name: 'Fyers',
+                isReady: () => Boolean(window.FyersAPI && window.FyersAPI.getActiveAccount()),
+                isConnected: () => {
+                    if (!window.FyersAPI) return false;
+                    const acc = window.FyersAPI.getActiveAccount();
+                    return Boolean(acc && !window.FyersAPI.isAccountExpired(acc));
+                },
+                getActiveAccount: () => window.FyersAPI ? window.FyersAPI.getActiveAccount() : null,
+                getAccountSummary: () => {
+                    if (!window.FyersAPI) return null;
+                    const acc = window.FyersAPI.getActiveAccount();
+                    if (!acc) return null;
+                    return {
+                        connected: true,
+                        brokerName: 'Fyers',
+                        accountLogin: acc.fy_id,
+                        appId: acc.app_id,
+                        balance: 0.0,
+                        equity: 0.0,
+                        floatingPnl: 0.0,
+                        usedMargin: 0.0,
+                        freeMargin: 0.0,
+                        currency: 'INR'
+                    };
+                },
+                getPositions: async () => [],
+                getOrders: async () => [],
+                cancelOrder: async () => ({ success: false }),
+                getHistory: async () => [],
+                placeOrder: async () => ({ success: false, error: 'Fyers order placement integration active' }),
+                modifyPosition: async () => ({ success: false }),
+                closePosition: async () => ({ success: false }),
+                moveBreakEven: async () => ({ success: false }),
+                closePartial: async () => ({ success: false }),
+                subscribeQuotes: () => {},
+                onPositionUpdate: () => {}
+            });
+
+            // Bind update listeners
+            if (window.MT5API) {
+                window.MT5API.onPositionUpdate((pos) => {
+                    if (this.getActiveBrokerKey() === 'mt5') {
+                        this.notifyPositionListeners(pos);
+                    }
+                });
+            }
+            if (window.PaperTrading) {
+                window.PaperTrading.onUpdate(() => {
+                    if (this.getActiveBrokerKey() === 'paper') {
+                        this.notifyPositionListeners(window.PaperTrading.getPositions());
+                    }
+                });
+            }
+        }
+
+        registerBroker(name, adapter) {
+            this.adapters[name.toLowerCase()] = adapter;
+        }
+
+        setBrokerMode(mode) {
+            if (mode === 'paper') {
+                // Paper trading is deferred until explicitly enabled; keep live routing active
+                return;
+            }
+            this.activeBrokerMode = mode;
+            try {
+                localStorage.setItem('tv_trading_broker_mode', mode);
+            } catch (_) {}
+            this.notifyPositionListeners();
+            if (window.TradeUI) {
+                window.TradeUI.renderOnChartWidget();
+                if (window.TradeUI.isPanelOpen) window.TradeUI.renderSidePanel();
+            }
+        }
+
+        getMarketType(symbol = '') {
+            let liveSym = symbol;
+            if (!liveSym) {
+                try {
+                    if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                        liveSym = window.tvWidget.activeChart().symbol();
+                    }
+                } catch (_) {}
+            }
+            if (!liveSym && window.TradeUI && window.TradeUI.currentSymbol) {
+                liveSym = window.TradeUI.currentSymbol;
+            }
+            if (!liveSym && typeof window !== 'undefined' && window.location && window.location.search) {
+                try { liveSym = new URLSearchParams(window.location.search).get('symbol') || ''; } catch (_) {}
+            }
+            const sym = String(liveSym || '').toUpperCase();
+            if (sym.includes('NSE:') || sym.includes('BSE:') || sym.includes('MCX:') || 
+                sym.includes('NIFTY') || sym.includes('BANKNIFTY') || sym.includes('FINNIFTY') || 
+                sym.includes('SENSEX') || sym.includes('RELIANCE') || sym.includes('TCS') || sym.includes('INFY')) {
+                return 'indian';
+            }
+            return 'forex';
+        }
+
+        getActiveBrokerKey(symbol = null) {
+            if (this.activeBrokerMode === 'mt5') return 'mt5';
+            if (this.activeBrokerMode === 'fyers') return 'fyers';
+
+            // 'auto' mode: strictly route to real live broker for chart market (Paper disabled for MT5 live)
+            const market = this.getMarketType(symbol);
+            if (market === 'indian') {
+                return 'fyers';
+            } else {
+                return 'mt5';
+            }
+        }
+
+        getActiveAdapter(symbol = null) {
+            const key = this.getActiveBrokerKey(symbol);
+            return this.adapters[key] || this.adapters['mt5'];
+        }
+
+        isBrokerConnected(symbol = null) {
+            const adapter = this.getActiveAdapter(symbol);
+            if (!adapter) return false;
+            return typeof adapter.isConnected === 'function' ? adapter.isConnected() : Boolean(adapter.isReady && adapter.isReady());
+        }
+
+        async placeOrder(params) {
+            const adapter = this.getActiveAdapter(params.symbol);
+            if (!adapter) return { success: false, error: 'No active broker adapter.' };
+            const enriched = (params && !params.entryTimeframe && window.MT5API && window.MT5API.activeResolution)
+                ? { ...params, entryTimeframe: window.MT5API.activeResolution }
+                : params;
+            return await adapter.placeOrder(enriched);
+        }
+
+        async modifyPosition(params) {
+            const adapter = this.getActiveAdapter();
+            if (!adapter) return { success: false, error: 'No active broker adapter.' };
+            return await adapter.modifyPosition(params);
+        }
+
+        async setDynamicSlRule(params) {
+            const adapter = this.getActiveAdapter(params ? params.symbol : null);
+            if (!adapter || typeof adapter.setDynamicSlRule !== 'function') {
+                return window.MT5API ? await window.MT5API.setDynamicSlRule(params) : { success: false, error: 'Dynamic SL not supported' };
+            }
+            return await adapter.setDynamicSlRule(params);
+        }
+
+        async deleteDynamicSlRule(ticket, accountId = null, symbol = null) {
+            const adapter = this.getActiveAdapter(symbol);
+            if (!adapter || typeof adapter.deleteDynamicSlRule !== 'function') {
+                return window.MT5API ? await window.MT5API.deleteDynamicSlRule(ticket, accountId) : { success: false, error: 'Dynamic SL not supported' };
+            }
+            return await adapter.deleteDynamicSlRule(ticket, accountId);
+        }
+
+        getDynamicSlRule(ticket, accountId = null) {
+            return window.MT5API && typeof window.MT5API.getDynamicSlRule === 'function'
+                ? window.MT5API.getDynamicSlRule(ticket, accountId)
+                : null;
+        }
+
+        getTradeEntryTimeframe(ticket, accountId = null) {
+            return window.MT5API && typeof window.MT5API.getTradeEntryTimeframe === 'function'
+                ? window.MT5API.getTradeEntryTimeframe(ticket, accountId)
+                : null;
+        }
+
+        isGlobalStealthEnabled() {
+            return window.MT5API && typeof window.MT5API.isGlobalStealthEnabled === 'function'
+                ? window.MT5API.isGlobalStealthEnabled()
+                : false;
+        }
+
+        setGlobalStealthEnabled(enabled) {
+            return window.MT5API && typeof window.MT5API.setGlobalStealthEnabled === 'function'
+                ? window.MT5API.setGlobalStealthEnabled(Boolean(enabled))
+                : false;
+        }
+
+        getStealthTarget(ticket, accountId = null) {
+            return window.MT5API && typeof window.MT5API.getStealthTarget === 'function'
+                ? window.MT5API.getStealthTarget(ticket, accountId)
+                : null;
+        }
+
+        getAllStealthTargets() {
+            return window.MT5API && typeof window.MT5API.getAllStealthTargets === 'function'
+                ? window.MT5API.getAllStealthTargets()
+                : [];
+        }
+
+        async setStealthTarget(params) {
+            const adapter = this.getActiveAdapter(params ? params.symbol : null);
+            if (!adapter || typeof adapter.setStealthTarget !== 'function') {
+                return window.MT5API ? await window.MT5API.setStealthTarget(params) : { success: false, error: 'Stealth not supported' };
+            }
+            return await adapter.setStealthTarget(params);
+        }
+
+        async deleteStealthTarget(ticket, accountId = null, restoreToBroker = false, symbol = null) {
+            const adapter = this.getActiveAdapter(symbol);
+            if (!adapter || typeof adapter.deleteStealthTarget !== 'function') {
+                return window.MT5API ? await window.MT5API.deleteStealthTarget(ticket, accountId, restoreToBroker) : { success: false, error: 'Stealth not supported' };
+            }
+            return await adapter.deleteStealthTarget(ticket, accountId, restoreToBroker);
+        }
+
+        async modifyOrder(params, brokerKey = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.modifyOrder !== 'function') return { success: false, error: 'Modify order not supported' };
+            return await adapter.modifyOrder(params);
+        }
+
+        async closePosition(params) {
+            const adapter = this.getActiveAdapter();
+            if (!adapter) return { success: false, error: 'No active broker adapter.' };
+            return await adapter.closePosition(params);
+        }
+
+        async moveBreakEven(position) {
+            const adapter = this.getActiveAdapter(position ? position.symbol : null);
+            if (!adapter || !adapter.moveBreakEven) return { success: false };
+            return await adapter.moveBreakEven(position);
+        }
+
+        async closePartial(position, percent = 50) {
+            const adapter = this.getActiveAdapter(position ? position.symbol : null);
+            if (!adapter || !adapter.closePartial) return { success: false };
+            return await adapter.closePartial(position, percent);
+        }
+
+        async flatten(symbol = null) {
+            const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
+            const adapter = this.getActiveAdapter(targetSymbol);
+            if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
+            const positions = await adapter.getPositions();
+            const cleanSym = targetSymbol ? targetSymbol.split(':').pop().toUpperCase() : null;
+            const targetPos = cleanSym ? positions.filter(p => p.symbol.split(':').pop().toUpperCase() === cleanSym) : positions;
+            let count = 0;
+            for (const pos of targetPos) {
+                await this.closePosition({ ticket: pos.ticket, symbol: pos.symbol, lots: pos.lots });
+                count++;
+            }
+            this.notifyPositionListeners();
+            return { success: true, count };
+        }
+
+        async cancelAllOrders(symbol = null) {
+            const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
+            const adapter = this.getActiveAdapter(targetSymbol);
+            if (!adapter || typeof adapter.getOrders !== 'function') return { success: false };
+            const orders = await adapter.getOrders();
+            const cleanSym = targetSymbol ? targetSymbol.split(':').pop().toUpperCase() : null;
+            const targetOrders = cleanSym ? orders.filter(o => o.symbol.split(':').pop().toUpperCase() === cleanSym) : orders;
+            let count = 0;
+            for (const o of targetOrders) {
+                await this.cancelOrder(o.ticket || o.id);
+                count++;
+            }
+            return { success: true, count };
+        }
+
+        async reverse(symbol = null) {
+            const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
+            const adapter = this.getActiveAdapter(targetSymbol);
+            if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
+            const positions = await adapter.getPositions();
+            const cleanSym = targetSymbol ? targetSymbol.split(':').pop().toUpperCase() : null;
+            const targetPos = cleanSym ? positions.filter(p => p.symbol.split(':').pop().toUpperCase() === cleanSym) : positions;
+            if (!targetPos || targetPos.length === 0) return { success: false, error: 'No position to reverse' };
+
+            for (const pos of targetPos) {
+                await this.closePosition({ ticket: pos.ticket, symbol: pos.symbol, lots: pos.lots });
+                const oppositeSide = (pos.type === 'BUY' || pos.side === 'BUY') ? 'SELL' : 'BUY';
+                await this.placeOrder({
+                    symbol: pos.symbol,
+                    side: oppositeSide,
+                    orderType: 'market',
+                    lots: pos.lots,
+                    comment: 'DOM Reverse'
+                });
+            }
+            this.notifyPositionListeners();
+            return { success: true };
+        }
+
+        async getPositions(brokerKey = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.getPositions !== 'function') return [];
+            return await adapter.getPositions();
+        }
+
+        async getOrders(brokerKey = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.getOrders !== 'function') return [];
+            return await adapter.getOrders();
+        }
+
+        async cancelOrder(ticketOrParams, brokerKey = null, accountId = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.cancelOrder !== 'function') return { success: false, error: 'Cancel order not supported' };
+            return await adapter.cancelOrder(ticketOrParams, accountId);
+        }
+
+        async getHistory(brokerKey = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.getHistory !== 'function') return [];
+            return await adapter.getHistory();
+        }
+
+        getAccountSummary(brokerKey = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+            if (!adapter || typeof adapter.getAccountSummary !== 'function') return null;
+            return adapter.getAccountSummary();
+        }
+
+        onPositionUpdate(cb) {
+            this.positionListeners.add(cb);
+            const adapter = this.getActiveAdapter();
+            if (adapter && typeof adapter.getPositions === 'function') {
+                adapter.getPositions().then(pos => cb(pos));
+            }
+        }
+
+        notifyPositionListeners(positions = null) {
+            if (positions === null) {
+                const adapter = this.getActiveAdapter();
+                if (adapter && typeof adapter.getPositions === 'function') {
+                    adapter.getPositions().then(pos => {
+                        this.positionListeners.forEach(cb => { try { cb(pos); } catch (_) {} });
+                    });
+                    return;
+                }
+            }
+            this.positionListeners.forEach(cb => {
+                try { cb(positions || []); } catch (_) {}
+            });
+        }
+    }
+
+    function roundPrice(price, symbol) {
+        if (!price) return 0.0;
+        if (symbol.includes('JPY') || symbol.includes('US30') || symbol.includes('NAS')) {
+            return Math.round(price * 100) / 100;
+        }
+        return Math.round(price * 100000) / 100000;
+    }
+
+    window.TradingEngine = new TradingEngine();
+
+})(window);

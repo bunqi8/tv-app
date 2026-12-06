@@ -1,0 +1,2925 @@
+// -----------------------------------------------------------------------
+// Custom Datafeed Architecture
+// DuckDB-WASM Parquet Datafeed with in-memory ArrayBuffer caching
+// -----------------------------------------------------------------------
+
+window.getExchangesConfig = function() {
+    const defaultExchanges = [
+        { value: '', name: 'All Exchanges', desc: 'All connected markets' },
+        { value: 'MT5', name: 'MetaTrader 5', desc: 'MetaTrader 5 Multi-Broker Fleet' },
+        { value: 'NSE', name: 'NSE', desc: 'National Stock Exchange of India' },
+        { value: 'BSE', name: 'BSE', desc: 'Bombay Stock Exchange' },
+        { value: 'MCX', name: 'MCX', desc: 'Multi Commodity Exchange' }
+    ];
+
+    try {
+        let accounts = [];
+        if (window.MT5API && Array.isArray(window.MT5API.accounts) && window.MT5API.accounts.length > 0) {
+            accounts = window.MT5API.accounts;
+        } else {
+            const raw = localStorage.getItem('mt5_accounts_cache');
+            if (raw) accounts = JSON.parse(raw);
+        }
+
+        const list = [{ value: '', name: 'All Exchanges', desc: 'All connected markets' }];
+        const seen = new Set(['']);
+
+        if (Array.isArray(accounts) && accounts.length > 0) {
+            accounts.forEach(acc => {
+                const exVal = window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function'
+                    ? window.MT5API.getCleanBrokerExchange(acc)
+                    : (acc.server || 'MT5').split(/[-_\s]/)[0].toUpperCase();
+                
+                if (exVal && !seen.has(exVal)) {
+                    seen.add(exVal);
+                    let displayName = acc.nickname || exVal;
+                    if (exVal === 'FUNDEDNEXT') displayName = 'FundedNext';
+                    else if (exVal === 'THE 5%ERS') displayName = 'The 5%ers';
+                    else if (exVal === 'METAQUOTES') displayName = 'MetaQuotes';
+                    else if (exVal === 'FTMO') displayName = 'FTMO';
+                    else if (exVal === 'EXNESS') displayName = 'Exness';
+                    
+                    const desc = `${acc.server || exVal}`;
+                    list.push({ value: exVal, name: displayName, desc: desc });
+                }
+            });
+        }
+
+        list.push(
+            { value: 'NSE', name: 'NSE', desc: 'National Stock Exchange of India' },
+            { value: 'BSE', name: 'BSE', desc: 'Bombay Stock Exchange' },
+            { value: 'MCX', name: 'MCX', desc: 'Multi Commodity Exchange' }
+        );
+
+        return list;
+    } catch (_) {
+        return defaultExchanges;
+    }
+};
+
+const configurationData = {
+    supported_resolutions: [
+        // Seconds
+        '5S', '10S', '15S', '30S', '45S',
+        // Minutes
+        '1', '2', '3', '5', '10', '15', '30', '45',
+        // Hours
+        '60', '120', '180', '240',
+        // Days, Weeks, Months
+        '1D', '1W', '1M', '3M', '6M', '12M'
+    ],
+    supports_marks: false,
+    supports_timescale_marks: false,
+    supports_time: true,
+    exchanges: window.getExchangesConfig(),
+    symbols_types: [
+        { value: '', name: 'All' },
+        { value: 'commodity', name: 'Commodities' },
+        { value: 'forex', name: 'Forex' },
+        { value: 'index', name: 'Indices' },
+        { value: 'crypto', name: 'Crypto' },
+        { value: 'stock', name: 'Stocks' },
+        { value: 'futures', name: 'Futures' },
+        { value: 'option', name: 'Options' }
+    ]
+};
+
+// -----------------------------------------------------------------------
+// Universal Market Schedule & Live Open/Close Status Engine
+// Determines authoritative TradingView session specs and real-time open/closed state
+// -----------------------------------------------------------------------
+window.getMarketStatus = function(symbol) {
+    const raw = (symbol || '').split(':').pop().toUpperCase().trim();
+    const clean = raw.replace(/[^A-Z0-9_-]/g, '');
+
+    // 1. Crypto CFD / Spot: 24/7 continuous trading
+    if (clean.startsWith('BTC') || clean.startsWith('ETH') || clean.startsWith('SOL') || clean.includes('CRYPTO')) {
+        return {
+            isOpen: true,
+            session: '24x7',
+            timezone: 'Etc/UTC',
+            market: 'CRYPTO',
+            reason: '24/7 Crypto Market'
+        };
+    }
+
+    // 2. Indian Equities & Indices (NSE / BSE: NIFTY, BANKNIFTY, SENSEX, etc.)
+    const isIndianStock = clean.includes('NIFTY') || clean.includes('SENSEX') || 
+                          clean.includes('BANKEX') || clean.includes('MIDCP') || 
+                          clean.includes('FINNIFTY');
+    if (isIndianStock) {
+        const now = new Date();
+        const istParts = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Kolkata',
+            hour12: false,
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit'
+        }).formatToParts(now);
+
+        let weekday = '', hour = 0, minute = 0;
+        istParts.forEach(p => {
+            if (p.type === 'weekday') weekday = p.value;
+            if (p.type === 'hour') hour = parseInt(p.value, 10);
+            if (p.type === 'minute') minute = parseInt(p.value, 10);
+        });
+
+        // Weekend check
+        if (weekday === 'Sat' || weekday === 'Sun') {
+            return {
+                isOpen: false,
+                session: '0915-1530:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'NSE/BSE',
+                reason: 'Weekend Closed (Opens Monday 09:15 IST)'
+            };
+        }
+
+        const curMins = hour * 60 + minute;
+        const openMins = 9 * 60 + 15;   // 09:15 IST = 555
+        const closeMins = 15 * 60 + 30; // 15:30 IST = 930
+
+        if (curMins >= openMins && curMins < closeMins) {
+            return {
+                isOpen: true,
+                session: '0915-1530:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'NSE/BSE',
+                reason: 'Trading Session Active (09:15 - 15:30 IST)'
+            };
+        } else if (curMins < openMins) {
+            return {
+                isOpen: false,
+                session: '0915-1530:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'NSE/BSE',
+                reason: `Pre-Market (Opens at 09:15 IST)`
+            };
+        } else {
+            return {
+                isOpen: false,
+                session: '0915-1530:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'NSE/BSE',
+                reason: 'Market Closed for Today (Closed at 15:30 IST)'
+            };
+        }
+    }
+
+    // 3. Indian Commodities (MCX: 09:00-23:30 US DST / 09:00-23:55 US Winter)
+    const isMcx = clean.includes('MCX') || clean.includes('CRUDE') || 
+                  clean.includes('GOLD') || clean.includes('SILVER') || 
+                  clean.includes('NATURALGAS') || clean.includes('NATGAS') ||
+                  clean.includes('COPPER') || clean.includes('ZINC');
+    if (isMcx) {
+        const now = new Date();
+        const istParts = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Kolkata',
+            hour12: false,
+            weekday: 'short',
+            hour: '2-digit',
+            minute: '2-digit'
+        }).formatToParts(now);
+
+        let weekday = '', hour = 0, minute = 0;
+        istParts.forEach(p => {
+            if (p.type === 'weekday') weekday = p.value;
+            if (p.type === 'hour') hour = parseInt(p.value, 10);
+            if (p.type === 'minute') minute = parseInt(p.value, 10);
+        });
+
+        // MCX tracks US Daylight Saving: closes 23:55 IST in EST (winter), 23:30 IST in EDT (summer)
+        let isUsDst = false;
+        try {
+            const nyParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' }).formatToParts(now);
+            const tzName = (nyParts.find(p => p.type === 'timeZoneName') || {}).value || '';
+            isUsDst = tzName.includes('EDT');
+        } catch (_) {}
+        const closeHour = 23;
+        const closeMin = isUsDst ? 30 : 55;
+        const closeStr = isUsDst ? '23:30' : '23:55';
+
+        if (weekday === 'Sat' || weekday === 'Sun') {
+            return {
+                isOpen: false,
+                session: '0900-2355:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'MCX',
+                reason: 'MCX Weekend Closed'
+            };
+        }
+
+        const curMins = hour * 60 + minute;
+        const openMins = 9 * 60;                 // 09:00 IST = 540
+        const closeMins = closeHour * 60 + closeMin; // 1410 (summer) / 1435 (winter)
+
+        if (curMins >= openMins && curMins < closeMins) {
+            return {
+                isOpen: true,
+                session: '0900-2355:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'MCX',
+                reason: `MCX Live Session Active (09:00 - ${closeStr} IST)`
+            };
+        } else {
+            return {
+                isOpen: false,
+                session: '0900-2355:23456',
+                timezone: 'Asia/Kolkata',
+                market: 'MCX',
+                reason: 'MCX Market Closed'
+            };
+        }
+    }
+
+    // 4. Global Forex, Metals, and Indices (MT5 / International)
+    // Evaluated against America/New_York (Universal institutional benchmark that automatically handles DST)
+    const now = new Date();
+    const nyParts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/New_York',
+        hour12: false,
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit'
+    }).formatToParts(now);
+
+    let nyDay = '', nyHour = 0, nyMin = 0;
+    nyParts.forEach(p => {
+        if (p.type === 'weekday') nyDay = p.value;
+        if (p.type === 'hour') nyHour = parseInt(p.value, 10);
+        if (p.type === 'minute') nyMin = parseInt(p.value, 10);
+    });
+    const curMinsNy = nyHour * 60 + nyMin;
+
+    // Helper to dynamically convert New York time to local IST string (automatically handles winter/summer DST)
+    const nyTimeToIst = (h, m, baseDate = now) => {
+        try {
+            const nyDateStr = baseDate.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+            const nyNowStr = baseDate.toLocaleString('en-US', { timeZone: 'America/New_York' });
+            const utcNowStr = baseDate.toLocaleString('en-US', { timeZone: 'UTC' });
+            const diffMs = new Date(nyNowStr) - new Date(utcNowStr);
+            const [y, mo, d] = nyDateStr.split('-').map(Number);
+            const targetUtcMs = Date.UTC(y, mo - 1, d, h, m) - diffMs;
+            return new Date(targetUtcMs).toLocaleTimeString('en-US', {
+                timeZone: 'Asia/Kolkata',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            });
+        } catch (e) {
+            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        }
+    };
+
+    const isMetal = clean.includes('XAU') || clean.includes('XAG') || clean.includes('OIL');
+    const isIndex = clean.includes('30') || clean.includes('100') || clean.includes('500') || clean.includes('DE40') || clean.includes('UK100');
+
+    // Detect broker context: The 5%ers vs MetaQuotes-Demo vs FundedNext / FTMO / Standard Prop Firms
+    const acc = (window.MT5API && typeof window.MT5API.getActiveAccount === 'function') ? window.MT5API.getActiveAccount() : null;
+    const serverStr = (acc && acc.server) ? acc.server : '';
+    const cleanBroker = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function') ? window.MT5API.getCleanBrokerExchange(acc) : '';
+    const is5ers = cleanBroker === 'THE 5%ERS' || serverStr.toLowerCase().includes('fivepercent');
+
+    const defaultSession = '24x7';
+
+    // Weekend Closure:
+    // Closes Friday 17:00 NY (5:00 PM NY)
+    // Reopens Sunday 18:00 NY (Forex opens 17:00 NY, Metals/Indices 18:00 NY)
+    if (nyDay === 'Sat') {
+        return {
+            isOpen: false,
+            session: defaultSession,
+            timezone: 'Etc/UTC',
+            market: isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX'),
+            reason: 'Weekend Closed (Opens Sunday Evening NY)'
+        };
+    }
+    if (nyDay === 'Fri' && curMinsNy >= 17 * 60) {
+        return {
+            isOpen: false,
+            session: defaultSession,
+            timezone: 'Etc/UTC',
+            market: isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX'),
+            reason: 'Weekend Closed (Closes Friday 5:00 PM NY)'
+        };
+    }
+    if (nyDay === 'Sun') {
+        const openSunMins = (isMetal || isIndex) ? (18 * 60) : (17 * 60);
+        if (curMinsNy < openSunMins) {
+            return {
+                isOpen: false,
+                session: defaultSession,
+                timezone: 'Etc/UTC',
+                market: isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX'),
+                reason: 'Weekend Closed (Opens Sunday Evening NY)'
+            };
+        }
+    }
+
+    // Daily Rollover Maintenance Breaks (Mon - Thu):
+    // Metals (Gold/Silver):
+    if (isMetal) {
+        if (is5ers) {
+            // The 5%ers Gold (XAUUSD): closes at 23:50 server time (16:50 NY) and reopens at 01:05 server time (18:05 NY)
+            if (curMinsNy >= (16 * 60 + 50) && curMinsNy < (18 * 60 + 5)) {
+                const startIst = nyTimeToIst(16, 50);
+                const endIst = nyTimeToIst(18, 5);
+                return {
+                    isOpen: false,
+                    session: defaultSession,
+                    timezone: 'Etc/UTC',
+                    market: 'METALS',
+                    reason: `The 5%ers Daily Break (${startIst} - ${endIst} IST / Opens at ${endIst} IST)`
+                };
+            }
+        } else {
+            // MetaQuotes-Demo, FundedNext, FTMO, and standard brokers: 17:00 to 18:00 NY (5:00 PM to 6:00 PM NY)
+            const brokerLabel = serverStr.toLowerCase().includes('metaquotes') ? 'MetaQuotes-Demo' : (cleanBroker || 'Broker');
+            if (curMinsNy >= 17 * 60 && curMinsNy < 18 * 60) {
+                const startIst = nyTimeToIst(17, 0);
+                const endIst = nyTimeToIst(18, 0);
+                return {
+                    isOpen: false,
+                    session: defaultSession,
+                    timezone: 'Etc/UTC',
+                    market: 'METALS',
+                    reason: `${brokerLabel} Daily Break (${startIst} - ${endIst} IST / Opens at ${endIst} IST)`
+                };
+            }
+        }
+    }
+
+    // Indices (US30, USTEC): Daily maintenance break 17:00 - 18:00 NY
+    if (isIndex && (curMinsNy >= 17 * 60 && curMinsNy < 18 * 60)) {
+        const startIst = nyTimeToIst(17, 0);
+        const endIst = nyTimeToIst(18, 0);
+        return {
+            isOpen: false,
+            session: defaultSession,
+            timezone: 'Etc/UTC',
+            market: 'INDICES',
+            reason: `Daily Maintenance Break (${startIst} - ${endIst} IST / Opens at ${endIst} IST)`
+        };
+    }
+
+    return {
+        isOpen: true,
+        session: defaultSession,
+        timezone: 'Etc/UTC',
+        market: isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX'),
+        reason: 'Market Open - Live Ticking'
+    };
+};
+
+// -----------------------------------------------------------------------
+// Structured Logger with color-coded output
+// -----------------------------------------------------------------------
+const DFLog = {
+    _ts: () => new Date().toISOString().split('T')[1].slice(0, 12),
+    info:  (tag, msg) => console.log(`%c[${DFLog._ts()}] [DF::${tag}]`, 'color:#2962FF;font-weight:bold', msg),
+    warn:  (tag, msg) => console.warn(`%c[${DFLog._ts()}] [DF::${tag}]`, 'color:#FF9800;font-weight:bold', msg),
+    error: (tag, msg, e) => console.error(`%c[${DFLog._ts()}] [DF::${tag}]`, 'color:#F44336;font-weight:bold', msg, e),
+    debug: (tag, msg) => console.debug(`%c[${DFLog._ts()}] [DF::${tag}]`, 'color:#9E9E9E', msg),
+};
+
+// -----------------------------------------------------------------------
+// In-memory Parquet file cache & DuckDB VFS registration
+// Each URL is downloaded exactly ONCE, then all queries run locally.
+// -----------------------------------------------------------------------
+const parquetCache = {};
+
+async function resolveParquetUrlWithFallback(url) {
+    try {
+        const m = url.match(/datasets\/deep776\/FYERS_([A-Z0-9_]+)\/resolve\/main\/([A-Z0-9_]+)\/option_data\/parquet\/([A-Z0-9_]+)\/([^/]+)$/);
+        if (!m) return null;
+        
+        const baseTicker = m[1];
+        const folder = m[3];
+        const requestedFile = m[4];
+        
+        if (window.SyncManager) {
+            const expiries = await window.SyncManager.getAllExpiries();
+            let exp = expiries.find(e => e.folderPath === folder || (e.id && e.id.includes(folder)));
+            if (!exp) {
+                exp = { baseTicker, folderPath: folder, id: folder };
+            }
+            
+            DFLog.warn('cache', `[404 Fallback] Requesting manual Tree API check (1000 files) for ${folder}...`);
+            const realFiles = await window.SyncManager.ensureFilesLoaded(exp);
+            
+            if (realFiles && realFiles.length > 0) {
+                const prefixMatch = requestedFile.match(/^([A-Z0-9\-]+_[A-Z0-9]+)_/);
+                const prefix = prefixMatch ? prefixMatch[1] + '_' : requestedFile.split('_')[0];
+                
+                let matched = realFiles.find(f => {
+                    const fn = f.path.split('/').pop();
+                    return fn.startsWith(prefix);
+                });
+
+                // Futures contract fallback: handle month code / daily (D vs 1D) variations (e.g. GOLD27JANFUT vs GOLD27FEBFUT)
+                if (!matched) {
+                    const futParts = requestedFile.match(/^([A-Z]+?)\d{2}[A-Z]{3}FUT_([^_]+)_/);
+                    if (futParts) {
+                        const rawBase = futParts[1];
+                        const reqSfx = futParts[2];
+                        const sfxPattern = (reqSfx === 'D' || reqSfx === '1D') ? '(?:1D|D)' : reqSfx.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                        const futRe = new RegExp(`^${rawBase}\\d{2}[A-Z]{3}FUT_${sfxPattern}_`);
+                        matched = realFiles.find(f => futRe.test(f.path.split('/').pop()));
+                    }
+                }
+                
+                if (matched) {
+                    const realUrl = `https://huggingface.co/datasets/deep776/FYERS_${baseTicker}/resolve/main/${matched.path}`;
+                    DFLog.info('cache', `[404 Fallback] Found confirmed real file in Tree API: ${matched.path}`);
+                    return realUrl;
+                } else {
+                    DFLog.error('cache', `[404 Fallback] 100% Confirmation: File starting with "${prefix}" does NOT exist in ${folder}`);
+                }
+            }
+        }
+    } catch(e) {
+        DFLog.error('cache', 'Error during fallback resolution', e);
+    }
+    return null;
+}
+
+async function ensureParquetLoaded(url) {
+    if (!url || typeof url !== 'string' || url.includes('/undefined')) {
+        DFLog.warn('cache', `ensureParquetLoaded called with invalid URL: ${url}`);
+        return null;
+    }
+
+    if (parquetCache[url]) {
+        DFLog.debug('cache', `HIT (Memory): ${url.split('/').pop()}`);
+        return parquetCache[url].vfsName;
+    }
+
+    const t0 = performance.now();
+    let buffer = null;
+    let isDiskHit = false;
+
+    // Check IndexedDB first
+    if (window.SyncManager) {
+        buffer = await window.SyncManager.getParquetFile(url);
+    }
+
+    if (buffer) {
+        isDiskHit = true;
+        DFLog.info('cache', `HIT (IndexedDB): ${url.split('/').pop()} in ${(performance.now() - t0).toFixed(0)}ms`);
+    } else {
+        DFLog.info('cache', `MISS — downloading: ${url.split('/').pop()}`);
+        let response = await fetch(url);
+        
+        // 404 Fallback: If dynamic URL was not found, manually check the Tree API for confirmed dates!
+        if (!response.ok && response.status === 404) {
+            DFLog.warn('cache', `404 for ${url}. Attempting Tree API search fallback...`);
+            const fallbackUrl = await resolveParquetUrlWithFallback(url);
+            if (fallbackUrl && fallbackUrl !== url) {
+                url = fallbackUrl;
+                response = await fetch(url);
+            }
+        }
+
+        if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+        buffer = await response.arrayBuffer();
+        
+        // Save to IndexedDB asynchronously
+        if (window.SyncManager) {
+            // We MUST create a copy using slice(0) because DuckDB's registerFileBuffer 
+            // will detach the original ArrayBuffer by transferring it to WASM memory.
+            window.SyncManager.saveParquetFile(url, buffer.slice(0)).catch(e => console.error("Failed to save parquet cache", e));
+        }
+    }
+
+    const bytes = new Uint8Array(buffer);
+    if (!isDiskHit) {
+        const dt = (performance.now() - t0).toFixed(0);
+        DFLog.info('cache', `Downloaded ${(bytes.length / 1024).toFixed(1)} KB in ${dt}ms`);
+    }
+
+    // Deterministic VFS filename from URL hash
+    const vfsName = 'pq_' + simpleHash(url) + '.parquet';
+    await window.db.registerFileBuffer(vfsName, bytes);
+    parquetCache[url] = { vfsName, bytes };
+    DFLog.info('cache', `Registered in DuckDB VFS as: ${vfsName}`);
+    return vfsName;
+}
+
+window.ensureParquetLoaded = ensureParquetLoaded;
+
+function simpleHash(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+        h = ((h << 5) - h + str.charCodeAt(i)) | 0;
+    }
+    return Math.abs(h).toString(36);
+}
+
+// -----------------------------------------------------------------------
+// Resolution → Parquet file suffix mapping
+// -----------------------------------------------------------------------
+function resolutionToSuffix(resolution) {
+    // 1. If exact parquet is available, use it (5S, 1, 5, 60, D)
+    if (['1', '5', '60', 'D', '5S'].includes(resolution)) return resolution;
+    
+    // 2. For seconds, use smallest second available (5S)
+    if (resolution.includes('S')) return '5S';
+    
+    // 3. For daily and higher, use daily (D)
+    if (resolution.includes('D') || resolution.includes('W') || resolution.includes('M')) return 'D';
+    
+    // 4. For minutes, use smallest minute available (1)
+    return '1';
+}
+
+// -----------------------------------------------------------------------
+// Convert DuckDB Arrow result rows to TradingView bar objects
+// DuckDB-WASM returns Apache Arrow Tables. int64 columns come as BigInt.
+// -----------------------------------------------------------------------
+
+function alignFyersDwmTime(bars, resolution) {
+    if (resolution && (resolution.includes('D') || resolution.includes('W') || resolution.includes('M'))) {
+        const unique = new Map();
+        bars.forEach(b => {
+            const d = new Date(b.time);
+            d.setUTCHours(0, 0, 0, 0);
+            b.time = d.getTime();
+            
+            if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) {
+                unique.set(b.time, b);
+            }
+        });
+        return Array.from(unique.values()).sort((a,b) => a.time - b.time);
+    }
+    return bars;
+}
+
+
+
+
+
+function getBarLimitCacheKey(symbolInfo, resolution) {
+    if (!symbolInfo) return '';
+    const raw = symbolInfo.name || symbolInfo.ticker || '';
+    const clean = raw.split(':').pop().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    // Partition MT5 bar cache by broker exchange & account ID so account switches never serve stale broker bars
+    const isMt5 = (symbolInfo.exchange && symbolInfo.exchange.includes('MT5')) ||
+                  (symbolInfo.exchange && symbolInfo.exchange !== 'NSE' && symbolInfo.exchange !== 'BSE' && symbolInfo.exchange !== 'MCX') ||
+                  (window.MT5API && window.MT5API.isMt5Symbol(clean));
+    if (isMt5 && window.MT5API) {
+        let acc = null;
+        if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && typeof window.MT5API.resolveAccountForExchange === 'function') {
+            acc = window.MT5API.resolveAccountForExchange(symbolInfo.exchange);
+        } else if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && window.MT5API.accounts) {
+            acc = window.MT5API.accounts.find(a => window.MT5API.getCleanBrokerExchange(a) === symbolInfo.exchange);
+        }
+        if (!acc) acc = window.MT5API.getActiveAccount();
+        const accId = acc ? acc.id : 'default';
+        return `MT5_${accId}_${clean}_${resolution}`;
+    }
+
+    return `${clean}_${resolution}`;
+}
+
+function isMcxSymbolInfo(symbolInfo) {
+    if (!symbolInfo) return false;
+    if (symbolInfo.exchange === 'MCX') return true;
+    const n = String(symbolInfo.name || '').toUpperCase();
+    return n.includes('CRUDE') || n.includes('GOLD') || n.includes('SILVER') || n.includes('NATURALGAS') || n.includes('NATGAS') || n.includes('COPPER') || n.includes('ZINC');
+}
+
+function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
+    let safeBars = bars;
+    const resString = resolution ? resolution.toString() : 'undefined';
+    const sfx = resolution ? resolutionToSuffix(resolution) : 'undefined';
+    const isDWM = resolution && (resString.includes('D') || resString.includes('W') || resString.includes('M') || sfx === 'D');
+    const isMcx = isMcxSymbolInfo(symbolInfo);
+    
+    if (isDWM) {
+        const unique = new Map();
+        safeBars.forEach(b => {
+            let tNum = Number(b.time);
+            const d = new Date(tNum);
+            d.setUTCHours(0, 0, 0, 0);
+            b.time = d.getTime();
+            
+            // PREVENT TRADINGVIEW SNAP BUG
+            if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) {
+                unique.set(b.time, b);
+            }
+        });
+        safeBars = Array.from(unique.values()).sort((a,b) => a.time - b.time);
+        
+        // Apply date range filter if configured in DatasetTimingManager
+        if (window.DatasetTimingManager && typeof window.DatasetTimingManager.filterBars === 'function') {
+            safeBars = window.DatasetTimingManager.filterBars(safeBars, resolution, symbolInfo, isMcx);
+        }
+    } else {
+        // Intraday: filter via DatasetTimingManager (or fallback to strict RTH session)
+        if (window.DatasetTimingManager && typeof window.DatasetTimingManager.filterBars === 'function') {
+            safeBars = window.DatasetTimingManager.filterBars(safeBars, resolution, symbolInfo, isMcx);
+        } else {
+            const filtered = [];
+            for (const b of safeBars) {
+                let tNum = Number(b.time);
+                b.time = tNum;
+                const istDate = new Date(tNum + 19800000);
+                const mins = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+                if (isMcx) {
+                    if (mins < 540 || mins > 1435) continue; // MCX: 09:00 - 23:55 IST (covers winter & summer)
+                } else {
+                    if (mins < 555 || mins >= 930) continue;  // NSE/BSE: 09:15 - 15:30 IST (full market session)
+                }
+                filtered.push(b);
+            }
+            safeBars = filtered;
+        }
+    }
+    
+    const dedupedBars = [];
+    let lastTime = -1;
+    for (let b of safeBars) {
+        if (b.time > lastTime) {
+            dedupedBars.push(b);
+            lastTime = b.time;
+        }
+    }
+    
+    if (dedupedBars.length === 0) {
+        if (bars.length > 0) {
+            cb([], { noData: true, nextTime: bars[0].time - 86400000 });
+        } else {
+            cb([], { noData: true });
+        }
+    } else {
+        const lastBar = dedupedBars[dedupedBars.length - 1];
+        if (lastBar && lastBar.close != null) {
+            if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
+            const p = Number(lastBar.close);
+            window._tvCurrentLastPrice = p;
+            if (symbolInfo) {
+                if (symbolInfo.name) {
+                    window._tvLatestMarketPrice[symbolInfo.name.toUpperCase()] = p;
+                    const cleanName = symbolInfo.name.replace(/^[A-Z0-9_-]+:/, '').toUpperCase();
+                    window._tvLatestMarketPrice[cleanName] = p;
+                }
+                if (symbolInfo.ticker) {
+                    window._tvLatestMarketPrice[symbolInfo.ticker.toUpperCase()] = p;
+                }
+            }
+            if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
+                window.TradeUIInstance.onLivePriceUpdate(p, symbolInfo ? symbolInfo.name : null);
+            }
+        }
+        let returnBars = dedupedBars;
+        let hitLimit = false;
+
+        if (window.BarLimitManager && symbolInfo) {
+            const maxBarsLimit = window.BarLimitManager.getLimit();
+            const genKey = getBarLimitCacheKey(symbolInfo, resolution);
+            const currentLoaded = window.BarLimitManager.getBarCount(genKey);
+            const remaining = maxBarsLimit - currentLoaded;
+
+            if (remaining <= 0) {
+                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
+                cb([], { noData: true });
+                return;
+            }
+
+            if (returnBars.length >= remaining) {
+                returnBars = returnBars.slice(returnBars.length - remaining);
+                window.BarLimitManager.setBarCount(genKey, maxBarsLimit);
+                hitLimit = true;
+            } else {
+                window.BarLimitManager.incrementBarCount(genKey, returnBars.length);
+            }
+
+            // Sync with global _barsCache
+            if (!window._barsCache) window._barsCache = {};
+            const curCache = window._barsCache[genKey] || [];
+            const bMap = new Map();
+            for (const b of curCache) bMap.set(b.time, b);
+            for (const b of returnBars) bMap.set(b.time, b);
+            window._barsCache[genKey] = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
+
+            if (returnBars.length > 0) {
+                const oldestSec = Math.floor(returnBars[0].time / 1000);
+                window.BarLimitManager.setOldestBar(genKey, oldestSec);
+            }
+
+            if (hitLimit) {
+                const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+                window.BarLimitManager.onLimitBoundaryReached(genKey, oldestSec);
+                cb(returnBars, { noData: true });
+                return;
+            }
+        }
+
+        cb(returnBars, { noData: false });
+    }
+}
+
+
+
+
+function arrowToTVBars(arrowResult, resolution = '', symbolInfo = null) {
+    const bars = [];
+    const seenTimes = new Set();
+    
+    const resString = resolution ? resolution.toString() : '';
+    const sfx = resolution ? resolutionToSuffix(resolution) : '';
+    const isDWM = resString.includes('D') || resString.includes('W') || resString.includes('M') || sfx === 'D';
+    const isMcx = isMcxSymbolInfo(symbolInfo);
+    
+    for (const row of arrowResult) {
+        let t = Number(row.time);
+        
+        if (isDWM) {
+            // Daily/Weekly/Monthly Parquet files ALREADY have true 00:00:00 UTC timestamps.
+            // DO NOT subtract 5.5 hours, otherwise it pushes Monday to Sunday!
+            const d = new Date(t);
+            d.setUTCHours(0, 0, 0, 0);
+            t = d.getTime();
+        } else {
+            // Intraday Parquet files store "09:15 IST" as "09:15 UTC" (pseudo-UTC)
+            // Subtract 5.5 hours to convert back to true UTC
+            t -= 19800000;
+
+            // Strictly filter out non-RTH (Regular Trading Hours) bars to match TradingView RTH sessions
+            const istDate = new Date(t + 19800000);
+            const mins = istDate.getUTCHours() * 60 + istDate.getUTCMinutes();
+            if (isMcx) {
+                if (mins < 540 || mins > 1435) continue; // MCX: 09:00 - 23:55 IST (covers winter & summer)
+            } else {
+                if (mins < 555 || mins >= 930) continue;  // NSE/BSE: 09:15 - 15:30 IST (full market session)
+            }
+        }
+        
+        if (seenTimes.has(t)) continue;
+        seenTimes.add(t);
+        
+        bars.push({
+            time:   t,
+            open:   Number(row.open),
+            high:   Number(row.high),
+            low:    Number(row.low),
+            close:  Number(row.close),
+            volume: Number(row.volume),
+        });
+    }
+    return bars;
+}
+
+window.triggerTvCacheReset = (symbol) => {
+    console.log('[datafeed] triggerTvCacheReset notice for:', symbol || 'all');
+    // IMPORTANT: Do NOT invoke onResetCacheNeededCallback() here!
+    // In TradingView's direct transport, invoking onResetCacheNeededCallback causes the library
+    // to execute unsubscribeBars() and permanently unhook the active chart from real-time streaming.
+    // Real-time ticks stream continuously and self-heal automatically without dropping subscriptions.
+};
+
+/**
+ * Tracks chart visibility, window focus, and pointer/keyboard activity across both
+ * the main window and the TradingView chart iframe so active focused viewing delivers
+ * raw 0ms MT5-like tick-by-tick repaints, while background/unattended tabs conserve heap.
+ */
+const TVFocusTracker = (function () {
+    const IDLE_THRESHOLD_MS = 15 * 60 * 1000; // 15 min unattended -> background eco throttle
+    const ACTIVITY_EVENTS = ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'];
+    const resumeCallbacks = new Set();
+    let lastActivityTime = Date.now();
+    let iframePollTimer = null;
+
+    const markActive = () => {
+        lastActivityTime = Date.now();
+    };
+
+    const notifyResumeIfVisible = () => {
+        if (typeof document !== 'undefined' && !document.hidden) {
+            markActive();
+            resumeCallbacks.forEach((cb) => {
+                try { cb(); } catch (_) {}
+            });
+        }
+    };
+
+    const attachDocListeners = (doc) => {
+        if (!doc || doc.__tvFocusActivityHooked) return;
+        doc.__tvFocusActivityHooked = true;
+        ACTIVITY_EVENTS.forEach((evt) => {
+            try { doc.addEventListener(evt, markActive, { passive: true, capture: true }); } catch (_) {}
+        });
+    };
+
+    const ensureIframeHooked = () => {
+        try {
+            const iframe = document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe[id^="tradingview_"]');
+            if (iframe && iframe.contentDocument) {
+                attachDocListeners(iframe.contentDocument);
+            }
+        } catch (_) {}
+    };
+
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+        attachDocListeners(document);
+        window.addEventListener('focus', notifyResumeIfVisible, { passive: true });
+        document.addEventListener('visibilitychange', notifyResumeIfVisible, { passive: true });
+        ensureIframeHooked();
+        iframePollTimer = setInterval(ensureIframeHooked, 5000);
+    }
+
+    return {
+        isFocusedAndActive() {
+            if (typeof document === 'undefined') return true;
+            if (document.hidden) return false;
+            ensureIframeHooked();
+            const hasFocus = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+            const isIdle = (Date.now() - lastActivityTime) >= IDLE_THRESHOLD_MS;
+            return hasFocus && !isIdle;
+        },
+        getAdaptiveThrottleMs() {
+            const pMem = (typeof window !== 'undefined' && window.performance) ? window.performance.memory : null;
+            const usedMB = pMem ? (pMem.usedJSHeapSize / (1024 * 1024)) : 0;
+            const isIdle = (Date.now() - lastActivityTime) >= IDLE_THRESHOLD_MS;
+
+            if (typeof document !== 'undefined' && document.hidden) {
+                // Background tab: keep indicators & strategies fed at 10 Hz while memory is healthy,
+                // step down to gentle eco mode only if heap grows or user has been idle overnight.
+                return (usedMB >= 1200 || isIdle) ? 400 : 100;
+            }
+            if (usedMB >= 2000) {
+                return 250; // Elevated heap protection: 4fps cap
+            }
+            if (isIdle && (typeof document === 'undefined' || typeof document.hasFocus !== 'function' || !document.hasFocus())) {
+                return 300; // Unattended idle overnight
+            }
+            // Active / visible viewing (including multi-monitor or interacting with side panels):
+            // 0ms raw tick-by-tick dispatch so chart, indicators, and strategies receive every tick instantly.
+            return 0;
+        },
+        onResume(cb) {
+            resumeCallbacks.add(cb);
+            return () => resumeCallbacks.delete(cb);
+        }
+    };
+})();
+window.TVFocusTracker = TVFocusTracker;
+
+/**
+ * Shared real-time bar dispatcher used by both MT5 and Fyers subscriptions.
+ * Accumulates every tick cleanly and dispatches immediately (0ms) when focused,
+ * or adaptively throttles with a trailing-edge flush when unfocused/hidden/idle.
+ */
+function createAdaptiveRealtimeDispatcher(onRealtimeCallback, getFloorTime = null) {
+    let lastDispatchTime = 0;
+    let lastEmittedBarTime = Number(typeof getFloorTime === 'function' ? getFloorTime() : 0) || 0;
+    let throttleTimer = null;
+    let pendingBar = null;
+    let disposed = false;
+
+    const getEffectiveFloor = () => {
+        const ext = Number(typeof getFloorTime === 'function' ? getFloorTime() : 0) || 0;
+        if (ext > lastEmittedBarTime) lastEmittedBarTime = ext;
+        return lastEmittedBarTime;
+    };
+
+    const emitSafe = (barToSend) => {
+        if (disposed || !barToSend) return;
+        const bTime = Number(barToSend.time || 0);
+        if (!(bTime > 0) || bTime < getEffectiveFloor()) {
+            return;
+        }
+        lastEmittedBarTime = bTime;
+        lastDispatchTime = performance.now();
+        onRealtimeCallback(barToSend);
+    };
+
+    const flushPending = () => {
+        if (throttleTimer) {
+            clearTimeout(throttleTimer);
+            throttleTimer = null;
+        }
+        if (!disposed && pendingBar) {
+            const barToSend = pendingBar;
+            pendingBar = null;
+            emitSafe(barToSend);
+        }
+    };
+
+    const unlistenResume = TVFocusTracker.onResume(() => {
+        if (!disposed && pendingBar) {
+            flushPending();
+        }
+    });
+
+    return {
+        dispatch(bar, forceImmediate = false) {
+            if (disposed || !bar) return;
+            const bTime = Number(bar.time || 0);
+            if (!(bTime > 0) || bTime < getEffectiveFloor()) {
+                return;
+            }
+            if (pendingBar && bTime > pendingBar.time) {
+                flushPending();
+            }
+
+            const throttleMs = forceImmediate ? 0 : TVFocusTracker.getAdaptiveThrottleMs();
+
+            if (throttleMs <= 0) {
+                if (throttleTimer) {
+                    clearTimeout(throttleTimer);
+                    throttleTimer = null;
+                }
+                pendingBar = null;
+                emitSafe({ ...bar });
+                return;
+            }
+
+            const now = performance.now();
+            const elapsed = now - lastDispatchTime;
+            if (elapsed >= throttleMs) {
+                if (throttleTimer) {
+                    clearTimeout(throttleTimer);
+                    throttleTimer = null;
+                }
+                pendingBar = null;
+                emitSafe({ ...bar });
+            } else {
+                pendingBar = { ...bar };
+                if (!throttleTimer) {
+                    throttleTimer = setTimeout(flushPending, Math.max(16, throttleMs - elapsed));
+                }
+            }
+        },
+        cleanup() {
+            disposed = true;
+            if (throttleTimer) {
+                clearTimeout(throttleTimer);
+                throttleTimer = null;
+            }
+            pendingBar = null;
+            unlistenResume();
+        }
+    };
+}
+
+/** Synchronously updates global latest price caches so downstream indicators/UI always see live ticks immediately. */
+function syncGlobalLivePrice(symbolInfo, cleanSym, price) {
+    if (!price || isNaN(price) || price <= 0) return;
+    if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
+    const p = Number(price);
+    window._tvCurrentLastPrice = p;
+    if (cleanSym) window._tvLatestMarketPrice[cleanSym] = p;
+    if (symbolInfo) {
+        if (symbolInfo.name) {
+            const up = symbolInfo.name.toUpperCase();
+            window._tvLatestMarketPrice[up] = p;
+            window._tvLatestMarketPrice[up.replace(/^[A-Z0-9_-]+:/, '')] = p;
+        }
+        if (symbolInfo.ticker) {
+            window._tvLatestMarketPrice[symbolInfo.ticker.toUpperCase()] = p;
+        }
+    }
+}
+
+// -----------------------------------------------------------------------
+// THE DATAFEED
+// -----------------------------------------------------------------------
+const Datafeed = {
+    onReady: (callback) => {
+        if (typeof window.getExchangesConfig === 'function') {
+            configurationData.exchanges = window.getExchangesConfig();
+        }
+        setTimeout(() => callback(configurationData));
+    },
+
+    searchSymbols: async (userInput, exchange, symbolType, onResultReadyCallback) => {
+        const query = (userInput || '').toUpperCase().trim();
+        const results = [];
+        const popMap = { 'XAUUSD':1, 'EURUSD':2, 'GBPUSD':3, 'USDJPY':4, 'US30':5, 'USTEC':6, 'US500':7, 'BTCUSD':8, 'NIFTY50-INDEX':9, 'BANKNIFTY-INDEX':10, 'SENSEX-INDEX':11, 'FINNIFTY-INDEX':12, 'MIDCPNIFTY-INDEX':13 };
+
+        try {
+            const isIndianOnly = exchange === 'NSE' || exchange === 'BSE' || exchange === 'MCX';
+            const isMt5Allowed = !isIndianOnly;
+            const isIndianAllowed = !exchange || exchange === 'NSE' || exchange === 'BSE' || exchange === 'MCX';
+
+            // 1. MT5 Symbols Search Across All Matching Broker Fleet Accounts
+            if (isMt5Allowed && window.MT5API) {
+                try {
+                    let targetAccounts = [];
+                    const allAccounts = (window.MT5API.accounts && window.MT5API.accounts.length > 0)
+                        ? window.MT5API.accounts
+                        : [];
+
+                    if (exchange && exchange !== 'MT5') {
+                        // Specific broker exchange selected in dropdown (e.g. 'FUNDEDNEXT', 'THE 5%ERS', 'METAQUOTES')
+                        targetAccounts = allAccounts.filter(a => {
+                            const cleanEx = window.MT5API.getCleanBrokerExchange(a);
+                            return cleanEx === exchange || 
+                                   (a.server && a.server.toUpperCase().includes(exchange)) ||
+                                   (a.nickname && a.nickname.toUpperCase().includes(exchange));
+                        });
+                    } else {
+                        // 'All sources' or generic 'MT5' selected -> include all connected fleet accounts
+                        targetAccounts = allAccounts;
+                    }
+
+                    // Fallback to active account if targetAccounts is empty
+                    if (targetAccounts.length === 0) {
+                        const active = window.MT5API.getActiveAccount();
+                        if (active) targetAccounts = [active];
+                    }
+
+                    const limitPerAccount = exchange ? 120 : (query ? 40 : 20);
+
+                    // Fetch symbols for each target account concurrently
+                    await Promise.all(targetAccounts.map(async (acc) => {
+                        try {
+                            const cleanEx = window.MT5API.getCleanBrokerExchange(acc);
+                            const syms = await window.MT5API.fetchSymbols(query, symbolType || '', acc.id);
+                            if (syms && syms.length > 0) {
+                                syms.slice(0, limitPerAccount).forEach(s => {
+                                    const symName = s.symbol || s.name;
+                                    const fullSym = `${cleanEx}:${symName}`;
+                                    results.push({
+                                        symbol: symName,
+                                        ticker: fullSym,
+                                        full_name: fullSym,
+                                        description: s.description || `${cleanEx} ${symName}`,
+                                        exchange: cleanEx,
+                                        type: s.type || s.category || 'forex'
+                                    });
+                                });
+                            }
+                        } catch (accErr) {
+                            console.warn('[datafeed] Error searching account:', acc.id, accErr);
+                        }
+                    }));
+                } catch (mt5Err) {
+                    console.warn('[datafeed] MT5 searchSymbols notice:', mt5Err);
+                }
+            }
+
+            // 2. Pre-Indexed Indian Base Indices & Commodities
+            if (isIndianAllowed) {
+                const INDICES = [
+                    { symbol: 'NIFTY50-INDEX', full_name: 'NIFTY50-INDEX', description: 'NIFTY 50 Index', exchange: 'NSE', type: 'index' },
+                    { symbol: 'BANKNIFTY-INDEX', full_name: 'BANKNIFTY-INDEX', description: 'NIFTY Bank Index', exchange: 'NSE', type: 'index' },
+                    { symbol: 'FINNIFTY-INDEX', full_name: 'FINNIFTY-INDEX', description: 'NIFTY Financial Services Index', exchange: 'NSE', type: 'index' },
+                    { symbol: 'SENSEX-INDEX', full_name: 'SENSEX-INDEX', description: 'BSE SENSEX Index', exchange: 'BSE', type: 'index' },
+                    { symbol: 'MIDCPNIFTY-INDEX', full_name: 'MIDCPNIFTY-INDEX', description: 'NIFTY Midcap Select Index', exchange: 'NSE', type: 'index' },
+                    { symbol: 'CRUDEOIL', full_name: 'CRUDEOIL', description: 'Crude Oil Futures', exchange: 'MCX', type: 'futures' },
+                    { symbol: 'GOLD', full_name: 'GOLD', description: 'Gold Futures', exchange: 'MCX', type: 'futures' },
+                    { symbol: 'SILVER', full_name: 'SILVER', description: 'Silver Futures', exchange: 'MCX', type: 'futures' },
+                ];
+
+                INDICES.forEach(idx => {
+                    if (symbolType && symbolType !== idx.type) return;
+                    if (exchange && exchange !== idx.exchange) return;
+                    if (!query || idx.symbol.includes(query) || idx.description.toUpperCase().includes(query)) {
+                        results.push(idx);
+                    }
+                });
+
+                // 3. Deep Option Contracts (Searched on-demand only when user types strike/option/futures queries)
+                const isOptionQuery = query && (query.includes('CE') || query.includes('PE') || query.includes('FUT') || /\d{3,}/.test(query) || symbolType === 'option' || symbolType === 'futures');
+                if (isOptionQuery && window.SyncManager) {
+                    try {
+                        const expiries = await window.SyncManager.getAllExpiries();
+                        for (let exp of expiries) {
+                            for (let f of exp.files) {
+                                const filename = f.path.split('/').pop();
+                                const match = filename.match(/[A-Z]+.+?(\d{3,6})([CP]E)_/);
+                                if (match) {
+                                    const symbol = filename.split('_')[0];
+                                    if (symbol.includes(query)) {
+                                        const strike = parseInt(match[1], 10);
+                                        const type = match[2];
+                                        const typeDesc = type === 'CE' ? 'CALL' : 'PUT';
+                                        const baseName = symbol.replace(/\d.*/, '');
+                                        const desc = `${baseName} ${strike} ${typeDesc} (${exp.day} ${exp.monthLabel} ${exp.year})`;
+                                        results.push({
+                                            symbol: symbol,
+                                            ticker: symbol,
+                                            full_name: symbol,
+                                            description: desc,
+                                            exchange: (exp.baseTicker || "NSE_").split('_')[0],
+                                            type: "option"
+                                        });
+                                        if (results.length > 60) break;
+                                    }
+                                }
+                            }
+                            if (results.length > 60) break;
+                        }
+                    } catch (_) {}
+                }
+            }
+        } catch(e) {
+            console.error("Search error", e);
+        }
+
+        // Deduplicate symbols by unique full_name (broker:symbol) so every broker's ticker is preserved!
+        const unique = [];
+        const seen = new Set();
+        for (let r of results) {
+            const k = (r.full_name || r.ticker || `${r.exchange}:${r.symbol}`).toUpperCase();
+            if (!seen.has(k)) {
+                seen.add(k);
+                unique.push(r);
+            }
+        }
+
+        // Intelligent Ranking:
+        // Rank 1: Exact symbol match (e.g. XAUUSD)
+        // Rank 2: Active broker's exact symbol match gets precedence
+        // Rank 3: Symbol starts with query
+        // Rank 4: Description contains query
+        // Rank 5: Popularity priority booster
+        if (query) {
+            const activeAcc = window.MT5API ? window.MT5API.getActiveAccount() : null;
+            const activeBroker = activeAcc && window.MT5API ? window.MT5API.getCleanBrokerExchange(activeAcc) : '';
+
+            unique.sort((a, b) => {
+                const aSym = a.symbol.toUpperCase();
+                const bSym = b.symbol.toUpperCase();
+
+                // 1. Exact match always wins
+                const aIsExact = (aSym === query);
+                const bIsExact = (bSym === query);
+                if (aIsExact && !bIsExact) return -1;
+                if (bIsExact && !aIsExact) return 1;
+
+                // If both exact match, active broker's ticker ranks first
+                if (aIsExact && bIsExact && activeBroker) {
+                    if (a.exchange === activeBroker && b.exchange !== activeBroker) return -1;
+                    if (b.exchange === activeBroker && a.exchange !== activeBroker) return 1;
+                }
+
+                // 2. Starts with query
+                const aStarts = aSym.startsWith(query);
+                const bStarts = bSym.startsWith(query);
+                if (aStarts && !bStarts) return -1;
+                if (!aStarts && bStarts) return 1;
+
+                // 3. Popularity booster
+                const aPop = popMap[aSym] || 99;
+                const bPop = popMap[bSym] || 99;
+                if (aPop !== bPop) return aPop - bPop;
+
+                return (a.full_name || aSym).localeCompare(b.full_name || bSym);
+            });
+        }
+
+        onResultReadyCallback(unique.slice(0, 120));
+    },
+
+    resolveSymbol: (symbolName, onSymbolResolvedCallback, onResolveErrorCallback) => {
+        let exchange = 'NSE';
+        let session = '0915-1530'; // Standard NSE/BSE trading hours
+        
+        let isLive = false;
+        let actualName = symbolName;
+        if (symbolName.includes('|LIVE')) {
+            isLive = true;
+            actualName = symbolName.split('|')[0];
+        }
+
+        // MT5 Forex, Commodity, Index & Stock Symbols Resolution
+        const parts = actualName.split(':');
+        const prefix = parts.length > 1 ? parts[0].toUpperCase().trim() : '';
+        const cleanUpper = parts[parts.length - 1].toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const MT5_POPULAR = ['EURUSD', 'GBPUSD', 'USDJPY', 'USDCHF', 'USDCAD', 'AUDUSD', 'NZDUSD', 'XAUUSD', 'XAGUSD', 'US30', 'USTEC', 'US500', 'DE40', 'UK100', 'AAPL', 'TSLA', 'NVDA', 'BTCUSD', 'ETHUSD', 'WTI', 'BRENT', 'XTIUSD', 'XBRUSD', 'USOIL', 'UKOIL', 'NGAS', 'NAS100', 'SP500', 'GER40', 'DJ30'];
+        const KNOWN_BROKERS = ['DERIV', 'THE 5%ERS', 'FUNDEDNEXT', 'FTMO', 'EXNESS', 'IC MARKETS', 'PEPPERSTONE', 'VANTAGE', 'METAQUOTES', 'OCTAFX', 'XM', 'FBS', 'HFM', 'AVATRADE', 'ROBOFOREX', 'TICKMILL', 'FXPRO', 'IG'];
+        const isKnownBrokerPrefix = prefix === 'MT5' || KNOWN_BROKERS.includes(prefix) || (prefix && prefix !== 'NSE' && prefix !== 'BSE' && prefix !== 'MCX' && window.MT5API && window.MT5API.accounts && window.MT5API.accounts.some(a => (window.MT5API.getCleanBrokerExchange(a) === prefix) || (a.server && a.server.toUpperCase().includes(prefix))));
+        const isMt5 = isKnownBrokerPrefix ||
+                      actualName.startsWith('MT5:') ||
+                      (window.MT5API && window.MT5API.isMt5Symbol(actualName)) ||
+                      MT5_POPULAR.some(s => cleanUpper.startsWith(s));
+
+        if (isMt5) {
+            const cleanSym = actualName.split(':').pop().toUpperCase().trim();
+            const acc = window.MT5API ? window.MT5API.getActiveAccount() : null;
+            let brokerExchange = '';
+            if (prefix && prefix !== 'MT5' && prefix !== 'NSE' && prefix !== 'BSE' && prefix !== 'MCX') {
+                brokerExchange = prefix;
+                if (window.MT5API && window.MT5API.accounts) {
+                    const resolved = typeof window.MT5API.resolveAccountForExchange === 'function'
+                        ? window.MT5API.resolveAccountForExchange(prefix)
+                        : window.MT5API.accounts.find(a => {
+                            const cleanEx = window.MT5API.getCleanBrokerExchange(a);
+                            return cleanEx === prefix ||
+                                (a.server && a.server.toUpperCase().includes(prefix)) ||
+                                (a.nickname && a.nickname.toUpperCase().includes(prefix));
+                        });
+                    if (resolved) {
+                        brokerExchange = window.MT5API.getCleanBrokerExchange(resolved);
+                        if (String(resolved.id) !== String(window.MT5API.activeAccountId)) {
+                            window.MT5API.setActiveAccount(resolved.id, null, true);
+                        }
+                    }
+                }
+            } else if (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function') {
+                brokerExchange = window.MT5API.getCleanBrokerExchange(acc);
+            } else {
+                brokerExchange = acc ? (acc.server || 'MT5').split(/[-_\s]/)[0].toUpperCase() : 'MT5';
+            }
+            const symInfo = window.MT5API ? window.MT5API.getSymbolInfo(cleanSym) : null;
+
+            const proceedWithSymbol = (info) => {
+                const mkt = window.getMarketStatus ? window.getMarketStatus(cleanSym) : null;
+
+                // Default to 2 decimals unless symbol/price is low (< 20, e.g. non-JPY FX or small-unit assets)
+                const rawSymScale = (info && info.pricescale)
+                    ? Number(info.pricescale)
+                    : ((info && Number.isFinite(Number(info.digits))) ? Math.pow(10, Number(info.digits)) : 0);
+                let livePx = Number((info && (info.bid || info.ask || info.last)) || 0);
+                if (!(livePx > 0) && window.MT5API && window.MT5API.quotes && typeof window.MT5API.quotes.get === 'function') {
+                    const q = window.MT5API.quotes.get(cleanSym);
+                    if (q) livePx = Number(q.bid || q.ask || q.last || 0);
+                }
+                const isHighPxName = /(BTC|ETH|SOL|BNB|XAU|XAG|OIL|WTI|BRENT|US30|US500|USTEC|NAS|SPX|DJ|DE40|UK100|GER40|NIFTY|BANKNIFTY|VIX|JPY)/i.test(cleanSym);
+                const isLowFxPair = !isHighPxName && /^(EUR|GBP|AUD|NZD|USD|CAD|CHF){2}/i.test(cleanSym);
+                let priceScale = 100;
+                if (livePx > 0) {
+                    if (livePx >= 20) {
+                        priceScale = rawSymScale > 0 ? Math.min(rawSymScale, 100) : 100;
+                    } else if (livePx >= 2) {
+                        priceScale = rawSymScale > 0 ? Math.min(rawSymScale, 1000) : 1000;
+                    } else {
+                        priceScale = rawSymScale > 0 ? rawSymScale : 100000;
+                    }
+                } else if (isHighPxName) {
+                    priceScale = rawSymScale > 0 ? Math.min(rawSymScale, 100) : 100;
+                } else if (isLowFxPair) {
+                    priceScale = rawSymScale > 0 ? rawSymScale : 100000;
+                } else if (rawSymScale > 0) {
+                    priceScale = Math.min(rawSymScale, 100);
+                }
+
+                let assetType = 'forex';
+                if (info && info.type) {
+                    assetType = info.type;
+                } else if (cleanSym.includes('XAU') || cleanSym.includes('XAG') || cleanSym.includes('OIL')) {
+                    assetType = 'commodity';
+                } else if (cleanSym.includes('30') || cleanSym.includes('100') || cleanSym.includes('500') || cleanSym.includes('DE40')) {
+                    assetType = 'index';
+                } else if (cleanSym.includes('BTC') || cleanSym.includes('ETH')) {
+                    assetType = 'crypto';
+                }
+
+                const desc = info && info.description ? info.description : cleanSym;
+                const sessionStr = '24x7';
+                const tzStr = (info && info.timezone) ? info.timezone : (mkt ? mkt.timezone : 'Etc/UTC');
+
+                const earliestSec = (info && info.earliest_time) ? info.earliest_time : 1086912000;
+                const earliestMs = earliestSec * 1000;
+                const earliestDate = (info && info.earliest_date) ? info.earliest_date : '2004-06-11';
+
+                if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
+                window._symbolEarliestTime[cleanSym] = earliestMs;
+                if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
+                window._symbolEarliestDate[cleanSym] = earliestDate;
+
+                const fullSymbolName = brokerExchange ? `${brokerExchange}:${cleanSym}` : cleanSym;
+                const symbolInfo = {
+                    name: fullSymbolName,
+                    ticker: fullSymbolName,
+                    full_name: fullSymbolName,
+                    isLive: true,
+                    description: desc,
+                    type: assetType,
+                    exchange: brokerExchange,
+                    listed_exchange: brokerExchange,
+                    format: 'price',
+                    session: sessionStr,
+                    timezone: tzStr,
+                    minmov: 1,
+                    pricescale: priceScale,
+                    has_intraday: true,
+                    visible_plots_set: 'ohlcv',
+                    has_empty_bars: false,
+                    has_daily: true,
+                    has_weekly_and_monthly: true,
+                    supported_resolutions: ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'],
+                    intraday_multipliers: ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240'],
+                    has_seconds: false,
+                    volume_precision: 2,
+                    data_status: 'streaming',
+                    earliest_time: earliestSec,
+                    earliest_time_ms: earliestMs,
+                    earliest_date: earliestDate
+                };
+                setTimeout(() => onSymbolResolvedCallback(symbolInfo));
+            };
+
+            if (!symInfo && window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
+                window.MT5API.fetchSymbolInfo(cleanSym).then(fetched => {
+                    proceedWithSymbol(fetched || symInfo);
+                }).catch(() => {
+                    proceedWithSymbol(symInfo);
+                });
+            } else {
+                proceedWithSymbol(symInfo);
+            }
+            return;
+        }
+        
+        if (actualName.includes('SENSEX') || actualName.includes('BANKEX')) {
+            exchange = 'BSE';
+        } else if (actualName.includes('CRUDE') || actualName.includes('GOLD') || actualName.includes('SILVER') || actualName.includes('NATURALGAS') || actualName.includes('NATGASMINI') || actualName.includes('COPPER') || actualName.includes('ZINC')) {
+            exchange = 'MCX';
+            session = '0900-2355:23456'; // MCX trading hours Mon-Fri (up to 23:55 IST in winter)
+        } else {
+            session = '0915-1530:23456'; // Standard NSE/BSE trading hours Mon-Fri
+        }
+
+        const isMcx = exchange === 'MCX';
+        let symType = 'option';
+        if (actualName.includes('INDEX')) {
+            symType = 'index';
+        } else if (actualName.includes('FUT') || (isMcx && !actualName.endsWith('CE') && !actualName.endsWith('PE'))) {
+            symType = 'futures';
+        }
+
+        const mktIndian = window.getMarketStatus ? window.getMarketStatus(actualName) : null;
+        const sessionIndian = mktIndian ? mktIndian.session : session;
+        const tzIndian = mktIndian ? mktIndian.timezone : 'Asia/Kolkata';
+
+        const symbolInfo = {
+            name: actualName,
+            ticker: actualName,
+            full_name: `${exchange}:${actualName}`,
+            isLive: isLive,
+            description: actualName,
+            type: symType,
+            exchange: exchange,
+            listed_exchange: exchange,
+            session: sessionIndian,
+            timezone: tzIndian,
+            minmov: 1,
+            pricescale: 100,
+            has_intraday: true,
+            has_empty_bars: false,
+            has_daily: true,
+            has_weekly_and_monthly: false,
+            supported_resolutions: configurationData.supported_resolutions,
+            intraday_multipliers: ['1', '5', '60'],
+            has_seconds: true,
+            seconds_multipliers: ['5'],
+            volume_precision: 0,
+            data_status: 'streaming',
+        };
+        setTimeout(() => onSymbolResolvedCallback(symbolInfo));
+    },
+
+    // ==================================================================
+    // getBars — the core data-loading method
+    //
+    // Design decisions based on TradingView docs + DuckDB-WASM constraints:
+    //
+    // 1. TradingView says: "countBack has higher priority than from".
+    //    So if the [from,to) range has no data, we MUST return the latest
+    //    countBack bars from wherever they exist in the file.
+    //
+    // 2. DuckDB-WASM crashes with "memory access out of bounds" when
+    //    running queries against HTTP-served Parquet files. To fix this,
+    //    we download each Parquet file ONCE into an ArrayBuffer cache,
+    //    mount it into DuckDB's Virtual File System, and query it locally.
+    //
+    // 3. We use a SINGLE code path for both "data in range" and "data
+    //    not in range" scenarios. No separate "forceful fetch" path.
+    // ==================================================================
+    resolveParquetFiles: async (symbolInfo, resolution, qFrom, qTo) => {
+        const fileSuffix = resolutionToSuffix(resolution);
+        let allFiles = [];
+        try {
+            const expiries = await window.SyncManager.getAllExpiries();
+            const cleanSym = symbolInfo.name.replace(/^[A-Z]+:/, '');
+            const isMcx = symbolInfo.exchange === 'MCX';
+
+            for (let exp of expiries) {
+                // Determine approximate time bounds for this folder
+                let endT = Math.floor(exp.dateObjValue / 1000) + 86400;
+                let startT = endT - (100 * 86400); // Default to 100 days
+                
+                if (exp.trackerData) {
+                    if (exp.trackerData.start_date) {
+                        startT = new Date(exp.trackerData.start_date).getTime() / 1000;
+                    }
+                    if (exp.trackerData.end_date) {
+                        endT = new Date(exp.trackerData.end_date).getTime() / 1000 + 86400;
+                    }
+                }
+
+                // Check base asset match!
+                const expBase = exp.baseTicker.replace('NSE_', '').replace('BSE_', '').replace('MCX_', '').replace('_INDEX', '');
+                const expSym = (exp.trackerData && exp.trackerData.symbol) ? exp.trackerData.symbol : expBase;
+
+                let matchesBase = false;
+                if (cleanSym.startsWith(expSym)) {
+                    if (expSym === 'CRUDEOIL' && cleanSym.startsWith('CRUDEOILM')) {
+                        matchesBase = false;
+                    } else if (expSym === 'GOLD' && cleanSym.startsWith('GOLDM')) {
+                        matchesBase = false;
+                    } else if (expSym === 'SILVER' && cleanSym.startsWith('SILVERM')) {
+                        matchesBase = false;
+                    } else if (expSym === 'NATURALGAS' && cleanSym.startsWith('NATGASMINI')) {
+                        matchesBase = false;
+                    } else {
+                        matchesBase = true;
+                    }
+                } else if (expBase && cleanSym.startsWith(expBase)) {
+                    if (expBase === 'CRUDEOIL' && cleanSym.startsWith('CRUDEOILM')) {
+                        matchesBase = false;
+                    } else if (expBase === 'GOLD' && cleanSym.startsWith('GOLDM')) {
+                        matchesBase = false;
+                    } else if (expBase === 'SILVER' && cleanSym.startsWith('SILVERM')) {
+                        matchesBase = false;
+                    } else if (expBase === 'NATURALGAS' && cleanSym.startsWith('NATGASMINI')) {
+                        matchesBase = false;
+                    } else {
+                        matchesBase = true;
+                    }
+                }
+                if (!matchesBase) continue;
+                
+                // For options contracts, check expiry matching
+                if (symbolInfo.type !== 'index' && symbolInfo.type !== 'futures') {
+                    let expCode = exp.expiryCode;
+                    let monthCode = null;
+                    if (exp.dateStr && exp.dateStr.length >= 6) {
+                        const m = parseInt(exp.dateStr.slice(4, 6), 10);
+                        const monthNames = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                        monthCode = monthNames[m];
+                    }
+                    
+                    let matchesExp = false;
+                    if (expCode && cleanSym.includes(expCode)) {
+                        matchesExp = true;
+                    }
+                    if (monthCode && cleanSym.includes(monthCode)) {
+                        matchesExp = true;
+                    }
+                    if (exp.dateStr && exp.dateStr.length >= 4) {
+                        const yy = exp.dateStr.slice(2, 4);
+                        if (!cleanSym.includes(yy)) {
+                            matchesExp = false;
+                        }
+                    }
+                    if (!matchesExp) continue;
+                }
+
+                if (exp.files && exp.files.length > 0) {
+                    for (let f of exp.files) {
+                        const filename = f.path.split('/').pop();
+                        
+                        const dateMatch = filename.match(/_(\d{4}-\d{2}-\d{2})_to_(\d{4}-\d{2}-\d{2})\.parquet/);
+                        if (!dateMatch) continue;
+                        
+                        if (!filename.includes(`_${fileSuffix}_`)) {
+                            if (fileSuffix === 'D' && filename.includes(`_1D_`)) {} 
+                            else if (fileSuffix === '1D' && filename.includes(`_D_`)) {}
+                            else continue;
+                        }
+                        
+                        const fStart = new Date(dateMatch[1]).getTime() / 1000;
+                        const fEnd = (new Date(dateMatch[2]).getTime() / 1000) + 86400;
+                        
+                        let isMatch = false;
+                        let priority = 0;
+                        
+                        if (symbolInfo.type === 'futures') {
+                            if (filename.startsWith(cleanSym + '_')) {
+                                isMatch = true; priority = 10;
+                            } else if (filename.includes('FUT_')) {
+                                const prefix = cleanSym.replace(/\d{2}[A-Z]{3}FUT/, '');
+                                if (filename.startsWith(prefix)) {
+                                    isMatch = true; priority = 1;
+                                }
+                            }
+                        } else if (symbolInfo.type === 'index') {
+                            if (filename.startsWith(cleanSym + '_')) {
+                                isMatch = true; priority = 10;
+                            }
+                        } else { // Option
+                            if (filename.startsWith(cleanSym + '_')) {
+                                isMatch = true; priority = 10;
+                            }
+                        }
+                        
+                        if (isMatch && !allFiles.find(x => x.path === f.path)) {
+                            allFiles.push({ path: f.path, fStart, fEnd, priority, filename });
+                        }
+                    }
+                } else {
+                    // FAST PATH: Construct dynamic Parquet filename from tracker metadata (0 Tree API calls!)
+                    let endDateStr = '';
+                    let startDateStr = '';
+                    if (exp.trackerData && exp.trackerData.end_date) {
+                        endDateStr = exp.trackerData.end_date;
+                    } else if (exp.dateStr) {
+                        endDateStr = `${exp.dateStr.slice(0,4)}-${exp.dateStr.slice(4,6)}-${exp.dateStr.slice(6,8)}`;
+                    }
+                    if (exp.trackerData && exp.trackerData.start_date) {
+                        startDateStr = exp.trackerData.start_date;
+                    } else if (endDateStr) {
+                        const parts = endDateStr.split('-').map(Number);
+                        const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+                        d.setUTCDate(d.getUTCDate() - 100);
+                        startDateStr = `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}-${String(d.getUTCDate()).padStart(2,'0')}`;
+                    }
+                    
+                    const fStart = new Date(startDateStr).getTime() / 1000;
+                    const fEnd = (new Date(endDateStr).getTime() / 1000) + 86400;
+                    
+                    if (startDateStr && endDateStr) {
+                        let targetSym = cleanSym;
+                        if (symbolInfo.type === 'futures' && !targetSym.endsWith('FUT')) {
+                            if (isMcx) {
+                                const m = parseInt(exp.dateStr.slice(4, 6), 10);
+                                const nextM = (m % 12) + 1;
+                                let yyNum = parseInt(exp.dateStr.slice(2, 4), 10);
+                                if (m === 12) yyNum = (yyNum + 1) % 100;
+                                const yyStr = String(yyNum).padStart(2, '0');
+                                const monthNames = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                                targetSym = `${expSym}${yyStr}${monthNames[nextM]}FUT`;
+                            } else {
+                                const yy = exp.dateStr.slice(2, 4);
+                                targetSym = `${expSym}${yy}${exp.expiryCode || 'OCT'}FUT`;
+                            }
+                        }
+                        let targetSuffix = fileSuffix;
+                        if ((fileSuffix === 'D' || fileSuffix === '1D') && exp.trackerData && exp.trackerData.timeframes) {
+                            const tfList = String(exp.trackerData.timeframes).split('|').map(t => t.trim());
+                            if (tfList.includes('1D')) targetSuffix = '1D';
+                            else if (tfList.includes('D')) targetSuffix = 'D';
+                        }
+                        const filename = `${targetSym}_${targetSuffix}_${startDateStr}_to_${endDateStr}.parquet`;
+                        const path = `${exp.baseTicker}/option_data/parquet/${exp.folderPath}/${filename}`;
+                        if (!allFiles.find(x => x.path === path)) {
+                            allFiles.push({ path, fStart, fEnd, priority: 10, filename });
+                        }
+                    }
+                }
+            }
+            
+            // For index and futures:
+            // Continuous symbols across multiple expiries should have candidate files sorted newest first.
+            if (symbolInfo.type === 'index' || symbolInfo.type === 'futures') {
+                let candidateFiles = allFiles.filter(f => f.fStart <= qTo);
+                if (candidateFiles.length === 0) {
+                    candidateFiles = allFiles;
+                }
+                candidateFiles.sort((a, b) => b.priority - a.priority || b.fEnd - a.fEnd);
+                let selected = candidateFiles.slice(0, 4);
+                console.log("[resolveSymbolFiles] index/futures selected:", selected);
+                return selected.map(f => {
+                    const baseTicker = f.path.split('/')[0];
+                    return `https://huggingface.co/datasets/deep776/FYERS_${baseTicker}/resolve/main/${f.path}`;
+                });
+            }
+            
+            // For options:
+            let intersecting = allFiles.filter(f => f.fEnd >= qFrom && f.fStart <= qTo);
+            if (intersecting.length === 0) {
+                let pastFiles = allFiles.filter(f => f.fStart <= qTo);
+                if (pastFiles.length > 0) {
+                    pastFiles.sort((a, b) => b.fEnd - a.fEnd);
+                    const newestEnd = pastFiles[0].fEnd;
+                    intersecting = pastFiles.filter(f => f.fEnd === newestEnd);
+                }
+            }
+            if (intersecting.length === 0 && allFiles.length > 0) {
+                intersecting = allFiles;
+            }
+            intersecting.sort((a, b) => b.priority - a.priority || b.fEnd - a.fEnd);
+            let selected = intersecting.slice(0, 4);
+            return selected.map(f => {
+                const baseTicker = f.path.split('/')[0];
+                return `https://huggingface.co/datasets/deep776/FYERS_${baseTicker}/resolve/main/${f.path}`;
+            });
+            
+        } catch(e) {
+            console.error("Resolve error", e);
+            return [];
+        }
+    },
+
+    // Returns the absolute earliest timestamp (in seconds) across all Parquet files for a symbol
+    getEarliestParquetTime: async (symbolInfo) => {
+        try {
+            const expiries = await window.SyncManager.getAllExpiries();
+            const cleanSym = symbolInfo.name.replace(/^[A-Z]+:/, '');
+            let earliest = Infinity;
+            for (let exp of expiries) {
+                const expBase = exp.baseTicker.replace('NSE_', '').replace('BSE_', '').replace('MCX_', '').replace('_INDEX', '');
+                const expSym = (exp.trackerData && exp.trackerData.symbol) ? exp.trackerData.symbol : expBase;
+                if (!cleanSym.startsWith(expSym) && !cleanSym.startsWith(expBase)) continue;
+
+                if (exp.files && exp.files.length > 0) {
+                    for (let f of exp.files) {
+                        const filename = f.path.split('/').pop();
+                        if (!filename.startsWith(cleanSym)) continue;
+                        const dateMatch = filename.match(/_(\d{4}-\d{2}-\d{2})_to_/);
+                        if (dateMatch) {
+                            const fStart = new Date(dateMatch[1]).getTime() / 1000;
+                            if (fStart < earliest) earliest = fStart;
+                        }
+                    }
+                } else if (exp.trackerData && exp.trackerData.start_date) {
+                    const startT = new Date(exp.trackerData.start_date).getTime() / 1000;
+                    if (startT < earliest) earliest = startT;
+                } else if (exp.dateObjValue) {
+                    let endT = Math.floor(exp.dateObjValue / 1000) + 86400;
+                    let startT = endT - (100 * 86400);
+                    if (startT < earliest) earliest = startT;
+                }
+            }
+            return earliest;
+        } catch(e) {
+            return Infinity;
+        }
+    },
+
+    getBars: async (symbolInfo, resolution, periodParams, onHistoryCallback, onErrorCallback) => {
+        let { from, to, countBack, firstDataRequest } = periodParams;
+        const rawFrom = from;
+        const rawTo = to;
+        countBack = countBack || 300;
+
+        const maxBarsLimit = (window.BarLimitManager && typeof window.BarLimitManager.getLimit === 'function') 
+            ? window.BarLimitManager.getLimit() 
+            : 40000;
+        const generalCacheKey = getBarLimitCacheKey(symbolInfo, resolution);
+
+        // Ensure global bars cache is initialized
+        if (!window._barsCache) window._barsCache = {};
+
+        // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
+        if (firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length > 0) {
+            let cachedBars = window._barsCache[generalCacheKey];
+            const maxAllowedTime = Date.now() + 300000;
+            cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
+            if (cachedBars.length > maxBarsLimit) {
+                cachedBars = cachedBars.slice(cachedBars.length - maxBarsLimit);
+            }
+            window._barsCache[generalCacheKey] = cachedBars;
+
+            // Invalidate cache if an abnormal data gap (>3.5 calendar days) exists inside cached bars
+            let hasCacheGap = false;
+            for (let i = Math.max(0, cachedBars.length - 2000); i < cachedBars.length - 1; i++) {
+                const diffMs = cachedBars[i + 1].time - cachedBars[i].time;
+                if (diffMs > (86400 * 3.5 * 1000)) {
+                    hasCacheGap = true;
+                    break;
+                }
+            }
+
+            const lastCached = cachedBars[cachedBars.length - 1];
+            const intervalMs = (function(r) {
+                const s = String(r).toUpperCase().trim();
+                if (s === 'D' || s === '1D') return 86400 * 1000;
+                if (s === 'W' || s === '1W') return 86400 * 7 * 1000;
+                if (s === 'M' || s === '1M') return 86400 * 30 * 1000;
+                const n = parseInt(s, 10);
+                return (isNaN(n) || n <= 0 ? 60 : n * 60) * 1000;
+            })(resolution);
+            const isFresh = lastCached && ((Date.now() - lastCached.time) < (intervalMs * 1.5));
+
+            if (hasCacheGap) {
+                console.log(`[datafeed] Detected data gap inside cached bars for ${generalCacheKey}. Purging stale cache for fresh Parquet+Live stitch.`);
+                delete window._barsCache[generalCacheKey];
+            } else if (isFresh) {
+                if (window.BarLimitManager) {
+                    window.BarLimitManager.setBarCount(generalCacheKey, cachedBars.length);
+                    if (cachedBars.length > 0) {
+                        window.BarLimitManager.setOldestBar(generalCacheKey, Math.floor(cachedBars[0].time / 1000));
+                    }
+                }
+
+                const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
+                const acc = (window.MT5API && typeof window.MT5API.getActiveAccount === 'function') ? window.MT5API.getActiveAccount() : null;
+                const accId = acc ? acc.id : 'default';
+                const cacheKey = `MT5_${accId}_${cleanSym}_${resolution}`;
+                const unifiedKey = `${cleanSym}_${resolution}`;
+                if (!window._tvLastBar) window._tvLastBar = {};
+                const last = cachedBars[cachedBars.length - 1];
+                if (last) {
+                    const lastBarObj = {
+                        time: last.time,
+                        open: Number(last.open),
+                        high: Number(last.high),
+                        low: Number(last.low),
+                        close: Number(last.close),
+                        volume: Number(last.volume)
+                    };
+                    window._tvLastBar[cacheKey] = lastBarObj;
+                    window._tvLastBar[unifiedKey] = lastBarObj;
+                    if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
+                    window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
+                    window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
+                }
+
+                console.log(`[datafeed] Fast cache hit for fresh ${generalCacheKey}: returning ${cachedBars.length} bars directly.`);
+                setTimeout(() => {
+                    onHistoryCallback(cachedBars, { noData: false });
+                }, 0);
+                return;
+            }
+        }
+
+        // If not firstDataRequest, check if current symbol/resolution has already reached maxBarsLimit
+        if (!firstDataRequest && window.BarLimitManager) {
+            const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
+            if (currentLoaded >= maxBarsLimit) {
+                console.warn(`[datafeed] Hardcore bar limit reached for ${generalCacheKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
+                window.BarLimitManager.onLimitBoundaryReached(generalCacheKey);
+                onHistoryCallback([], { noData: true });
+                return;
+            }
+        }
+        
+        // 1. MT5 Live Feed - ALWAYS CHECK FIRST FOR ALL MT5 INSTRUMENTS
+        const isMt5Exchange = (symbolInfo.exchange && symbolInfo.exchange.includes('MT5')) ||
+                              symbolInfo.name.startsWith('MT5:') ||
+                              (symbolInfo.exchange !== 'NSE' && symbolInfo.exchange !== 'BSE' && symbolInfo.exchange !== 'MCX' && ((window.MT5API && window.MT5API.isMt5Symbol(symbolInfo.name)) || /USD|EUR|GBP|JPY|AUD|CAD|CHF|NZD|XAU|XAG|BTC|ETH|US30|USTEC|US500/.test(symbolInfo.name.toUpperCase())));
+
+        if (isMt5Exchange) {
+            if (!window.MT5API) {
+                for (let i = 0; i < 15; i++) {
+                    await new Promise(r => setTimeout(r, 100));
+                    if (window.MT5API) break;
+                }
+            }
+            if (!window.MT5API) {
+                console.warn('[datafeed] MT5API client not ready for MT5 symbol:', symbolInfo.name);
+                onHistoryCallback([], { noData: true });
+                return;
+            }
+
+            // Ensure MT5 accounts are loaded before resolving target account (prevents race condition on page reload)
+            if (window.MT5API && typeof window.MT5API.whenAccountsReady === 'function') {
+                await window.MT5API.whenAccountsReady(4000);
+            }
+
+            const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
+            let targetAcc = null;
+            const resolveTargetAcc = () => {
+                const activeAcc = (window.MT5API && typeof window.MT5API.getActiveAccount === 'function')
+                    ? window.MT5API.getActiveAccount()
+                    : null;
+                const accMatchesEx = (a) => {
+                    if (!a || !symbolInfo.exchange || symbolInfo.exchange === 'MT5') return true;
+                    const cleanEx = window.MT5API.getCleanBrokerExchange(a);
+                    return cleanEx === symbolInfo.exchange ||
+                        (a.server && a.server.toUpperCase().includes(symbolInfo.exchange)) ||
+                        (a.nickname && a.nickname.toUpperCase().includes(symbolInfo.exchange));
+                };
+                // Delegate to shared canonical account selector so selected same-server accounts are preserved
+                if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && window.MT5API && typeof window.MT5API.resolveAccountForExchange === 'function') {
+                    targetAcc = window.MT5API.resolveAccountForExchange(symbolInfo.exchange, activeAcc ? activeAcc.id : null);
+                } else if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && window.MT5API && window.MT5API.accounts) {
+                    const matches = window.MT5API.accounts.filter(a => !window.MT5API.isAccountPaused(a.id) && accMatchesEx(a));
+                    const prefId = window.MT5API._preferredAccountByExchange && window.MT5API._preferredAccountByExchange[symbolInfo.exchange];
+                    targetAcc = (prefId && matches.find(a => String(a.id) === String(prefId) && a.is_connected))
+                        || matches.find(a => a.is_connected && Number(a.balance || 0) > 0)
+                        || matches.find(a => a.is_connected)
+                        || matches[0]
+                        || null;
+                }
+                if (!targetAcc && activeAcc) {
+                    targetAcc = activeAcc;
+                }
+                return targetAcc;
+            };
+
+            resolveTargetAcc();
+            if (!targetAcc && window.MT5API) {
+                // If accounts are still loading from network, retry up to 3.5s before giving up
+                for (let i = 0; i < 35; i++) {
+                    await new Promise(r => setTimeout(r, 100));
+                    if (resolveTargetAcc()) break;
+                }
+            }
+
+            // 1. Resolve Server & Account for MT5 Parquet Engine
+            const brokerServer = (targetAcc && targetAcc.server) 
+                || (function() {
+                    try { return localStorage.getItem('mt5_last_server') || 'FundedNext-Server3'; } catch(_) { return 'FundedNext-Server3'; }
+                })();
+
+            let parquetRes = null;
+            if (window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
+                try {
+                    parquetRes = await window.MT5ParquetIndex.queryBars(brokerServer, cleanSym, resolution, rawFrom, rawTo, countBack || 500, firstDataRequest);
+                } catch (pqErr) {
+                    console.debug('[datafeed] MT5 Parquet query note:', pqErr);
+                }
+            }
+
+            const parquetBars = (parquetRes && Array.isArray(parquetRes.bars)) ? parquetRes.bars : [];
+            const latestParquetSec = (parquetRes && parquetRes.latestSec) ? parquetRes.latestSec : 0;
+            const earliestParquetSec = (parquetRes && parquetRes.earliestSec) ? parquetRes.earliestSec : 0;
+
+            if (!targetAcc && parquetBars.length === 0) {
+                console.warn(`[datafeed] No viable MT5 account added or connected for ${cleanSym}.`);
+                if (firstDataRequest && typeof onErrorCallback === 'function') {
+                    onErrorCallback('No MT5 account connected. Please add or enable an account in Bridge settings.');
+                    return;
+                }
+                onHistoryCallback([], { noData: true });
+                return;
+            }
+
+            if (targetAcc && !targetAcc.is_connected && parquetBars.length === 0) {
+                if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
+                    window.MT5UI.showChartConnectingBanner(targetAcc);
+                }
+                if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
+                    window.MT5API.startAccountConnectingWatcher(targetAcc.id);
+                }
+            }
+
+            const accId = targetAcc ? targetAcc.id : 'offline';
+            const cacheKey = `MT5_${accId}_${cleanSym}_${resolution}`;
+
+            // Retrieve cached inception start time for this symbol (guarantees we know if data has ended)
+            const earliestTimeMs = (window._symbolEarliestTime && window._symbolEarliestTime[cleanSym])
+                || (earliestParquetSec ? earliestParquetSec * 1000 : null)
+                || (symbolInfo.earliest_time_ms)
+                || (1086912000 * 1000);
+            const earliestTimeSec = Math.floor(earliestTimeMs / 1000);
+            const earliestDateStr = (window._symbolEarliestDate && window._symbolEarliestDate[cleanSym])
+                || (symbolInfo.earliest_date)
+                || '2004-06-11';
+
+            try {
+                // If requested range is completely before the confirmed inception date, stop immediately
+                if (rawTo <= earliestTimeSec) {
+                    console.log(`[datafeed] Inception date reached for ${cleanSym} (${earliestDateStr}). Stopping backward pagination.`);
+                    onHistoryCallback([], { noData: true });
+                    return;
+                }
+
+                let mt5Bars = [];
+
+                if (parquetBars.length > 0) {
+                    // Parquet 0ms Hit!
+                    // Determine where the actual parquet bars end (NOT static manifest metadata)
+                    const actualLatestPqSec = Math.floor(parquetBars[parquetBars.length - 1].time / 1000);
+                    const nowSec = Math.floor(Date.now() / 1000);
+                    const isTailNeeded = firstDataRequest || (rawTo > actualLatestPqSec);
+                    const stitchUnifiedKey = `${cleanSym}_${resolution}`;
+                    if (!window._tvPendingTailStitch) window._tvPendingTailStitch = {};
+
+                    if (isTailNeeded && window.MT5API && targetAcc) {
+                        try {
+                            const intervalSec = (function(r) {
+                                const s = String(r).toUpperCase().trim();
+                                if (s === 'D' || s === '1D') return 86400;
+                                if (s === 'W' || s === '1W') return 86400 * 7;
+                                if (s === 'M' || s === '1M') return 86400 * 30;
+                                const n = parseInt(s, 10);
+                                return isNaN(n) || n <= 0 ? 60 : n * 60;
+                            })(resolution);
+
+                            // Start stitching directly from the end of Parquet (minus 2 candles overlap) to guarantee zero gap
+                            // NEVER clamp to rawFrom, which skips un-archived trading days between Parquet and the viewport
+                            const tailFromSec = actualLatestPqSec - (intervalSec * 2);
+                            const fetchToSec = Math.max(rawTo, nowSec + intervalSec);
+                            const missingGapSec = Math.max(0, fetchToSec - tailFromSec);
+                            const estimatedMissingBars = Math.ceil(missingGapSec / intervalSec) + 50;
+                            const neededCount = Math.min(50000, Math.max(countBack || 500, estimatedMissingBars, 250));
+                            const tailPromise = window.MT5API.fetchBars(cleanSym, resolution, tailFromSec, fetchToSec, neededCount, accId);
+                            let tailBars = firstDataRequest
+                                ? await Promise.race([
+                                    tailPromise,
+                                    new Promise(r => setTimeout(() => r(null), 3500))
+                                ])
+                                : await tailPromise;
+                            if (tailBars === null) {
+                                // Bridge busy; render Parquet bars immediately and mark pending stitch for when bridge connects
+                                mt5Bars = parquetBars;
+                                window._tvPendingTailStitch[cacheKey] = actualLatestPqSec;
+                                window._tvPendingTailStitch[stitchUnifiedKey] = actualLatestPqSec;
+                                tailPromise.then((lateBars) => {
+                                    const stillPending = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[cacheKey] || window._tvPendingTailStitch[stitchUnifiedKey]));
+                                    if (!stillPending) return;
+                                    if (Array.isArray(lateBars) && lateBars.length > 0) {
+                                        if (window.MT5API && typeof window.MT5API.refreshActiveChart === 'function') {
+                                            window.MT5API.refreshActiveChart(false);
+                                        }
+                                        if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                                            window.MT5API.schedulePendingStitchRetry(0);
+                                        }
+                                    } else if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                                        window.MT5API.schedulePendingStitchRetry(0);
+                                    }
+                                }).catch(() => {
+                                    if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                                        window.MT5API.schedulePendingStitchRetry(0);
+                                    }
+                                });
+                            } else {
+                                if ((!tailBars || tailBars.length === 0) && firstDataRequest) {
+                                    await new Promise(r => setTimeout(r, 400));
+                                    tailBars = await Promise.race([
+                                        window.MT5API.fetchBars(cleanSym, resolution, tailFromSec, fetchToSec, neededCount, accId),
+                                        new Promise(r => setTimeout(() => r(null), 2500))
+                                    ]);
+                                }
+                                if (tailBars && tailBars.length > 0) {
+                                    mt5Bars = window.MT5ParquetIndex.mergeBars(parquetBars, tailBars);
+                                    delete window._tvPendingTailStitch[cacheKey];
+                                    delete window._tvPendingTailStitch[stitchUnifiedKey];
+                                } else {
+                                    mt5Bars = parquetBars;
+                                    window._tvPendingTailStitch[cacheKey] = actualLatestPqSec;
+                                    window._tvPendingTailStitch[stitchUnifiedKey] = actualLatestPqSec;
+                                    if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                                        window.MT5API.schedulePendingStitchRetry(0);
+                                    }
+                                }
+                            }
+                        } catch (_) {
+                            mt5Bars = parquetBars;
+                            window._tvPendingTailStitch[cacheKey] = actualLatestPqSec;
+                            window._tvPendingTailStitch[stitchUnifiedKey] = actualLatestPqSec;
+                            if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                                window.MT5API.schedulePendingStitchRetry(0);
+                            }
+                        }
+                    } else if (isTailNeeded) {
+                        mt5Bars = parquetBars;
+                        window._tvPendingTailStitch[cacheKey] = actualLatestPqSec;
+                        window._tvPendingTailStitch[stitchUnifiedKey] = actualLatestPqSec;
+                        if (window.MT5API && typeof window.MT5API.schedulePendingStitchRetry === 'function') {
+                            window.MT5API.schedulePendingStitchRetry(0);
+                        }
+                    } else {
+                        // Historical query covered completely by Parquet (0ms offline capable!)
+                        mt5Bars = parquetBars;
+                        delete window._tvPendingTailStitch[cacheKey];
+                        delete window._tvPendingTailStitch[stitchUnifiedKey];
+                    }
+                } else {
+                    // Parquet miss: fallback to live bridge
+                    const fallbackCount = firstDataRequest ? Math.max(countBack || 500, 2000) : (countBack || 500);
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, fallbackCount, accId);
+
+                    // Enqueue background archival only when MT5 HF Sync is explicitly enabled
+                    if (window.MT5_HF_SYNC_ENABLED === true && window.MT5API && typeof window.MT5API.triggerHFSync === 'function') {
+                        window.MT5API.triggerHFSync(cleanSym, brokerServer);
+                    }
+                }
+
+                if (window.MT5ParquetIndex && typeof window.MT5ParquetIndex.recordFeedEvent === 'function') {
+                    const isStitched = (parquetBars.length > 0 && mt5Bars.length > parquetBars.length);
+                    const isPqOnly = (parquetBars.length > 0 && !isStitched);
+                    window.MT5ParquetIndex.recordFeedEvent({
+                        source: isStitched ? 'stitched' : (isPqOnly ? 'parquet' : 'live'),
+                        symbol: cleanSym,
+                        resolution: resolution,
+                        parquetBars: parquetBars.length,
+                        liveBars: Math.max(0, mt5Bars.length - parquetBars.length),
+                        totalBars: mt5Bars.length
+                    });
+                }
+
+                // If fetchBars returned empty on firstDataRequest, retry up to 3 times with progressive backoff (accommodates worker restart & MT5 history download)
+                if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest) {
+                    const retryDelays = [500, 900, 1400];
+                    for (let idx = 0; idx < retryDelays.length; idx++) {
+                        const delayMs = retryDelays[idx];
+                        console.log(`[datafeed] Retrying initial bar fetch for ${cleanSym} in ${delayMs}ms (worker sync)...`);
+                        if (idx === 1 && targetAcc && targetAcc.is_connected && window.MT5UI && typeof window.MT5UI.showChartSyncingBanner === 'function') {
+                            window.MT5UI.showChartSyncingBanner({ acc: targetAcc, symbol: cleanSym, resolution, attempt: 1 });
+                        }
+                        await new Promise(r => setTimeout(r, delayMs));
+                        mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, countBack || 500, accId);
+                        if (mt5Bars && mt5Bars.length > 0) break;
+                    }
+                } else if ((!mt5Bars || mt5Bars.length === 0) && window.MT5API && window.MT5API.wasDisconnected) {
+                    await new Promise(r => setTimeout(r, 350));
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, countBack || 500, accId);
+                }
+
+                // If still empty on firstDataRequest, show clear feedback & start background auto-healing watcher
+                if (firstDataRequest && (!mt5Bars || mt5Bars.length === 0)) {
+                    console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest. Reporting synchronizing state & starting self-healer.`);
+
+                    if (targetAcc && !targetAcc.is_connected) {
+                        if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
+                            window.MT5UI.showChartConnectingBanner(targetAcc);
+                        }
+                        if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
+                            window.MT5API.startAccountConnectingWatcher(targetAcc.id);
+                        }
+                    } else if (window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
+                        window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
+                    }
+
+                    if (typeof onErrorCallback === 'function') {
+                        onErrorCallback('Syncing broker history — chart will auto-render shortly');
+                        return;
+                    }
+                    onHistoryCallback([], { noData: false });
+                    return;
+                }
+
+                // If still empty when scrolling back (not firstDataRequest), look back up to 4 days prior to bridge weekend gap
+                if ((!mt5Bars || mt5Bars.length === 0) && !firstDataRequest && rawTo > earliestTimeSec) {
+                    const weekendLookback = 4 * 86400; // 4 days prior
+                    const bridgeFrom = Math.max(earliestTimeSec, rawFrom - weekendLookback);
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, bridgeFrom, rawTo, countBack || 500, accId);
+                }
+
+                if (mt5Bars && mt5Bars.length > 0) {
+                    if (window.MT5UI && typeof window.MT5UI.hideChartConnectingBanner === 'function') {
+                        window.MT5UI.hideChartConnectingBanner();
+                    }
+                    // Filter out any invalid bars or future anomalies (allowing 5 min buffer)
+                    const maxAllowedTime = Date.now() + 300000;
+                    const isDwm = String(resolution).toUpperCase().includes('D') || 
+                                  String(resolution).toUpperCase().includes('W') || 
+                                  String(resolution).toUpperCase().includes('M');
+                    const validBars = mt5Bars
+                        .filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close))
+                        .map(b => {
+                            if (isDwm) {
+                                const d = new Date(b.time);
+                                d.setUTCHours(0, 0, 0, 0);
+                                return { ...b, time: d.getTime() };
+                            }
+                            return b;
+                        });
+                    validBars.sort((a, b) => a.time - b.time);
+
+                    if (validBars.length > 0) {
+                        let returnBars = validBars;
+                        let hitLimit = false;
+
+                        if (window.BarLimitManager) {
+                            if (firstDataRequest) {
+                                if (returnBars.length > maxBarsLimit) {
+                                    returnBars = returnBars.slice(returnBars.length - maxBarsLimit);
+                                    hitLimit = true;
+                                }
+                            } else {
+                                const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
+                                const remaining = maxBarsLimit - currentLoaded;
+                                if (remaining <= 0) {
+                                    const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+                                    window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
+                                    onHistoryCallback([], { noData: true });
+                                    return;
+                                }
+                                if (returnBars.length >= remaining) {
+                                    returnBars = returnBars.slice(returnBars.length - remaining);
+                                    hitLimit = true;
+                                }
+                            }
+
+                            // Accumulate into window._barsCache[generalCacheKey]
+                            const curCache = window._barsCache[generalCacheKey] || [];
+                            const bMap = new Map();
+                            for (const b of curCache) bMap.set(b.time, b);
+                            for (const b of returnBars) bMap.set(b.time, b);
+                            const merged = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
+                            window._barsCache[generalCacheKey] = merged;
+
+                            window.BarLimitManager.setBarCount(generalCacheKey, merged.length);
+                            if (merged.length > 0) {
+                                const oldestSec = Math.floor(merged[0].time / 1000);
+                                window.BarLimitManager.setOldestBar(generalCacheKey, oldestSec);
+                            }
+                        }
+
+                        // Only update _tvLastBar if this is the initial load or a newer bar.
+                        // NEVER overwrite active forming candle with older historical chunks when scrolling back!
+                        if (!window._tvLastBar) window._tvLastBar = {};
+                        const last = returnBars[returnBars.length - 1];
+                        const currLast = window._tvLastBar[cacheKey];
+                        if (firstDataRequest || !currLast || last.time >= currLast.time) {
+                            const lastBarObj = {
+                                time: last.time,
+                                open: Number(last.open),
+                                high: Number(last.high),
+                                low: Number(last.low),
+                                close: Number(last.close),
+                                volume: Number(last.volume)
+                            };
+                            window._tvLastBar[cacheKey] = lastBarObj;
+                            const unifiedKey = `${cleanSym}_${resolution}`;
+                            window._tvLastBar[unifiedKey] = lastBarObj;
+                            if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
+                            window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
+                            window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
+                        }
+
+                        if (hitLimit && window.BarLimitManager) {
+                            const oldestSec = returnBars.length > 0 ? Math.floor(returnBars[0].time / 1000) : null;
+                            window.BarLimitManager.onLimitBoundaryReached(generalCacheKey, oldestSec);
+                            onHistoryCallback(returnBars, { noData: true });
+                            return;
+                        }
+
+                        onHistoryCallback(returnBars, { noData: false });
+                        return;
+                    }
+                }
+
+                // If no bars returned for requested range:
+                // Only bridge via nextTime when scrolling backward into history (never on firstDataRequest)
+                if (!firstDataRequest && rawTo > earliestTimeSec) {
+                    // DATA IS NOT ENDED! We are simply traversing a weekend, holiday, or broker quote pause.
+                    // Supply nextTime so TradingView jumps across the gap and keeps scrolling back!
+                    const gapHopSec = Math.max(earliestTimeSec, rawTo - (3 * 86400));
+                    console.log(`[datafeed] Gap encountered for ${cleanSym} at ${new Date(rawTo * 1000).toISOString()} (inception: ${earliestDateStr}). Bridging via nextTime: ${new Date(gapHopSec * 1000).toISOString()}`);
+                    onHistoryCallback([], { noData: true, nextTime: gapHopSec * 1000 });
+                    return;
+                }
+
+                // If rawTo is at or before inception date, history is truly exhausted.
+                if (rawTo <= earliestTimeSec) {
+                    console.log(`[datafeed] True inception date reached for ${cleanSym} (${earliestDateStr}). History exhausted.`);
+                    onHistoryCallback([], { noData: true });
+                    return;
+                }
+
+                // Mid-range gap fallback: jump back 1 day towards inception
+                const midGapHop = Math.max(earliestTimeSec, rawTo - 86400);
+                onHistoryCallback([], { noData: true, nextTime: midGapHop * 1000 });
+                return;
+            } catch (err) {
+                console.warn('[datafeed] MT5 fetchBars error:', err);
+                if (firstDataRequest && typeof onErrorCallback === 'function') {
+                    onErrorCallback(err.message || 'MT5 server reconnecting');
+                } else if (rawTo > earliestTimeSec) {
+                    const fallbackNextTime = Math.max(earliestTimeSec, rawTo - 86400);
+                    onHistoryCallback([], { noData: true, nextTime: fallbackNextTime * 1000 });
+                } else {
+                    onHistoryCallback([], { noData: true });
+                }
+                return;
+            }
+        }
+
+        // 2. Live Options (No Parquet) for Indian Fyers
+        if (symbolInfo.isLive && window.FyersAPI && (symbolInfo.exchange === 'NSE' || symbolInfo.exchange === 'BSE' || symbolInfo.exchange === 'MCX')) {
+            let fyersBars = await window.FyersAPI.getHistory(symbolInfo.name, resolution, rawFrom, rawTo);
+            fyersBars = alignFyersDwmTime(fyersBars, resolution);
+            if (fyersBars && fyersBars.length > 0) {
+                const last = fyersBars[fyersBars.length - 1];
+                if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
+                    window.WatchlistUI.onLivePrice(symbolInfo.name, last.close, last.open);
+                }
+            }
+            return safeHistoryCallback(fyersBars, onHistoryCallback, resolution, symbolInfo);
+        }
+
+        let conn = null;
+        let finalBars = [];
+        let duckdbHit = false;
+
+        try {
+            // 2. Identify Fyers Base Symbol for stitching
+            let fyersSymbol = `${symbolInfo.exchange}:${symbolInfo.name}`;
+            const expiriesForFut = (Array.isArray(window.HF_EXPIRIES) && window.HF_EXPIRIES.length > 0)
+                ? window.HF_EXPIRIES
+                : (window.SyncManager ? await window.SyncManager.getAllExpiries() : []);
+            if (symbolInfo.type === 'futures' && expiriesForFut && expiriesForFut.length > 0) {
+                const baseTickerMatch = symbolInfo.name.replace(/^[A-Z]+:/, '').match(/^([A-Z]+?)(?:\d|$)/);
+                if (baseTickerMatch) {
+                    const rawBase = baseTickerMatch[1];
+                    const isMcx = symbolInfo.exchange === 'MCX';
+                    const baseExpiries = expiriesForFut.filter(e => {
+                        if (isMcx) return e.baseTicker === `MCX_${rawBase}`;
+                        return e.baseTicker.includes(rawBase) && e.expiryType === 'M' && !e.isDummy;
+                    });
+                    if (baseExpiries.length > 0) {
+                        baseExpiries.sort((a,b) => a.dateObjValue - b.dateObjValue);
+                        const now = Date.now();
+                        let activeExp = baseExpiries.find(e => now < (e.dateObjValue + 86400000));
+                        if (!activeExp) activeExp = baseExpiries[baseExpiries.length - 1];
+                        const yy = activeExp.dateStr.slice(2,4);
+                        const base = activeExp.baseTicker.replace('NSE_', '').replace('BSE_', '').replace('_INDEX', '').replace('MCX_', '');
+                        if (isMcx) {
+                            const m = parseInt(activeExp.dateStr.slice(4, 6), 10);
+                            const nextM = (m % 12) + 1;
+                            let yyNum = parseInt(yy, 10);
+                            if (m === 12) yyNum = (yyNum + 1) % 100;
+                            const yyStr = String(yyNum).padStart(2, '0');
+                            const monthNames = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                            fyersSymbol = `${symbolInfo.exchange}:${base}${yyStr}${monthNames[nextM]}FUT`;
+                        } else {
+                            fyersSymbol = `${symbolInfo.exchange}:${base}${yy}${activeExp.expiryCode}FUT`;
+                        }
+                    }
+                }
+            }
+
+            // 3. Query DuckDB Parquet Data
+            if (window.db && Datafeed.resolveParquetFiles) {
+                if (window.SyncManager && window.SyncManager._syncPromise) {
+                    try { await window.SyncManager._syncPromise; } catch (_) {}
+                }
+                const fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
+                if (fileUrls.length > 0) {
+                    if (symbolInfo.type === 'futures') {
+                        const futMatch = fileUrls[0].match(/\/([A-Z0-9]+FUT)_/);
+                        if (futMatch) {
+                            fyersSymbol = `${symbolInfo.exchange}:${futMatch[1]}`;
+                        }
+                    }
+                    let vfsNames = [];
+                    for (let url of fileUrls) {
+                        const vfs = await window.ensureParquetLoaded(url);
+                        if (vfs) vfsNames.push(vfs);
+                    }
+                    const unionStmts = vfsNames.map(vfs => `SELECT * FROM read_parquet('${vfs}')`).join(' UNION ALL ');
+                    
+                    conn = await window.db.connect();
+                    
+                    const resString = resolution ? resolution.toString() : '';
+                    const sfx = resolution ? resolutionToSuffix(resolution) : '';
+                    const isDWM = resString.includes('D') || resString.includes('W') || resString.includes('M') || sfx === 'D';
+                    const timeShift = isDWM ? 0 : 19800; // Intraday parquet stores pseudo-UTC (IST)
+                    
+                    // Fetch bars strictly prior to rawTo, with sufficient margin to satisfy countBack and indicator warmup
+                    const fetchLimit = firstDataRequest ? Math.max(countBack * 10, 2000) : Math.max(countBack * 3, 1000);
+                    const rangeSQL = `
+                        SELECT time * 1000 AS time, open, high, low, close, volume
+                        FROM (${unionStmts})
+                        WHERE time < ${rawTo + timeShift}
+                        ORDER BY time DESC
+                        LIMIT ${fetchLimit}
+                    `;
+                    const rangeResult = await conn.query(rangeSQL);
+                    try { await conn.close(); } catch(_) {}
+                    conn = null;
+                    
+                    let parquetBars = arrowToTVBars(rangeResult, resolution, symbolInfo);
+                    
+                    if (parquetBars.length > 0) {
+                        duckdbHit = true;
+                        
+                        // Deduplicate by timestamp
+                        const dedupMap = new Map();
+                        for (let b of parquetBars) {
+                            if (!dedupMap.has(b.time)) {
+                                dedupMap.set(b.time, b);
+                            }
+                        }
+                        let sortedBars = Array.from(dedupMap.values()).sort((a, b) => a.time - b.time);
+                        
+                        let chosenBars = [];
+                        if (firstDataRequest) {
+                            // Initial load: return full historical buffer so technical indicators (e.g. 200 SMA, Bollinger Bands)
+                            // have immediate warmup bars and render completely across all visible candles without needing to scroll back
+                            chosenBars = sortedBars;
+                        } else {
+                            // Backward pagination: fulfill countBack relative to requested window
+                            let inRangeBars = sortedBars.filter(b => b.time >= rawFrom * 1000 && b.time < rawTo * 1000);
+                            if (inRangeBars.length >= countBack) {
+                                chosenBars = inRangeBars;
+                            } else {
+                                let needed = countBack - inRangeBars.length;
+                                let olderBars = sortedBars.filter(b => b.time < rawFrom * 1000);
+                                let prependBars = olderBars.slice(-needed);
+                                chosenBars = prependBars.concat(inRangeBars);
+                            }
+                        }
+                        
+                        if (chosenBars.length > 0) {
+                            finalBars = chosenBars;
+                            let earliestParquet = finalBars[0].time / 1000;
+                            let latestParquet = finalBars[finalBars.length - 1].time / 1000;
+                            
+                            // LEFT GAP: Fetch Deep History if TV wants older data than Parquet has
+                            if (rawFrom < earliestParquet && window.FyersAPI && window.FyersAPI.token) {
+                                try {
+                                    DFLog.info('getBars', `Fetching LEFT GAP from Fyers: ${rawFrom} to ${earliestParquet}`);
+                                    let leftBars = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, rawFrom, earliestParquet);
+                                    leftBars = alignFyersDwmTime(Array.isArray(leftBars) ? leftBars : (leftBars.data || []), resolution);
+                                    finalBars = leftBars.concat(finalBars);
+                                } catch(e) { DFLog.error('getBars', 'Left gap fetch failed', e); }
+                            }
+                            
+                            // RIGHT GAP: Fetch Recent History if TV wants newer data than Parquet has
+                            if (rawTo > latestParquet && window.FyersAPI && window.FyersAPI.token) {
+                                try {
+                                    DFLog.info('getBars', `Fetching RIGHT GAP from Fyers: ${latestParquet} to ${rawTo}`);
+                                    let rightBars = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, latestParquet, rawTo);
+                                    rightBars = alignFyersDwmTime(Array.isArray(rightBars) ? rightBars : (rightBars.data || []), resolution);
+                                    finalBars = finalBars.concat(rightBars);
+                                } catch(e) { DFLog.error('getBars', 'Right gap fetch failed', e); }
+                            }
+                        }
+                    }
+                }
+            }
+            
+            // 4. If DuckDB returned absolutely nothing for this range
+            let isEnd = false;
+            const isIndianSymbol = symbolInfo.exchange === 'NSE' || symbolInfo.exchange === 'BSE' || symbolInfo.exchange === 'MCX';
+            const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API && window.MT5API.isMt5Symbol(symbolInfo.name));
+            if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI && window.FyersAPI.token) {
+                DFLog.info('getBars', `No Parquet data found for range. Falling back to Fyers Deep History.`);
+                let res = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, rawFrom, rawTo);
+                let deepBars = Array.isArray(res) ? res : (res.data || []);
+                isEnd = res.isEnd || false;
+                
+                finalBars = alignFyersDwmTime(deepBars, resolution);
+            }
+
+            // 5. Final Deduplication and Time Filtering
+            if (finalBars.length > 0) {
+                // Strictly guarantee bars do NOT exceed rawTo
+                finalBars = finalBars.filter(b => b.time < rawTo * 1000);
+                
+                const uniqueMap = new Map();
+                for (let b of finalBars) {
+                    uniqueMap.set(b.time, b);
+                }
+                
+                let cleanBars = Array.from(uniqueMap.values()).sort((a, b) => a.time - b.time);
+                
+                if (cleanBars.length > 0) {
+                    if (!window._tvLastBar) window._tvLastBar = {};
+                    const cacheKey = `${fyersSymbol}_${resolution}`;
+                    const currentLastBar = window._tvLastBar[cacheKey];
+                    const batchLastBar = cleanBars[cleanBars.length - 1];
+                    if (!currentLastBar || batchLastBar.time > currentLastBar.time) {
+                        window._tvLastBar[cacheKey] = { ...batchLastBar };
+                    }
+                    if (batchLastBar && batchLastBar.close != null) {
+                        if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
+                        const p = Number(batchLastBar.close);
+                        window._tvCurrentLastPrice = p;
+                        if (symbolInfo && symbolInfo.name) {
+                            window._tvLatestMarketPrice[symbolInfo.name.toUpperCase()] = p;
+                            const cleanName = symbolInfo.name.replace(/^[A-Z0-9_-]+:/, '').toUpperCase();
+                            window._tvLatestMarketPrice[cleanName] = p;
+                        }
+                        if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
+                            window.TradeUIInstance.onLivePriceUpdate(p, symbolInfo ? symbolInfo.name : null);
+                        }
+                        if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
+                            const symName = symbolInfo ? symbolInfo.name : null;
+                            window.WatchlistUI.onLivePrice(symName, p, null, null);
+                            if (symName && symName.includes(':')) {
+                                window.WatchlistUI.onLivePrice(symName.split(':').pop(), p, null, null);
+                            }
+                        }
+                    }
+                    
+                    DFLog.info('getBars', `Returning ${cleanBars.length} beautifully stitched bars`);
+                    return safeHistoryCallback(cleanBars, onHistoryCallback, resolution, symbolInfo);
+                }
+            }
+            
+            // 6. No data at all — determine whether to halt or continue pagination
+            if (isEnd) {
+                return onHistoryCallback([], { noData: true });
+            }
+            
+            // Calculate absolute earliest time from Parquet metadata
+            const absoluteEarliest = await Datafeed.getEarliestParquetTime(symbolInfo);
+            const fyersOffline = !window.FyersAPI || !window.FyersAPI.token;
+            
+            if (fyersOffline && absoluteEarliest !== Infinity && rawFrom < absoluteEarliest) {
+                DFLog.info('getBars', `Broker offline & past Parquet inception (${new Date(absoluteEarliest * 1000).toISOString()}). Halting.`);
+                return onHistoryCallback([], { noData: true });
+            }
+            
+            // Tell TV to look one day earlier (in milliseconds as per TV docs)
+            DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date((rawFrom - 86400) * 1000).toISOString()}`);
+            return onHistoryCallback([], { noData: true, nextTime: (rawFrom - 86400) * 1000 });
+
+        } catch (error) {
+            if (conn) { try { await conn.close(); } catch (_) {} }
+            DFLog.error('getBars', `Error for ${symbolInfo.name}`, error);
+            onHistoryCallback([], { noData: true });
+        }
+    },
+
+    subscribeBars: (symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) => {
+        DFLog.info('subscribeBars', `UID: ${subscriberUID}`);
+        window._tvResetCache = onResetCacheNeededCallback;
+
+        // MT5 Live Real-Time Subscription Hook
+        const isMt5Sub = (symbolInfo.exchange && symbolInfo.exchange.includes('MT5')) ||
+                         symbolInfo.name.startsWith('MT5:') ||
+                         (symbolInfo.exchange !== 'NSE' && symbolInfo.exchange !== 'BSE' && symbolInfo.exchange !== 'MCX' && ((window.MT5API && window.MT5API.isMt5Symbol(symbolInfo.name)) || /USD|EUR|GBP|JPY|AUD|CAD|CHF|NZD|XAU|XAG|BTC|ETH|US30|USTEC|US500/.test(symbolInfo.name.toUpperCase())));
+
+        if (isMt5Sub) {
+            if (!window.MT5API) {
+                console.warn('[datafeed] MT5API client not ready for subscription:', symbolInfo.name);
+                return;
+            }
+            const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
+            const unifiedKey = `${cleanSym}_${resolution}`;
+            let acc = null;
+            if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && window.MT5API && typeof window.MT5API.resolveAccountForExchange === 'function') {
+                acc = window.MT5API.resolveAccountForExchange(symbolInfo.exchange);
+            } else if (symbolInfo.exchange && symbolInfo.exchange !== 'MT5' && window.MT5API && window.MT5API.accounts) {
+                acc = window.MT5API.accounts.find(a => {
+                    const cleanEx = window.MT5API.getCleanBrokerExchange(a);
+                    return cleanEx === symbolInfo.exchange || 
+                           (a.server && a.server.toUpperCase().includes(symbolInfo.exchange)) ||
+                           (a.nickname && a.nickname.toUpperCase().includes(symbolInfo.exchange));
+                });
+            }
+            if (!acc && (window.MT5API && typeof window.MT5API.getActiveAccount === 'function')) {
+                acc = window.MT5API.getActiveAccount();
+            }
+            const accId = acc ? acc.id : 'default';
+            const cacheKey = `MT5_${accId}_${cleanSym}_${resolution}`;
+
+            if (!window._mt5ResetCallbacks) window._mt5ResetCallbacks = new Map();
+            window._mt5ResetCallbacks.set(subscriberUID, onResetCacheNeededCallback);
+
+            const MAX_BROKER_FUTURE_MS = 15 * 3600 * 1000;
+            const getChartFloorTime = () => Math.max(
+                Number((window._tvMaxChartTime && window._tvMaxChartTime[unifiedKey]) || 0),
+                Number((window._tvMaxChartTime && window._tvMaxChartTime[cacheKey]) || 0),
+                Number((window._tvLastBar && window._tvLastBar[unifiedKey] && window._tvLastBar[unifiedKey].time) || 0),
+                Number((window._tvLastBar && window._tvLastBar[cacheKey] && window._tvLastBar[cacheKey].time) || 0)
+            );
+            const mt5Dispatcher = createAdaptiveRealtimeDispatcher((barToSend) => {
+                if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
+                const bt = Number(barToSend && barToSend.time || 0);
+                if (bt > 0) {
+                    window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), bt);
+                    window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), bt);
+                }
+                onRealtimeCallback(barToSend);
+            }, getChartFloorTime);
+
+            const getResolutionMs = (res) => {
+                const r = String(res).toUpperCase();
+                if (r === 'D' || r === '1D') return 86400 * 1000;
+                if (r === 'W' || r === '1W') return 7 * 86400 * 1000;
+                if (r === 'M' || r === '1M') return 30 * 86400 * 1000;
+                const m = parseInt(r, 10);
+                return (!isNaN(m) && m > 0) ? m * 60 * 1000 : 5 * 60 * 1000;
+            };
+            const tfMs = getResolutionMs(resolution);
+            const isDwm = String(resolution).toUpperCase().includes('D') || 
+                          String(resolution).toUpperCase().includes('W') || 
+                          String(resolution).toUpperCase().includes('M');
+
+            const alignTime = (t) => {
+                if (!isDwm) return t;
+                const d = new Date(t);
+                d.setUTCHours(0, 0, 0, 0);
+                return d.getTime();
+            };
+
+            // Retrieve or recover authoritative lastBar for this subscription
+            if (!window._tvLastBar) window._tvLastBar = {};
+            let lastBar = window._tvLastBar[unifiedKey] || window._tvLastBar[cacheKey];
+            if (lastBar && lastBar.time > (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                lastBar = null;
+                delete window._tvLastBar[unifiedKey];
+                delete window._tvLastBar[cacheKey];
+            }
+            if (!lastBar && window._barsCache) {
+                for (const k in window._barsCache) {
+                    if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
+                        const bList = window._barsCache[k];
+                        if (bList && bList.length > 0) {
+                            const cand = bList[bList.length - 1];
+                            if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                                lastBar = { ...cand };
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (lastBar) {
+                window._tvLastBar[unifiedKey] = lastBar;
+                window._tvLastBar[cacheKey] = lastBar;
+            }
+
+            let isBackfillingGap = false;
+            let lastGapAttemptSig = '';
+            const mt5Cb = async (tick) => {
+                if (!tick) return;
+                // Only process ticks for this exact symbol
+                const tickSym = (tick.symbol || '').split(':').pop().toUpperCase().trim();
+                if (tickSym && tickSym !== cleanSym) return;
+
+                const price = Number(tick.last && tick.last > 0 ? tick.last : tick.bid);
+                if (!price || isNaN(price)) return;
+
+                syncGlobalLivePrice(symbolInfo, cleanSym, price);
+
+                // Safely update TradeUI and Watchlist without disrupting chart streaming
+                try {
+                    if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
+                        window.TradeUIInstance.onLivePriceUpdate(price, symbolInfo.name, tick.bid, tick.ask, {
+                            dailyOpen: tick.daily_open,
+                            dailyChange: tick.daily_change
+                        });
+                    }
+                } catch (_) {}
+
+                try {
+                    if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
+                        window.WatchlistUI.onLivePrice(cleanSym, price, tick.daily_open || null, tick.daily_change !== undefined ? tick.daily_change : null);
+                    }
+                } catch (_) {}
+
+                // Always dynamically retrieve the authoritative lastBar from global cache
+                if (!window._tvLastBar) window._tvLastBar = {};
+                let lastBar = window._tvLastBar[unifiedKey] || window._tvLastBar[cacheKey];
+                if (lastBar && lastBar.time > (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                    lastBar = null;
+                    delete window._tvLastBar[unifiedKey];
+                    delete window._tvLastBar[cacheKey];
+                }
+                if (!lastBar && window._barsCache) {
+                    for (const k in window._barsCache) {
+                        if (k.includes(cleanSym) && k.endsWith(`_${resolution}`)) {
+                            const bList = window._barsCache[k];
+                            if (bList && bList.length > 0) {
+                                const cand = bList[bList.length - 1];
+                                if (cand && cand.time <= (Date.now() + MAX_BROKER_FUTURE_MS)) {
+                                    lastBar = { ...cand };
+                                    window._tvLastBar[unifiedKey] = lastBar;
+                                    window._tvLastBar[cacheKey] = lastBar;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                const tickTime = Number(tick.time) || Date.now();
+                let barTime;
+                if (isDwm) {
+                    const d = new Date(tickTime);
+                    d.setUTCHours(0, 0, 0, 0);
+                    barTime = d.getTime();
+                } else {
+                    barTime = Math.floor(tickTime / tfMs) * tfMs;
+                }
+
+                // Check broker-reported candle data
+                const tickRes = String(tick.resolution || '').toUpperCase();
+                const chartRes = String(resolution || '').toUpperCase();
+                const isMatchingCandle = !!(tick.candle && (tickRes === chartRes || !tickRes));
+                const brokerCandleTime = (isMatchingCandle && tick.candle && tick.candle.time) ? alignTime(Number(tick.candle.time)) : null;
+
+                if (!lastBar) {
+                    lastBar = {
+                        time: brokerCandleTime || barTime,
+                        open: (isMatchingCandle && tick.candle && tick.candle.open) ? Number(tick.candle.open) : price,
+                        high: (isMatchingCandle && tick.candle && tick.candle.high) ? Math.max(Number(tick.candle.high), price) : price,
+                        low: (isMatchingCandle && tick.candle && tick.candle.low) ? Math.min(Number(tick.candle.low), price) : price,
+                        close: (isMatchingCandle && tick.candle && tick.candle.close !== undefined && tick.candle.close !== null) ? Number(tick.candle.close) : price,
+                        volume: (isMatchingCandle && tick.candle && tick.candle.volume) ? Number(tick.candle.volume) : 1
+                    };
+                    window._tvLastBar[unifiedKey] = lastBar;
+                    window._tvLastBar[cacheKey] = lastBar;
+                    mt5Dispatcher.dispatch(lastBar, true);
+                    return;
+                }
+
+                // Target bar time determination:
+                // If brokerCandleTime exists and matches resolution, that is the single source of truth for candle timing!
+                // If brokerCandleTime is strictly newer than lastBar.time, advance to that new candle.
+                // If brokerCandleTime is not available, calculate whether tickTime has crossed the resolution boundary.
+                let isNewBar = false;
+                let targetBarTime = lastBar.time;
+
+                if (brokerCandleTime) {
+                    if (brokerCandleTime > lastBar.time) {
+                        isNewBar = true;
+                        targetBarTime = brokerCandleTime;
+                    }
+                } else {
+                    const nextBarTime = isDwm 
+                        ? (lastBar.time + 86400 * 1000) 
+                        : (lastBar.time + tfMs);
+                    if (tickTime >= nextBarTime) {
+                        isNewBar = true;
+                        targetBarTime = barTime >= nextBarTime ? barTime : nextBarTime;
+                    }
+                }
+
+                // Advance forward to new candle
+                if (isNewBar && targetBarTime > lastBar.time) {
+                    if (window.BarLimitManager) {
+                        const genKey = `${(symbolInfo.ticker || symbolInfo.name || '').replace(/[^A-Za-z0-9_]/g, '')}_${resolution}`;
+                        window.BarLimitManager.onLiveBarAdded(genKey);
+                    }
+                    if (tick.prev_candle && isMatchingCandle) {
+                        const p = tick.prev_candle;
+                        const pTime = alignTime(Number(p.time));
+                        if (pTime === lastBar.time) {
+                            lastBar.open = Number(p.open);
+                            lastBar.high = Number(p.high);
+                            lastBar.low = Number(p.low);
+                            lastBar.close = Number(p.close);
+                            lastBar.volume = Number(p.volume);
+                            mt5Dispatcher.dispatch(lastBar, true);
+                        }
+                    }
+
+                    // Self-Healing Candle Gap Backfill:
+                    // If targetBarTime is more than 1 period ahead of lastBar.time, intermediate candles were missed
+                    // while client was sleeping, network disconnected, or bridge was restarting.
+                    // Fetch and replay missed candles sequentially to guarantee zero holes on chart.
+                    const hasGap = (targetBarTime - lastBar.time) > (tfMs * 1.5);
+                    const gapSig = `${lastBar.time}:${targetBarTime}`;
+                    if (hasGap && lastGapAttemptSig !== gapSig) {
+                        if (isBackfillingGap) return;
+                        isBackfillingGap = true;
+                        lastGapAttemptSig = gapSig;
+                        let abortLiveJumpForReset = false;
+                        try {
+                            const floorBeforeGap = getChartFloorTime();
+                            const minReplayTime = Math.max(lastBar.time, floorBeforeGap);
+                            const gapDelta = targetBarTime - lastBar.time;
+                            const pendingTailStitch = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[unifiedKey] || window._tvPendingTailStitch[cacheKey]));
+                            if (gapDelta > (5000 * tfMs)) {
+                                // Massive gap (>5000 bars): reload chart data cleanly so historical + live candles stitch seamlessly
+                                console.log(`[datafeed] Large candle gap (>5000 bars) detected for ${cleanSym}. Reloading stitched chart series...`);
+                                if (window._tvPendingTailStitch) {
+                                    delete window._tvPendingTailStitch[unifiedKey];
+                                    delete window._tvPendingTailStitch[cacheKey];
+                                }
+                                try {
+                                    const nowMs = Date.now();
+                                    if (!window._lastGapResetAt || (nowMs - window._lastGapResetAt) > 8000) {
+                                        window._lastGapResetAt = nowMs;
+                                        window.tvWidget?.activeChart?.()?.resetData?.();
+                                    }
+                                } catch (_) {}
+                                abortLiveJumpForReset = true;
+                            } else if (window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+                                const missedCount = Math.min(5000, Math.ceil(gapDelta / tfMs) + 10);
+                                const gapFromSec = Math.floor(minReplayTime / 1000) + 1;
+                                const gapToSec = Math.ceil(targetBarTime / 1000) + 60;
+                                console.log(`[datafeed] ⚡ Self-healing candle gap detected for ${cleanSym} (${Math.round(gapDelta / tfMs)} missed bars). Backfilling sequentially...`);
+
+                                const gapBars = await window.MT5API.fetchBars(cleanSym, resolution, gapFromSec, gapToSec, missedCount, accId);
+                                if (Array.isArray(gapBars) && gapBars.length > 0) {
+                                    const validGapBars = gapBars
+                                        .filter(b => b.time > minReplayTime && b.time < targetBarTime && !isNaN(b.close))
+                                        .sort((a, b) => a.time - b.time);
+                                    for (const gb of validGapBars) {
+                                        mt5Dispatcher.dispatch(gb, true);
+                                        lastBar = { ...gb };
+                                        window._tvLastBar[unifiedKey] = lastBar;
+                                        window._tvLastBar[cacheKey] = lastBar;
+                                    }
+                                    if (window._tvPendingTailStitch) {
+                                        delete window._tvPendingTailStitch[unifiedKey];
+                                        delete window._tvPendingTailStitch[cacheKey];
+                                    }
+                                    if (validGapBars.length > 0) {
+                                        console.log(`[datafeed] ✓ Sequentially replayed ${validGapBars.length} gap candles for ${cleanSym}.`);
+                                    }
+                                } else if (pendingTailStitch || gapDelta > (30 * tfMs)) {
+                                    // Avoid stretching a live bar across un-fetched offline Parquet gap; schedule full reset
+                                    try {
+                                        const nowMs = Date.now();
+                                        if (!window._lastGapResetAt || (nowMs - window._lastGapResetAt) > 8000) {
+                                            window._lastGapResetAt = nowMs;
+                                            window.tvWidget?.activeChart?.()?.resetData?.();
+                                        }
+                                    } catch (_) {}
+                                    abortLiveJumpForReset = true;
+                                }
+                            }
+                        } catch (gapErr) {
+                            console.warn('[datafeed] Non-critical gap backfill error:', gapErr);
+                        } finally {
+                            isBackfillingGap = false;
+                        }
+                        if (abortLiveJumpForReset) return;
+                    }
+
+                    lastBar = {
+                        time: targetBarTime,
+                        open: (isMatchingCandle && tick.candle && brokerCandleTime === targetBarTime) ? Number(tick.candle.open) : price,
+                        high: (isMatchingCandle && tick.candle && brokerCandleTime === targetBarTime) ? Math.max(Number(tick.candle.high), price) : price,
+                        low: (isMatchingCandle && tick.candle && brokerCandleTime === targetBarTime) ? Math.min(Number(tick.candle.low), price) : price,
+                        close: (isMatchingCandle && tick.candle && brokerCandleTime === targetBarTime && tick.candle.close !== undefined && tick.candle.close !== null) ? Number(tick.candle.close) : price,
+                        volume: (isMatchingCandle && tick.candle && brokerCandleTime === targetBarTime) ? Number(tick.candle.volume) : 1
+                    };
+                    window._tvLastBar[unifiedKey] = lastBar;
+                    window._tvLastBar[cacheKey] = lastBar;
+                    mt5Dispatcher.dispatch(lastBar, true);
+                    return;
+                }
+
+                const prevBar = { ...lastBar };
+
+                // Update active forming candle (STRICTLY preserves lastBar.time so TradingView never gets time violation)
+                if (isMatchingCandle && tick.candle && brokerCandleTime === lastBar.time) {
+                    lastBar.open = Number(tick.candle.open) || lastBar.open;
+                    lastBar.high = Math.max(lastBar.high, Number(tick.candle.high), price);
+                    lastBar.low = Math.min(lastBar.low, Number(tick.candle.low), price);
+                    lastBar.close = (tick.candle.close !== undefined && tick.candle.close !== null) ? Number(tick.candle.close) : price;
+                    lastBar.volume = Number(tick.candle.volume) || (lastBar.volume || 0) + 1;
+                } else {
+                    lastBar.high = Math.max(lastBar.high, price);
+                    lastBar.low = Math.min(lastBar.low, price);
+                    lastBar.close = price;
+                    lastBar.volume = (lastBar.volume || 0) + (tick.volume || 1);
+                }
+
+                window._tvLastBar[unifiedKey] = lastBar;
+                window._tvLastBar[cacheKey] = lastBar;
+
+                // If values did not change, skip redundant chart repaint
+                if (
+                    prevBar.time === lastBar.time &&
+                    prevBar.open === lastBar.open &&
+                    prevBar.high === lastBar.high &&
+                    prevBar.low === lastBar.low &&
+                    prevBar.close === lastBar.close &&
+                    prevBar.volume === lastBar.volume
+                ) {
+                    return;
+                }
+
+                // Focus-adaptive dispatch: 0ms (raw MT5 tick-by-tick) when chart is focused & active;
+                // auto-throttles seamlessly when tab is unfocused, hidden, or idle overnight.
+                mt5Dispatcher.dispatch(lastBar, false);
+            };
+
+            mt5Cb._cleanup = () => mt5Dispatcher.cleanup();
+
+            window.MT5API.subscribeQuotes(cleanSym, resolution, mt5Cb, accId);
+            if (!window._mt5Subscribers) window._mt5Subscribers = new Map();
+            window._mt5Subscribers.set(subscriberUID, { symbol: cleanSym, cb: mt5Cb });
+            return;
+        }
+
+        if (!window.FyersAPI) return;
+        
+        let fyersSymbol = symbolInfo.name;
+        if (!symbolInfo.isLive) {
+            fyersSymbol = `${symbolInfo.exchange}:${symbolInfo.name}`;
+        }
+        
+        if (!window._tvSubscribers) window._tvSubscribers = new Map();
+        
+        const resString = resolution ? resolution.toString() : '';
+        const sfx = resolution ? resolutionToSuffix(resolution) : '';
+        const isDWM = resString.includes('D') || resString.includes('W') || resString.includes('M') || sfx === 'D';
+        const getFyersResolutionMs = (res) => {
+            const r = String(res).toUpperCase();
+            if (r === 'D' || r === '1D') return 86400 * 1000;
+            if (r === 'W' || r === '1W') return 7 * 86400 * 1000;
+            if (r === 'M' || r === '1M') return 30 * 86400 * 1000;
+            const m = parseInt(r, 10);
+            return (!isNaN(m) && m > 0) ? m * 60 * 1000 : 5 * 60 * 1000;
+        };
+        const tfMs = getFyersResolutionMs(resolution);
+        
+        const fyersDispatcher = createAdaptiveRealtimeDispatcher(onRealtimeCallback);
+
+        const cb = (tick) => {
+            let alignedTick = { ...tick };
+            const cacheKey = `${fyersSymbol}_${resolution}`;
+            
+            // Filter real-time ticks outside the configured dataset session
+            if (window.DatasetTimingManager && typeof window.DatasetTimingManager.isBarAllowed === 'function') {
+                if (!window.DatasetTimingManager.isBarAllowed(alignedTick.time, resolution, symbolInfo)) {
+                    return;
+                }
+            }
+            
+            const rawTickTime = Number(alignedTick.time) || Date.now();
+            let barTime;
+            if (isDWM) {
+                const d = new Date(rawTickTime);
+                d.setUTCHours(0, 0, 0, 0);
+                barTime = d.getTime();
+            } else {
+                barTime = Math.floor(rawTickTime / tfMs) * tfMs;
+            }
+            
+            if (!window._tvLastBar) window._tvLastBar = {};
+            let lastBar = window._tvLastBar[cacheKey];
+            
+            if (!lastBar) {
+                lastBar = {
+                    time: barTime,
+                    open: alignedTick.close,
+                    high: alignedTick.close,
+                    low: alignedTick.close,
+                    close: alignedTick.close,
+                    volume: alignedTick.volume || 0
+                };
+                window._tvLastBar[cacheKey] = lastBar;
+                fyersDispatcher.dispatch(lastBar, true);
+                return;
+            }
+            
+            // Advance to new candle if interval has moved forward
+            const isNewBar = barTime > lastBar.time;
+            if (isNewBar) {
+                if (window.BarLimitManager) {
+                    const genKey = `${(symbolInfo.ticker || symbolInfo.name || '').replace(/[^A-Za-z0-9_]/g, '')}_${resolution}`;
+                    window.BarLimitManager.onLiveBarAdded(genKey);
+                }
+                lastBar = {
+                    time: barTime,
+                    open: alignedTick.close,
+                    high: alignedTick.close,
+                    low: alignedTick.close,
+                    close: alignedTick.close,
+                    volume: alignedTick.volume || 0
+                };
+                window._tvLastBar[cacheKey] = lastBar;
+            } else {
+                // Update forming candle (never drop)
+                if (isDWM) {
+                    lastBar.open = alignedTick.open || lastBar.open;
+                    lastBar.high = Math.max(lastBar.high, alignedTick.high || alignedTick.close);
+                    lastBar.low = Math.min(lastBar.low, alignedTick.low || alignedTick.close);
+                } else {
+                    lastBar.high = Math.max(lastBar.high, alignedTick.close);
+                    lastBar.low = Math.min(lastBar.low, alignedTick.close);
+                }
+                lastBar.close = alignedTick.close;
+                lastBar.volume = alignedTick.volume || lastBar.volume;
+            }
+            
+            const fLivePrice = alignedTick.close || (lastBar && lastBar.close);
+            syncGlobalLivePrice(symbolInfo, fyersSymbol, fLivePrice);
+
+            if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
+                window.TradeUIInstance.onLivePriceUpdate(fLivePrice, fyersSymbol, alignedTick.bid, alignedTick.ask, {
+                    dailyOpen: alignedTick.daily_open,
+                    dailyChange: alignedTick.change
+                });
+            }
+
+            if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
+                window.WatchlistUI.onLivePrice(fyersSymbol, fLivePrice, alignedTick.daily_open || null, alignedTick.change !== undefined ? alignedTick.change : null);
+            }
+            
+            fyersDispatcher.dispatch(lastBar, isNewBar);
+        };
+
+        cb._cleanup = () => fyersDispatcher.cleanup();
+        window._tvSubscribers.set(subscriberUID, { symbol: fyersSymbol, cb });
+        window.FyersAPI.subscribe(fyersSymbol, cb, onResetCacheNeededCallback);
+    },
+
+    unsubscribeBars: (subscriberUID) => {
+        DFLog.info('unsubscribeBars', `UID: ${subscriberUID}`);
+        if (window._mt5Subscribers && window._mt5Subscribers.has(subscriberUID)) {
+            const sub = window._mt5Subscribers.get(subscriberUID);
+            const cb = (sub && sub.cb) ? sub.cb : sub;
+            if (cb && typeof cb._cleanup === 'function') {
+                cb._cleanup();
+            }
+            if (window.MT5API && cb) {
+                window.MT5API.unsubscribeQuotes(cb);
+            }
+            window._mt5Subscribers.delete(subscriberUID);
+            if (window._mt5ResetCallbacks) {
+                window._mt5ResetCallbacks.delete(subscriberUID);
+            }
+            return;
+        }
+        if (window._tvSubscribers && window._tvSubscribers.has(subscriberUID)) {
+            const sub = window._tvSubscribers.get(subscriberUID);
+            if (sub && sub.cb && typeof sub.cb._cleanup === 'function') {
+                sub.cb._cleanup();
+            }
+            if (window.FyersAPI && sub) window.FyersAPI.unsubscribe(sub.symbol, sub.cb);
+            window._tvSubscribers.delete(subscriberUID);
+        }
+    }
+};
+
+// Listen for Parquet database updates from Hugging Face
+let tvReloadTimer = null;
+window.addEventListener('hf_expiry_updated', () => {
+    if (tvReloadTimer) clearTimeout(tvReloadTimer);
+    tvReloadTimer = setTimeout(() => {
+        console.log("[Datafeed] New Parquet file downloaded! Forcing TradingView to reload chart history...");
+        if (window.FyersAPI && window.FyersAPI.subscribers) {
+            window.FyersAPI.subscribers.forEach((subs, symbol) => {
+                subs.forEach(sub => {
+                    if (sub.resetCb) sub.resetCb();
+                });
+            });
+        }
+    }, 2000);
+});
