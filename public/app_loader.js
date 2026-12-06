@@ -43,7 +43,7 @@
         { src: 'paper_trading.js?v=20261205exactlimit1' },
         { src: 'trade_manager.js?v=20261205orders1' },
         { src: 'fleet_mirror.js?v=20261205dock32' },
-        { src: 'trade_ui.js?v=20261207split1' },
+        { src: 'trade_ui.js?v=20261207split2' },
         { src: 'watchlist_ui.js?v=20261125exec1' },
         { src: 'main.js?v=20261207split1' }
     ];
