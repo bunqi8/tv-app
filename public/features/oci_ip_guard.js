@@ -686,16 +686,119 @@
         ].join('\n');
     }
 
+    /**
+     * Generates an OCI Cloud Shell script that lists Compute instances, lets you choose one,
+     * inspects all attached VNICs -> Subnet Security Lists & NSGs, extracts TCP/ALL ingress CIDRs
+     * (safely filtering out ICMP rules like 0.0.0.0/0 ICMP), prints them cleanly, and copies to clipboard.
+     */
+    function generateCloudShellExportScript() {
+        return [
+            'bash <<\'OCI_EXPORT_EOF\'',
+            'set -euo pipefail',
+            'OUT=$(python3 - <<\'PYEOF\'',
+            'import json, os, subprocess, sys',
+            'def run_oci(args):',
+            '    out = subprocess.check_output(["oci"] + args + ["--output", "json"], text=True)',
+            '    return json.loads(out) if out.strip() else {}',
+            'tenancy = os.environ.get("OCI_TENANCY", "").strip()',
+            'if not tenancy:',
+            '    raise SystemExit("OCI_TENANCY not set. Run inside OCI Cloud Shell.")',
+            'comps = [tenancy]',
+            'try:',
+            '    sub = run_oci(["iam", "compartment", "list", "--compartment-id", tenancy, "--compartment-id-in-subtree", "true", "--access-level", "ACCESSIBLE", "--all"]).get("data", [])',
+            '    comps += [c["id"] for c in sub if c.get("lifecycle-state") == "ACTIVE" and c.get("id")]',
+            'except Exception:',
+            '    pass',
+            'instances = []',
+            'seen_i = set()',
+            'for cid in comps:',
+            '    try:',
+            '        for inst in run_oci(["compute", "instance", "list", "--compartment-id", cid, "--all"]).get("data", []):',
+            '            if inst.get("lifecycle-state") != "TERMINATED" and inst["id"] not in seen_i:',
+            '                seen_i.add(inst["id"]); instances.append(inst)',
+            '    except Exception:',
+            '        pass',
+            'if not instances:',
+            '    raise SystemExit("No compute instances found.")',
+            'if len(instances) == 1:',
+            '    chosen = instances[0]',
+            '    print(f"Selected: {chosen.get(\'display-name\')} ({chosen.get(\'lifecycle-state\')})", file=sys.stderr)',
+            'else:',
+            '    for idx, i in enumerate(instances, 1):',
+            '        print(f"[{idx}] {i.get(\'display-name\')} ({i.get(\'lifecycle-state\')}) [{i.get(\'availability-domain\', \'\')}]", file=sys.stderr)',
+            '    sys.stderr.write("Pick instance number: "); sys.stderr.flush()',
+            '    chosen = instances[int(sys.stdin.readline().strip()) - 1]',
+            'icomp = chosen["compartment-id"]',
+            'vas = run_oci(["compute", "vnic-attachment", "list", "--compartment-id", icomp, "--instance-id", chosen["id"], "--all"]).get("data", [])',
+            'sl_ids, nsg_ids, pub_ips = [], [], []',
+            'for va in vas:',
+            '    if va.get("lifecycle-state") != "ATTACHED" or not va.get("vnic-id"): continue',
+            '    vnic = run_oci(["network", "vnic", "get", "--vnic-id", va["vnic-id"]]).get("data", {})',
+            '    if vnic.get("public-ip"): pub_ips.append(vnic["public-ip"])',
+            '    for nid in (vnic.get("nsg-ids") or []):',
+            '        if nid not in nsg_ids: nsg_ids.append(nid)',
+            '    if vnic.get("subnet-id"):',
+            '        subn = run_oci(["network", "subnet", "get", "--subnet-id", vnic["subnet-id"]]).get("data", {})',
+            '        for sid in (subn.get("security-list-ids") or []):',
+            '            if sid not in sl_ids: sl_ids.append(sid)',
+            'lines = [f"# Instance: {chosen.get(\'display-name\')} | Public: {\',\'.join(pub_ips) or \'none\'}"]',
+            'seen_rules = set()',
+            'def fmt_ports(rule, proto):',
+            '    if proto == "all": return "All"',
+            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
+            '    if not dpr: return "All"',
+            '    lo, hi = dpr.get("min"), dpr.get("max")',
+            '    return str(lo) if lo == hi else f"{lo}-{hi}"',
+            'def add_rule(rule, tag):',
+            '    proto = str(rule.get("protocol", "")).lower()',
+            '    src = str(rule.get("source") or "").strip()',
+            '    st = str(rule.get("source-type") or "CIDR_BLOCK")',
+            '    if not src or st != "CIDR_BLOCK" or proto not in ("6", "all"): return',
+            '    ports = fmt_ports(rule, proto)',
+            '    desc = str(rule.get("description") or tag or "").replace("#", "").strip()',
+            '    key = (src, ports)',
+            '    if key in seen_rules: return',
+            '    seen_rules.add(key)',
+            '    lines.append(f"{src} [{ports}]" + (f" # {desc}" if desc else ""))',
+            'for sid in sl_ids:',
+            '    sl = run_oci(["network", "security-list", "get", "--security-list-id", sid]).get("data", {})',
+            '    lines.append(f"# SL: {sl.get(\'display-name\')} ({sid})")',
+            '    for r in (sl.get("ingress-security-rules") or []): add_rule(r, "SL")',
+            'for nid in nsg_ids:',
+            '    for r in run_oci(["network", "nsg", "rules", "list", "--nsg-id", nid, "--direction", "INGRESS", "--all"]).get("data", []):',
+            '        add_rule(r, "NSG")',
+            'print("\\n".join(lines))',
+            'PYEOF',
+            ')',
+            'B64=$(printf "%s" "$OUT" | base64 | tr -d "\\n")',
+            'printf "\\033]52;c;%s\\a" "$B64"',
+            'COPIED=0',
+            'for cmd in "pbcopy" "wl-copy" "xclip -selection clipboard" "xsel --clipboard --input"; do',
+            '  bin=$(echo "$cmd" | awk \'{print $1}\')',
+            '  if command -v "$bin" >/dev/null 2>&1; then printf "%s" "$OUT" | $cmd && COPIED=1 && break || true; fi',
+            'done',
+            'echo ""',
+            'echo "# --- COPY INTO OCI FIREWALL (also sent to clipboard via OSC52/system) ---"',
+            'printf "%s\\n" "$OUT"',
+            'echo "# --- END ($COPIED local clip) ---"',
+            'OCI_EXPORT_EOF',
+        ].join('\n');
+    }
+
     class OciIpGuard {
         constructor() {
             this.state = this._loadState();
             this.isPopoverOpen = false;
             this.isEditingRules = false;
             this.isScriptOpen = false;
+            this.scriptMode = 'append'; // 'append' | 'export'
             this.isChecking = false;
             this.lastStatusMsg = '';
             this._lastNetworkTriggerAt = 0;
             this._lastManualClickAt = 0;
+            this._lastBridgeReady = null;
+            this._lastBannerSig = '';
+            this._lastPopSig = '';
             this._timer = null;
             this._mounted = false;
             this.pill = null;
@@ -1105,7 +1208,6 @@
                     font-weight: 500;
                     cursor: pointer;
                     white-space: nowrap;
-                    transition: background-color 0.12s ease;
                 }
                 .oci-btn-flat:hover {
                     background: var(--oci-hover);
@@ -1120,7 +1222,6 @@
                     font-weight: 600;
                     cursor: pointer;
                     white-space: nowrap;
-                    transition: background-color 0.12s ease;
                 }
                 .oci-btn-primary:hover {
                     background: var(--oci-accent-hover);
@@ -1326,10 +1427,13 @@
                 }
             }, 5 * 60 * 1000);
 
-            // Sync visibility dynamically when bridge setup changes
+            // Sync visibility cleanly ONLY when bridge setup state actually changes (prevents hover flicker)
             const syncBridge = () => {
+                const ready = this._isBridgeConfigured();
+                if (ready === this._lastBridgeReady) return;
+                this._lastBridgeReady = ready;
                 this.render();
-                if (this._isBridgeConfigured() && (this.state.rules || []).length > 0) {
+                if (ready && (this.state.rules || []).length > 0) {
                     this.checkCurrentIp({ manual: false });
                 }
             };
@@ -1338,7 +1442,13 @@
             window.addEventListener('storage', (e) => {
                 if (!e || !e.key || e.key === 'tv_mt5_bridge_config') syncBridge();
             });
-            window.addEventListener('focus', () => this.render());
+            window.addEventListener('focus', () => {
+                const ready = this._isBridgeConfigured();
+                if (!this.isPopoverOpen || ready !== this._lastBridgeReady) {
+                    this._lastBridgeReady = ready;
+                    this.render();
+                }
+            });
             try {
                 if (window.MT5API && typeof window.MT5API.saveConfig === 'function' && !window.MT5API._ociSaveWrapped) {
                     window.MT5API._ociSaveWrapped = true;
@@ -1394,8 +1504,12 @@
 
         render() {
             if (!this._mounted) return;
-            if (!this._isBridgeConfigured()) {
+            const bridgeReady = this._isBridgeConfigured();
+            this._lastBridgeReady = bridgeReady;
+            if (!bridgeReady) {
                 this.isPopoverOpen = false;
+                this._lastBannerSig = '';
+                this._lastPopSig = '';
                 if (this.pill) this.pill.style.display = 'none';
                 if (this.pop) this.pop.style.display = 'none';
                 if (this.banner) this.banner.style.display = 'none';
@@ -1435,14 +1549,16 @@
                 this.pill.title = tip;
                 this.pill.style.padding = stateText ? '0 8px' : '0 6px';
                 const shieldSvg = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 1.8l4.8 1.9v3.9c0 3.2-2 5.4-4.8 6.3-2.8-.9-4.8-3.1-4.8-6.3V3.7L8 1.8z"/></svg>';
-                this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;"></span>${shieldSvg}${stateText ? `<span>${this._esc(stateText)}</span>` : ''}`;
+                const pillHtml = `<span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;"></span>${shieldSvg}${stateText ? `<span>${this._esc(stateText)}</span>` : ''}`;
+                if (this.pill.innerHTML !== pillHtml) this.pill.innerHTML = pillHtml;
             }
 
-            // 2. Non-Intrusive Single-Line Toast (only when configured, disallowed, and not dismissed)
+            // 2. Non-Intrusive Single-Line Toast (only rebuild when signature changes)
             if (this.banner) {
                 const showBanner = evalRes.configured && evalRes.allowed === false && this.state.dismissedIp !== evalRes.currentIp;
                 if (!showBanner) {
                     this.banner.style.display = 'none';
+                    this._lastBannerSig = '';
                 } else {
                     const copyTarget = evalRes.bestMerge
                         ? evalRes.bestMerge.merged.cidr
@@ -1453,42 +1569,68 @@
                     const actionLabel = evalRes.bestMerge
                         ? `Expand → ${evalRes.bestMerge.merged.cidr}`
                         : `Add ${copyTarget}`;
-
+                    const bSig = `${themeAttr}|${evalRes.currentIp}|${copyTarget}|${actionLabel}`;
                     this.banner.style.display = 'flex';
-                    this.banner.innerHTML = `
-                        <div class="oci-ban-msg">
-                            <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
-                            <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
-                        </div>
-                        <div class="oci-ban-actions">
-                            <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
-                            <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
-                            <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
-                            <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
-                        </div>
-                    `;
-                    this.banner.querySelector('#tv-oci-ban-copy').onclick = () => this._copyText(copyTarget, 'CIDR');
-                    this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated with ${copyTarget}`);
-                    this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
-                    this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
-                        this.state.dismissedIp = evalRes.currentIp;
-                        this._saveState();
-                        this.render();
-                    };
+                    if (bSig !== this._lastBannerSig) {
+                        this._lastBannerSig = bSig;
+                        this.banner.innerHTML = `
+                            <div class="oci-ban-msg">
+                                <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
+                                <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
+                            </div>
+                            <div class="oci-ban-actions">
+                                <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
+                                <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
+                                <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
+                                <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
+                            </div>
+                        `;
+                        this.banner.querySelector('#tv-oci-ban-copy').onclick = () => this._copyText(copyTarget, 'CIDR');
+                        this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated with ${copyTarget}`);
+                        this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
+                        this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
+                            this.state.dismissedIp = evalRes.currentIp;
+                            this._saveState();
+                            this.render();
+                        };
+                    }
                 }
             }
 
-            // 3. Fresh Flat TradingView Popover (Light-Mode Default)
+            // 3. Fresh Flat TradingView Popover (only rebuild DOM when signature actually changes)
             if (this.pop) {
                 if (!this.isPopoverOpen) {
                     this.pop.style.display = 'none';
+                    this._lastPopSig = '';
                     return;
                 }
                 this.pop.style.display = 'block';
+                const rulesList = evalRes.consolidated || [];
+                const popSig = JSON.stringify({
+                    themeAttr,
+                    isEditingRules: this.isEditingRules,
+                    isScriptOpen: this.isScriptOpen,
+                    scriptMode: this.scriptMode,
+                    isChecking: this.isChecking,
+                    lastStatusMsg: this.lastStatusMsg,
+                    mode: this.state.mode,
+                    minPrefix: this.state.minPrefix,
+                    checkIntervalMin: this.state.checkIntervalMin,
+                    targetPorts: this.state.targetPorts,
+                    lastIp: this.state.lastIp,
+                    lastIpSource: this.state.lastIpSource,
+                    lastCheckedAt: this.state.lastCheckedAt,
+                    lastProxyHint: this.state.lastProxyHint,
+                    lastObservedIps: this.state.lastObservedIps,
+                    securityListOcid: this.state.securityListOcid,
+                    scriptUse24: this.state.scriptUse24,
+                    rules: rulesList.map((r) => [r.cidr, r.ports, r.desc]),
+                });
+                if (popSig === this._lastPopSig) return;
+                this._lastPopSig = popSig;
                 const checkedStr = this.state.lastCheckedAt
                     ? new Date(this.state.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : 'Never';
-                const rulesList = evalRes.consolidated || [];
                 const showEditor = this.isEditingRules || rulesList.length === 0;
                 const rulesText = (this.state.rules || [])
                     .map((r) => `${r.cidr}${r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : ''}${r.desc ? ` # ${r.desc}` : ''}`)
@@ -1536,6 +1678,9 @@
                         securityListOcid: this.state.securityListOcid || '',
                     })
                     : '';
+                const exportScriptText = generateCloudShellExportScript();
+                const activeScriptMode = (this.scriptMode === 'export' || !appendScriptText) ? 'export' : 'append';
+                const activeScriptText = activeScriptMode === 'export' ? exportScriptText : appendScriptText;
 
                 let suggestHtml = '';
                 if (evalRes.hasIp && evalRes.allowed === false) {
@@ -1635,36 +1780,40 @@
                             <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
                                 <button id="tv-oci-import" type="button" class="oci-btn-primary">Save & Merge</button>
                                 <button id="tv-oci-append" type="button" class="oci-btn-flat">+ Append</button>
+                                <button id="tv-oci-open-export" type="button" class="oci-btn-link">Fetch Instance IPs</button>
                                 ${rulesList.length > 0 ? `<button id="tv-oci-clear" type="button" class="oci-btn-link" style="color:var(--oci-err);margin-left:auto;">Clear</button>` : ''}
                             </div>
                         </div>
                     ` : ''}
 
-                    ${appendScriptText ? `
-                        <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
-                            <summary style="width:100%;justify-content:space-between;font-weight:600;">
-                                <span>OCI Cloud Shell Script (Append-Only)</span>
-                                <span><code>${this._esc(appendScriptTarget)}</code> ▾</span>
-                            </summary>
-                            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-muted);">
-                                    <span>Adds missing rule without deleting existing rules.</span>
-                                    ${evalRes.mode !== 'strict' ? `
-                                        <div class="oci-seg">
-                                            <button id="tv-oci-sc-32" type="button" class="${!this.state.scriptUse24 ? 'active' : ''}">/32</button>
-                                            <button id="tv-oci-sc-24" type="button" class="${this.state.scriptUse24 ? 'active' : ''}">/24</button>
-                                        </div>
-                                    ` : ''}
+                    <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
+                        <summary style="width:100%;justify-content:space-between;font-weight:600;">
+                            <span>OCI Cloud Shell Scripts</span>
+                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : this._esc(appendScriptTarget || 'Append')} ▾</span>
+                        </summary>
+                        <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                <div class="oci-seg">
+                                    ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">Append Rule</button>` : ''}
+                                    <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch Instance IPs</button>
                                 </div>
-                                <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (auto-detects in Cloud Shell)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
-                                <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(appendScriptText)}</textarea>
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                                    <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
-                                    <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">Copy Script</button>
-                                </div>
+                                ${activeScriptMode === 'append' && evalRes.mode !== 'strict' ? `
+                                    <div class="oci-seg">
+                                        <button id="tv-oci-sc-32" type="button" class="${!this.state.scriptUse24 ? 'active' : ''}">/32</button>
+                                        <button id="tv-oci-sc-24" type="button" class="${this.state.scriptUse24 ? 'active' : ''}">/24</button>
+                                    </div>
+                                ` : ''}
                             </div>
-                        </details>
-                    ` : ''}
+                            ${activeScriptMode === 'append' ? `
+                                <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (auto-detects in Cloud Shell)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
+                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → gathers all VNIC/Subnet/NSG TCP CIDRs and copies to clipboard so you can paste above.</div>`}
+                            <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
+                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : 'Copy Append Script'}</button>
+                            </div>
+                        </div>
+                    </details>
 
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);font-size:10.5px;color:var(--oci-muted);">
                         <label style="display:inline-flex;align-items:center;gap:4px;">Auto
@@ -1692,11 +1841,11 @@
                     ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
                 `;
 
-                this._bindPopoverEvents(evalRes, appendScriptText);
+                this._bindPopoverEvents(evalRes, appendScriptText, activeScriptText);
             }
         }
 
-        _bindPopoverEvents(evalRes, appendScriptText = '') {
+        _bindPopoverEvents(evalRes, appendScriptText = '', activeScriptText = '') {
             const q = (sel) => this.pop.querySelector(sel);
             const closeBtn = q('#tv-oci-pop-close');
             if (closeBtn) closeBtn.onclick = () => this.togglePopover(false);
@@ -1742,12 +1891,16 @@
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
             if (appendScriptText) {
-                const copySc = () => this._copyText(appendScriptText, 'OCI Cloud Shell Script');
-                bind('#tv-oci-copy-script-top', copySc);
-                bind('#tv-oci-copy-script', copySc);
+                bind('#tv-oci-copy-script-top', () => this._copyText(appendScriptText, 'OCI Append Script'));
+            }
+            if (activeScriptText) {
+                bind('#tv-oci-copy-script', () => this._copyText(activeScriptText, this.scriptMode === 'export' ? 'OCI Export Script' : 'OCI Append Script'));
             }
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
+            bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
+            bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
+            bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-32', () => { this.state.scriptUse24 = false; this._saveState(); this.render(); });
             bind('#tv-oci-sc-24', () => { this.state.scriptUse24 = true; this._saveState(); this.render(); });
             const slInp = q('#tv-oci-sl-ocid');
@@ -1828,6 +1981,7 @@
         parseOciOrPlainInput,
         evaluateGuardState,
         generateCloudShellAppendScript,
+        generateCloudShellExportScript,
     };
 
     if (typeof document !== 'undefined' && typeof window !== 'undefined') {
