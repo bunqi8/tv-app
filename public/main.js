@@ -899,7 +899,7 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207mob20')
+        window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1')
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         Promise.all([
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip3'),
