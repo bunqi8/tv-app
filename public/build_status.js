@@ -11,6 +11,7 @@
     const BRANCH = 'main';
     const WORKFLOW_FILE = 'deploy.yml';
     const GH_USAGE_KEY = 'tv_gh_api_usage_v1';
+    const GH_SHARED_STATUS_KEY = 'tv_gh_status_cache_v1';
 
     function getRepoSlug(monitor) {
         if (typeof window !== 'undefined' && window.TV_APP_REPO) return String(window.TV_APP_REPO);
@@ -30,148 +31,7 @@
         return BRANCH;
     }
 
-    function installGitHubQuotaTracker() {
-        if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
-        if (window.TVGitHubQuotaTracker && window.TVGitHubQuotaTracker._installed) return;
-
-        const classifyUrl = (urlStr) => {
-            const u = String(urlStr || '').toLowerCase();
-            if (u.includes('/gists')) return 'gist';
-            if (u.includes('tradingview-indicators') || u.includes('/git/trees')) return 'scripts';
-            if (u.includes('bunqi8.github.io') || u.includes('/actions/workflows')) return 'status';
-            if (u.includes('broker-private')) return 'engine';
-            return 'other';
-        };
-
-        const loadLog = () => {
-            const now = Date.now();
-            try {
-                const raw = localStorage.getItem(GH_USAGE_KEY);
-                const parsed = raw ? JSON.parse(raw) : {};
-                const events = Array.isArray(parsed.events)
-                    ? parsed.events.filter(e => e && (now - Number(e.ts || 0)) <= 3600 * 1000).slice(-300)
-                    : [];
-                return { events, latestHeader: parsed.latestHeader || null };
-            } catch (_) {
-                return { events: [], latestHeader: null };
-            }
-        };
-
-        const recordEvent = (urlStr, hasAuth, res) => {
-            const now = Date.now();
-            const state = loadLog();
-            const source = classifyUrl(urlStr);
-            const status = res ? Number(res.status || 0) : 0;
-            let headerSnap = state.latestHeader;
-            try {
-                if (res && res.headers) {
-                    const rem = res.headers.get('X-RateLimit-Remaining');
-                    const lim = res.headers.get('X-RateLimit-Limit');
-                    const used = res.headers.get('X-RateLimit-Used');
-                    const rst = res.headers.get('X-RateLimit-Reset');
-                    if (rem !== null || lim !== null) {
-                        headerSnap = {
-                            remaining: rem !== null ? Number(rem) : null,
-                            limit: lim !== null ? Number(lim) : null,
-                            used: used !== null ? Number(used) : null,
-                            resetAtMs: rst ? Number(rst) * 1000 : null,
-                            auth: Boolean(hasAuth),
-                            updatedAtMs: now
-                        };
-                    }
-                }
-            } catch (_) {}
-
-            state.events.push({ ts: now, src: source, auth: Boolean(hasAuth), st: status });
-            state.events = state.events.filter(e => (now - Number(e.ts || 0)) <= 3600 * 1000).slice(-300);
-            try {
-                localStorage.setItem(GH_USAGE_KEY, JSON.stringify({ events: state.events, latestHeader: headerSnap }));
-                window.dispatchEvent(new CustomEvent('tv_gh_usage_updated'));
-            } catch (_) {}
-        };
-
-        const origFetch = window.fetch.bind(window);
-        window.fetch = function (input, init) {
-            const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-            if (!urlStr || !String(urlStr).includes('api.github.com')) {
-                return origFetch(input, init);
-            }
-            let hasAuth = false;
-            try {
-                const hdrs = (init && init.headers) || (input && input.headers);
-                if (hdrs) {
-                    if (typeof hdrs.get === 'function') hasAuth = Boolean(hdrs.get('Authorization'));
-                    else hasAuth = Boolean(hdrs.Authorization || hdrs.authorization);
-                }
-            } catch (_) {}
-
-            return origFetch(input, init).then(
-                (res) => {
-                    recordEvent(urlStr, hasAuth, res);
-                    return res;
-                },
-                (err) => {
-                    recordEvent(urlStr, hasAuth, null);
-                    throw err;
-                }
-            );
-        };
-
-        window.TVGitHubQuotaTracker = {
-            _installed: true,
-            clear() {
-                try {
-                    localStorage.removeItem(GH_USAGE_KEY);
-                    window.dispatchEvent(new CustomEvent('tv_gh_usage_updated'));
-                } catch (_) {}
-            },
-            getStats() {
-                const now = Date.now();
-                const { events, latestHeader } = loadLog();
-                let calls1m = 0;
-                let calls5m = 0;
-                let calls15m = 0;
-                let auth1h = 0;
-                let unauth1h = 0;
-                let err403 = 0;
-                const bySrc = { status: 0, scripts: 0, gist: 0, engine: 0, other: 0 };
-
-                events.forEach(e => {
-                    const age = now - Number(e.ts || 0);
-                    if (age <= 60 * 1000) calls1m++;
-                    if (age <= 5 * 60 * 1000) calls5m++;
-                    if (age <= 15 * 60 * 1000) calls15m++;
-                    if (e.auth) auth1h++;
-                    else unauth1h++;
-                    if (Number(e.st) === 403) err403++;
-                    bySrc[e.src || 'other'] = (bySrc[e.src || 'other'] || 0) + 1;
-                });
-
-                const oldestTs = events.length > 0 ? Number(events[0].ts || now) : now;
-                const spanMin = Math.max(1, (now - oldestTs) / 60000);
-                const ratePerMin = events.length / spanMin;
-                const activeHeader = (latestHeader && latestHeader.resetAtMs && latestHeader.resetAtMs < now - 120000)
-                    ? null
-                    : latestHeader;
-
-                return {
-                    calls1h: events.length,
-                    calls15m,
-                    calls5m,
-                    calls1m,
-                    ratePerMin: Number(ratePerMin.toFixed(2)),
-                    estPerHour: Math.round(ratePerMin * 60),
-                    auth1h,
-                    unauth1h,
-                    err403,
-                    bySrc,
-                    header: activeHeader
-                };
-            }
-        };
-    }
-
-    installGitHubQuotaTracker();
+    // Uses window.TVGitHubQuotaTracker installed early in flight_recorder.js (captures Wave 1 + all PATs)
 
     function escapeHtml(str) {
         return String(str || '').replace(/[&<>"']/g, (ch) => ({
@@ -442,12 +302,11 @@
                 const awayMs = this.unfocusedSince ? (now - this.unfocusedSince) : 0;
                 this.unfocusedSince = 0;
                 const wakeMs = Math.max(20000, Number(this.refreshConfig.wakeThresholdSec || 20) * 1000);
-                const cooldownMs = 30000;
+                const cooldownMs = 90000;
                 const sinceLastCheck = now - (this.lastCheckedAt || 0);
                 const sinceLastRemote = now - (this.lastRemoteCheckedAt || 0);
-                // Only wake-refresh if genuinely unfocused for >= wakeMs AND past minimum 30s cooldown
                 if (awayMs >= wakeMs && sinceLastCheck >= cooldownMs && Number(this.refreshConfig.focusedSec) !== 0) {
-                    this.refresh({ checkRemote: sinceLastRemote >= cooldownMs, force: true });
+                    this.refresh({ checkRemote: sinceLastRemote >= cooldownMs, force: false });
                 } else if (this._mounted && this.isPopoverOpen) {
                     this.render();
                 }
@@ -499,9 +358,9 @@
                 if (Number(this.refreshConfig.focusedSec) <= 0) return;
                 const st = this.computeFrontendState();
                 if (st && (st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer')) {
-                    this.refresh({ checkRemote: (Date.now() - this.lastRemoteCheckedAt) >= 15000 });
+                    this.refresh({ checkRemote: (Date.now() - this.lastRemoteCheckedAt) >= 30000 });
                 }
-            }, 15000);
+            }, 30000);
 
             setInterval(() => {
                 if (!this._mounted || document.hidden) return;
@@ -536,8 +395,15 @@
 .cbs-sec{padding:8px 12px;border-bottom:1px solid var(--p-bd)}
 .cbs-grid{display:grid;grid-template-columns:72px minmax(0,1fr);row-gap:5px;column-gap:8px;font-size:11px;align-items:baseline}
 .cbs-k{color:var(--p-mut)}.cbs-v{min-width:0;overflow-wrap:anywhere}
-.cbs-btn{background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:4px 9px;font-size:11px;font-weight:600;cursor:pointer}.cbs-btn:hover{background:var(--p-hov)}
-.cbs-pri{background:var(--p-acc);color:#fff;border-color:var(--p-acc)}
+.cbs-btn{background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:4px 9px;font-size:11px;font-weight:600;cursor:pointer;transition:transform 0.08s ease,background-color 0.14s ease,border-color 0.14s ease,filter 0.12s ease}.cbs-btn:hover{background:var(--p-hov);border-color:var(--p-acc)}.cbs-btn:active{transform:translateY(1px) scale(0.96)}
+.cbs-pri{background:var(--p-acc);color:#fff;border-color:var(--p-acc)}.cbs-pri:hover{background:#1e53e5;filter:brightness(1.06)}
+#tv-commit-popover button:not(:disabled),#tv-commit-popover a,.cbs-det summary{transition:transform 0.08s ease,filter 0.12s ease,background-color 0.14s ease,border-color 0.14s ease}
+#tv-commit-popover button:not(.cbs-btn):not(:disabled):hover,#tv-commit-popover a:hover,.cbs-det summary:hover{filter:brightness(0.9);opacity:0.92}
+#tv-commit-popover button:not(:disabled):active,#tv-commit-popover a:active,.cbs-det summary:active{transform:translateY(1px) scale(0.95)}
+#tv-commit-pill{transition:transform 0.08s ease,background-color 0.14s ease,border-color 0.14s ease,box-shadow 0.14s ease,filter 0.12s ease}#tv-commit-pill:hover{filter:brightness(0.97)}#tv-commit-pill:active{transform:translateY(1px) scale(0.95)}
+#tv-commit-alert-banner button,#tv-commit-alert-banner a{transition:transform 0.08s ease,filter 0.14s ease,box-shadow 0.14s ease,background-color 0.14s ease}
+#tv-commit-alert-banner button:hover,#tv-commit-alert-banner a:hover{filter:brightness(1.12);box-shadow:0 1px 4px rgba(0,0,0,0.28)}
+#tv-commit-alert-banner button:active,#tv-commit-alert-banner a:active{transform:translateY(1px) scale(0.95)!important;filter:brightness(0.88);box-shadow:none}
 .cbs-sel{background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer}
 .cbs-det summary{cursor:pointer;color:var(--p-mut);font-size:11px;font-weight:600;list-style:none;padding:7px 12px;user-select:none;display:flex;align-items:center;justify-content:space-between}
 .cbs-det summary::-webkit-details-marker{display:none}.cbs-det[open] summary{color:var(--p-acc);border-bottom:1px solid var(--p-bd)}
@@ -547,7 +413,7 @@
 
             const pill = document.createElement('div');
             pill.id = 'tv-commit-pill';
-            pill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0;transition:background-color 0.15s ease,border-color 0.15s ease';
+            pill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0';
             pill.title = 'Commit & Deploy Status (Click for details)';
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -645,23 +511,38 @@
                 }
 
                 let resolvedGhTokens = null;
-                // 2. Refresh upstream GitHub commit & workflow status using configured runtime PATs if not rate-limited
+                // 2. Refresh upstream GitHub commit & workflow status (cross-tab cached 45s unless forced)
                 if (checkRemote && Date.now() >= this.rateLimitedUntil) {
+                    const repoSlug = getRepoSlug(this);
+                    const activeBranch = getActiveBranchName(this);
+                    const sharedKey = `${repoSlug}:${activeBranch}`;
+                    let usedShared = false;
+                    if (!force) {
+                        try {
+                            const sh = JSON.parse(localStorage.getItem(GH_SHARED_STATUS_KEY) || 'null');
+                            if (sh && sh.key === sharedKey && (Date.now() - Number(sh.ts || 0)) < 45000) {
+                                if (sh.remoteCommit) this.remoteCommit = sh.remoteCommit;
+                                if (sh.latestWorkflowRun) this.latestWorkflowRun = sh.latestWorkflowRun;
+                                usedShared = true;
+                                if (window.TVGitHubQuotaTracker?._recordSaved) window.TVGitHubQuotaTracker._recordSaved(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}`);
+                            }
+                        } catch (_) {}
+                    }
                     const tokens = await this._resolveGitHubTokens();
                     resolvedGhTokens = tokens;
-                    if (tokens.length > 0 || force) {
+                    if (!usedShared && (tokens.length > 0 || force)) {
                         this.lastRemoteCheckedAt = Date.now();
                         const { cRes, rRes } = await this._fetchGitHubStatusPair(tokens);
-                        if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
-                            this.rateLimitedUntil = 0;
-                            try { localStorage.removeItem('tv_gh_build_status_rl_until'); } catch (_) {}
-                        }
                         const isRealRateLimit = (r) => {
                             if (!r || (r.status !== 403 && r.status !== 429)) return false;
                             if (r.status === 429) return true;
                             const rem = r.headers && r.headers.get('X-RateLimit-Remaining');
                             return rem === '0' || rem === 0;
                         };
+                        if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
+                            this.rateLimitedUntil = 0;
+                            try { localStorage.removeItem('tv_gh_build_status_rl_until'); } catch (_) {}
+                        }
                         if (isRealRateLimit(cRes) || isRealRateLimit(rRes)) {
                             const resetHeader = (cRes && cRes.headers && cRes.headers.get('X-RateLimit-Reset'))
                                 || (rRes && rRes.headers && rRes.headers.get('X-RateLimit-Reset'));
@@ -679,7 +560,7 @@
                                     committed_at: (cJson.commit && (cJson.commit.committer?.date || cJson.commit.author?.date)) || '',
                                     author: (cJson.commit && cJson.commit.author?.name) || '',
                                     message: msgLines[0] || '',
-                                    html_url: cJson.html_url || `https://github.com/${getRepoSlug(this)}/commit/${cJson.sha}`
+                                    html_url: cJson.html_url || `https://github.com/${repoSlug}/commit/${cJson.sha}`
                                 };
                             }
                         }
@@ -700,6 +581,9 @@
                                 };
                             }
                         }
+                        try {
+                            localStorage.setItem(GH_SHARED_STATUS_KEY, JSON.stringify({ key: sharedKey, ts: Date.now(), remoteCommit: this.remoteCommit, latestWorkflowRun: this.latestWorkflowRun }));
+                        } catch (_) {}
                     }
                 }
 
@@ -1079,7 +963,11 @@
             const detBtn = document.getElementById('tv-commit-banner-details');
             if (detBtn) detBtn.onclick = (ev) => { ev.stopPropagation(); if (!this.isPopoverOpen) this.togglePopover(); };
             const chkBtn = document.getElementById('tv-commit-banner-check');
-            if (chkBtn) chkBtn.onclick = () => this.refresh({ checkRemote: true, force: true });
+            if (chkBtn) chkBtn.onclick = () => {
+                chkBtn.disabled = true;
+                chkBtn.textContent = '↻ Checking…';
+                this.refresh({ checkRemote: true, force: true });
+            };
             const clsBtn = document.getElementById('tv-commit-banner-close');
             if (clsBtn) {
                 clsBtn.onclick = () => {
@@ -1328,6 +1216,23 @@
                     this.renderPopover(st);
                 };
             }
+            const detUsageBtn = document.getElementById('tv-gh-usage-details-btn');
+            if (detUsageBtn) {
+                detUsageBtn.onclick = (ev) => {
+                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                    detUsageBtn.disabled = true;
+                    detUsageBtn.textContent = 'Opening…';
+                    const openMod = () => {
+                        detUsageBtn.disabled = false;
+                        detUsageBtn.textContent = 'Details ↗';
+                        if (window.TVGitHubApiInspector) window.TVGitHubApiInspector.open();
+                    };
+                    if (window.TVGitHubApiInspector) openMod();
+                    else if (typeof window.TVLazyLoadFeature === 'function') {
+                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh1', { immediate: true }).then(openMod, openMod);
+                    }
+                };
+            }
             const clChangelogBtn = document.getElementById('tv-cl-changelog-btn');
             if (clChangelogBtn) {
                 clChangelogBtn.onclick = (ev) => {
@@ -1440,18 +1345,22 @@
             const s = tracker.getStats();
             const h = s.header;
             const quotaLine = (h && h.limit)
-                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${h.auth ? 'PAT' : 'No PAT'})`
+                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${h.auth ? (h.pat || 'PAT') : 'No PAT'})`
                 : 'No headers yet';
             const srcParts = Object.entries(s.bySrc || {}).filter(([, cnt]) => cnt > 0).map(([k, cnt]) => `${k}:${cnt}`).join(' · ') || 'none';
+            const patCount = Object.keys(s.byPat || {}).length;
             const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? 'var(--p-err)' : ((h && h.auth) ? 'var(--p-ok)' : 'var(--p-warn)');
 
             return `
                 <div style="margin-top:7px;font-size:10.5px;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);">
-                        <span>API: <b style="color:var(--p-fg);">${s.calls1m}/1m · ${s.calls1h}/1h</b></span>
-                        <button id="tv-gh-usage-clear-btn" type="button" style="background:none;border:none;color:var(--p-mut);font-size:10px;cursor:pointer;padding:0;">Reset</button>
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);gap:6px;">
+                        <span>API: <b style="color:var(--p-fg);">${s.calls1m}/1m · ${s.calls1h}/1h</b>${s.savedDup > 0 ? ` <span style="color:var(--p-ok);" title="Calls avoided by in-flight & cross-tab dedup">(−${s.savedDup} dup)</span>` : ''}</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;">
+                            <button id="tv-gh-usage-details-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Details ↗</button>
+                            <button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button>
+                        </span>
                     </div>
-                    <div style="color:${quotaColor};font-weight:600;">${quotaLine} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)})</span></div>
+                    <div style="color:${quotaColor};font-weight:600;">${quotaLine} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)}${patCount > 1 ? ` · ${patCount} PATs` : ''})</span></div>
                 </div>
             `;
         }

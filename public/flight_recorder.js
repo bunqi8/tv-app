@@ -1215,7 +1215,7 @@
             this.hudPinned = (() => {
                 try { return localStorage.getItem('tv_fr_hud_pinned') === '1'; } catch (_) { return false; }
             })();
-            this.hudPill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0;transition:background-color 0.15s ease,border-color 0.15s ease;';
+            this.hudPill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0;transition:transform 0.08s ease,background-color 0.14s ease,border-color 0.14s ease,box-shadow 0.14s ease;';
 
             this.hudPill.title = "Diagnostics (Click for details)";
             this.hudPill.innerHTML = `
@@ -1290,6 +1290,7 @@
                 const insideAccPop = !fromIframe && target && target.closest && target.closest('#tv-acc-switcher-popover');
                 const insideCommitPop = !fromIframe && target && target.closest && target.closest('#tv-commit-popover');
                 const insideFrPop = !fromIframe && target && target.closest && target.closest('#tv-fr-inspector-modal');
+                const insideGhPop = !fromIframe && target && target.closest && target.closest('#tv-gh-api-modal');
                 const insideFleetPill = target && target.closest && target.closest('#tv-fleet-mirror-pill');
                 const insideAccPill = target && target.closest && target.closest('#tv-native-acc-pill');
                 const insideCommitPill = !fromIframe && target && target.closest && target.closest('#tv-commit-pill');
@@ -1312,6 +1313,9 @@
                 }
                 if (!insideFrPop && !insideFrPill && document.getElementById('tv-fr-inspector-modal')) {
                     this.closeInspectorModal();
+                }
+                if (!insideGhPop && window.TVGitHubApiInspector && window.TVGitHubApiInspector.isOpen() && !(target && target.closest && target.closest('#tv-gh-usage-details-btn'))) {
+                    window.TVGitHubApiInspector.close();
                 }
             };
 
@@ -1337,6 +1341,9 @@
                 }
                 if (keepId !== 'oci' && window.TVOciIpGuard && window.TVOciIpGuard.isPopoverOpen) {
                     window.TVOciIpGuard.togglePopover(false);
+                }
+                if (keepId !== 'ghApi' && window.TVGitHubApiInspector && window.TVGitHubApiInspector.isOpen()) {
+                    window.TVGitHubApiInspector.close();
                 }
             };
 
@@ -1417,127 +1424,31 @@
             const existing = document.getElementById('tv-fr-inspector-modal');
             if (existing) {
                 existing.remove();
+                if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
                 return;
             }
-            if (typeof window.__tvCloseOtherFloatingPopups === 'function') {
-                window.__tvCloseOtherFloatingPopups('fr');
+            if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
+                window.TVFlightRecorderRenderInspectorModal(this);
+                return;
             }
-            if (typeof window.__tvEnsureIframePopupOutsideClose === 'function') {
-                window.__tvEnsureIframePopupOutsideClose();
-            }
-
-            const current = this.takeSnapshot();
-            const uptimeMinutes = Math.floor((Date.now() - this.startTime) / 60000);
-
-            if (!document.getElementById('tv-fr-ui-style') && document.head) {
-                const s = document.createElement('style');
-                s.id = 'tv-fr-ui-style';
-                s.textContent = `
-                    #tv-fr-inspector-modal { --fr-bg:#ffffff; --fr-sub:#f8fafd; --fr-bd:#e0e3eb; --fr-bds:#d1d4dc; --fr-fg:#131722; --fr-mut:#6a6d78; --fr-acc:#2962ff; --fr-ok:#089981; --fr-err:#f23645;
-                        position:fixed; bottom:38px; right:12px; width:340px; max-width:calc(100vw - 20px); max-height:calc(100vh - 64px); overflow-y:auto; z-index:100025;
-                        background:var(--fr-bg); border:1px solid var(--fr-bd); border-radius:8px; box-shadow:0 8px 28px rgba(19,23,34,0.12); color:var(--fr-fg);
-                        font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light; }
-                    #tv-fr-inspector-modal[data-theme="dark"] { --fr-bg:#1e222d; --fr-sub:#181c27; --fr-bd:#2a2e39; --fr-bds:#363c4e; --fr-fg:#d1d4dc; --fr-mut:#868993; color-scheme:dark; }
-                    .fr-row { display:flex; justify-content:space-between; align-items:center; padding:6px 12px; border-bottom:1px solid var(--fr-bd); font-size:11px; }
-                    .fr-det summary { cursor:pointer; color:var(--fr-mut); font-size:10.5px; list-style:none; user-select:none; }
-                    .fr-det summary::-webkit-details-marker { display:none; }
-                    @media (max-width:640px) { #tv-fr-inspector-modal { left:10px; right:10px; bottom:44px; width:auto; max-width:none; } }
-                `;
-                document.head.appendChild(s);
-            }
-
-            const isDark = Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
-            const modal = document.createElement('div');
-            modal.id = 'tv-fr-inspector-modal';
-            modal.setAttribute('data-theme', isDark ? 'dark' : 'light');
-            modal.onclick = (e) => { if (e) e.stopPropagation(); };
-
-            const crash = this._pendingCrashAutopsy;
-            const crashHtml = crash ? `
-                <div style="padding:8px 12px;background:rgba(217,119,6,0.08);border-bottom:1px solid var(--fr-bd);font-size:11px;">
-                    <div style="font-weight:600;color:#b45309;margin-bottom:4px;">Unclean exit (${crash.uptimeMinutes || 0}m · ${crash.finalSnapshot && crash.finalSnapshot.mem ? crash.finalSnapshot.mem.usedMB + ' MB' : 'N/A'})</div>
-                    <div style="display:flex;gap:6px;">
-                        <button id="tv-fr-btn-view-crash" type="button" style="background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Report</button>
-                        <button id="tv-fr-btn-dismiss-crash" type="button" style="background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:3px 8px;font-size:10.5px;cursor:pointer;">Dismiss</button>
-                    </div>
-                </div>
-            ` : '';
-
-            modal.innerHTML = `
-                <div style="padding:9px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;">
-                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
-                        <span>Diagnostics</span>
-                    </div>
-                    <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 2px;">✕</button>
-                </div>
-                ${crashHtml}
-
-                <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">DOM Elements</span><b>${current.dom.total} (${current.dom.canvases} canvases)</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">Chart Cache</span><b>${current.cache.keys} keys (~${current.cache.bars} bars)</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">Exceptions</span><b style="color:${this.errors.length > 0 ? 'var(--fr-err)' : 'var(--fr-ok)'};">${this.errors.length} logged</b></div>
-
-                <div style="padding:9px 12px;background:var(--fr-sub);display:flex;flex-direction:column;gap:8px;">
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:11px;color:var(--fr-mut);user-select:none;">
-                        <input type="checkbox" id="tv-fr-cb-auto-dl" ${this.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
-                        <span>Auto-download hourly log (.json)</span>
-                    </label>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button id="tv-fr-btn-dl-now" type="button" style="flex:1;background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Export Flight Log</button>
-                        ${this._bootState && this._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" style="background:var(--fr-bg);color:var(--fr-fg);border:1px solid var(--fr-bds);border-radius:4px;padding:5px 8px;font-size:11px;cursor:pointer;">Slow-Boot Log</button>` : ''}
-                    </div>
-                    <details class="fr-det">
-                        <summary>Tools ▾</summary>
-                        <button id="tv-fr-btn-test-crash" type="button" style="margin-top:6px;width:100%;background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:4px 8px;font-size:10.5px;cursor:pointer;">Preview Crash Autopsy Modal</button>
-                    </details>
-                </div>
-            `;
-
-            document.body.appendChild(modal);
-
-            // Bindings
-            document.getElementById('tv-fr-btn-close-inspector').onclick = () => this.closeInspectorModal();
-            const viewCrashBtn = document.getElementById('tv-fr-btn-view-crash');
-            if (viewCrashBtn && crash) {
-                viewCrashBtn.onclick = () => { modal.remove(); this.showAutopsyModal(crash); };
-            }
-            const dismissCrashBtn = document.getElementById('tv-fr-btn-dismiss-crash');
-            if (dismissCrashBtn) {
-                dismissCrashBtn.onclick = () => {
-                    this._pendingCrashAutopsy = null;
-                    try { localStorage.removeItem(STORAGE_KEY_LAST_CRASH); } catch (_) {}
-                    const lbl = document.getElementById('tv-fr-hud-mini-label');
-                    if (lbl && lbl.textContent === 'Crash') { lbl.textContent = ''; lbl.style.display = 'none'; }
-                    this.updateHUD(this.takeSnapshot());
-                    modal.remove();
-                    this.toggleInspectorModal();
-                };
-            }
-            document.getElementById('tv-fr-cb-auto-dl').onchange = (e) => {
-                this.settings.autoDownloadHourly = e.target.checked;
-                this.saveSettings();
-                this.showToast(`Hourly auto-download ${this.settings.autoDownloadHourly ? 'ENABLED' : 'DISABLED'}`);
+            if (this._loadingModal) return;
+            this._loadingModal = true;
+            const src = 'features/flight_recorder_modal.js?v=20261207frm1';
+            const done = () => {
+                this._loadingModal = false;
+                if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
+                    window.TVFlightRecorderRenderInspectorModal(this);
+                }
             };
-            document.getElementById('tv-fr-btn-dl-now').onclick = () => {
-                this.exportAndDownloadLog('manual');
-            };
-            const slowBootBtn = document.getElementById('tv-fr-btn-dl-slowboot');
-            if (slowBootBtn) {
-                slowBootBtn.onclick = () => this.downloadSlowBootReport(this._bootState.lastReport);
+            if (typeof window.TVLazyLoadFeature === 'function') {
+                window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => { this._loadingModal = false; });
+            } else {
+                const s = document.createElement('script');
+                s.src = src;
+                s.onload = done;
+                s.onerror = () => { this._loadingModal = false; };
+                (document.head || document.documentElement).appendChild(s);
             }
-            document.getElementById('tv-fr-btn-test-crash').onclick = () => {
-                modal.remove();
-                const mockSession = {
-                    sessionId: 'test_crash_session',
-                    startTime: Date.now() - 3600000 * 4,
-                    lastHeartbeatTime: Date.now(),
-                    uptimeSec: 14400
-                };
-                const autopsy = this.generateAutopsyReport(mockSession, this.timeline.length ? this.timeline : [this.takeSnapshot()], this.errors);
-                this.showAutopsyModal(autopsy);
-            };
         }
 
         showToast(msg) {
@@ -1643,13 +1554,18 @@
                 .tv-nb-btn {
                     border: 1px solid transparent; border-radius: 5px; padding: 3px 9px;
                     font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+                    transition: transform 0.08s ease, filter 0.14s ease, box-shadow 0.14s ease;
                 }
-                .tv-nb-btn:hover { filter: brightness(0.95); }
+                .tv-nb-btn:hover { filter: brightness(1.08); box-shadow: 0 1px 4px rgba(0,0,0,0.2); transform: translateY(-0.5px); }
+                .tv-nb-btn:active { transform: translateY(1px) scale(0.95) !important; filter: brightness(0.9); box-shadow: none; }
                 .tv-nb-close {
                     background: none; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px;
-                    line-height: 1; opacity: 0.72; border-radius: 4px;
+                    line-height: 1; opacity: 0.72; border-radius: 4px; transition: transform 0.08s ease, background-color 0.14s ease, opacity 0.14s ease;
                 }
-                .tv-nb-close:hover { opacity: 1; }
+                .tv-nb-close:hover { opacity: 1; background: rgba(128,128,128,0.18); }
+                .tv-nb-close:active { transform: scale(0.9); }
+                #tv-fr-hud-pill:hover { filter: brightness(0.96); }
+                #tv-fr-hud-pill:active { transform: translateY(1px) scale(0.95); }
                 .tv-nb-progress {
                     position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px;
                     transform-origin: left center; opacity: 0.72; pointer-events: none;
@@ -1892,6 +1808,107 @@
             return key;
         };
         window.TVNotify = { show, dismiss, hasGroup };
+    })();
+
+    // Early Wave-1 GitHub API & Multi-PAT Quota Tracker + In-Flight Deduplication
+    (function installEarlyGitHubTracker() {
+        if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+        if (window.TVGitHubQuotaTracker && window.TVGitHubQuotaTracker._v2) return;
+        const KEY = 'tv_gh_api_usage_v1';
+        const inflight = new Map();
+        const maskPat = (hdr) => {
+            const raw = String(hdr || '').replace(/^(Bearer|token)\s+/i, '').trim();
+            if (!raw) return 'none';
+            return raw.length > 8 ? `${raw.slice(0, 4)}…${raw.slice(-4)}` : 'pat';
+        };
+        const classify = (u) => {
+            const s = String(u || '').toLowerCase();
+            if (s.includes('/rate_limit')) return 'quota';
+            if (s.includes('/gists')) return 'gist';
+            if (s.includes('tradingview-indicators') || s.includes('/git/trees')) return 'scripts';
+            if (s.includes('bunqi8.github.io') || s.includes('/actions/workflows') || s.includes('/commits') || s.includes('/branches')) return 'status';
+            if (s.includes('broker-private')) return 'engine';
+            return 'other';
+        };
+        const cleanPath = (u) => {
+            try {
+                const p = new URL(String(u)).pathname.replace(/^\/+/, '');
+                return p.replace(/gists\/([a-f0-9]{6})[a-f0-9]+/i, 'gists/$1…');
+            } catch (_) { return String(u || '').slice(0, 80); }
+        };
+        const load = () => {
+            const now = Date.now();
+            try {
+                const d = JSON.parse(localStorage.getItem(KEY) || '{}');
+                const events = Array.isArray(d.events) ? d.events.filter(e => e && (now - Number(e.ts || 0)) <= 3600000).slice(-250) : [];
+                return { events, latestHeader: d.latestHeader || null, byPat: d.byPat || {}, savedDup: Number(d.savedDup || 0) };
+            } catch (_) { return { events: [], latestHeader: null, byPat: {}, savedDup: 0 }; }
+        };
+        const record = (urlStr, method, authHdr, res, meta = {}) => {
+            const now = Date.now(), st = load(), src = classify(urlStr), path = cleanPath(urlStr), pat = maskPat(authHdr), code = res ? Number(res.status || 0) : 0;
+            const isDup = !meta.saved && st.events.some(e => e && e.path === path && e.m === method && (now - e.ts) < 20000);
+            if (meta.saved) { st.savedDup = (st.savedDup || 0) + 1; }
+            let hdr = st.latestHeader;
+            try {
+                const h = res && res.headers;
+                const rem = h && h.get('X-RateLimit-Remaining'), lim = h && h.get('X-RateLimit-Limit'), used = h && h.get('X-RateLimit-Used'), rst = h && h.get('X-RateLimit-Reset');
+                if (rem !== null || lim !== null) {
+                    hdr = { remaining: rem !== null ? +rem : null, limit: lim !== null ? +lim : null, used: used !== null ? +used : null, resetAtMs: rst ? +rst * 1000 : null, auth: pat !== 'none', pat, updatedAtMs: now };
+                    st.byPat[pat] = { ...hdr };
+                }
+            } catch (_) {}
+            if (!meta.saved) st.events.push({ ts: now, src, m: method, path, pat, auth: pat !== 'none', st: code, dup: isDup ? 1 : 0 });
+            st.events = st.events.filter(e => (now - Number(e.ts || 0)) <= 3600000).slice(-250);
+            try { localStorage.setItem(KEY, JSON.stringify({ events: st.events, latestHeader: hdr, byPat: st.byPat, savedDup: st.savedDup })); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
+        };
+        const origFetch = window.fetch.bind(window);
+        window.fetch = function (input, init) {
+            const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+            if (!urlStr || !String(urlStr).includes('api.github.com')) return origFetch(input, init);
+            const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+            let authHdr = '';
+            try {
+                const h = (init && init.headers) || (input && input.headers);
+                authHdr = h ? (typeof h.get === 'function' ? h.get('Authorization') : (h.Authorization || h.authorization || '')) : '';
+            } catch (_) {}
+            const pKey = `${method}|${cleanPath(urlStr)}|${maskPat(authHdr)}`;
+            if (method === 'GET' && !urlStr.includes('/rate_limit') && inflight.has(pKey)) {
+                record(urlStr, method, authHdr, null, { saved: true });
+                return inflight.get(pKey).then(r => r.clone());
+            }
+            const p = origFetch(input, init).then(
+                (res) => { record(urlStr, method, authHdr, res); return res; },
+                (err) => { record(urlStr, method, authHdr, null); throw err; }
+            );
+            if (method === 'GET' && !urlStr.includes('/rate_limit')) {
+                inflight.set(pKey, p);
+                p.finally(() => inflight.delete(pKey)).catch(() => {});
+            }
+            return p;
+        };
+        window.TVGitHubQuotaTracker = {
+            _installed: true, _v2: true, _recordSaved: (u) => record(u, 'GET', '', null, { saved: true }),
+            clear() { try { localStorage.removeItem(KEY); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {} },
+            getDetailed() { return load(); },
+            getStats() {
+                const now = Date.now(), { events, latestHeader, byPat, savedDup } = load();
+                let calls1m = 0, calls5m = 0, calls15m = 0, dup1h = 0, err403 = 0;
+                const bySrc = { status: 0, scripts: 0, gist: 0, engine: 0, quota: 0, other: 0 };
+                events.forEach(e => {
+                    const age = now - Number(e.ts || 0);
+                    if (age <= 60000) calls1m++;
+                    if (age <= 300000) calls5m++;
+                    if (age <= 900000) calls15m++;
+                    if (e.dup) dup1h++;
+                    if (+e.st === 403 || +e.st === 429) err403++;
+                    bySrc[e.src || 'other'] = (bySrc[e.src || 'other'] || 0) + 1;
+                });
+                const oldest = events.length ? Number(events[0].ts || now) : now;
+                const ratePerMin = events.length / Math.max(1, (now - oldest) / 60000);
+                const hdr = (latestHeader && latestHeader.resetAtMs && latestHeader.resetAtMs < now - 120000) ? null : latestHeader;
+                return { calls1h: events.length, calls15m, calls5m, calls1m, dup1h, savedDup, err403, bySrc, byPat, ratePerMin: +ratePerMin.toFixed(2), estPerHour: Math.round(ratePerMin * 60), header: hdr };
+            }
+        };
     })();
 
     // Instantiate and expose globally

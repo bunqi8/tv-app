@@ -1902,10 +1902,14 @@
                     cursor: pointer;
                     user-select: none;
                     flex-shrink: 0;
-                    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+                    transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
                 }
                 #tv-oci-ip-pill:hover {
                     background: var(--oci-hover);
+                    border-color: var(--oci-accent);
+                }
+                #tv-oci-ip-pill:active {
+                    transform: translateY(1px) scale(0.95);
                 }
                 #tv-oci-ip-pill.is-open {
                     border-color: var(--oci-accent);
@@ -1954,9 +1958,14 @@
                     font-weight: 500;
                     cursor: pointer;
                     white-space: nowrap;
+                    transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
                 }
                 .oci-btn-flat:hover {
                     background: var(--oci-hover);
+                    border-color: var(--oci-accent);
+                }
+                .oci-btn-flat:active {
+                    transform: translateY(1px) scale(0.96);
                 }
                 .oci-btn-primary {
                     background: var(--oci-accent);
@@ -1968,9 +1977,14 @@
                     font-weight: 600;
                     cursor: pointer;
                     white-space: nowrap;
+                    transition: transform 0.08s ease, background-color 0.14s ease, filter 0.14s ease;
                 }
                 .oci-btn-primary:hover {
                     background: var(--oci-accent-hover);
+                    filter: brightness(1.06);
+                }
+                .oci-btn-primary:active {
+                    transform: translateY(1px) scale(0.96);
                 }
                 .oci-btn-link {
                     background: none;
@@ -1980,9 +1994,14 @@
                     font-weight: 600;
                     cursor: pointer;
                     padding: 2px 4px;
+                    transition: transform 0.08s ease, opacity 0.14s ease;
                 }
                 .oci-btn-link:hover {
                     text-decoration: underline;
+                    opacity: 0.85;
+                }
+                .oci-btn-link:active {
+                    transform: translateY(1px) scale(0.96);
                 }
                 .oci-seg {
                     display: inline-flex;
