@@ -134,12 +134,15 @@ def assemble_site(site_dir, repo_audit_path, repo_slug="bunqi8/tv-app"):
         nf.write("")
     with open(os.path.join(site_dir, "README.md"), "w", encoding="utf-8") as rf:
         rf.write("---\ntitle: TV App Bundle\nsdk: static\napp_file: index.html\npinned: false\n---\n\nStatic JS bundle mirror for `tv-app`.\n")
-    rows = "".join(f"<li><code>{p['branch']}</code>: <b>{p['short_sha']}</b></li>" for p in previews_manifest)
+    rows = "".join(
+        f"<li><code>{p['branch']}</code>: <b>{p['short_sha']}</b> — <a href='https://huggingface.co/spaces/bunqi8/tv-app/tree/{p['branch']}'>source</a></li>"
+        for p in previews_manifest
+    )
     with open(os.path.join(site_dir, "index.html"), "w", encoding="utf-8") as hf:
         hf.write(
             "<!doctype html><meta charset='utf-8'><title>tv-app mirror</title>"
             "<body style='font-family:system-ui;padding:24px'>"
-            f"<h3>tv-app HF Static Mirror</h3><p>main: <b>{root_info.get('short_sha','')}</b></p>"
+            f"<h3>tv-app HF Static Mirror</h3><p>main: <b>{root_info.get('short_sha','')}</b> (<a href='https://huggingface.co/spaces/bunqi8/tv-app/tree/source-main'>source-main ↗</a>)</p>"
             f"<ul>{rows}</ul></body>"
         )
 
@@ -163,6 +166,47 @@ def assemble_site(site_dir, repo_audit_path, repo_slug="bunqi8/tv-app"):
         cwd=REPO_ROOT,
     )
     return root_info, previews_manifest
+
+
+def sync_source_branches_to_hf(remote_url, env):
+    # Replicate 100% of local/origin source branches + full commit history to HF Space:
+    # 'main' -> 'source-main' (so live static CDN on 'main' never breaks), and every non-main
+    # branch replicates under its exact Git branch name, pruning deleted branches cleanly.
+    branch_refs = {}
+    for line in git_out(["for-each-ref", "--format=%(refname)", "refs/remotes/origin/"]).splitlines():
+        if line == "refs/remotes/origin/HEAD":
+            continue
+        br = line[len("refs/remotes/origin/"):]
+        if br:
+            branch_refs[br] = line
+    for line in git_out(["for-each-ref", "--format=%(refname)", "refs/heads/"]).splitlines():
+        br = line[len("refs/heads/"):]
+        if br:
+            branch_refs[br] = line
+
+    refspecs = []
+    keep_hf_branches = {"main"}
+    for br, src_ref in sorted(branch_refs.items()):
+        dst_br = "source-main" if br == "main" else br
+        keep_hf_branches.add(dst_br)
+        refspecs.append(f"+{src_ref}:refs/heads/{dst_br}")
+
+    ls_out = subprocess.check_output(
+        ["git", "ls-remote", "--heads", remote_url],
+        cwd=REPO_ROOT,
+        env=env,
+        text=True,
+        errors="replace",
+    ).splitlines()
+    for ln in ls_out:
+        parts = ln.split()
+        if len(parts) == 2 and parts[1].startswith("refs/heads/"):
+            hf_br = parts[1][len("refs/heads/"):]
+            if hf_br not in keep_hf_branches:
+                refspecs.append(f":{parts[1]}")
+
+    if refspecs:
+        subprocess.check_call(["git", "push", "--force", remote_url, *refspecs], cwd=REPO_ROOT, env=env)
 
 
 def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/huggingface/token"):
@@ -194,6 +238,7 @@ def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/hu
         subprocess.check_call(["git", "add", "-A"], cwd=site_dir)
         subprocess.check_call(["git", "commit", "-m", "deploy: sync sanitized tv-app static bundle"], cwd=site_dir)
         subprocess.check_call(["git", "push", "--force", remote_url, "HEAD:refs/heads/main"], cwd=site_dir, env=env)
+        sync_source_branches_to_hf(remote_url, env)
 
 
 def main():
