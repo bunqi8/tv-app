@@ -2222,12 +2222,21 @@ const Datafeed = {
                 }
             }
 
-            // 3. Query DuckDB Parquet Data
+            // 3. Query DuckDB Parquet Data (wait for DuckDB only when entering Parquet path; sync only on cache miss)
+            if (!window.db && typeof window._tvWaitForDuckDB === 'function') {
+                await window._tvWaitForDuckDB(10000);
+            }
             if (window.db && Datafeed.resolveParquetFiles) {
-                if (window.SyncManager && window.SyncManager._syncPromise) {
-                    try { await window.SyncManager._syncPromise; } catch (_) {}
+                let fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
+                if (fileUrls.length === 0 && window.SyncManager && window.SyncManager._syncPromise) {
+                    try {
+                        await Promise.race([
+                            window.SyncManager._syncPromise,
+                            new Promise((r) => setTimeout(r, 6000)),
+                        ]);
+                    } catch (_) {}
+                    fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
                 }
-                const fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
                 if (fileUrls.length > 0) {
                     if (symbolInfo.type === 'futures') {
                         const futMatch = fileUrls[0].match(/\/([A-Z0-9]+FUT)_/);

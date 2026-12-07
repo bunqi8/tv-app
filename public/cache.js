@@ -67,7 +67,7 @@ const SyncManager = {
         for (const bt of baseTickers) {
             try {
                 const url = `https://huggingface.co/datasets/deep776/FYERS_${bt}/resolve/main/${bt}/${bt}_expiries.csv`;
-                const res = await fetch(url);
+                const res = await fetch(url, typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(8000) } : undefined);
                 if (!res.ok) continue;
                 const text = await res.text();
                 const lines = text.trim().split('\n').slice(1);
@@ -439,7 +439,7 @@ const SyncManager = {
             await Promise.all(trackerTickers.map(async (baseTicker) => {
                 try {
                     const trackerUrl = `https://huggingface.co/datasets/deep776/FYERS_${baseTicker}/resolve/main/${baseTicker}/${baseTicker}_tracker.csv`;
-                    const trRes = await fetch(trackerUrl);
+                    const trRes = await fetch(trackerUrl, typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(8000) } : undefined);
                     if (!trRes.ok) return;
                     const text = await trRes.text();
                     
@@ -601,8 +601,9 @@ window.SyncManager = SyncManager;
 window.TVSyncManager = SyncManager;
 try { window.dispatchEvent(new CustomEvent('tv_sync_manager_ready')); } catch (_) {}
 
-// Start syncing immediately on page load — don't wait for Options Chain or TradingView
-SyncManager._syncPromise = SyncManager.init().then(() => SyncManager.syncRoot());
+// Open local IndexedDB immediately (<10ms) and sync HuggingFace datasets non-blocking in background
+SyncManager._idbPromise = SyncManager.init().catch((e) => { console.warn('[SyncManager] IDB init note:', e); });
+SyncManager._syncPromise = SyncManager._idbPromise.then(() => SyncManager.syncRoot());
 
 // Poll every 60 seconds to detect new backend uploads (golden period rollover)
 setInterval(() => {

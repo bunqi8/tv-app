@@ -25,8 +25,8 @@
         { src: 'dataset_timing.js?v=20261207mob15' },
         { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
         { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
-        { src: 'datafeed.js?v=20261206mob8' },
-        { src: 'cache.js?v=20261207syncfix1' },
+        { src: 'datafeed.js?v=20261207fastboot1' },
+        { src: 'cache.js?v=20261207fastboot1' },
         { src: 'options_chain.js?v=20261207syncfix2', type: 'module' },
         { src: 'preseeded_indicators.js?v=20261021a' },
         { src: 'script_repo_manager.js?v=20261205ghpat1' },
@@ -45,7 +45,7 @@
         { src: 'fleet_mirror.js?v=20261205dock32' },
         { src: 'trade_ui.js?v=20261207notif3' },
         { src: 'watchlist_ui.js?v=20261125exec1' },
-        { src: 'main.js?v=20261207oci21' }
+        { src: 'main.js?v=20261207fastboot1' }
     ];
 
     const parent = document.head || document.documentElement;
@@ -55,6 +55,8 @@
         sc.src = item.external ? item.src : (base + item.src);
         if (item.type) {
             sc.type = item.type;
+        } else if (item.external) {
+            sc.async = true;
         } else {
             sc.async = false;
         }

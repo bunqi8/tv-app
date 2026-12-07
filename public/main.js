@@ -856,24 +856,37 @@ const _tvAppBootOnLoad = function() {
         return promise;
     };
 
+    window._tvWaitForDuckDB = window._tvWaitForDuckDB || function(timeoutMs = 10000) {
+        if (window.db) return Promise.resolve(window.db);
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(tid);
+                resolve(window.db || null);
+            };
+            const tid = setTimeout(finish, timeoutMs);
+            window.addEventListener('DuckDBReady', finish, { once: true });
+        });
+    };
+
     const bootWhenReady = async () => {
         try {
             if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
                 window.FlightRecorder.markBootPhase('bootWhenReady_start');
             }
         } catch (_) {}
-        console.log("Waiting for DuckDB-WASM and SyncManager...");
-        
-        // Wait for DuckDB
-        if (!window.db) {
-            await new Promise(r => window.addEventListener('DuckDBReady', r, { once: true }));
-        }
-        
-        // Wait for SyncManager root sync
-        if (window.SyncManager && window.SyncManager._syncPromise) {
+
+        // Chart-First: wait only on fast local IndexedDB (<10ms) and Datafeed availability;
+        // DuckDB-WASM and HuggingFace SyncManager warm in parallel without stalling chart creation.
+        if (window.SyncManager && window.SyncManager._idbPromise) {
             try {
-                await window.SyncManager._syncPromise;
-            } catch(e) {}
+                await Promise.race([
+                    window.SyncManager._idbPromise,
+                    new Promise((r) => setTimeout(r, 400)),
+                ]);
+            } catch (e) {}
         }
 
         const dfReady = await ensureDatafeedReady();
@@ -907,14 +920,8 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts2'),
-            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1'),
-            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21')
-                .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci21'))
+            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1')
         ]).then(() => {
-            if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
-                window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
-            }
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();
             }
@@ -922,6 +929,18 @@ const _tvAppBootOnLoad = function() {
                 window.TVBottomDock.applyInitialExistingPanels();
             }
         }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
+
+        setTimeout(() => {
+            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21')
+                .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci21'))
+                .then(() => {
+                    if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
+                        window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
+                    }
+                })
+                .catch((err) => console.error('[OciIpGuard] Lazy load failed:', err));
+        }, 150);
     });
 
     bootWhenReady();
