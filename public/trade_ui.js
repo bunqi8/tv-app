@@ -5245,7 +5245,7 @@
         _ensureExitAllSlippageFeature() {
             if (window.TVExitAllSlippage) return Promise.resolve(window.TVExitAllSlippage);
             if (typeof window.TVLazyLoadFeature === 'function') {
-                return window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip2')
+                return window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip3')
                     .then(() => window.TVExitAllSlippage || null)
                     .catch(() => null);
             }
@@ -5260,9 +5260,9 @@
             return window.TVExitAllSlippage ? window.TVExitAllSlippage.summarizeSlippage(this, opts) : null;
         }
 
-        _showPersistentExitSlippageNotice(summaryText, slippageInfo) {
+        _showPersistentExitSlippageNotice(summaryText, slippageInfo, receipt = null) {
             if (window.TVExitAllSlippage) {
-                window.TVExitAllSlippage.showPersistentNotice(this, summaryText, slippageInfo);
+                window.TVExitAllSlippage.showPersistentNotice(this, summaryText, slippageInfo, receipt);
             }
         }
 
@@ -5296,6 +5296,9 @@
             this._suppressMt5CloseNotifUntil = Date.now() + 8000;
             this._isExitingAll = true;
             this._syncLiveAccountBalanceElements();
+            if (window.TVExitAllSlippage && typeof window.TVExitAllSlippage.showProcessingNotice === 'function') {
+                window.TVExitAllSlippage.showProcessingNotice(openPositions.length + rawOrders.length, accDisp.accBadgeLabel || '');
+            }
             let closed = 0;
             let failed = 0;
             let cancelled = 0;
@@ -5357,6 +5360,7 @@
                     }
                     : null;
                 this._exitAllReceipt = receipt;
+                if (receipt) this._lastExitAllReceipt = receipt;
                 this.syncNativeChartLines();
                 this.renderOnChartWidget();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
@@ -5380,7 +5384,9 @@
                 if (failed > 0) parts.push(`${failed} failed`);
                 const summaryMsg = parts.join(' · ') || 'Exit All completed';
                 if (slippageInfo) {
-                    this._showPersistentExitSlippageNotice(summaryMsg, slippageInfo);
+                    this._showPersistentExitSlippageNotice(summaryMsg, slippageInfo, receipt);
+                } else if (window.TVNotify && typeof window.TVNotify.show === 'function') {
+                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: failed > 0 ? 'warning' : 'success', durationMs: 4500, message: summaryMsg });
                 } else if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                     window.FyersAPI.showToast(summaryMsg, failed > 0 ? 'warning' : 'success');
                 }

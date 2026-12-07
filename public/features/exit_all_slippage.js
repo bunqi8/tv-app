@@ -169,7 +169,23 @@
         };
     }
 
-    function showPersistentNotice(ui, summaryText, slippageInfo) {
+    function showProcessingNotice(count, accLabel = '') {
+        const label = accLabel ? ` on ${accLabel}` : '';
+        const txt = `Exiting ${count} trade${count === 1 ? '' : 's'}${label}…`;
+        if (typeof window !== 'undefined' && window.TVNotify && typeof window.TVNotify.show === 'function') {
+            window.TVNotify.show({
+                id: 'tv-exit-all-slippage-bar',
+                type: 'info',
+                icon: '⏳',
+                durationMs: 0,
+                message: txt
+            });
+        }
+    }
+
+    function showPersistentNotice(ui, summaryText, slippageInfo, receipt = null) {
+        const capturedReceipt = receipt || (ui && (ui._exitAllReceipt || ui._lastExitAllReceipt)) || null;
+        if (capturedReceipt && ui) ui._lastExitAllReceipt = capturedReceipt;
         if (typeof window === 'undefined' || !window.TVNotify || typeof window.TVNotify.show !== 'function') {
             if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                 window.FyersAPI.showToast(summaryText, slippageInfo && slippageInfo.totalSlippageMoney < -0.005 ? 'warning' : 'success', 12000);
@@ -187,8 +203,9 @@
                 ? [{
                     label: 'Details',
                     onClick: () => {
-                        if (ui && ui._exitAllReceipt) {
-                            renderReceiptModal(ui, ui._exitAllReceipt);
+                        const targetReceipt = capturedReceipt || (ui && (ui._lastExitAllReceipt || ui._exitAllReceipt));
+                        if (ui && targetReceipt) {
+                            renderReceiptModal(ui, targetReceipt);
                         }
                     }
                 }]
@@ -199,6 +216,7 @@
     function renderReceiptModal(ui, receipt) {
         if (!ui || !receipt || typeof document === 'undefined') return;
         ui._exitAllReceipt = receipt;
+        ui._lastExitAllReceipt = receipt;
         let modal = document.getElementById('tv-exit-all-confirm-modal');
         if (!modal) {
             modal = document.createElement('div');
@@ -251,7 +269,7 @@
                             <span style="font-size:11px;color:${muted};">${it.lots} lot · #${esc(it.ticket)}</span>
                         </div>
                         <div style="font-size:11px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;">
-                            Expected <strong style="color:${fg};">${esc(expStr)}</strong> → Filled <strong style="color:${fg};">${esc(fillStr)}</strong>${itPts ? ` (${this._escHtml ? esc(itPts) : esc(itPts)})` : ''}
+                            Expected <strong style="color:${fg};">${esc(expStr)}</strong> → Filled <strong style="color:${fg};">${esc(fillStr)}</strong>${itPts ? ` (${esc(itPts)})` : ''}
                         </div>
                     </div>
                     <div style="text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums;">
@@ -283,7 +301,7 @@
                             <div style="font-size:14px;font-weight:800;margin-top:2px;color:${s.totalActualGross != null ? (s.totalActualGross >= 0 ? '#089981' : '#f23645') : muted};">${s.totalActualGross != null ? esc(fmtSigned(s.totalActualGross)) : '—'}</div>
                         </div>
                         <div>
-                            <div style="font-size:10px;color:${muted};text-transform:uppercase;font-weight:700;">Slippage Cost</div>
+                            <div style="font-size:10px;color:${muted};text-transform:uppercase;font-weight:700;">${s && s.totalSlippageMoney > 0.005 ? 'Slippage Gain' : (s && s.totalSlippageMoney < -0.005 ? 'Slippage Cost' : 'Net Slippage')}</div>
                             <div style="font-size:14px;font-weight:800;margin-top:2px;color:${s.hasEstimate !== false ? slipColor : muted};">${s.hasEstimate !== false ? esc(fmtSigned(s.totalSlippageMoney)) : '—'}${ptsStr ? ` <span style="font-size:10.5px;font-weight:700;">(${esc(ptsStr)})</span>` : ''}</div>
                         </div>
                     </div>
@@ -307,6 +325,7 @@
     window.TVExitAllSlippage = {
         snapshotPositions,
         summarizeSlippage,
+        showProcessingNotice,
         showPersistentNotice,
         renderReceiptModal
     };
