@@ -858,6 +858,9 @@ const _tvAppBootOnLoad = function() {
 
     window._tvWaitForDuckDB = window._tvWaitForDuckDB || function(timeoutMs = 10000) {
         if (window.db) return Promise.resolve(window.db);
+        if (typeof window._tvStartDuckDB === 'function') {
+            try { window._tvStartDuckDB(); } catch (_) {}
+        }
         return new Promise((resolve) => {
             let done = false;
             const finish = () => {

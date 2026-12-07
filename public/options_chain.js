@@ -1078,6 +1078,7 @@ async function selectExpiry(expiry) {
             let mcxFutSym = null;
             
             try {
+                if (!window.db && typeof window._tvStartDuckDB === 'function') window._tvStartDuckDB();
                 while(!window.db) { await new Promise(r => setTimeout(r, 100)); }
                 
                 let refDPath = null;
@@ -1204,6 +1205,7 @@ async function selectExpiry(expiry) {
     if (refFile && (cachedAtm == null || isNearest)) {
         (async () => {
             try {
+                if (!window.db && typeof window._tvStartDuckDB === 'function') window._tvStartDuckDB();
                 while(!window.db) { await new Promise(r => setTimeout(r, 100)); }
                 const refUrl = `https://huggingface.co/datasets/deep776/FYERS_${expiry.baseTicker}/resolve/main/${refFile.path}`;
                 const vfsName = await window.ensureParquetLoaded(refUrl);
@@ -1253,6 +1255,7 @@ async function selectExpiry(expiry) {
                     if (lastValid && lastValid.files) {
                         let idxF = lastValid.files.find(f => f.path.includes('-INDEX_D_') || f.path.includes('-INDEX_1_') || f.path.includes('FUT_'));
                         if (idxF) {
+                            if (!window.db && typeof window._tvStartDuckDB === 'function') window._tvStartDuckDB();
                             while(!window.db) { await new Promise(r => setTimeout(r, 100)); }
                             const indexUrl = `https://huggingface.co/datasets/deep776/FYERS_${expiry.baseTicker}/resolve/main/${idxF.path}`;
                             const vfsName = await window.ensureParquetLoaded(indexUrl);

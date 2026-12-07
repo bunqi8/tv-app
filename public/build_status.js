@@ -406,7 +406,7 @@
                     setTimeout(runRefresh, 80);
                 } else {
                     window.addEventListener('tv:chartReady', () => setTimeout(runRefresh, 80), { once: true });
-                    setTimeout(runRefresh, 6000);
+                    setTimeout(runRefresh, 25000);
                 }
             };
             if (document.readyState === 'loading') {

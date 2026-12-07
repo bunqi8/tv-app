@@ -622,8 +622,8 @@ SyncManager._syncPromise = null;
     if (typeof window !== 'undefined' && window.__tvChartReady) {
         setTimeout(go, 0);
     } else if (typeof window !== 'undefined') {
-        window.addEventListener('tv:chartReady', () => setTimeout(go, 50), { once: true });
-        setTimeout(go, 6000);
+        window.addEventListener('tv:chartReady', () => setTimeout(go, 120), { once: true });
+        setTimeout(go, 25000);
     } else {
         setTimeout(go, 0);
     }

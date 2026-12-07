@@ -824,7 +824,7 @@
         setTimeout(initBackgroundSync, 120);
     } else {
         window.addEventListener('tv:chartReady', () => setTimeout(initBackgroundSync, 120), { once: true });
-        setTimeout(initBackgroundSync, 6000);
+        setTimeout(initBackgroundSync, 25000);
     }
 
 })(window);
