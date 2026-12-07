@@ -810,17 +810,21 @@
     // Initialize singleton on window
     window.ScriptRepoManager = new ScriptRepoManager();
 
-    // Auto-sync on DOM ready / startup in background without blocking chart initialization
+    // Auto-sync after tv:chartReady (with 6s fallback) so GitHub/HF fetches never compete with chart load
+    let _bgSynced = false;
     function initBackgroundSync() {
+        if (_bgSynced) return;
+        _bgSynced = true;
         if (window.ScriptRepoManager && window.ScriptRepoManager.repos.length > 0) {
             console.log("[ScriptRepoManager] Performing background repository sync...");
             window.ScriptRepoManager.syncAll(false);
         }
     }
-    if (document.readyState === 'loading') {
-        window.addEventListener('DOMContentLoaded', () => setTimeout(initBackgroundSync, 800));
+    if (window.__tvChartReady) {
+        setTimeout(initBackgroundSync, 120);
     } else {
-        setTimeout(initBackgroundSync, 800);
+        window.addEventListener('tv:chartReady', () => setTimeout(initBackgroundSync, 120), { once: true });
+        setTimeout(initBackgroundSync, 6000);
     }
 
 })(window);

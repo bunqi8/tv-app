@@ -2228,14 +2228,19 @@ const Datafeed = {
             }
             if (window.db && Datafeed.resolveParquetFiles) {
                 let fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
-                if (fileUrls.length === 0 && window.SyncManager && window.SyncManager._syncPromise) {
-                    try {
-                        await Promise.race([
-                            window.SyncManager._syncPromise,
-                            new Promise((r) => setTimeout(r, 6000)),
-                        ]);
-                    } catch (_) {}
-                    fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
+                if (fileUrls.length === 0 && window.SyncManager) {
+                    const syncP = window.SyncManager._kickSyncRootOnce
+                        ? window.SyncManager._kickSyncRootOnce()
+                        : window.SyncManager._syncPromise;
+                    if (syncP) {
+                        try {
+                            await Promise.race([
+                                syncP,
+                                new Promise((r) => setTimeout(r, 6000)),
+                            ]);
+                        } catch (_) {}
+                        fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
+                    }
                 }
                 if (fileUrls.length > 0) {
                     if (symbolInfo.type === 'futures') {

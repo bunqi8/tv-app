@@ -396,7 +396,18 @@
         init() {
             const boot = () => {
                 this.mount();
-                this.refresh({ checkRemote: true, force: true });
+                let refreshed = false;
+                const runRefresh = () => {
+                    if (refreshed) return;
+                    refreshed = true;
+                    this.refresh({ checkRemote: true, force: true });
+                };
+                if (window.__tvChartReady) {
+                    setTimeout(runRefresh, 80);
+                } else {
+                    window.addEventListener('tv:chartReady', () => setTimeout(runRefresh, 80), { once: true });
+                    setTimeout(runRefresh, 6000);
+                }
             };
             if (document.readyState === 'loading') {
                 document.addEventListener('DOMContentLoaded', boot);

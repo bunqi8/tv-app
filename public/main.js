@@ -946,8 +946,8 @@ const _tvAppBootOnLoad = function() {
     bootWhenReady();
 };
 
-if (document.readyState === 'complete') {
+if (document.readyState !== 'loading') {
     setTimeout(_tvAppBootOnLoad, 0);
 } else {
-    window.addEventListener('load', _tvAppBootOnLoad, { once: true });
+    window.addEventListener('DOMContentLoaded', _tvAppBootOnLoad, { once: true });
 }

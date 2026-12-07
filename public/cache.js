@@ -601,9 +601,33 @@ window.SyncManager = SyncManager;
 window.TVSyncManager = SyncManager;
 try { window.dispatchEvent(new CustomEvent('tv_sync_manager_ready')); } catch (_) {}
 
-// Open local IndexedDB immediately (<10ms) and sync HuggingFace datasets non-blocking in background
+// Open local IndexedDB immediately (<10ms); defer HuggingFace syncRoot() until after tv:chartReady
+// (or on-demand cache miss in datafeed.js) so HF traffic never contends with initial chart load.
 SyncManager._idbPromise = SyncManager.init().catch((e) => { console.warn('[SyncManager] IDB init note:', e); });
-SyncManager._syncPromise = SyncManager._idbPromise.then(() => SyncManager.syncRoot());
+SyncManager._kickSyncRootOnce = function () {
+    if (!this._syncStartedPromise) {
+        this._syncStartedPromise = this._idbPromise.then(() => this.syncRoot());
+        this._syncPromise = this._syncStartedPromise;
+    }
+    return this._syncStartedPromise;
+};
+SyncManager._syncPromise = null;
+(function schedulePostChartSync() {
+    let fired = false;
+    const go = () => {
+        if (fired) return;
+        fired = true;
+        SyncManager._kickSyncRootOnce();
+    };
+    if (typeof window !== 'undefined' && window.__tvChartReady) {
+        setTimeout(go, 0);
+    } else if (typeof window !== 'undefined') {
+        window.addEventListener('tv:chartReady', () => setTimeout(go, 50), { once: true });
+        setTimeout(go, 6000);
+    } else {
+        setTimeout(go, 0);
+    }
+})();
 
 // Poll every 60 seconds to detect new backend uploads (golden period rollover)
 setInterval(() => {

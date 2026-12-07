@@ -1425,11 +1425,18 @@
         }
 
         initAutoSync() {
-            // Decrypt secrets first, then resolve rotated quick-tunnel Gist URLs (up to 1.5s soft gate)
-            // before opening the initial WS / REST connections so reload connects cleanly on attempt #1.
+            // Decrypt secrets first; if a cached bridge URL already exists, connect REST + WS immediately
+            // in parallel with background Gist URL verification (avoiding a 1.5s startup stall).
             this._bootGistGateSettled = false;
             const bootPipeline = this.ensureSecretsDecrypted().then(async () => {
-                const hasGistConfigured = (this.endpoints || []).some(e => e.enabled && e.gistId && this.getEndpointGistToken(e.id));
+                const enabledEps = (this.endpoints || []).filter(e => e && e.enabled);
+                const hasCachedUrl = enabledEps.some(e => e.url && !this._isPlaceholderEndpointUrl(e.url));
+                const hasGistConfigured = enabledEps.some(e => e.gistId && this.getEndpointGistToken(e.id));
+                if (hasCachedUrl) {
+                    this._bootGistGateSettled = true;
+                    this.syncAccounts();
+                    this.ensureWebSocket();
+                }
                 if (hasGistConfigured) {
                     const gistTask = this.syncAllEndpointsFromGist(false).then(res => {
                         if (res && res.updated > 0) {
@@ -1444,11 +1451,15 @@
                         console.warn('[MT5API] Startup Gist auto-discovery check:', err);
                         return null;
                     });
-                    await Promise.race([gistTask, new Promise(r => setTimeout(r, 1500))]);
+                    if (!hasCachedUrl) {
+                        await Promise.race([gistTask, new Promise(r => setTimeout(r, 1500))]);
+                    }
                 }
-                this._bootGistGateSettled = true;
-                this.syncAccounts();
-                this.ensureWebSocket();
+                if (!hasCachedUrl) {
+                    this._bootGistGateSettled = true;
+                    this.syncAccounts();
+                    this.ensureWebSocket();
+                }
             });
             this._bootGistGatePromise = bootPipeline.finally(() => {
                 this._bootGistGateSettled = true;
