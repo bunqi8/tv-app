@@ -1362,7 +1362,28 @@ class FyersEngine {
         }
     }
 
-    async refreshAccountToken(accountId = null, isManual = false, customPin = null) {
+    _getAutoRenewGuard(accountId) {
+        try {
+            const raw = localStorage.getItem('tv_fyers_autorenew_guard_v1');
+            const map = raw ? JSON.parse(raw) : {};
+            return (map && typeof map === 'object' && accountId && map[accountId]) ? map[accountId] : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    _setAutoRenewGuard(accountId, patch) {
+        if (!accountId || !patch || typeof patch !== 'object') return;
+        try {
+            const raw = localStorage.getItem('tv_fyers_autorenew_guard_v1');
+            const map = raw ? JSON.parse(raw) : {};
+            const next = (map && typeof map === 'object') ? map : {};
+            next[accountId] = { ...(next[accountId] || {}), ...patch };
+            localStorage.setItem('tv_fyers_autorenew_guard_v1', JSON.stringify(next));
+        } catch (_) {}
+    }
+
+    async refreshAccountToken(accountId = null, isManual = false, customPin = null, opts = {}) {
         if (this._isRefreshing) {
             const msg = "Token refresh already in progress...";
             if (isManual) this.showToast(msg, 'warning');
@@ -1370,6 +1391,7 @@ class FyersEngine {
         }
         this._isRefreshing = true;
 
+        let autoRenewAccountId = null;
         try {
             const accounts = this.getAccounts();
             const targetId = accountId || this.getActiveAccountId();
@@ -1449,12 +1471,28 @@ class FyersEngine {
                 }
             }
 
-            // Call proprietary refreshToken logic
+            const cfg = this.getEngineConfig();
+            const leadSec = Math.max(60, (Number(cfg.leadTimeMinutes) || 10) * 60);
+            const nowSecPre = Math.floor(Date.now() / 1000);
+            const prevApiExp = Number(account.apiExpiresAt || 0);
+            const prevWebuiExp = Number(account.webuiExpiresAt || 0);
+            const webuiExpiringSoon = !prevWebuiExp || ((prevWebuiExp - nowSecPre) <= (leadSec + 300));
+            const forceWebuiRefresh = Boolean(opts && opts.forceWebui) || webuiExpiringSoon;
+
+            if (!isManual) {
+                autoRenewAccountId = account.id;
+                this._setAutoRenewGuard(account.id, { inFlightAt: Date.now(), lastAttemptAt: Date.now() });
+            }
+
+            // If WebUI token is already within or near the lead window, pass empty webuiAccessToken
+            // so even cached FyersPrivateEngine v1.4.5 renews Step 1 + Step 2 together in one pass.
             const res = await engine.refreshToken({
                 appId: rawAppId,
                 webuiRefreshToken: rawRefresh,
                 apiAccessToken: rawApi,
-                webuiAccessToken: rawWebui,
+                webuiAccessToken: forceWebuiRefresh ? '' : rawWebui,
+                forceRefreshWebui: forceWebuiRefresh,
+                leadTimeSec: leadSec + 300,
                 pin: targetPin,
                 secretKey: rawSecret,
                 redirectUri: account.redirectUri || 'https://trade.fyers.in/api-login/redirect-uri/index.html'
@@ -1511,12 +1549,52 @@ class FyersEngine {
                 await this.setActiveAccount(account.id);
             }
 
-            if (res.apiAccessToken) {
-                const expStr = this.formatExpiry(account.apiExpiresAt);
-                this.showToast(`⚡ All tokens refreshed for ${account.displayName || account.fyId}! Valid ${expStr}.`, 'success', 5000);
+            const nowSecPost = Math.floor(Date.now() / 1000);
+            const cfgPost = this.getEngineConfig();
+            const leadSecPost = Math.max(60, (Number(cfgPost.leadTimeMinutes) || 10) * 60);
+            const newApiExp = Number(account.apiExpiresAt || 0);
+            const newWebuiExp = Number(account.webuiExpiresAt || 0);
+            const apiStillNearExpiry = Boolean(res.apiAccessToken && newApiExp && (newApiExp - nowSecPost) <= leadSecPost);
+            const webuiStillNearExpiry = Boolean(newWebuiExp && (newWebuiExp - nowSecPost) <= leadSecPost);
+            const expAdvanced = (newApiExp > prevApiExp + 60) || (newWebuiExp > prevWebuiExp + 60);
+
+            if (apiStillNearExpiry || webuiStillNearExpiry) {
+                // Broker returned a token still inside the lead window (e.g. before Fyers' daily rollover).
+                // Wait cleanly until 5s after that expiry (up to 10m) instead of looping every 60s.
+                const soonestExp = Math.min(
+                    apiStillNearExpiry ? newApiExp : Infinity,
+                    webuiStillNearExpiry ? newWebuiExp : Infinity
+                );
+                const backoffUntil = (soonestExp > nowSecPost)
+                    ? Math.min(soonestExp + 5, nowSecPost + 600)
+                    : (nowSecPost + 180);
+                this._setAutoRenewGuard(account.id, {
+                    inFlightAt: 0,
+                    lastSuccessAt: Date.now(),
+                    waitUntilSec: backoffUntil
+                });
             } else {
-                const webExpStr = account.webuiExpiresAt ? this.formatExpiry(account.webuiExpiresAt) : 'Active';
-                this.showToast(`⚡ WebUI session refreshed for ${account.displayName || account.fyId}! WebUI token valid ${webExpStr}.`, 'success', 5000);
+                this._setAutoRenewGuard(account.id, {
+                    inFlightAt: 0,
+                    lastSuccessAt: Date.now(),
+                    waitUntilSec: 0
+                });
+            }
+
+            const toastKey = `${newApiExp}_${newWebuiExp}`;
+            const prevToastKey = this._getAutoRenewGuard(account.id).lastToastKey || '';
+            const shouldToast = isManual || (expAdvanced && prevToastKey !== toastKey);
+            if (shouldToast) {
+                this._setAutoRenewGuard(account.id, { lastToastKey: toastKey });
+                if (res.apiAccessToken) {
+                    const expStr = this.formatExpiry(account.apiExpiresAt);
+                    this.showToast(`⚡ All tokens refreshed for ${account.displayName || account.fyId}! Valid ${expStr}.`, 'success', 5000);
+                } else {
+                    const webExpStr = account.webuiExpiresAt ? this.formatExpiry(account.webuiExpiresAt) : 'Active';
+                    this.showToast(`⚡ WebUI session refreshed for ${account.displayName || account.fyId}! WebUI token valid ${webExpStr}.`, 'success', 5000);
+                }
+            } else {
+                console.log(`[FyersEngine] Background refresh completed silently for ${account.displayName || account.fyId} (apiExp=${newApiExp}, webuiExp=${newWebuiExp}, expAdvanced=${expAdvanced}).`);
             }
 
             window.dispatchEvent(new CustomEvent('fyers_token_refreshed', { detail: { account } }));
@@ -1527,7 +1605,10 @@ class FyersEngine {
             this.showToast(err, 'error');
             return { success: false, error: err };
         } finally {
-            this._isRefreshing = false;
+            if (autoRenewAccountId) {
+                this._setAutoRenewGuard(autoRenewAccountId, { inFlightAt: 0 });
+            }
+            if (this._isRefreshing) this._isRefreshing = false;
         }
     }
 
@@ -1613,26 +1694,36 @@ class FyersEngine {
             return;
         }
 
-        const nowSec = Math.floor(Date.now() / 1000);
-        const leadSec = (cfg.leadTimeMinutes || 10) * 60;
+        const nowMs = Date.now();
+        const nowSec = Math.floor(nowMs / 1000);
+        const leadSec = Math.max(60, (Number(cfg.leadTimeMinutes) || 10) * 60);
 
-        // Check if API token needs renewal
-        if (active.apiAccessToken && active.apiExpiresAt) {
-            const remainingSec = active.apiExpiresAt - nowSec;
-            if (remainingSec <= leadSec) {
-                console.log(`[FyersEngine] Active API token expires in ${Math.round(remainingSec / 60)}m (<= ${cfg.leadTimeMinutes}m threshold). Running auto-refresh...`);
-                await this.refreshAccountToken(active.id, false);
-                return;
-            }
+        const guard = this._getAutoRenewGuard(active.id);
+        // Cross-tab lock: avoid duplicate refresh calls & toasts across multiple open tabs
+        if ((guard.inFlightAt && (nowMs - Number(guard.inFlightAt)) < 60000) ||
+            (guard.lastAttemptAt && (nowMs - Number(guard.lastAttemptAt)) < 90000)) {
+            return;
+        }
+        // Backoff until actual cutoff + 5s if previous refresh returned same near-expiry timestamp
+        if (guard.waitUntilSec && nowSec < Number(guard.waitUntilSec)) {
+            return;
         }
 
-        // Check if WebUI access token needs renewal (when API token is absent or already refreshed)
-        if (active.webuiAccessToken && active.webuiExpiresAt) {
-            const remainingWebuiSec = active.webuiExpiresAt - nowSec;
-            if (remainingWebuiSec <= leadSec) {
-                console.log(`[FyersEngine] Active WebUI token expires in ${Math.round(remainingWebuiSec / 60)}m (<= ${cfg.leadTimeMinutes}m threshold). Running auto-refresh...`);
-                await this.refreshAccountToken(active.id, false);
-            }
+        const remainingApiSec = (active.apiAccessToken && active.apiExpiresAt)
+            ? (Number(active.apiExpiresAt) - nowSec)
+            : Infinity;
+        const remainingWebuiSec = (active.webuiAccessToken && active.webuiExpiresAt)
+            ? (Number(active.webuiExpiresAt) - nowSec)
+            : Infinity;
+
+        if (remainingApiSec <= leadSec || remainingWebuiSec <= leadSec) {
+            const triggerReason = remainingApiSec <= leadSec
+                ? `API token expires in ${Math.round(remainingApiSec / 60)}m`
+                : `WebUI token expires in ${Math.round(remainingWebuiSec / 60)}m`;
+            console.log(`[FyersEngine] ${triggerReason} (<= ${cfg.leadTimeMinutes}m threshold). Running consolidated auto-refresh...`);
+            await this.refreshAccountToken(active.id, false, null, {
+                forceWebui: remainingWebuiSec <= (leadSec + 300)
+            });
         }
     }
 
