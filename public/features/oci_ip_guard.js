@@ -17,7 +17,7 @@
     const NETWORK_EVENT_COOLDOWN_MS = 2 * 60 * 1000;
     const MANUAL_CLICK_COOLDOWN_MS = 3000;
     const IP_PROVIDERS = [
-        { name: '1.1.1.1', url: 'https://1.1.1.1/cdn-cgi/trace', type: 'trace' },
+        { name: 'cloudflare', url: 'https://cloudflare.com/cdn-cgi/trace', type: 'trace' },
         { name: 'api4.ipify', url: 'https://api4.ipify.org?format=json', type: 'json', key: 'ip' },
         { name: 'icanhazip', url: 'https://ipv4.icanhazip.com', type: 'text' },
         { name: 'ip.sb', url: 'https://api.ip.sb/jsonip', type: 'json', key: 'ip' },
@@ -1018,6 +1018,7 @@
             try {
                 const res = await fetch(prov.url, {
                     cache: 'no-store',
+                    _tvFrSilent: true,
                     signal: ctrl ? ctrl.signal : undefined,
                 });
                 if (!res || !res.ok) return null;
@@ -1100,15 +1101,11 @@
             if (directIp) addSource(directIp, 'Direct STUN');
 
             const httpCounts = new Map();
-            let directLiteralOk = false;
-            let httpSuccessCount = 0;
             for (let i = 0; i < IP_PROVIDERS.length; i++) {
                 const p = IP_PROVIDERS[i];
                 const r = httpResList[i];
                 const ip = (r && r.status === 'fulfilled' && isPublicIpv4(r.value)) ? r.value : '';
                 if (ip) {
-                    httpSuccessCount++;
-                    if (p.name === '1.1.1.1') directLiteralOk = true;
                     addSource(ip, p.name);
                     httpCounts.set(ip, (httpCounts.get(ip) || 0) + 1);
                 }
@@ -1136,7 +1133,6 @@
             const chosenSource = directIp ? 'Direct UDP (STUN)' : (httpIp ? 'HTTPS IPv4 Quorum' : '');
             const proxyHint = Boolean(
                 (directIp && httpIp && directIp !== httpIp) ||
-                (!directIp && !directLiteralOk && httpSuccessCount > 0) ||
                 observed.length > 1
             );
 
@@ -1203,8 +1199,11 @@
                             ? `Direct STUN: ${res.directIp} (HTTPS proxy/path saw ${res.httpIp})`
                             : `Checked via ${res.source}: ${ip}`;
                     }
-                } else if (manual) {
-                    this.lastStatusMsg = 'Could not detect public IPv4 (offline or blocked).';
+                } else {
+                    console.warn('[OciIpGuard] Public IPv4 detection failed across STUN and all HTTPS providers.');
+                    if (manual) {
+                        this.lastStatusMsg = 'Could not detect public IPv4 (offline or blocked).';
+                    }
                 }
                 return ip;
             } finally {
