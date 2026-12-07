@@ -1467,10 +1467,10 @@
                 }
                 .tv-dom-matrix {
                     display: grid !important;
-                    grid-template-columns: 50px minmax(88px, 1fr) 50px !important;
+                    grid-template-columns: 50px minmax(72px, 1fr) 50px !important;
                     align-items: stretch !important;
                     gap: 4px !important;
-                    min-width: 196px !important;
+                    min-width: 180px !important;
                 }
                 .tv-dom-side-col {
                     display: flex !important;
@@ -1535,77 +1535,13 @@
                 .tv-dock-dark .tv-dom-quote-cell {
                     background: rgba(255, 255, 255, 0.04) !important;
                 }
-                .tv-dom-quote-tag {
-                    font-size: 8.5px !important;
-                    font-weight: 800 !important;
-                    letter-spacing: 0.4px !important;
-                    line-height: 1 !important;
-                    text-transform: uppercase !important;
-                    opacity: 0.88 !important;
-                }
-                .tv-dom-quote-tag-ask { color: #2962ff !important; }
-                .tv-dom-quote-tag-bid { color: #f23645 !important; }
-                .tv-dom-price {
-                    font-size: 11.5px !important;
-                    font-weight: 700 !important;
-                    font-feature-settings: 'tnum' !important;
-                    line-height: 14px !important;
-                    color: #131722 !important;
-                    white-space: nowrap !important;
-                }
-                .tv-dock-dark .tv-dom-price {
-                    color: #d1d4dc !important;
-                }
-                .tv-dom-action-btn {
-                    position: relative !important;
-                    overflow: hidden !important;
-                    box-sizing: border-box !important;
-                    flex: 1 1 0 !important;
-                    min-height: 0 !important;
-                    height: auto !important;
-                    width: 100% !important;
-                    border-radius: 4px !important;
-                    font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important;
-                    font-size: 8.5px !important;
-                    font-weight: 700 !important;
-                    letter-spacing: 0.3px !important;
-                    line-height: 1 !important;
-                    text-transform: uppercase !important;
-                    cursor: pointer !important;
-                    display: inline-flex !important;
-                    align-items: center !important;
-                    justify-content: center !important;
-                    padding: 0 !important;
-                    margin: 0 !important;
-                    white-space: nowrap !important;
-                    outline: none !important;
-                    user-select: none !important;
-                    -webkit-user-select: none !important;
-                    -webkit-touch-callout: none !important;
-                    -webkit-user-drag: none !important;
-                    touch-action: manipulation !important;
-                    transition: flex-grow 0.16s ease, font-size 0.14s ease, opacity 0.14s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important;
-                }
-                .tv-dom-side-col:hover .tv-dom-action-btn {
-                    flex-grow: 0.78 !important;
-                    font-size: 7.5px !important;
-                    opacity: 0.78 !important;
-                }
-                .tv-dom-side-col .tv-dom-action-btn:hover {
-                    flex-grow: 2.25 !important;
-                    font-size: 10.5px !important;
-                    opacity: 1 !important;
-                    z-index: 2 !important;
-                    transform: scale(1.06) !important;
-                    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
-                }
-                .tv-dom-side-col .tv-dom-action-btn:active,
-                .tv-dom-action-btn:active {
-                    transform: scale(0.97) !important;
-                }
-                .tv-dom-btn-mkt {
-                    font-weight: 800 !important;
-                }
+                .tv-dom-price { font-size: 11.5px !important; font-weight: 700 !important; font-feature-settings: 'tnum' !important; line-height: 14px !important; color: #131722 !important; white-space: nowrap !important; }
+                .tv-dock-dark .tv-dom-price { color: #d1d4dc !important; }
+                .tv-dom-action-btn { position: relative !important; overflow: hidden !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 8.5px !important; font-weight: 700 !important; letter-spacing: 0.3px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.16s ease, font-size 0.14s ease, opacity 0.14s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important; }
+                .tv-dom-side-col:hover .tv-dom-action-btn { flex-grow: 0.78 !important; font-size: 7.5px !important; opacity: 0.78 !important; }
+                .tv-dom-side-col .tv-dom-action-btn:hover { flex-grow: 2.25 !important; font-size: 10.5px !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.06) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important; }
+                .tv-dom-side-col .tv-dom-action-btn:active, .tv-dom-action-btn:active { transform: scale(0.97) !important; }
+                .tv-dom-btn-mkt { font-weight: 800 !important; }
                 .tv-dom-btn-sell {
                     background: rgba(242, 54, 69, 0.10) !important;
                     border: 1px solid rgba(242, 54, 69, 0.28) !important;
@@ -2252,21 +2188,19 @@
                             <div class="tv-dom-side-col tv-dom-col-sell">
                                 ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
                                 ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
-                                ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'NOW', 'Sell Instant at Bid')}
+                                ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'BID', 'Sell Instant at Bid')}
                             </div>
                             <div class="tv-dom-quotes-col">
-                                <div class="tv-dom-quote-cell" title="Current Ask Quote">
-                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
+                                <div class="tv-dom-quote-cell" title="Current Ask Quote (Buy price)">
                                     <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
                                 </div>
                                 <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
-                                <div class="tv-dom-quote-cell" title="Current Bid Quote">
-                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
+                                <div class="tv-dom-quote-cell" title="Current Bid Quote (Sell price)">
                                     <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
                                 </div>
                             </div>
                             <div class="tv-dom-side-col tv-dom-col-buy">
-                                ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'NOW', 'Buy Instant at Ask')}
+                                ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'ASK', 'Buy Instant at Ask')}
                                 ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
                                 ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
                             </div>
@@ -2355,7 +2289,19 @@
                 liveTip.innerHTML = hotkey
                     ? `<span>${text}</span><span style="color:rgba(255,255,255,0.3);">|</span><span style="background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.25);border-radius:3px;padding:1px 5px;font-size:10.5px;font-weight:600;">${hotkey}</span>`
                     : `<span>${text}</span>`;
+                liveTip.style.visibility = 'hidden';
                 liveTip.style.display = 'flex';
+                const wr = (widget && widget.getBoundingClientRect) ? widget.getBoundingClientRect() : targetEl.getBoundingClientRect();
+                const tr = targetEl.getBoundingClientRect();
+                const tipR = liveTip.getBoundingClientRect();
+                const vw = iframeDoc.documentElement ? (iframeDoc.documentElement.clientWidth || 360) : 360;
+                const vh = iframeDoc.documentElement ? (iframeDoc.documentElement.clientHeight || 600) : 600;
+                const left = Math.round(Math.min(Math.max(8, tr.left), Math.max(8, vw - tipR.width - 8)));
+                let top = Math.round(wr.bottom + 6);
+                if (top + tipR.height > vh - 8) top = Math.round(Math.max(8, wr.top - tipR.height - 6));
+                liveTip.style.left = left + 'px';
+                liveTip.style.top = top + 'px';
+                liveTip.style.visibility = 'visible';
             };
 
             const getDraftHint = () => {

@@ -1654,12 +1654,13 @@
         liveTip.style.visibility = 'hidden';
         liveTip.style.display = 'flex';
         const tr = targetEl.getBoundingClientRect();
+        const wr = (widget && widget.getBoundingClientRect) ? widget.getBoundingClientRect() : tr;
         const tipRect = liveTip.getBoundingClientRect();
         const vw = iframeDoc.documentElement ? (iframeDoc.documentElement.clientWidth || 360) : 360;
         const vh = iframeDoc.documentElement ? (iframeDoc.documentElement.clientHeight || 600) : 600;
         const left = Math.round(Math.min(Math.max(8, tr.left), Math.max(8, vw - tipRect.width - 8)));
-        let top = Math.round(tr.bottom + 5);
-        if (top + tipRect.height > vh - 8) top = Math.round(Math.max(8, tr.top - tipRect.height - 5));
+        let top = Math.round(wr.bottom + 6);
+        if (top + tipRect.height > vh - 8) top = Math.round(Math.max(8, wr.top - tipRect.height - 6));
         liveTip.style.left = left + 'px';
         liveTip.style.top = top + 'px';
         liveTip.style.visibility = 'visible';
