@@ -256,16 +256,62 @@
             } catch (_) {}
         }
 
-        switchCdn(cdn) {
+        async probeHfMirrorAvailable() {
+            const url = `https://bunqi8-tv-app.static.hf.space/build_info.json?_=${Date.now()}`;
+            let timer = null;
+            try {
+                const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                if (ctl) timer = setTimeout(() => { try { ctl.abort(); } catch (_) {} }, 3000);
+                const res = await fetch(url, {
+                    method: 'GET',
+                    cache: 'no-store',
+                    credentials: 'omit',
+                    mode: 'cors',
+                    ...(ctl ? { signal: ctl.signal } : {})
+                });
+                return { ok: Boolean(res && res.ok), status: res ? res.status : 0 };
+            } catch (_) {
+                return { ok: false, status: 0 };
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        }
+
+        async switchCdn(cdn) {
             const target = String(cdn || '').trim().toLowerCase() === 'hf' ? 'hf' : 'gh';
+            if (target === 'hf') {
+                const probe = await this.probeHfMirrorAvailable();
+                if (!probe.ok) {
+                    const isAuth = probe.status === 401 || probe.status === 403;
+                    if (isAuth) {
+                        this._hfVisMap = Object.assign({}, this._hfVisMap || {}, { 'bunqi8/tv-app': 'private' });
+                    }
+                    this._cdnSwitchError = isAuth
+                        ? `Cannot switch: HF Mirror is Private (${probe.status}). Make tv-app Public in HF Space Visibility below first.`
+                        : `Cannot switch: HF Mirror unreachable (${probe.status || 'network/CORS error'}). Staying on GitHub Pages.`;
+                    try {
+                        if (typeof localStorage !== 'undefined' && localStorage.getItem('tv_app_cdn_origin') === 'hf') {
+                            localStorage.setItem('tv_app_cdn_origin', 'gh');
+                        }
+                        if (window.TVCommitStatus) {
+                            window.TVCommitStatus._lastPopoverSig = '';
+                            window.TVCommitStatus.render();
+                        }
+                    } catch (_) {}
+                    return false;
+                }
+            }
+            this._cdnSwitchError = '';
             try {
                 this.clearManifestSnapshots();
                 localStorage.setItem('tv_app_cdn_origin', target);
                 const url = new URL(window.location.href);
                 url.searchParams.set('tv_cdn', target);
                 window.location.href = url.toString();
+                return true;
             } catch (_) {
                 window.location.reload();
+                return true;
             }
         }
 
@@ -373,9 +419,10 @@
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <select id="tv-commit-cdn-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:195px;">
                         <option value="gh" ${curCdn === 'gh' ? 'selected' : ''}>GitHub Pages (Primary)</option>
-                        <option value="hf" ${curCdn === 'hf' ? 'selected' : ''}>HF Mirror (Instant)</option>
+                        <option value="hf" ${curCdn === 'hf' ? 'selected' : ''}>${(this._hfVisMap && this._hfVisMap['bunqi8/tv-app'] === 'private') ? 'HF Mirror (Private — locked)' : 'HF Mirror (Instant)'}</option>
                     </select>
                     <button id="tv-commit-cdn-apply" type="button" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Use</button>
+                    ${this._cdnSwitchError ? `<div id="tv-commit-cdn-msg" style="flex-basis:100%;font-size:10px;line-height:1.3;color:var(--p-err,#d93025);font-weight:600;">${esc(this._cdnSwitchError)}</div>` : (typeof window !== 'undefined' && window.TV_APP_CDN_FALLBACK === 'hf_unavailable' ? `<div id="tv-commit-cdn-msg" style="flex-basis:100%;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">HF Mirror was Private/unavailable — auto-switched to GitHub Pages.</div>` : '')}
                 </div>
             `;
         }
@@ -655,9 +702,19 @@
             }
             const cdnBtn = document.getElementById('tv-commit-cdn-apply');
             if (cdnBtn) {
-                cdnBtn.onclick = () => {
+                cdnBtn.onclick = async () => {
                     const sel = document.getElementById('tv-commit-cdn-sel');
-                    this.switchCdn(sel ? sel.value : 'gh');
+                    const target = sel ? sel.value : 'gh';
+                    cdnBtn.disabled = true;
+                    if (target === 'hf') cdnBtn.textContent = 'Checking...';
+                    try {
+                        await this.switchCdn(target);
+                    } finally {
+                        if (cdnBtn && document.body.contains(cdnBtn)) {
+                            cdnBtn.disabled = false;
+                            cdnBtn.textContent = 'Use';
+                        }
+                    }
                 };
             }
             const hfScope = document.getElementById('tv-hf-vis-scope');
