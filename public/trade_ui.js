@@ -1443,16 +1443,16 @@
                 /* TOOLTIP */
                 .tv-dom-matrix {
                     display: grid !important;
-                    grid-template-columns: 50px minmax(72px, 1fr) 50px !important;
+                    grid-template-columns: 64px minmax(82px, 1fr) 64px !important;
                     align-items: stretch !important;
                     gap: 4px !important;
-                    min-width: 180px !important;
+                    min-width: 218px !important;
                 }
                 .tv-dom-side-col {
                     display: flex !important;
                     flex-direction: column !important;
                     gap: 2px !important;
-                    height: 51px !important;
+                    height: 58px !important;
                     touch-action: none !important;
                 }
                 .tv-dom-quotes-col {
@@ -1460,7 +1460,7 @@
                     flex-direction: column !important;
                     justify-content: space-between !important;
                     gap: 2px !important;
-                    height: 51px !important;
+                    height: 58px !important;
                 }
                 .tv-dom-spread-divider {
                     position: relative !important;
@@ -1499,8 +1499,8 @@
                     align-items: center !important;
                     justify-content: center !important;
                     gap: 4px !important;
-                    height: 23px !important;
-                    padding: 0 5px !important;
+                    height: 26px !important;
+                    padding: 0 7px !important;
                     border-radius: 4px !important;
                     background: rgba(248, 249, 253, 0.30) !important;
                     pointer-events: none !important;
@@ -1512,9 +1512,9 @@
                 .tv-dock-dark .tv-dom-quote-cell {
                     background: rgba(255, 255, 255, 0.04) !important;
                 }
-                .tv-dom-price { font-size: 11.5px !important; font-weight: 700 !important; font-feature-settings: 'tnum' !important; line-height: 14px !important; color: #131722 !important; white-space: nowrap !important; }
+                .tv-dom-price { font-size: 13px !important; font-weight: 800 !important; font-feature-settings: 'tnum' !important; line-height: 16px !important; color: #131722 !important; white-space: nowrap !important; }
                 .tv-dock-dark .tv-dom-price { color: #d1d4dc !important; }
-                .tv-dom-action-btn { position: relative !important; overflow: visible !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 8.5px !important; font-weight: 700 !important; letter-spacing: 0.3px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important; }
+                .tv-dom-action-btn { position: relative !important; overflow: visible !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 9px !important; font-weight: 800 !important; letter-spacing: 0.25px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important; }
                 .tv-dom-action-btn::after { content: '' !important; position: absolute !important; inset: -2px 0 !important; }
                 .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.72 !important; opacity: 0.76 !important; }
                 .tv-dom-side-col:hover .tv-dom-action-btn .tv-dom-btn-label, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn .tv-dom-btn-label { transform: scale(0.9) !important; }
@@ -1645,51 +1645,56 @@
                     display: flex !important;
                     flex-direction: column !important;
                     justify-content: space-between !important;
-                    gap: 5px !important;
-                    height: 51px !important;
-                    min-width: 178px !important;
+                    gap: 6px !important;
+                    height: 58px !important;
+                    width: 136px !important;
+                    min-width: 128px !important;
                 }
                 .tv-dock-ctrl-row {
                     display: flex !important;
                     align-items: center !important;
                     gap: 4px !important;
                     width: 100% !important;
-                    height: 23px !important;
+                    height: 26px !important;
                 }
                 .tv-dock-ctrl-row .tv-dock-mini-btn {
                     flex: 1 1 0 !important;
                     min-width: 0 !important;
-                    padding: 0 6px !important;
+                    height: 26px !important;
+                    padding: 0 !important;
                 }
                 .tv-dock-controls .tv-legend-lot-wrap {
-                    height: 23px !important;
+                    height: 26px !important;
                     border-radius: 5px !important;
                     border-color: rgba(19, 23, 34, 0.10) !important;
                     background: rgba(248, 249, 253, 0.28) !important;
+                    flex-shrink: 0 !important;
                 }
                 .tv-dock-dark .tv-dock-controls .tv-legend-lot-wrap {
                     background: rgba(255, 255, 255, 0.04) !important;
                     border-color: rgba(255, 255, 255, 0.10) !important;
                 }
                 .tv-dock-controls .tv-legend-lot-step {
-                    width: 18px !important;
-                    font-size: 12px !important;
+                    width: 16px !important;
+                    font-size: 11.5px !important;
                 }
                 .tv-dock-controls .tv-legend-lot-input {
-                    width: 38px !important;
-                    font-size: 11px !important;
+                    width: 31px !important;
+                    font-size: 10.5px !important;
                 }
                 .tv-dock-dark .tv-dock-controls .tv-legend-lot-input {
                     color: #d1d4dc !important;
                 }
                 .tv-dock-controls .tv-legend-acc-pill {
-                    height: 23px !important;
-                    padding: 0 7px !important;
+                    height: 26px !important;
+                    padding: 0 5px !important;
                     border-radius: 5px !important;
-                    font-size: 10.5px !important;
+                    font-size: 10px !important;
                     background: rgba(248, 249, 253, 0.28) !important;
                     border-color: rgba(19, 23, 34, 0.10) !important;
-                    flex: 1 1 auto !important;
+                    flex: 1 1 0 !important;
+                    min-width: 0 !important;
+                    overflow: hidden !important;
                     justify-content: center !important;
                 }
                 .tv-dock-dark .tv-dock-controls .tv-legend-acc-pill {
@@ -2106,9 +2111,9 @@
                 <div class="tv-dock-card ${darkCls}">
                     <div class="tv-dom-matrix">
                         <div class="tv-dom-side-col tv-dom-col-sell">
-                            ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
-                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
-                            ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'BID', 'Sell Instant at Bid')}
+                            ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'ASK LMT', 'Sell Limit at Ask')}
+                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MARKET', 'Sell Market', true)}
+                            ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'SELL BID', 'Sell Instant at Bid')}
                         </div>
                         <div class="tv-dom-quotes-col">
                             <div class="tv-dom-quote-cell" title="Current Ask Quote (Buy price)">
@@ -2120,15 +2125,15 @@
                             </div>
                         </div>
                         <div class="tv-dom-side-col tv-dom-col-buy">
-                            ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'ASK', 'Buy Instant at Ask')}
-                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
-                            ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
+                            ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'BUY ASK', 'Buy Instant at Ask')}
+                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MARKET', 'Buy Market', true)}
+                            ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'BID LMT', 'Buy Limit at Bid')}
                         </div>
                     </div>
 
                     <div class="tv-dock-divider"></div>
 
-                    <!-- 2-ROW ALIGNED CONTROL RAIL -->
+                    <!-- COMPACT 2-ROW ICON CONTROL RAIL -->
                     <div class="tv-dock-controls">
                         <div class="tv-dock-ctrl-row">
                             <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
@@ -2137,20 +2142,20 @@
                                 <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
                             </div>
                             <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
-                                <span style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
-                                <span>${this._escHtml(accBadgeLabel)}</span>
-                                <span style="opacity:0.65;font-size:8.5px;margin-left:1px;">▾</span>
+                                <span style="width: 6px; height: 6px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
+                                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${this._escHtml(accBadgeLabel)}</span>
+                                <span style="opacity:0.65;font-size:8px;flex-shrink:0;">▾</span>
                             </button>
                         </div>
                         <div class="tv-dock-ctrl-row">
-                            <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" title="${isOrderGuard ? 'Hold 0.3s · Tap again on touch to execute' : '1-Tap Immediate Execution'}">
-                                ${lockSvg}<span>${isOrderGuard ? 'Hold' : '1-Tap'}</span>
+                            <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" aria-label="${isOrderGuard ? 'Hold Guard ON' : '1-Tap Mode'}" title="${isOrderGuard ? 'Hold 0.3s · Tap again on touch to execute' : '1-Tap Immediate Execution'}">
+                                ${lockSvg}
                             </button>
-                            <button id="tv-native-btn-stealth" type="button" class="tv-dock-mini-btn ${isGlobalStealth ? 'tv-dock-mini-btn-active' : ''}" title="${isGlobalStealth ? 'Stealth SL/TP: ON' : 'Stealth SL/TP: OFF'}">
-                                ${stealthSvg}<span>Stealth</span>
+                            <button id="tv-native-btn-stealth" type="button" class="tv-dock-mini-btn ${isGlobalStealth ? 'tv-dock-mini-btn-active' : ''}" aria-label="${isGlobalStealth ? 'Stealth SL/TP ON' : 'Stealth SL/TP OFF'}" title="${isGlobalStealth ? 'Stealth SL/TP: ON' : 'Stealth SL/TP: OFF'}">
+                                ${stealthSvg}
                             </button>
-                            <button id="tv-native-btn-ticket" type="button" class="tv-dock-mini-btn ${this.isOrderTicketOpen ? 'tv-dock-mini-btn-active' : ''}" title="Order Panel (Market / Limit / Stop)">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg><span>Panel</span>
+                            <button id="tv-native-btn-ticket" type="button" class="tv-dock-mini-btn ${this.isOrderTicketOpen ? 'tv-dock-mini-btn-active' : ''}" aria-label="Order Panel" title="Order Panel (Market / Limit / Stop)">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
                             </button>
                         </div>
                     </div>
