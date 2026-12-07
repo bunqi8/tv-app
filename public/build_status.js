@@ -20,6 +20,16 @@
         return DEFAULT_REPO;
     }
 
+    function getActiveBranchName(monitor) {
+        const m = monitor || (typeof window !== 'undefined' && window.TVBuildStatus);
+        if (m && m.liveDeployedBuild && m.liveDeployedBuild.branch) return String(m.liveDeployedBuild.branch);
+        if (m && m.loadedBuild && m.loadedBuild.branch) return String(m.loadedBuild.branch);
+        if (typeof window !== 'undefined' && window.TV_APP_PREVIEW) {
+            return String(window.TV_APP_PREVIEW).replace(/^feat-/, 'feat/');
+        }
+        return BRANCH;
+    }
+
     function installGitHubQuotaTracker() {
         if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
         if (window.TVGitHubQuotaTracker && window.TVGitHubQuotaTracker._installed) return;
@@ -708,6 +718,9 @@
                 if (this.isPopoverOpen || (checkRemote && !this.tvReleaseInfo)) {
                     await this._fetchTvReleaseInfo(Boolean(force));
                 }
+                if ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher) {
+                    await window.TVBranchSwitcher.fetchPreviews(Boolean(force));
+                }
             } finally {
                 this.lastCheckedAt = Date.now();
                 this.isChecking = false;
@@ -862,9 +875,10 @@
                 if (tok) ghHeaders.Authorization = `Bearer ${tok}`;
                 const ts = Date.now();
                 const repoSlug = getRepoSlug(this);
+                const activeBranch = encodeURIComponent(getActiveBranchName(this));
                 const [cRes, rRes] = await Promise.all([
-                    fetch(`https://api.github.com/repos/${repoSlug}/commits/${BRANCH}?_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null),
-                    fetch(`https://api.github.com/repos/${repoSlug}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${BRANCH}&per_page=1&_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null)
+                    fetch(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}?_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null),
+                    fetch(`https://api.github.com/repos/${repoSlug}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${activeBranch}&per_page=1&_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null)
                 ]);
                 lastPair = { cRes, rRes };
                 if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
@@ -905,7 +919,9 @@
             this._maybeScheduleAutoReload(st, live);
             const autoCountdownSec = (st.kind === 'reload_needed' && this._autoReloadTimer && this._autoReloadRemainingSec > 0) ? this._autoReloadRemainingSec : 0;
             const beShort = be && be.short_sha && be.short_sha !== 'unknown' ? be.short_sha : '';
-            const compactSha = (loaded.short_sha || 'dev');
+            const curBranch = getActiveBranchName(this);
+            const brPrefix = curBranch && curBranch !== 'main' ? `${curBranch.replace(/^feat\//, 'f/').slice(0, 14)}·` : '';
+            const compactSha = `${brPrefix}${loaded.short_sha || 'dev'}`;
             const isProgressKind = Boolean(st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer');
 
             let pillText = compactSha;
@@ -1150,7 +1166,9 @@
                             <span style="color:#9ca3af;margin-left:5px;">${escapeHtml(formatAge(live.deployed_at))} · Deployed ${escapeHtml(formatLocalTime(live.deployed_at))}${live.run_number ? ` (#${escapeHtml(live.run_number)})` : ''}</span>
                         </div>
 
-                        <span style="color:#8b949e;">GitHub Main:</span>
+                        ${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
+
+                        <span style="color:#8b949e;">GitHub (${escapeHtml(getActiveBranchName(this))}):</span>
                         <div style="min-width:0;overflow-wrap:anywhere;">
                             ${remote.short_sha
                                 ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
@@ -1266,6 +1284,8 @@
 
             const chkBtn = document.getElementById('tv-commit-check-btn');
             if (chkBtn) chkBtn.onclick = () => this.refresh({ checkRemote: true, force: true });
+
+            if (window.TVBranchSwitcher) window.TVBranchSwitcher.bindEvents();
 
             const relBtn = document.getElementById('tv-commit-reload-btn');
             if (relBtn) relBtn.onclick = () => this._triggerReloadNow(live.sha || '');

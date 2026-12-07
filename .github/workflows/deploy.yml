@@ -105,6 +105,7 @@ jobs:
           if cur_branch != "main" and cur_branch not in branches:
               branches.append(cur_branch)
 
+          previews_manifest = []
           for br in branches:
               slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", br).strip("-")
               dst = os.path.join(previews_root, slug)
@@ -121,6 +122,10 @@ jobs:
                           print(f"Preview /{slug}/ stamped from origin/{br}:", info["short_sha"])
                       finally:
                           subprocess.call(["git", "worktree", "remove", "--force", tmp])
+              previews_manifest.append({"branch": br, "slug": slug, "short_sha": info.get("short_sha", ""), "committed_at": info.get("committed_at", "")})
+
+          with open(os.path.join(site_dir, "previews.json"), "w", encoding="utf-8") as mf:
+              json.dump(previews_manifest, mf, indent=2)
           PY
 
       - name: Upload artifact
