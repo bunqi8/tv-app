@@ -1466,11 +1466,11 @@
                     flex-direction: column !important;
                     justify-content: space-between !important;
                     gap: 2px !important;
-                    min-width: 196px !important;
+                    min-width: 204px !important;
                 }
                 .tv-dom-row {
                     display: grid !important;
-                    grid-template-columns: 48px minmax(90px, 1fr) 48px !important;
+                    grid-template-columns: 58px minmax(82px, 1fr) 58px !important;
                     align-items: center !important;
                     gap: 4px !important;
                     height: 23px !important;
@@ -1549,20 +1549,23 @@
                 .tv-dom-action-btn {
                     position: relative !important;
                     overflow: hidden !important;
+                    box-sizing: border-box !important;
                     height: 23px !important;
-                    width: 48px !important;
+                    width: 58px !important;
                     border-radius: 4px !important;
                     font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important;
-                    font-size: 10px !important;
+                    font-size: 9.5px !important;
                     font-weight: 700 !important;
-                    letter-spacing: 0.35px !important;
+                    letter-spacing: 0.2px !important;
                     text-transform: uppercase !important;
                     cursor: pointer !important;
                     display: inline-flex !important;
                     align-items: center !important;
                     justify-content: center !important;
-                    padding: 0 !important;
+                    gap: 3px !important;
+                    padding: 0 3px !important;
                     margin: 0 !important;
+                    white-space: nowrap !important;
                     outline: none !important;
                     user-select: none !important;
                     -webkit-user-select: none !important;
@@ -1579,30 +1582,62 @@
                     border: 1px solid rgba(242, 54, 69, 0.28) !important;
                     color: #f23645 !important;
                 }
-                .tv-dom-btn-sell:hover,
-                .tv-dom-btn-sell.tv-dom-holding {
-                    background: #f23645 !important;
-                    border-color: #f23645 !important;
-                    color: #ffffff !important;
-                }
                 .tv-dom-btn-buy {
                     background: rgba(41, 98, 255, 0.10) !important;
                     border: 1px solid rgba(41, 98, 255, 0.28) !important;
                     color: #2962ff !important;
                 }
-                .tv-dom-btn-buy:hover,
-                .tv-dom-btn-buy.tv-dom-holding {
-                    background: #2962ff !important;
-                    border-color: #2962ff !important;
-                    color: #ffffff !important;
+                .tv-dom-btn-sell.tv-dom-btn-instant {
+                    background: rgba(242, 54, 69, 0.15) !important;
+                    border: 1px solid rgba(242, 54, 69, 0.44) !important;
+                }
+                .tv-dom-btn-sell.tv-dom-btn-limit {
+                    background: rgba(242, 54, 69, 0.05) !important;
+                    border: 1px dashed rgba(242, 54, 69, 0.34) !important;
+                }
+                .tv-dom-btn-buy.tv-dom-btn-instant {
+                    background: rgba(41, 98, 255, 0.15) !important;
+                    border: 1px solid rgba(41, 98, 255, 0.44) !important;
+                }
+                .tv-dom-btn-buy.tv-dom-btn-limit {
+                    background: rgba(41, 98, 255, 0.05) !important;
+                    border: 1px dashed rgba(41, 98, 255, 0.34) !important;
                 }
                 .tv-dock-dark .tv-dom-btn-sell {
                     background: rgba(242, 54, 69, 0.15) !important;
                     border-color: rgba(242, 54, 69, 0.38) !important;
                 }
+                .tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-instant {
+                    background: rgba(242, 54, 69, 0.22) !important;
+                    border-color: rgba(242, 54, 69, 0.56) !important;
+                }
+                .tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-limit {
+                    background: rgba(242, 54, 69, 0.07) !important;
+                    border-color: rgba(242, 54, 69, 0.36) !important;
+                }
                 .tv-dock-dark .tv-dom-btn-buy {
                     background: rgba(41, 98, 255, 0.16) !important;
                     border-color: rgba(41, 98, 255, 0.38) !important;
+                }
+                .tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-instant {
+                    background: rgba(41, 98, 255, 0.22) !important;
+                    border-color: rgba(41, 98, 255, 0.56) !important;
+                }
+                .tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-limit {
+                    background: rgba(41, 98, 255, 0.07) !important;
+                    border-color: rgba(41, 98, 255, 0.36) !important;
+                }
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell:hover,
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-holding {
+                    background: #f23645 !important;
+                    border: 1px solid #f23645 !important;
+                    color: #ffffff !important;
+                }
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy:hover,
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy.tv-dom-holding {
+                    background: #2962ff !important;
+                    border: 1px solid #2962ff !important;
+                    color: #ffffff !important;
                 }
                 .tv-dom-hold-fill {
                     position: absolute !important;
@@ -1618,6 +1653,33 @@
                     position: relative !important;
                     z-index: 1 !important;
                     pointer-events: none !important;
+                    display: inline-flex !important;
+                    align-items: center !important;
+                    gap: 2.5px !important;
+                    line-height: 1 !important;
+                }
+                .tv-dom-mode-tag {
+                    font-size: 7px !important;
+                    font-weight: 800 !important;
+                    letter-spacing: 0.2px !important;
+                    line-height: 1 !important;
+                    padding: 1.5px 2.5px !important;
+                    border-radius: 2px !important;
+                    background: rgba(19, 23, 34, 0.08) !important;
+                    opacity: 0.92 !important;
+                }
+                .tv-dock-dark .tv-dom-mode-tag {
+                    background: rgba(255, 255, 255, 0.14) !important;
+                }
+                .tv-dom-btn-limit .tv-dom-mode-tag {
+                    background: transparent !important;
+                    opacity: 0.72 !important;
+                    padding: 0 !important;
+                }
+                .tv-dom-action-btn:hover .tv-dom-mode-tag,
+                .tv-dom-action-btn.tv-dom-holding .tv-dom-mode-tag {
+                    background: rgba(255, 255, 255, 0.22) !important;
+                    opacity: 1 !important;
                 }
                 .tv-dock-divider {
                     width: 1px !important;
@@ -2158,15 +2220,15 @@
                         <!-- 2-ROW MINI DOM EXACT-LIMIT MATRIX (ASK top / BID bottom · SELL left / BUY right) -->
                         <div class="tv-dom-matrix">
                             <div class="tv-dom-row">
-                                <button id="tv-native-btn-ask-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell" data-side="SELL" data-quote="ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL</span>
+                                <button id="tv-native-btn-ask-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-limit" data-side="SELL" data-quote="ask">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL<span class="tv-dom-mode-tag">LMT</span></span>
                                 </button>
                                 <div class="tv-dom-quote-cell" title="Current Ask Quote">
                                     <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
                                     <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
                                 </div>
-                                <button id="tv-native-btn-ask-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy" data-side="BUY" data-quote="ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY</span>
+                                <button id="tv-native-btn-ask-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-instant" data-side="BUY" data-quote="ask">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY<span class="tv-dom-mode-tag">NOW</span></span>
                                 </button>
                             </div>
 
@@ -2175,15 +2237,15 @@
                             </div>
 
                             <div class="tv-dom-row">
-                                <button id="tv-native-btn-bid-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell" data-side="SELL" data-quote="bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL</span>
+                                <button id="tv-native-btn-bid-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-instant" data-side="SELL" data-quote="bid">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL<span class="tv-dom-mode-tag">NOW</span></span>
                                 </button>
                                 <div class="tv-dom-quote-cell" title="Current Bid Quote">
                                     <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
                                     <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
                                 </div>
-                                <button id="tv-native-btn-bid-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy" data-side="BUY" data-quote="bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY</span>
+                                <button id="tv-native-btn-bid-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-limit" data-side="BUY" data-quote="bid">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY<span class="tv-dom-mode-tag">LMT</span></span>
                                 </button>
                             </div>
                         </div>
@@ -2372,10 +2434,12 @@
                 btn.onmouseenter = () => {
                     const livePx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
                     const pxLabel = livePx > 0 ? ` (${this.formatPrice(livePx)})` : '';
+                    const isInstantSide = (side === 'BUY' && quoteSource === 'ask') || (side === 'SELL' && quoteSource === 'bid');
+                    const modeWord = isInstantSide ? 'Instant' : 'Limit';
                     const condLabel = side === 'BUY' ? 'fill <=' : 'fill >=';
                     const quoteName = quoteSource === 'ask' ? 'Ask' : 'Bid';
                     const guardHint = isGuardOn ? `Hold 0.3s · ${getDraftHint()}` : `1-Tap · ${getDraftHint()}`;
-                    showTooltip(btn, `${side === 'BUY' ? 'Buy' : 'Sell'} ${this.lots} @ ${quoteName}${pxLabel} (${condLabel})`, guardHint);
+                    showTooltip(btn, `${modeWord} ${side === 'BUY' ? 'Buy' : 'Sell'} ${this.lots} @ ${quoteName}${pxLabel} (${condLabel})`, guardHint);
                     this._showOrderHoverPreview({ side, orderType: 'exact_limit', quoteSource });
                 };
                 btn.addEventListener('touchstart', (e) => {
