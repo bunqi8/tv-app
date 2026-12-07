@@ -576,6 +576,8 @@
             syncedArchivedCidrs: [],
             vaultGistId: '',
             vaultToken: '',
+            vaultHint: '',
+            vaultRememberDevice: true,
             vaultPubJwk: null,
             vaultLastSyncAt: 0,
             vaultChunkCount: 0,
@@ -910,6 +912,8 @@
             this.lastStatusMsg = '';
             this._unlockedHistory = null; // In RAM only while unlocked; never written to localStorage/cloud
             this._vaultUnlockTick = 0;
+            this._vaultFailCount = 0;
+            this._vaultLockoutUntil = 0;
             this._vaultSyncInFlight = false;
             this._lastNetworkTriggerAt = 0;
             this._lastManualClickAt = 0;
@@ -947,6 +951,8 @@
                     syncedArchivedCidrs: Array.isArray(parsed.syncedArchivedCidrs) ? parsed.syncedArchivedCidrs : [],
                     vaultGistId: String(parsed.vaultGistId || '').trim(),
                     vaultToken: String(parsed.vaultToken || '').trim(),
+                    vaultHint: String(parsed.vaultHint || '').trim(),
+                    vaultRememberDevice: parsed.vaultRememberDevice !== false,
                     vaultPubJwk: (parsed.vaultPubJwk && typeof parsed.vaultPubJwk === 'object') ? parsed.vaultPubJwk : null,
                     vaultLastSyncAt: Number(parsed.vaultLastSyncAt) || 0,
                     vaultChunkCount: Number(parsed.vaultChunkCount) || 0,
@@ -1321,7 +1327,7 @@
             return this._vaultSyncPromise;
         }
 
-        async createVault(password, existingGistId = '', customToken = '') {
+        async createVault(password, hint = '', existingGistId = '', customToken = '', rememberDevice = true) {
             if (!root.TVOciIpVault) throw new Error('Encrypted Vault module still loading.');
             if (this.isVaultBusy) return;
             this.isVaultBusy = true;
@@ -1351,6 +1357,7 @@
                 ];
                 const created = await root.TVOciIpVault.createGistVault({
                     password,
+                    hint,
                     token,
                     existingGistId,
                     initialPayload: { ips: seedIps, cidrs: seedCidrs },
@@ -1358,12 +1365,19 @@
                 });
                 this.state.vaultGistId = created.gistId;
                 this.state.vaultPubJwk = created.pubJwk;
+                this.state.vaultHint = created.hint || '';
+                this.state.vaultRememberDevice = Boolean(rememberDevice);
                 this.state.vaultChunkCount = 0;
                 this.state.vaultLastSyncAt = Date.now();
                 this.state.syncedRetiredIps = Array.from(new Set([...(this.state.syncedRetiredIps || []), ...created.ips.map((x) => x.ip)]));
                 this.state.syncedArchivedCidrs = Array.from(new Set([...(this.state.syncedArchivedCidrs || []), ...created.cidrs.map((x) => x.cidr)]));
                 this.state.retiredPendingIps = (this.state.retiredPendingIps || []).filter((x) => !created.ips.some((c) => c.ip === x.ip));
-                this._unlockedHistory = { ips: created.ips, cidrs: created.cidrs };
+                if (this.state.vaultRememberDevice && root.TVOciIpVault.saveTrustedDevicePrivKey) {
+                    await root.TVOciIpVault.saveTrustedDevicePrivKey(created.gistId, created.privKey);
+                }
+                this._unlockedHistory = { ips: created.ips, cidrs: created.cidrs, trustedPersisted: this.state.vaultRememberDevice };
+                this._vaultFailCount = 0;
+                this._vaultLockoutUntil = 0;
                 this._vaultUnlockTick++;
                 this._saveState();
                 this.lastStatusMsg = `Vault ready (${created.gistId.slice(0, 8)}…) · current IP excluded.`;
@@ -1375,9 +1389,48 @@
             }
         }
 
-        async unlockVault(password, customGistId = '', customToken = '') {
+        async fetchVaultHintOnly(customGistId = '') {
+            if (!root.TVOciIpVault) return;
+            const gid = String(customGistId || this.state.vaultGistId || '').trim();
+            if (!gid) return;
+            try {
+                const token = await this._resolveGitHubToken();
+                const doc = await root.TVOciIpVault.fetchVaultHeader({ gistId: gid, token });
+                this.state.vaultHint = doc.hint || '';
+                this.state.vaultPubJwk = doc.pubJwk || this.state.vaultPubJwk;
+                this.state.vaultChunkCount = (doc.sealedChunks || []).length;
+                this._saveState();
+                this.lastStatusMsg = doc.hint ? `Password Hint: ${doc.hint}` : 'No password hint set on this Vault.';
+                this.render();
+            } catch (err) {
+                this.lastStatusMsg = (err && err.message) ? err.message : 'Could not fetch hint.';
+                this.render();
+            }
+        }
+
+        async tryAutoUnlockFromTrustedDevice() {
+            if (this._unlockedHistory || this.isVaultBusy) return false;
+            if (!this.state.vaultGistId || !this.state.vaultRememberDevice || !root.TVOciIpVault) return false;
+            try {
+                const cachedPrivKey = await root.TVOciIpVault.loadTrustedDevicePrivKey(this.state.vaultGistId);
+                if (!cachedPrivKey) return false;
+                await this.unlockVault('', '', '', true, cachedPrivKey);
+                return Boolean(this._unlockedHistory);
+            } catch (_) {
+                return false;
+            }
+        }
+
+        async unlockVault(password, customGistId = '', customToken = '', rememberDevice = this.state.vaultRememberDevice, cachedPrivKey = null) {
             if (!root.TVOciIpVault) throw new Error('Encrypted Vault module still loading.');
             if (this.isVaultBusy) return;
+            const now = Date.now();
+            if (!cachedPrivKey && this._vaultLockoutUntil > now) {
+                const waitSec = Math.ceil((this._vaultLockoutUntil - now) / 1000);
+                this.lastStatusMsg = `Too many wrong attempts — wait ${waitSec}s before retrying.`;
+                this.render();
+                return;
+            }
             this.isVaultBusy = true;
             this.render();
             try {
@@ -1397,32 +1450,53 @@
                     gistId: this.state.vaultGistId,
                     token,
                     password,
+                    cachedPrivKey,
                     liveIp,
                     extraRecords,
                 });
+                this._vaultFailCount = 0;
+                this._vaultLockoutUntil = 0;
                 this.state.vaultPubJwk = res.pubJwk;
+                this.state.vaultHint = res.hint || this.state.vaultHint || '';
+                this.state.vaultRememberDevice = Boolean(rememberDevice);
                 this.state.vaultLastSyncAt = Date.now();
                 this.state.vaultChunkCount = res.compacted ? 0 : res.rawChunkCount;
                 this.state.syncedRetiredIps = res.ips.filter((x) => x.ip !== liveIp).map((x) => x.ip);
                 this.state.syncedArchivedCidrs = res.cidrs.map((x) => x.cidr);
                 this.state.retiredPendingIps = [];
                 this.state.archivedCidrs = res.cidrs;
-                this._unlockedHistory = { ips: res.ips, cidrs: res.cidrs };
+                if (this.state.vaultRememberDevice && !cachedPrivKey && root.TVOciIpVault.saveTrustedDevicePrivKey) {
+                    await root.TVOciIpVault.saveTrustedDevicePrivKey(this.state.vaultGistId, res.privKey);
+                } else if (!this.state.vaultRememberDevice && root.TVOciIpVault.clearTrustedDevicePrivKey) {
+                    await root.TVOciIpVault.clearTrustedDevicePrivKey(this.state.vaultGistId);
+                }
+                this._unlockedHistory = { ips: res.ips, cidrs: res.cidrs, trustedPersisted: this.state.vaultRememberDevice };
                 this._vaultUnlockTick++;
                 this._saveState();
                 this.lastStatusMsg = `Unlocked Vault: ${res.ips.length} past IP(s), ${res.cidrs.length} CIDR(s)${res.compacted ? ' · compacted' : ''}.`;
             } catch (err) {
-                this.lastStatusMsg = (err && err.message) ? err.message : 'Could not unlock Vault.';
+                if (!cachedPrivKey && err && /Incorrect Vault password/i.test(String(err.message || ''))) {
+                    this._vaultFailCount = (this._vaultFailCount || 0) + 1;
+                    const delaySec = Math.min(16, Math.pow(2, Math.max(0, this._vaultFailCount - 1)));
+                    this._vaultLockoutUntil = Date.now() + (delaySec * 1000);
+                    const hintMsg = this.state.vaultHint ? ` · Hint: ${this.state.vaultHint}` : '';
+                    this.lastStatusMsg = `Incorrect Vault password (wait ${delaySec}s)${hintMsg}`;
+                } else {
+                    this.lastStatusMsg = (err && err.message) ? err.message : 'Could not unlock Vault.';
+                }
             } finally {
                 this.isVaultBusy = false;
                 this.render();
             }
         }
 
-        lockVault() {
+        async lockVault() {
             this._unlockedHistory = null;
             this._vaultUnlockTick++;
-            this.lastStatusMsg = 'Vault locked (RAM history cleared).';
+            if (root.TVOciIpVault && root.TVOciIpVault.clearTrustedDevicePrivKey && this.state.vaultGistId) {
+                try { await root.TVOciIpVault.clearTrustedDevicePrivKey(this.state.vaultGistId); } catch (_) {}
+            }
+            this.lastStatusMsg = 'Vault locked (RAM + browser unlock handle cleared).';
             this.render();
         }
 
@@ -1879,6 +1953,9 @@
                 if (!this.state.lastIp && !this.isChecking && this._isBridgeConfigured()) {
                     this.checkCurrentIp({ manual: false, allowEmptyRules: true });
                 }
+                if (!this._unlockedHistory && this.state.vaultGistId && this.state.vaultRememberDevice) {
+                    this.tryAutoUnlockFromTrustedDevice();
+                }
             }
             this.render();
         }
@@ -2040,6 +2117,8 @@
                     scriptUse24: this.state.scriptUse24,
                     strictPruneCidrs: Boolean(this.state.strictPruneCidrs),
                     vaultGistId: this.state.vaultGistId,
+                    vaultHint: this.state.vaultHint,
+                    vaultRememberDevice: Boolean(this.state.vaultRememberDevice),
                     vaultChunkCount: this.state.vaultChunkCount,
                     vaultLastSyncAt: this.state.vaultLastSyncAt,
                     pendingRetiredCount,
@@ -2127,10 +2206,16 @@
                 let vaultBodyHtml = '';
                 if (!this.state.vaultGistId) {
                     vaultBodyHtml = `
-                        <div style="font-size:10.5px;color:var(--oci-muted);line-height:1.4;">Hybrid RSA+AES Secret Gist. Openly seals retired IPs (never live IP) without password; password required to decrypt.</div>
-                        <input id="tv-oci-vault-pass" type="password" autocomplete="new-password" placeholder="Vault password (min 6 chars, never saved)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
+                        <div style="font-size:10.5px;color:var(--oci-muted);line-height:1.4;">RSA-2048 + PBKDF2-SHA512 (1.2M iter). Openly seals retired IPs (never live IP) without password; password required to decrypt.</div>
+                        <input id="tv-oci-vault-pass" type="password" autocomplete="new-password" placeholder="Vault password (min 10 chars, high entropy)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
+                        <div id="tv-oci-vault-strength" style="font-size:10px;color:var(--oci-muted);">Min 10 characters · mix upper/lower/digits/symbols or passphrase.</div>
+                        <input id="tv-oci-vault-hint" type="text" maxlength="120" placeholder="Optional password hint (stored in Gist, never put password)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:10.5px;">
                         <input id="tv-oci-vault-gist" type="text" placeholder="Optional existing Vault Gist ID (blank = create Secret Gist)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
                         ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (gist scope, stored locally)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved GitHub PAT</div>`}
+                        <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
+                            <input id="tv-oci-vault-remember" type="checkbox" ${this.state.vaultRememberDevice ? 'checked' : ''}>
+                            <span>Stay unlocked on this browser (unexportable WebCrypto key)</span>
+                        </label>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
                             <button id="tv-oci-vault-create" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? 'Working…' : 'Create Vault'}</button>
                             <button id="tv-oci-vault-connect" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Unlock Existing Gist</button>
@@ -2140,13 +2225,21 @@
                     vaultBodyHtml = `
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-muted);">
                             <span>Gist: <code style="color:var(--oci-text);">${this._esc(this.state.vaultGistId.slice(0, 12))}…</code> · ${this.state.vaultChunkCount || 0} chunk(s)</span>
-                            <button id="tv-oci-vault-copy-id" type="button" class="oci-btn-link">Copy ID</button>
+                            <div style="display:flex;gap:6px;">
+                                <button id="tv-oci-vault-fetch-hint" type="button" class="oci-btn-link">Hint</button>
+                                <button id="tv-oci-vault-copy-id" type="button" class="oci-btn-link">Copy ID</button>
+                            </div>
                         </div>
-                        <div style="font-size:10.5px;color:var(--oci-muted);">Auto-sealing retired IPs with public key (${pendingRetiredCount} pending local${localArchivedCount > 0 ? `, ${localArchivedCount} CIDR` : ''}). Current IP never stored.</div>
+                        ${this.state.vaultHint ? `<div style="font-size:10.5px;padding:3px 6px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);color:var(--oci-text);">Hint: <span style="color:var(--oci-muted);">${this._esc(this.state.vaultHint)}</span></div>` : ''}
+                        <div style="font-size:10.5px;color:var(--oci-muted);">Auto-sealing retired IPs with public key (${pendingRetiredCount} pending${localArchivedCount > 0 ? `, ${localArchivedCount} CIDR` : ''}). Current IP never stored.</div>
                         <div style="display:flex;gap:6px;align-items:center;">
-                            <input id="tv-oci-vault-pass" type="password" autocomplete="current-password" placeholder="Enter password to unlock history" style="flex:1;min-width:0;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
+                            <input id="tv-oci-vault-pass" type="password" autocomplete="current-password" placeholder="Enter password to unlock" style="flex:1;min-width:0;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
                             <button id="tv-oci-vault-unlock" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? '…' : 'Unlock'}</button>
                         </div>
+                        <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
+                            <input id="tv-oci-vault-remember" type="checkbox" ${this.state.vaultRememberDevice ? 'checked' : ''}>
+                            <span>Stay unlocked on this browser (no re-prompt on reload)</span>
+                        </label>
                         ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (optional for read/compact)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : ''}
                         <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
                             ${(pendingRetiredCount > 0 || localArchivedCount > 0) ? `<button id="tv-oci-vault-seal-now" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Seal Retired Now</button>` : '<span></span>'}
@@ -2158,7 +2251,7 @@
                     const histCidrs = unlocked.cidrs || [];
                     vaultBodyHtml = `
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-ok);">
-                            <span>✓ Unlocked in RAM · <code style="color:var(--oci-text);">${this._esc(this.state.vaultGistId.slice(0, 12))}…</code></span>
+                            <span>✓ Unlocked (${unlocked.trustedPersisted ? 'Trusted Browser' : 'RAM only'}) · <code style="color:var(--oci-text);">${this._esc(this.state.vaultGistId.slice(0, 12))}…</code></span>
                             <div style="display:flex;gap:6px;">
                                 <button id="tv-oci-vault-copy-id" type="button" class="oci-btn-link">Copy ID</button>
                                 <button id="tv-oci-vault-lock" type="button" class="oci-btn-flat">Lock</button>
@@ -2426,23 +2519,44 @@
             const vDet = q('#tv-oci-vault-det');
             if (vDet) vDet.addEventListener('toggle', () => { this.isVaultOpen = Boolean(vDet.open); });
 
+            const vPassInp = q('#tv-oci-vault-pass');
+            const vStrengthEl = q('#tv-oci-vault-strength');
+            if (vPassInp && vStrengthEl && root.TVOciIpVault && root.TVOciIpVault.evaluatePasswordStrength) {
+                vPassInp.oninput = () => {
+                    const st = root.TVOciIpVault.evaluatePasswordStrength(vPassInp.value);
+                    vStrengthEl.textContent = vPassInp.value ? `Strength: ${st.label}` : 'Min 10 characters · mix upper/lower/digits/symbols or passphrase.';
+                    vStrengthEl.style.color = st.tier === 'strong' ? 'var(--oci-ok)' : (st.tier === 'weak' ? 'var(--oci-err)' : 'var(--oci-warn)');
+                };
+            }
+            const vRem = q('#tv-oci-vault-remember');
+            if (vRem) {
+                vRem.onchange = () => {
+                    this.state.vaultRememberDevice = Boolean(vRem.checked);
+                    this._saveState();
+                };
+            }
             bind('#tv-oci-vault-create', () => {
                 const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
+                const hint = q('#tv-oci-vault-hint') ? q('#tv-oci-vault-hint').value : '';
                 const gid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value : '';
                 const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
-                this.createVault(pass, gid, pat);
+                const rem = q('#tv-oci-vault-remember') ? Boolean(q('#tv-oci-vault-remember').checked) : this.state.vaultRememberDevice;
+                this.createVault(pass, hint, gid, pat, rem);
             });
             bind('#tv-oci-vault-connect', () => {
                 const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
                 const gid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value : '';
                 const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
-                this.unlockVault(pass, gid, pat);
+                const rem = q('#tv-oci-vault-remember') ? Boolean(q('#tv-oci-vault-remember').checked) : this.state.vaultRememberDevice;
+                this.unlockVault(pass, gid, pat, rem);
             });
             bind('#tv-oci-vault-unlock', () => {
                 const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
                 const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
-                this.unlockVault(pass, '', pat);
+                const rem = q('#tv-oci-vault-remember') ? Boolean(q('#tv-oci-vault-remember').checked) : this.state.vaultRememberDevice;
+                this.unlockVault(pass, '', pat, rem);
             });
+            bind('#tv-oci-vault-fetch-hint', () => this.fetchVaultHintOnly());
             bind('#tv-oci-vault-seal-now', async () => {
                 this.isVaultBusy = true;
                 this.render();
@@ -2459,9 +2573,11 @@
             bind('#tv-oci-vault-lock', () => this.lockVault());
             bind('#tv-oci-vault-copy-id', () => this._copyText(this.state.vaultGistId, 'Vault Gist ID'));
             bind('#tv-oci-vault-restore-cidrs', () => this.restoreArchivedCidrsToRules());
-            bind('#tv-oci-vault-disconnect', () => {
+            bind('#tv-oci-vault-disconnect', async () => {
+                const oldGid = this.state.vaultGistId;
                 this.state.vaultGistId = '';
                 this.state.vaultPubJwk = null;
+                this.state.vaultHint = '';
                 this.state.vaultChunkCount = 0;
                 this.state.vaultLastSyncAt = 0;
                 this.state.syncedRetiredIps = [];
@@ -2469,6 +2585,9 @@
                 this._unlockedHistory = null;
                 this._vaultUnlockTick++;
                 this._saveState();
+                if (oldGid && root.TVOciIpVault && root.TVOciIpVault.clearTrustedDevicePrivKey) {
+                    try { await root.TVOciIpVault.clearTrustedDevicePrivKey(oldGid); } catch (_) {}
+                }
                 this.lastStatusMsg = 'Disconnected Vault from this browser.';
                 this.render();
             });

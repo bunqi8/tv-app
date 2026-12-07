@@ -1,9 +1,9 @@
 /**
  * OCI IP Guard — Hybrid Public-Key Encrypted Vault (WebCrypto + Secret GitHub Gist)
  * - Open encryption (NO password needed): seals retired IPs & archived CIDRs using RSA-OAEP pubJwk + AES-256-GCM.
- * - Password-only read: private key stays wrapped with PBKDF2-SHA256 (310k iter) + AES-256-GCM; unlocked strictly in RAM.
+ * - Brute-force hardened KDF: PBKDF2-SHA512 (1,200,000 iterations) + AES-256-GCM key wrap, optional password hint.
+ * - Optional trusted-browser persistence: stores ONLY an unexportable (`extractable: false`) CryptoKey handle in IndexedDB.
  * - Lag-by-1 invariant: NEVER encrypts or uploads the active live IP (`liveIp`) until it rotates out.
- * - Deduplication: tracks synced retired items per browser + compacts & deduplicates all sealed chunks on unlock.
  */
 (function (root) {
     'use strict';
@@ -11,8 +11,12 @@
     if (root.TVOciIpVault) return;
 
     const VAULT_FILENAME = 'tv_oci_vault_v1.json';
-    const PBKDF2_ITERATIONS = 310000;
+    const PBKDF2_ITERATIONS = 1200000;
+    const PBKDF2_HASH = 'SHA-512';
+    const MIN_PASSWORD_LEN = 10;
     const MAX_SEALED_CHUNKS = 50;
+    const IDB_NAME = 'tv_oci_vault_keys_v1';
+    const IDB_STORE = 'keys';
 
     function getCrypto() {
         const c = (typeof crypto !== 'undefined' && crypto) || (root && root.crypto);
@@ -44,7 +48,26 @@
     const enc = new TextEncoder();
     const dec = new TextDecoder();
 
-    async function deriveWrappingKey(password, saltBytes, iterations = PBKDF2_ITERATIONS) {
+    function evaluatePasswordStrength(password) {
+        const s = String(password || '');
+        const len = s.length;
+        const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9\s]/].filter((rx) => rx.test(s)).length;
+        const hasSpaces = /\s/.test(s.trim());
+        const pool = (/[a-z]/.test(s) ? 26 : 0) + (/[A-Z]/.test(s) ? 26 : 0) + (/\d/.test(s) ? 10 : 0) + (/[^a-zA-Z0-9]/.test(s) ? 33 : 0);
+        const entropyBits = len > 0 && pool > 0 ? Math.round(len * Math.log2(pool)) : 0;
+        if (len < MIN_PASSWORD_LEN) {
+            return { label: `Too short (min ${MIN_PASSWORD_LEN})`, tier: 'weak', entropyBits, ok: false };
+        }
+        if (entropyBits >= 72 || (len >= 14 && (classes >= 3 || hasSpaces))) {
+            return { label: `Bulletproof (~${entropyBits}b)`, tier: 'strong', entropyBits, ok: true };
+        }
+        if (entropyBits >= 56 && classes >= 2) {
+            return { label: `Good (~${entropyBits}b)`, tier: 'good', entropyBits, ok: true };
+        }
+        return { label: `Fair (~${entropyBits}b · add symbols/length)`, tier: 'fair', entropyBits, ok: len >= MIN_PASSWORD_LEN };
+    }
+
+    async function deriveWrappingKey(password, saltBytes, iterations = PBKDF2_ITERATIONS, hashAlg = PBKDF2_HASH) {
         const c = getCrypto();
         const passKey = await c.subtle.importKey(
             'raw',
@@ -54,7 +77,7 @@
             ['deriveKey']
         );
         return c.subtle.deriveKey(
-            { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+            { name: 'PBKDF2', salt: saltBytes, iterations, hash: hashAlg || 'SHA-256' },
             passKey,
             { name: 'AES-GCM', length: 256 },
             false,
@@ -62,10 +85,14 @@
         );
     }
 
-    async function generateVaultKeys(password) {
+    async function generateVaultKeys(password, hint = '') {
         const pass = String(password || '');
-        if (pass.length < 6) {
-            throw new Error('Vault password must be at least 6 characters.');
+        if (pass.length < MIN_PASSWORD_LEN) {
+            throw new Error(`Vault password must be at least ${MIN_PASSWORD_LEN} characters for brute-force resistance.`);
+        }
+        const cleanHint = String(hint || '').trim().slice(0, 120);
+        if (cleanHint && pass.length >= 4 && cleanHint.toLowerCase().includes(pass.toLowerCase())) {
+            throw new Error('Password hint cannot contain your password.');
         }
         const c = getCrypto();
         const keyPair = await c.subtle.generateKey(
@@ -83,7 +110,7 @@
 
         const salt = c.getRandomValues(new Uint8Array(16));
         const iv = c.getRandomValues(new Uint8Array(12));
-        const wrapKey = await deriveWrappingKey(pass, salt, PBKDF2_ITERATIONS);
+        const wrapKey = await deriveWrappingKey(pass, salt, PBKDF2_ITERATIONS, PBKDF2_HASH);
         const ctBuf = await c.subtle.encrypt(
             { name: 'AES-GCM', iv },
             wrapKey,
@@ -105,8 +132,10 @@
                 iv: bytesToB64(iv),
                 ct: bytesToB64(ctBuf),
                 iter: PBKDF2_ITERATIONS,
+                hash: PBKDF2_HASH,
             },
             privKey: runtimePrivKey,
+            hint: cleanHint,
         };
     }
 
@@ -118,7 +147,8 @@
         const wrapKey = await deriveWrappingKey(
             String(password || ''),
             b64ToBytes(encPriv.salt),
-            Number(encPriv.iter) || PBKDF2_ITERATIONS
+            Number(encPriv.iter) || 310000,
+            encPriv.hash || 'SHA-256'
         );
         let privJson;
         try {
@@ -138,6 +168,75 @@
             false,
             ['decrypt']
         );
+    }
+
+    function openKeyDb() {
+        return new Promise((resolve, reject) => {
+            const idb = (typeof indexedDB !== 'undefined' && indexedDB) || (root && root.indexedDB);
+            if (!idb) return resolve(null);
+            try {
+                const req = idb.open(IDB_NAME, 1);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains(IDB_STORE)) {
+                        db.createObjectStore(IDB_STORE);
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => resolve(null);
+            } catch (_) {
+                resolve(null);
+            }
+        });
+    }
+
+    async function saveTrustedDevicePrivKey(gistId, privKey) {
+        if (!gistId || !privKey) return false;
+        const db = await openKeyDb();
+        if (!db) return false;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                tx.objectStore(IDB_STORE).put(privKey, String(gistId).trim());
+                tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+                tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+            } catch (_) {
+                resolve(false);
+            }
+        });
+    }
+
+    async function loadTrustedDevicePrivKey(gistId) {
+        if (!gistId) return null;
+        const db = await openKeyDb();
+        if (!db) return null;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readonly');
+                const req = tx.objectStore(IDB_STORE).get(String(gistId).trim());
+                req.onsuccess = () => { try { db.close(); } catch (_) {} resolve(req.result || null); };
+                req.onerror = () => { try { db.close(); } catch (_) {} resolve(null); };
+            } catch (_) {
+                resolve(null);
+            }
+        });
+    }
+
+    async function clearTrustedDevicePrivKey(gistId = '') {
+        const db = await openKeyDb();
+        if (!db) return false;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(IDB_STORE, 'readwrite');
+                const st = tx.objectStore(IDB_STORE);
+                if (gistId) st.delete(String(gistId).trim());
+                else st.clear();
+                tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+                tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+            } catch (_) {
+                resolve(false);
+            }
+        });
     }
 
     /**
@@ -321,6 +420,7 @@
             return {
                 version: 1,
                 alg: parsed.alg || 'RSA-OAEP-256+A256GCM',
+                hint: typeof parsed.hint === 'string' ? parsed.hint : '',
                 pubJwk: parsed.pubJwk,
                 encPriv: parsed.encPriv,
                 baseBlob: parsed.baseBlob || null,
@@ -332,10 +432,10 @@
         }
     }
 
-    async function createGistVault({ password, token, existingGistId = '', initialPayload = null, liveIp = '' }) {
+    async function createGistVault({ password, hint = '', token, existingGistId = '', initialPayload = null, liveIp = '' }) {
         const tok = String(token || '').trim();
         if (!tok) throw new Error('GitHub PAT token is required to create or write a Vault Gist.');
-        const keys = await generateVaultKeys(password);
+        const keys = await generateVaultKeys(password, hint);
         const cleanInitial = sanitizePayload(initialPayload || { ips: [], cidrs: [] }, liveIp);
         const baseBlob = (cleanInitial.ips.length > 0 || cleanInitial.cidrs.length > 0)
             ? await sealPayload(keys.pubJwk, cleanInitial, liveIp)
@@ -343,6 +443,7 @@
         const doc = {
             version: 1,
             alg: 'RSA-OAEP-256+A256GCM',
+            hint: keys.hint,
             pubJwk: keys.pubJwk,
             encPriv: keys.encPriv,
             baseBlob,
@@ -366,6 +467,7 @@
             gistId: res.id || cleanId,
             pubJwk: keys.pubJwk,
             privKey: keys.privKey,
+            hint: keys.hint,
             doc,
             ips: cleanInitial.ips,
             cidrs: cleanInitial.cidrs,
@@ -430,11 +532,11 @@
      * Unlocks vault in RAM using password, decrypts baseBlob + all sealedChunks, deduplicates & merges,
      * compacts back into 1 clean `baseBlob` (never storing `liveIp`), and clears `sealedChunks`.
      */
-    async function unlockAndCompactGistVault({ gistId, token = '', password, liveIp = '', extraRecords = [] }) {
+    async function unlockAndCompactGistVault({ gistId, token = '', password = '', cachedPrivKey = null, liveIp = '', extraRecords = [] }) {
         const cleanId = String(gistId || '').trim();
         if (!cleanId) throw new Error('Vault Gist ID missing.');
         const doc = await fetchVaultHeader({ gistId: cleanId, token });
-        const privKey = await unwrapPrivateKey(doc.encPriv, password);
+        const privKey = cachedPrivKey || await unwrapPrivateKey(doc.encPriv, password);
 
         const records = [];
         if (doc.baseBlob) {
@@ -475,6 +577,7 @@
         return {
             privKey,
             pubJwk: doc.pubJwk,
+            hint: doc.hint || '',
             ips: fullHistory.ips,
             cidrs: fullHistory.cidrs,
             rawChunkCount: (doc.sealedChunks || []).length,
@@ -484,12 +587,19 @@
 
     root.TVOciIpVault = {
         VAULT_FILENAME,
+        PBKDF2_ITERATIONS,
+        PBKDF2_HASH,
+        MIN_PASSWORD_LEN,
+        evaluatePasswordStrength,
         generateVaultKeys,
         unwrapPrivateKey,
         sealPayload,
         openPayload,
         sanitizePayload,
         mergeVaultRecords,
+        saveTrustedDevicePrivKey,
+        loadTrustedDevicePrivKey,
+        clearTrustedDevicePrivKey,
         createGistVault,
         fetchVaultHeader,
         appendRetiredToGistVault,
