@@ -810,56 +810,59 @@ window.checkGlobalGoldenPeriod = function() {
         
         const iframe = document.querySelector('iframe[id^="tradingview_"]');
         if (iframe) {
-            const doc = iframe.contentDocument || iframe.contentWindow.document;
-            const mainBtn = doc.getElementById('btn-option-chain-real');
-            if (mainBtn) {
-                mainBtn.classList.remove('golden-pulse-missing', 'golden-pulse-ready');
-                if (anyMissing) {
-                    mainBtn.classList.add('golden-pulse-missing');
-                } else if (anyReady) {
-                    mainBtn.classList.add('golden-pulse-ready');
+            let doc = null;
+            try { doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document) || null; } catch (_) {}
+            if (doc && doc.head) {
+                const mainBtn = doc.getElementById('btn-option-chain-real');
+                if (mainBtn) {
+                    mainBtn.classList.remove('golden-pulse-missing', 'golden-pulse-ready');
+                    if (anyMissing) {
+                        mainBtn.classList.add('golden-pulse-missing');
+                    } else if (anyReady) {
+                        mainBtn.classList.add('golden-pulse-ready');
+                    }
                 }
-            }
-            
-            if (!doc.getElementById('golden-pulse-style')) {
-                const style = doc.createElement('style');
-                style.id = 'golden-pulse-style';
-                style.innerHTML = `
-                    @keyframes actionPulseBadge {
-                        0% { box-shadow: 0 0 0 0 rgba(255, 111, 0, 0.6); }
-                        70% { box-shadow: 0 0 0 6px rgba(255, 111, 0, 0); }
-                        100% { box-shadow: 0 0 0 0 rgba(255, 111, 0, 0); }
-                    }
-                    #btn-option-chain-real {
-                        position: relative !important;
-                    }
-                    .golden-pulse-missing::after {
-                        content: '';
-                        position: absolute;
-                        top: 4px;
-                        right: 4px;
-                        width: 7px;
-                        height: 7px;
-                        background-color: #ff6f00;
-                        border-radius: 50%;
-                        box-shadow: 0 0 0 1.5px var(--tv-color-platform-background, #fff);
-                        animation: actionPulseBadge 2s infinite;
-                        z-index: 2;
-                    }
-                    .golden-pulse-ready::after {
-                        content: '';
-                        position: absolute;
-                        top: 4px;
-                        right: 4px;
-                        width: 7px;
-                        height: 7px;
-                        background-color: #4caf50;
-                        border-radius: 50%;
-                        box-shadow: 0 0 0 1.5px var(--tv-color-platform-background, #fff);
-                        z-index: 2;
-                    }
-                `;
-                doc.head.appendChild(style);
+                
+                if (!doc.getElementById('golden-pulse-style')) {
+                    const style = doc.createElement('style');
+                    style.id = 'golden-pulse-style';
+                    style.innerHTML = `
+                        @keyframes actionPulseBadge {
+                            0% { box-shadow: 0 0 0 0 rgba(255, 111, 0, 0.6); }
+                            70% { box-shadow: 0 0 0 6px rgba(255, 111, 0, 0); }
+                            100% { box-shadow: 0 0 0 0 rgba(255, 111, 0, 0); }
+                        }
+                        #btn-option-chain-real {
+                            position: relative !important;
+                        }
+                        .golden-pulse-missing::after {
+                            content: '';
+                            position: absolute;
+                            top: 4px;
+                            right: 4px;
+                            width: 7px;
+                            height: 7px;
+                            background-color: #ff6f00;
+                            border-radius: 50%;
+                            box-shadow: 0 0 0 1.5px var(--tv-color-platform-background, #fff);
+                            animation: actionPulseBadge 2s infinite;
+                            z-index: 2;
+                        }
+                        .golden-pulse-ready::after {
+                            content: '';
+                            position: absolute;
+                            top: 4px;
+                            right: 4px;
+                            width: 7px;
+                            height: 7px;
+                            background-color: #4caf50;
+                            border-radius: 50%;
+                            box-shadow: 0 0 0 1.5px var(--tv-color-platform-background, #fff);
+                            z-index: 2;
+                        }
+                    `;
+                    doc.head.appendChild(style);
+                }
             }
         }
     });

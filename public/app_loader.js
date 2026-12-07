@@ -27,7 +27,7 @@
         { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
         { src: 'datafeed.js?v=20261206mob8' },
         { src: 'cache.js?v=20261207syncfix1' },
-        { src: 'options_chain.js?v=20261207syncfix1', type: 'module' },
+        { src: 'options_chain.js?v=20261207syncfix2', type: 'module' },
         { src: 'preseeded_indicators.js?v=20261021a' },
         { src: 'script_repo_manager.js?v=20261205ghpat1' },
         { src: 'custom_indicators.js?v=20261021b' },
