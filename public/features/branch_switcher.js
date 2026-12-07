@@ -20,13 +20,73 @@
         return `${owner}/${raw}`;
     }
 
+    const _BACKEND_MISS_TTL_MS = 15 * 60 * 1000;
+    const _BACKEND_MISS_STORAGE_KEY = 'tv_bs_be_miss_v1';
+
+    function _hashTokensSig(tokens) {
+        let h = 2166136261;
+        for (const tok of tokens) {
+            const s = String(tok || '');
+            for (let i = 0; i < s.length; i++) {
+                h ^= s.charCodeAt(i);
+                h = Math.imul(h, 16777619);
+            }
+            h ^= 124;
+            h = Math.imul(h, 16777619);
+        }
+        return `${tokens.length}:${(h >>> 0).toString(16)}`;
+    }
+
+    function _readMissStore(now) {
+        try {
+            const raw = sessionStorage.getItem(_BACKEND_MISS_STORAGE_KEY);
+            if (!raw) return {};
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return {};
+            const clean = {};
+            for (const [k, v] of Object.entries(parsed)) {
+                if (v && typeof v.at === 'number' && (now - v.at) < _BACKEND_MISS_TTL_MS) {
+                    clean[k] = v;
+                }
+            }
+            return clean;
+        } catch (_) {
+            return {};
+        }
+    }
+
     class BranchSwitcher {
         constructor() {
             this.previews = [];
             this._lastFetchMs = 0;
             this.backendRemote = null;
+            this.backendRemoteStatus = null;
             this._backendFetchKey = '';
             this._backendFetchMs = 0;
+            this._backendMissCache = new Map();
+        }
+
+        _getBackendMiss(missKey, now) {
+            const mem = this._backendMissCache.get(missKey);
+            if (mem && (now - mem.at) < _BACKEND_MISS_TTL_MS) return mem;
+            if (mem) this._backendMissCache.delete(missKey);
+            const store = _readMissStore(now);
+            const hit = store[missKey];
+            if (hit) {
+                this._backendMissCache.set(missKey, hit);
+                return hit;
+            }
+            return null;
+        }
+
+        _setBackendMiss(missKey, status, now) {
+            const entry = { at: now, status };
+            this._backendMissCache.set(missKey, entry);
+            try {
+                const store = _readMissStore(now);
+                store[missKey] = entry;
+                sessionStorage.setItem(_BACKEND_MISS_STORAGE_KEY, JSON.stringify(store));
+            } catch (_) {}
         }
 
         async fetchPreviews(force = false) {
@@ -57,10 +117,22 @@
             if (!force && this.backendRemote && this._backendFetchKey === key && (now - this._backendFetchMs) < 45000) {
                 return this.backendRemote;
             }
-            const candidates = (Array.isArray(tokens) && tokens.length > 0) ? tokens : [null];
-            for (const tok of candidates) {
-                const headers = { Accept: 'application/vnd.github+json' };
-                if (tok) headers.Authorization = `Bearer ${tok}`;
+            const validTokens = Array.isArray(tokens)
+                ? tokens.map((t) => String(t || '').trim()).filter(Boolean)
+                : [];
+            if (validTokens.length === 0) {
+                this.backendRemoteStatus = { key, branch, status: 'no_token' };
+                return this.backendRemote && this.backendRemote.branch === branch ? this.backendRemote : null;
+            }
+            const missKey = `${key}:${_hashTokensSig(validTokens)}`;
+            const cachedMiss = this._getBackendMiss(missKey, now);
+            if (cachedMiss) {
+                this.backendRemoteStatus = { key, branch, status: cachedMiss.status };
+                return this.backendRemote && this.backendRemote.branch === branch ? this.backendRemote : null;
+            }
+            let lastStatus = 0;
+            for (const tok of validTokens) {
+                const headers = { Accept: 'application/vnd.github+json', Authorization: `Bearer ${tok}` };
                 try {
                     const res = await fetch(
                         `https://api.github.com/repos/${repoSlug}/commits/${encodeURIComponent(branch)}?_=${now}`,
@@ -79,18 +151,26 @@
                                 message: msgLines[0] || '',
                                 html_url: c.html_url || `https://github.com/${repoSlug}/commit/${c.sha}`
                             };
+                            this.backendRemoteStatus = { key, branch, status: 200 };
                             this._backendFetchKey = key;
                             this._backendFetchMs = now;
+                            this._backendMissCache.delete(missKey);
                             return this.backendRemote;
                         }
                     }
-                    if (tok && res && (res.status === 401 || res.status === 403 || res.status === 404)) {
+                    const st = res ? res.status : 0;
+                    if (st) lastStatus = st;
+                    if (res && (st === 401 || st === 403 || st === 404)) {
                         continue;
                     }
                     break;
                 } catch (_) {
                     break;
                 }
+            }
+            if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) {
+                this._setBackendMiss(missKey, lastStatus, now);
+                this.backendRemoteStatus = { key, branch, status: lastStatus };
             }
             return this.backendRemote && this.backendRemote.branch === branch ? this.backendRemote : null;
         }
@@ -119,6 +199,19 @@
                         <span style="color:var(--p-mut,#6a6d78);margin-left:4px;">${r.committed_at ? esc(formatAge(r.committed_at)) : ''}</span>
                     </div>
                 `;
+            } else {
+                const st = (this.backendRemoteStatus && this.backendRemoteStatus.branch === beBranch) ? this.backendRemoteStatus.status : null;
+                if (st === 'no_token') {
+                    remoteRow = `
+                        <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Remote:</span>
+                        <div class="cbs-v" style="color:var(--p-mut,#6a6d78);">Private repo (needs repo PAT)</div>
+                    `;
+                } else if (st === 401 || st === 403 || st === 404) {
+                    remoteRow = `
+                        <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Remote:</span>
+                        <div class="cbs-v" style="color:var(--p-mut,#6a6d78);">Unavailable (HTTP ${esc(st)} — needs repo PAT)</div>
+                    `;
+                }
             }
             const mismatchBanner = isMismatch
                 ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
