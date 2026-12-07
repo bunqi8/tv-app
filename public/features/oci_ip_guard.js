@@ -1560,7 +1560,7 @@
         }
 
         isGuardActive() {
-            return this._isBridgeConfigured() && Boolean(this.state.enabled);
+            return Boolean(this.state.enabled);
         }
 
         setEnabled(nextBool) {
@@ -1577,7 +1577,7 @@
                 }
             } catch (_) {}
             this.render();
-            if (next && this._isBridgeConfigured()) {
+            if (next) {
                 this.checkCurrentIp({ manual: false, allowEmptyRules: true });
                 if (this.state.vaultGistId && this.state.vaultRememberDevice) {
                     this.tryAutoUnlockFromTrustedDevice();
@@ -1587,7 +1587,6 @@
         }
 
         renderBuildStatusToggleHtml() {
-            if (!this._isBridgeConfigured()) return '';
             const on = Boolean(this.state.enabled);
             return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--p-bd);"><span style="font-size:11px;font-weight:600;">OCI Firewall Guard (this browser)</span><button id="tv-commit-oci-guard-btn" type="button" aria-pressed="${on ? 'true' : 'false'}" class="cbs-btn" style="${on ? 'color:var(--p-ok);border-color:var(--p-ok);' : ''}">${on ? 'ON' : 'OFF'}</button></div>`;
         }
@@ -2005,7 +2004,7 @@
                 if (typeof window.__tvEnsureIframePopupOutsideClose === 'function') {
                     window.__tvEnsureIframePopupOutsideClose();
                 }
-                if (!this.state.lastIp && !this.isChecking && this._isBridgeConfigured()) {
+                if (!this.state.lastIp && !this.isChecking && this.isGuardActive()) {
                     this.checkCurrentIp({ manual: false, allowEmptyRules: true });
                 }
                 if (!this._unlockedHistory && this.state.vaultGistId && this.state.vaultRememberDevice) {
