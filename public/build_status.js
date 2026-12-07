@@ -577,6 +577,14 @@
                         try {
                             localStorage.setItem(GH_SHARED_STATUS_KEY, JSON.stringify({ key: sharedKey, ts: Date.now(), remoteCommit: this.remoteCommit, latestWorkflowRun: this.latestWorkflowRun }));
                         } catch (_) {}
+                        const rc = this.remoteCommit;
+                        const wfNow = this.latestWorkflowRun;
+                        const ld = this.loadedBuild;
+                        const wfMatches = Boolean(wfNow && wfNow.head_sha && rc && rc.sha && wfNow.head_sha === rc.sha);
+                        const ageMs = (rc && rc.committed_at) ? (Date.now() - Date.parse(rc.committed_at)) : 0;
+                        if (rc && rc.sha && ld && ld.sha && rc.sha !== ld.sha && !wfMatches && ageMs >= 45000 && this._workflowDispatchToken) {
+                            this._dispatchWorkflowRun(rc.sha, true);
+                        }
                     }
                 }
 
@@ -621,10 +629,12 @@
             const liveShort = (live && live.short_sha) || '';
             const remoteShort = (remote && remote.short_sha) || '';
 
+            const wfMatchesRemote = Boolean(wf && wf.head_sha && remoteSha && wf.head_sha === remoteSha);
             const hasLiveUpdate = Boolean(loadedSha && liveSha && loadedSha !== liveSha);
             const hasNewerBeyondLive = Boolean(remoteSha && liveSha && remoteSha !== liveSha);
-            const wfDeploying = Boolean(wf && ['queued', 'in_progress', 'waiting', 'pending'].includes(wf.status));
-            const wfFailed = Boolean(wf && wf.status === 'completed' && wf.conclusion && wf.conclusion !== 'success');
+            const wfDeploying = Boolean(wfMatchesRemote && wf && ['queued', 'in_progress', 'waiting', 'pending'].includes(wf.status));
+            const wfFailed = Boolean(wfMatchesRemote && wf && wf.status === 'completed' && wf.conclusion && wf.conclusion !== 'success');
+            const curBr = getActiveBranchName(this);
 
             if (hasLiveUpdate && hasNewerBeyondLive && !wfFailed) {
                 if (wfDeploying) {
@@ -680,12 +690,22 @@
                         severity: 'error'
                     };
                 }
+                if (!wfMatchesRemote) {
+                    return {
+                        kind: 'awaiting_run',
+                        dot: '#f59e0b',
+                        border: 'rgba(245, 158, 11, 0.7)',
+                        badgeText: `Awaiting CI · ${remoteShort}`,
+                        headline: `GitHub ${curBr} is at ${remoteShort}, no Actions run started yet (deployed: ${loadedShort})`,
+                        severity: 'warn'
+                    };
+                }
                 return {
                     kind: 'pending_pages',
                     dot: '#f59e0b',
                     border: 'rgba(245, 158, 11, 0.65)',
                     badgeText: `Pages ${loadedShort} · Latest ${remoteShort}`,
-                    headline: `GitHub main is at ${remoteShort}, Pages CDN still serving ${loadedShort}`,
+                    headline: `GitHub ${curBr} is at ${remoteShort}, Pages CDN still serving ${loadedShort}`,
                     severity: 'warn'
                 };
             }
@@ -705,7 +725,7 @@
                 border: 'rgba(255, 255, 255, 0.16)',
                 badgeText: `${loadedShort}${remoteShort ? ` · Git ${remoteShort}` : ''}`,
                 headline: remoteShort
-                    ? `Local/untagged build (${loadedShort}); GitHub main is ${remoteShort}`
+                    ? `Local/untagged build (${loadedShort}); GitHub ${curBr} is ${remoteShort}`
                     : `Loaded fallback build metadata (${loadedShort})`,
                 severity: 'neutral'
             };
@@ -733,6 +753,10 @@
                 ]);
                 lastPair = { cRes, rRes };
                 if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
+                    const scopes = String((cRes && cRes.headers && cRes.headers.get('X-OAuth-Scopes')) || (rRes && rRes.headers && rRes.headers.get('X-OAuth-Scopes')) || '');
+                    if (tok && /\bworkflow\b/.test(scopes)) {
+                        this._workflowDispatchToken = tok;
+                    }
                     return lastPair;
                 }
                 const stC = cRes ? cRes.status : 0;
@@ -743,6 +767,17 @@
                 break;
             }
             return lastPair;
+        }
+
+        async _dispatchWorkflowRun(targetSha, isAuto = false) {
+            if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.dispatchWorkflowRun === 'function') {
+                return window.TVBranchSwitcher.dispatchWorkflowRun(this, targetSha, isAuto, {
+                    repoSlug: getRepoSlug(this),
+                    branch: getActiveBranchName(this),
+                    workflowFile: WORKFLOW_FILE
+                });
+            }
+            return false;
         }
 
         hasAuthenticatedBridgeConfig() {
@@ -773,11 +808,13 @@
             const curBranch = getActiveBranchName(this);
             const brPrefix = curBranch && curBranch !== 'main' ? `${curBranch.replace(/^feat\//, 'f/').slice(0, 14)}·` : '';
             const compactSha = `${brPrefix}${loaded.short_sha || 'dev'}`;
-            const isProgressKind = Boolean(st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer');
+            const isProgressKind = Boolean(st.kind === 'awaiting_run' || st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer');
 
             let pillText = '';
             if (st.kind === 'reload_needed') {
                 pillText = autoCountdownSec > 0 ? `Update ${autoCountdownSec}s` : 'Update';
+            } else if (st.kind === 'awaiting_run') {
+                pillText = 'Pending CI';
             } else if (isProgressKind) {
                 pillText = 'Building';
             } else if (st.kind === 'deploy_failed') {
@@ -855,128 +892,18 @@
                 b.style.animation = 'none';
                 return;
             }
-
-            b.style.display = 'flex';
-            b.style.animation = 'none';
-            b.style.border = 'none';
-            const wfMatchesRemote = Boolean(wf && wf.head_sha && remote && remote.sha && wf.head_sha === remote.sha);
-            const wfMatchesLive = Boolean(wf && wf.head_sha && live && live.sha && wf.head_sha === live.sha);
-            const showBuildRun = st.kind === 'reload_needed' ? (wfMatchesRemote || wfMatchesLive) : wfMatchesRemote;
-            const buildPageUrl = (showBuildRun && wf.html_url) || remote.html_url || live.html_url || `https://github.com/${getRepoSlug(this)}/actions`;
-            const buildLinkLabel = (showBuildRun && wf.run_number) ? `↗ Build #${escapeHtml(wf.run_number)}` : (showBuildRun ? '↗ Build' : '↗ Actions');
-            const buildLinkHtml = `<a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" title="Open build page in new tab" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">${buildLinkLabel}</a>`;
-            const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>`;
-            const closeBtnHtml = (t = 'Dismiss') => `<button id="tv-commit-banner-close" type="button" title="${t}" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>`;
-            if (st.kind === 'reload_needed') {
-                b.style.background = '#1e3a8a';
-                b.style.borderTop = '1px solid #3b82f6';
-                const isAutoCounting = Boolean(this._autoReloadTimer && this._autoReloadRemainingSec > 0);
-                b.innerHTML = `
-                    <div class="tv-cb-msg">
-                        <span style="flex-shrink:0;">🚀</span>
-                        <span class="tv-cb-text">Update <code style="background:rgba(0,0,0,0.28);padding:1px 4px;border-radius:3px;">${escapeHtml(live.short_sha || '')}</code> live · tab <code>${escapeHtml(loaded.short_sha || '')}</code>${isAutoCounting ? ` · <span style="color:#fde68a;">${this._autoReloadRemainingSec}s</span>` : ''}</span>
-                    </div>
-                    <div class="tv-cb-actions">
-                        <button id="tv-commit-banner-reload" type="button" style="background:#ffffff;color:#1d4ed8;border:none;border-radius:4px;padding:3px 8px;font-weight:800;font-size:11px;cursor:pointer;white-space:nowrap;">⚡ Reload</button>
-                        ${isAutoCounting ? `<button id="tv-commit-banner-cancel-auto" type="button" title="Cancel auto-reload for this update" style="background:rgba(255,255,255,0.16);color:#fde68a;border:1px solid rgba(253,230,138,0.55);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;cursor:pointer;white-space:nowrap;">Cancel</button>` : ''}
-                        ${buildLinkHtml}
-                        <button id="tv-commit-banner-details" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Details</button>
-                        ${behindBtnHtml}
-                        ${closeBtnHtml()}
-                    </div>
-                `;
-            } else if (st.kind === 'deploying_newer' || st.kind === 'pending_newer') {
-                b.style.background = '#451a03';
-                b.style.borderTop = '1px solid #d97706';
-                const runTag = (wfMatchesRemote && wf.run_number) ? `#${escapeHtml(wf.run_number)}` : (wfMatchesRemote ? 'CDN' : 'awaiting run');
-                const actionVerb = st.kind === 'deploying_newer' ? 'Building' : 'Pending';
-                b.innerHTML = `
-                    <div class="tv-cb-msg">
-                        <span style="flex-shrink:0;">⏳</span>
-                        <span class="tv-cb-text">${actionVerb} <code style="background:rgba(0,0,0,0.28);padding:1px 4px;border-radius:3px;">${escapeHtml(remote.short_sha || '')}</code> (${runTag}) · live <code>${escapeHtml(live.short_sha || '')}</code></span>
-                    </div>
-                    <div class="tv-cb-actions">
-                        ${buildLinkHtml}
-                        <button id="tv-commit-banner-check" type="button" style="background:#fef3c7;color:#78350f;border:none;border-radius:4px;padding:3px 8px;font-weight:800;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
-                        <button id="tv-commit-banner-reload" type="button" title="Reload intermediate build ${escapeHtml(live.short_sha || '')} now" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Reload ${escapeHtml(live.short_sha || '')}</button>
-                        ${behindBtnHtml}
-                        ${closeBtnHtml('Minimize alert')}
-                    </div>
-                `;
-            } else if (st.kind === 'deploying' || st.kind === 'pending_pages') {
-                b.style.background = '#451a03';
-                b.style.borderTop = '1px solid #d97706';
-                const runTag = (wfMatchesRemote && wf.run_number) ? `#${escapeHtml(wf.run_number)}` : (wfMatchesRemote ? 'CDN' : 'awaiting run');
-                b.innerHTML = `
-                    <div class="tv-cb-msg">
-                        <span style="flex-shrink:0;">⏳</span>
-                        <span class="tv-cb-text">Updating → <code style="background:rgba(0,0,0,0.28);padding:1px 4px;border-radius:3px;">${escapeHtml(remote.short_sha || '')}</code> (${runTag}) · on <code>${escapeHtml(loaded.short_sha || '')}</code></span>
-                    </div>
-                    <div class="tv-cb-actions">
-                        ${buildLinkHtml}
-                        <button id="tv-commit-banner-check" type="button" style="background:rgba(255,255,255,0.14);color:#fef3c7;border:1px solid rgba(251,191,36,0.55);border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
-                        ${behindBtnHtml}
-                        ${closeBtnHtml('Minimize alert')}
-                    </div>
-                `;
-            } else if (st.kind === 'deploy_failed') {
-                b.style.background = '#450a0a';
-                b.style.borderTop = '1px solid #ef4444';
-                b.innerHTML = `
-                    <div class="tv-cb-msg">
-                        <span style="flex-shrink:0;">⚠️</span>
-                        <span class="tv-cb-text">Deploy <code style="background:rgba(0,0,0,0.28);padding:1px 4px;border-radius:3px;">${escapeHtml(remote.short_sha || '')}</code> failed · live <code>${escapeHtml(loaded.short_sha || '')}</code></span>
-                    </div>
-                    <div class="tv-cb-actions">
-                        <a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" style="background:#ffffff;color:#991b1b;border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">Logs</a>
-                        ${behindBtnHtml}
-                        ${closeBtnHtml()}
-                    </div>
-                `;
+            if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBuildAlertBanner === 'function') {
+                window.TVBranchSwitcher.renderBuildAlertBanner(this, st, loaded, live, remote, wf, {
+                    escapeHtml,
+                    repoSlug: getRepoSlug(this),
+                    workflowFile: WORKFLOW_FILE
+                });
+                return;
             }
-            if (window.TVNotify && typeof window.TVNotify.placeBanner === 'function') {
-                window.TVNotify.placeBanner(b, 'commit:' + alertKey, document.getElementById('tv-commit-banner-layer'));
-            }
-
-            const buildLink = b.querySelector('#tv-commit-banner-build-link');
-            if (buildLink) buildLink.onclick = (ev) => ev.stopPropagation();
-
-            const msgBox = b.querySelector('.tv-cb-msg');
-            if (msgBox) {
-                msgBox.style.cursor = 'pointer';
-                msgBox.onclick = (ev) => { ev.stopPropagation(); if (!this.isPopoverOpen) this.togglePopover(); };
-            }
-
-            const relBtn = document.getElementById('tv-commit-banner-reload');
-            if (relBtn) relBtn.onclick = () => this._triggerReloadNow(live.sha || '');
-            const cancelAutoBtn = document.getElementById('tv-commit-banner-cancel-auto');
-            if (cancelAutoBtn) {
-                cancelAutoBtn.onclick = () => {
-                    this._autoReloadCancelledSha = String(live.sha || '');
-                    this._cancelAutoReloadTimer();
-                    this.render();
-                };
-            }
-            const detBtn = document.getElementById('tv-commit-banner-details');
-            if (detBtn) detBtn.onclick = (ev) => { ev.stopPropagation(); if (!this.isPopoverOpen) this.togglePopover(); };
-            const chkBtn = document.getElementById('tv-commit-banner-check');
-            if (chkBtn) chkBtn.onclick = () => {
-                chkBtn.disabled = true;
-                chkBtn.textContent = '↻ Checking…';
-                this.refresh({ checkRemote: true, force: true });
-            };
-            const clsBtn = document.getElementById('tv-commit-banner-close');
-            if (clsBtn) {
-                clsBtn.onclick = () => {
-                    if (st.kind === 'reload_needed' && live && live.sha) {
-                        this._autoReloadCancelledSha = String(live.sha);
-                        this._cancelAutoReloadTimer();
-                    }
-                    this._dismissedAlertKey = alertKey;
-                    b.style.display = 'none';
-                    b.style.animation = 'none';
-                    this.render();
-                };
+            if (!this._loadingBannerMod && typeof window.TVLazyLoadFeature === 'function') {
+                this._loadingBannerMod = true;
+                window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui3', { immediate: true })
+                    .then(() => { this._loadingBannerMod = false; this.render(); }, () => { this._loadingBannerMod = false; });
             }
         }
 
@@ -1079,9 +1006,13 @@
                 neutral: { bg: 'var(--p-sub)', fg: 'var(--p-mut)' }
             }[st.severity || 'neutral'];
 
-            const wfLabel = wf.status
-                ? `${wf.status}${wf.conclusion ? ` (${wf.conclusion})` : ''}${wf.run_number ? ` · #${wf.run_number}` : ''}`
-                : 'Unknown';
+            const wfMatchesGh = Boolean(wf && wf.head_sha && remote && remote.sha && wf.head_sha === remote.sha);
+            const wfWorkflowUrl = `https://github.com/${getRepoSlug(this)}/actions/workflows/${WORKFLOW_FILE}`;
+            const wfLabel = (remote && remote.sha && wf && wf.head_sha && !wfMatchesGh)
+                ? `No Actions run yet (last: #${wf.run_number || '?'} on ${wf.short_sha || ''})`
+                : (wf.status
+                    ? `${wf.status}${wf.conclusion ? ` (${wf.conclusion})` : ''}${wf.run_number ? ` · #${wf.run_number}` : ''}`
+                    : 'Unknown');
 
             const showReloadPrimary = st.kind === 'reload_needed';
             const autoReloadOn = !this.refreshConfig || this.refreshConfig.autoReload !== false;
@@ -1138,9 +1069,11 @@
                                 ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
                                 : '<code style="color:var(--p-mut);">—</code>'}
                             <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · </span>
-                            ${wf.html_url
-                                ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
-                                : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`}
+                            ${(remote.sha && wf.head_sha && !wfMatchesGh)
+                                ? `<a href="${escapeHtml(wfWorkflowUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-warn);font-weight:600;text-decoration:underline;">${escapeHtml(wfLabel)}</a>${this._workflowDispatchToken ? ` <button id="tv-commit-pop-dispatch" type="button" class="cbs-btn" style="margin-left:4px;padding:1px 6px;font-size:10px;">▶ Run</button>` : ''}`
+                                : (wf.html_url
+                                    ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
+                                    : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`)}
                         </div>
 
                         ${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
@@ -1236,6 +1169,15 @@
             if (det) det.addEventListener('toggle', () => { this.isSettingsExpanded = Boolean(det.open); });
 
             if (window.TVBranchSwitcher) window.TVBranchSwitcher.bindEvents();
+            const popDisp = document.getElementById('tv-commit-pop-dispatch');
+            if (popDisp) {
+                popDisp.onclick = async () => {
+                    popDisp.disabled = true;
+                    popDisp.textContent = 'Running…';
+                    await this._dispatchWorkflowRun((this.remoteCommit && this.remoteCommit.sha) || '', false);
+                    this.render();
+                };
+            }
             if (window.TVOciIpGuard && window.TVOciIpGuard.bindBuildStatusToggle) window.TVOciIpGuard.bindBuildStatusToggle(() => { this._lastPopoverSig = ''; this.renderPopover(st); });
 
             const autoRelBtn = document.getElementById('tv-commit-auto-reload-btn');
@@ -1275,33 +1217,12 @@
         }
 
         _compareSemver(a, b) {
-            const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0);
-            const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0);
-            const len = Math.max(pa.length, pb.length);
-            for (let i = 0; i < len; i++) {
-                const va = pa[i] || 0;
-                const vb = pb[i] || 0;
-                if (va > vb) return 1;
-                if (va < vb) return -1;
-            }
-            return 0;
+            return (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.compareSemver === 'function') ? window.TVBranchSwitcher.compareSemver(a, b) : 0;
         }
 
         async _fetchTvReleaseInfo(force = false) {
-            if (this._tvReleaseFetching) return this.tvReleaseInfo;
-            if (this.tvReleaseInfo && !force) return this.tvReleaseInfo;
-            this._tvReleaseFetching = true;
-            try {
-                const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
-                const res = await fetch(`${appBase}tv_release_info.json?_=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
-                if (res && res.ok) {
-                    const data = await res.json().catch(() => null);
-                    if (data && Array.isArray(data.releases)) {
-                        this.tvReleaseInfo = data;
-                    }
-                }
-            } finally {
-                this._tvReleaseFetching = false;
+            if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchTvReleaseInfo === 'function') {
+                return window.TVBranchSwitcher.fetchTvReleaseInfo(this, force);
             }
             return this.tvReleaseInfo;
         }

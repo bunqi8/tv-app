@@ -991,7 +991,7 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
-            window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui2'),
+            window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui3', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
