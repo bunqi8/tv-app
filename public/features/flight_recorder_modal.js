@@ -31,7 +31,7 @@
             text = null;
             for (const u of candidates) {
                 try {
-                    const res = await fetch(u);
+                    const res = await fetch(u, { _tvFrSilent: true });
                     if (res && res.ok) {
                         text = await res.text();
                         break;
@@ -113,13 +113,7 @@
         if (STATE.sizeMode === 'compact') return 'fr-size-compact';
         if (STATE.sizeMode === 'wide') return 'fr-size-wide';
         if (!logs.length) return 'fr-size-empty';
-        const hasRichDetail = logs.some((l) => {
-            const msg = String(l.message || '');
-            return msg.length > 140 || msg.includes('\n') || Boolean(l.stack);
-        });
-        if (logs.length >= 4 || STATE.expandedIds.size >= 2 || (logs.length >= 2 && hasRichDetail)) {
-            return 'fr-size-wide';
-        }
+        if (STATE.expandedIds.size >= 1) return 'fr-size-wide';
         return 'fr-size-medium';
     }
 
@@ -166,10 +160,10 @@
             .fr-log-item.is-err { border-left-color:var(--fr-err); }
             .fr-log-item.is-warn { border-left-color:var(--fr-warn); }
             .fr-log-item:last-child { border-bottom:none; }
-            .fr-log-head { padding:8px 11px; cursor:pointer; display:flex; flex-direction:column; gap:4px; transition:background-color 0.12s ease; }
+            .fr-log-head { padding:5px 10px; cursor:pointer; display:flex; align-items:center; gap:6px; min-height:26px; transition:background-color 0.12s ease; }
             .fr-log-head:hover { background:var(--fr-hov); }
-            .fr-log-msg-prev { font-size:11.5px; line-height:1.4; color:var(--fr-fg); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; white-space:pre-wrap; }
-            .fr-log-detail { padding:8px 11px 10px; background:var(--fr-sub); border-top:1px dashed var(--fr-bd); display:flex; flex-direction:column; gap:8px; }
+            .fr-log-msg-prev { font-size:11px; line-height:1.25; color:var(--fr-fg); flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+            .fr-log-detail { padding:8px 11px 10px; background:var(--fr-sub); border-top:1px dashed var(--fr-bd); display:flex; flex-direction:column; gap:7px; }
             .fr-pre { margin:0; padding:8px 10px; border-radius:6px; border:1px solid var(--fr-bd); background:var(--fr-bg); color:var(--fr-fg); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px; line-height:1.45; white-space:pre-wrap; word-break:break-word; max-height:220px; overflow:auto; }
             @media (max-width:680px) {
                 #tv-fr-inspector-modal, #tv-fr-inspector-modal.fr-size-empty, #tv-fr-inspector-modal.fr-size-compact,
@@ -201,7 +195,6 @@
             ? fr.getConsoleCounts()
             : { errCount: (fr.errors || []).length, warnCount: 0 };
         const allLogs = Array.isArray(fr.errors) ? fr.errors.slice().reverse() : [];
-        syncDefaultExpanded(allLogs);
 
         const q = STATE.search.trim().toLowerCase();
         const filteredLogs = allLogs.filter((entry) => {
@@ -233,10 +226,11 @@
 
         const typeBadge = (entry) => {
             const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
-            const lbl = entry.type === 'uncaught_exception' ? 'EXCEPTION' : (entry.type === 'unhandled_rejection' ? 'PROMISE' : (isWarn ? 'WARN' : 'ERROR'));
+            const lblMap = { uncaught_exception: 'EX', unhandled_rejection: 'PROMISE', network_error: 'NET', http_error: 'HTTP', ws_error: 'WS', resource_error: 'ASSET', console_warn: 'WARN', console_error: 'ERR' };
+            const lbl = lblMap[entry.type] || (isWarn ? 'WARN' : 'ERR');
             const col = isWarn ? 'var(--fr-warn)' : 'var(--fr-err)';
             const bg = isWarn ? 'rgba(217,119,6,0.13)' : 'rgba(220,38,38,0.13)';
-            return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:700;color:${col};background:${bg};border:1px solid ${col}33;">${lbl}</span>`;
+            return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;flex-shrink:0;color:${col};background:${bg};border:1px solid ${col}33;">${lbl}</span>`;
         };
 
         const sizeBtnLabel = STATE.sizeMode === 'auto'
@@ -284,29 +278,29 @@
                 const isExpanded = STATE.expandedIds.has(id);
                 const cnt = Number(entry.count || 1);
                 const msgFormatted = formatReadableMessage(entry.message || '');
+                const singleMsg = String(entry.message || '').replace(/\s+/g, ' ');
+                const timeSpan = (entry.firstTime && cnt > 1) ? `${formatClock(entry.firstTime)} → ${formatClock(entry.time)}` : formatClock(entry.time);
                 return `
                     <div class="fr-log-item ${isWarn ? 'is-warn' : 'is-err'}" data-log-id="${escapeHtml(id)}">
                         <div class="fr-log-head" data-toggle-id="${escapeHtml(id)}" title="Click to ${isExpanded ? 'collapse' : 'expand'} details">
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                                <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;">
-                                    <span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;">${isExpanded ? '▾' : '▸'}</span>
-                                    ${typeBadge(entry)}
-                                    ${cnt > 1 ? `<span style="font-size:10px;font-weight:700;color:var(--fr-mut);background:var(--fr-card);padding:1px 5px;border-radius:4px;">×${cnt}</span>` : ''}
-                                    ${entry.source ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--fr-acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(entry.source)}</span>` : ''}
-                                </div>
-                                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                                    ${parseSourceLoc(entry.source || entry.stack) ? `<button type="button" class="fr-btn-sm" data-code-id="${escapeHtml(id)}" title="Show the exact source code lines where this logged">${STATE.sourceVisibleIds.has(id) ? 'Hide Code' : '{ } Code'}</button>` : ''}
-                                    <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Print log + objects into Browser DevTools Console (press Cmd+Opt+J / F12)" style="padding:2px 7px;font-size:10px;">Print to DevTools</button>
-                                    <button type="button" class="fr-btn-sm" data-copy-id="${escapeHtml(id)}" style="padding:2px 7px;font-size:10px;">Copy</button>
-                                    <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;margin-left:2px;">${formatClock(entry.time)}</span>
-                                </div>
-                            </div>
-                            ${!isExpanded ? `<div class="fr-log-msg-prev">${escapeHtml(entry.message || '')}</div>` : ''}
+                            <span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;">${isExpanded ? '▾' : '▸'}</span>
+                            ${typeBadge(entry)}
+                            ${cnt > 1 ? `<span style="font-size:9.5px;font-weight:800;color:var(--fr-mut);background:var(--fr-card);padding:0 5px;border-radius:4px;flex-shrink:0;">×${cnt}</span>` : ''}
+                            <span class="fr-log-msg-prev">${escapeHtml(singleMsg)}</span>
+                            ${entry.source ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:var(--fr-acc);max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0;">${escapeHtml(entry.source)}</span>` : ''}
+                            <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;flex-shrink:0;">${timeSpan}</span>
                         </div>
                         ${isExpanded ? `
                             <div class="fr-log-detail">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                    <span style="font-size:10px;color:var(--fr-mut);">${cnt > 1 ? `Grouped <b>×${cnt}</b> (${timeSpan})` : `Logged at ${timeSpan}`}${entry.source ? ` · <code>${escapeHtml(entry.source)}</code>` : ''}</span>
+                                    <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                                        ${parseSourceLoc(entry.source || entry.stack) ? `<button type="button" class="fr-btn-sm" data-code-id="${escapeHtml(id)}" title="Show exact source code lines">${STATE.sourceVisibleIds.has(id) ? 'Hide Code' : '{ } Code'}</button>` : ''}
+                                        <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Print log into Browser DevTools Console" style="padding:2px 7px;font-size:10px;">Print to DevTools</button>
+                                        <button type="button" class="fr-btn-sm" data-copy-id="${escapeHtml(id)}" style="padding:2px 7px;font-size:10px;">Copy</button>
+                                    </div>
+                                </div>
                                 <pre class="fr-pre">${escapeHtml(msgFormatted)}</pre>
-                                ${cnt > 1 ? `<div style="font-size:10px;color:var(--fr-mut);">Repeated <b>${cnt}</b> times within 1.5s (grouped to reduce noise).</div>` : ''}
                                 ${STATE.sourceVisibleIds.has(id) ? `<div class="fr-code-slot" data-code-slot="${escapeHtml(id)}" style="font-size:10.5px;color:var(--fr-mut);">Loading source…</div>` : ''}
                                 ${entry.stack ? `<div><div style="font-size:10px;font-weight:600;color:var(--fr-mut);margin-bottom:3px;">Stack Trace</div><pre class="fr-pre" style="max-height:130px;font-size:10.5px;color:var(--fr-mut);">${escapeHtml(entry.stack)}</pre></div>` : ''}
                             </div>

@@ -34,7 +34,7 @@
 
     const HEARTBEAT_INTERVAL_MS = 5000;         // 5 seconds
     const TIMELINE_MAX_ITEMS = 1440;             // 2 hours at 5s interval
-    const ERRORS_MAX_ITEMS = 120;                // Last 120 console errors/warnings
+    const ERRORS_MAX_ITEMS = 250;                // Last 250 grouped console/network errors & warnings
     const DEFAULT_AUTO_DL_INTERVAL_MS = 3600000; // 1 hour
 
     class FlightRecorder {
@@ -533,102 +533,71 @@
             return { source, stack: clean.length ? clean.join('\n') : null };
         }
 
-        installErrorInterceptors() {
-            const self = this;
-
-            // Uncaught JS Runtime Exceptions
-            window.addEventListener('error', function(e) {
-                const fileClean = String(e.filename || 'unknown').replace(/https?:\/\/[^/]+\/(?:tv-app\/)?/, '').replace(/\?v=[^:]+/, '');
-                const { stack } = self._extractStackMeta(e.error && e.error.stack ? e.error.stack : '');
-                self.recordError({
-                    level: 'error',
-                    type: 'uncaught_exception',
-                    message: e.message || String(e),
-                    filename: e.filename || 'unknown',
-                    lineno: e.lineno || 0,
-                    colno: e.colno || 0,
-                    source: fileClean && e.lineno ? `${fileClean}:${e.lineno}${e.colno ? ':' + e.colno : ''}` : fileClean,
-                    stack: stack || (e.error && e.error.stack ? e.error.stack.slice(0, 800) : null),
-                    time: Date.now()
-                });
-            }, true);
-
-            // Unhandled Promise Rejections
-            window.addEventListener('unhandledrejection', function(e) {
-                const reason = e.reason || {};
-                const { source, stack } = self._extractStackMeta(reason.stack ? reason.stack : '');
-                self.recordError({
-                    level: 'error',
-                    type: 'unhandled_rejection',
-                    message: reason.message || String(reason),
-                    source,
-                    stack: stack || (reason.stack ? reason.stack.slice(0, 800) : null),
-                    time: Date.now()
-                });
-            });
-
-            // Console Error and Warn Hook
-            try {
-                const origConsoleError = console.error;
-                const origConsoleWarn = console.warn;
-                self._origConsole = {
-                    error: origConsoleError.bind(console),
-                    warn: origConsoleWarn.bind(console),
-                    log: console.log ? console.log.bind(console) : () => {},
-                    group: console.group ? console.group.bind(console) : null,
-                    groupEnd: console.groupEnd ? console.groupEnd.bind(console) : null
-                };
-
-                const captureConsole = (level, type, origFn, args) => {
-                    try {
-                        const msg = self._formatConsoleArgs(args);
-                        const errArg = args.find((a) => a instanceof Error && a.stack);
-                        const rawStack = errArg ? errArg.stack : (new Error()).stack;
-                        const { source, stack } = self._extractStackMeta(rawStack);
-                        self.recordError({
-                            level,
-                            type,
-                            message: msg || `[Empty ${type}]`,
-                            source,
-                            stack,
-                            time: Date.now()
-                        }, args);
-                    } catch (_) {}
-                    return origFn.apply(console, args);
-                };
-
-                console.error = function(...args) {
-                    return captureConsole('error', 'console_error', origConsoleError, args);
-                };
-
-                console.warn = function(...args) {
-                    return captureConsole('warn', 'console_warn', origConsoleWarn, args);
-                };
-            } catch (_) {}
-        }
-
-        recordError(errObj, rawArgs) {
-            if (!errObj) return;
-            const now = Number(errObj.time || Date.now());
-            const level = errObj.level || (errObj.type === 'console_warn' ? 'warn' : 'error');
-            const norm = { ...errObj, level, time: now, count: Number(errObj.count || 1) };
-            const last = this.errors.length ? this.errors[this.errors.length - 1] : null;
-            let entryId = '';
-            if (last && last.type === norm.type && last.message === norm.message && (now - Number(last.time || 0)) < 1500) {
-                last.count = Number(last.count || 1) + 1;
-                last.time = now;
-                entryId = last.id;
-            } else {
-                entryId = 'err_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6);
-                norm.id = entryId;
-                this.errors.push(norm);
-                if (this.errors.length > ERRORS_MAX_ITEMS) {
-                    const dropped = this.errors.shift();
-                    if (dropped && dropped.id) this._rawArgsById.delete(dropped.id);
+        _cleanErrUrl(u){try{const p=new URL(String(u),location.href),q=new URLSearchParams(p.search);for(const k of['token','shield_token','key','api_key','secret'])if(q.has(k))q.set(k,'…');const s=q.toString();return(p.host===location.host?'':p.host)+p.pathname+(s?'?'+s:'');}catch(_){return String(u||'').slice(0,140);}}
+        _hookWin(win){
+            if(!win||win.__tvFrWinHooked)return;
+            const self=this;
+            try{win.__tvFrWinHooked=true;}catch(_){return;}
+            win.addEventListener('error',(e)=>{
+                if(e&&e.target&&e.target!==win){
+                    const el=e.target,u=el.src||el.href||'';
+                    if(u){const cu=self._cleanErrUrl(u);self.recordError({level:'error',type:'resource_error',message:`Failed <${String(el.tagName||'asset').toLowerCase()}> ${cu}`,source:cu,time:Date.now()});}
+                    return;
                 }
+                const fc=String(e.filename||'unknown').replace(/https?:\/\/[^/]+\/(?:tv-app\/)?/,'').replace(/\?v=[^:]+/,'');
+                const {stack}=self._extractStackMeta(e.error&&e.error.stack?e.error.stack:'');
+                self.recordError({level:'error',type:'uncaught_exception',message:e.message||String(e),filename:e.filename||'unknown',lineno:e.lineno||0,colno:e.colno||0,source:fc&&e.lineno?`${fc}:${e.lineno}${e.colno?':'+e.colno:''}`:fc,stack:stack||(e.error&&e.error.stack?e.error.stack.slice(0,800):null),time:Date.now()});
+            },true);
+            win.addEventListener('unhandledrejection',(e)=>{
+                const r=(e&&e.reason)||{},m=self._extractStackMeta(r.stack||'');
+                self.recordError({level:'error',type:'unhandled_rejection',message:r.message||String(r),source:m.source,stack:m.stack||(r.stack?String(r.stack).slice(0,800):null),time:Date.now()});
+            });
+            try{
+                const oc=win.console;if(!oc)return;
+                const oe=oc.error,ow=oc.warn;
+                if(win===window&&!self._origConsole)self._origConsole={error:oe.bind(oc),warn:ow.bind(oc),log:oc.log?oc.log.bind(oc):()=>{},group:oc.group?oc.group.bind(oc):null,groupEnd:oc.groupEnd?oc.groupEnd.bind(oc):null};
+                const cap=(lvl,tp,fn,args)=>{try{const msg=self._formatConsoleArgs(args),ea=args.find(a=>a instanceof Error&&a.stack),m=self._extractStackMeta(ea?ea.stack:(new Error()).stack);self.recordError({level:lvl,type:tp,message:msg||`[Empty ${tp}]`,source:m.source,stack:m.stack,time:Date.now()},args);}catch(_){}return fn.apply(oc,args);};
+                oc.error=function(...a){return cap('error','console_error',oe,a);};
+                oc.warn=function(...a){return cap('warn','console_warn',ow,a);};
+            }catch(_){}
+        }
+        _scanIframes(){try{const f=document.querySelectorAll?document.querySelectorAll('iframe'):[];for(let i=0;i<f.length;i++)try{if(f[i].contentWindow)this._hookWin(f[i].contentWindow);}catch(_){}}catch(_){}}
+        installErrorInterceptors(){
+            const self=this;this._hookWin(window);
+            if(!window.__tvFrNetHooked&&typeof window.fetch==='function'){
+                window.__tvFrNetHooked=true;const origF=window.fetch.bind(window);
+                window.fetch=function(input,init){
+                    const url=typeof input==='string'?input:(input&&input.url||''),mtd=((init&&init.method)||(input&&input.method)||'GET').toUpperCase(),sil=Boolean(init&&init._tvFrSilent),m=sil?{source:'',stack:null}:self._extractStackMeta((new Error()).stack);
+                    return origF(input,init).then((res)=>{if(!sil&&res&&!res.ok&&res.status>=400)self.recordError({level:'error',type:'http_error',message:`${mtd} ${self._cleanErrUrl(url)} — HTTP ${res.status}${res.statusText?' '+res.statusText:''}`,source:m.source,stack:m.stack,time:Date.now()});return res;},(err)=>{if(!sil&&(!err||err.name!=='AbortError'))self.recordError({level:'error',type:'network_error',message:`${mtd} ${self._cleanErrUrl(url)} — ${(err&&err.message)||String(err||'Failed to fetch')}`,source:m.source,stack:m.stack,time:Date.now()});throw err;});
+                };
             }
-            if (Array.isArray(rawArgs) && entryId) {
-                this._rawArgsById.set(entryId, rawArgs.slice(0, 8));
+            if(!window.__tvFrWsHooked&&typeof window.WebSocket==='function'){
+                window.__tvFrWsHooked=true;const NWS=window.WebSocket;
+                window.WebSocket=class extends NWS{
+                    constructor(url,p){super(url,p);const cu=self._cleanErrUrl(url),m=self._extractStackMeta((new Error()).stack);let se=false;
+                    this.addEventListener('error',()=>{se=true;self.recordError({level:'error',type:'ws_error',message:`WebSocket '${cu}' connection failed`,source:m.source,stack:m.stack,time:Date.now()});});
+                    this.addEventListener('close',(ev)=>{if(ev&&!ev.wasClean&&!se&&ev.code>=1006)self.recordError({level:'error',type:'ws_error',message:`WebSocket '${cu}' closed (${ev.code})`,source:m.source,stack:m.stack,time:Date.now()});});}
+                };
+            }
+        }
+        recordError(errObj,rawArgs){
+            if(!errObj)return;
+            const now=Number(errObj.time||Date.now()),lvl=errObj.level||(errObj.type==='console_warn'?'warn':'error'),norm={...errObj,level:lvl,time:now,count:Number(errObj.count||1)};
+            let mi=-1;
+            for(let i=this.errors.length-1;i>=Math.max(0,this.errors.length-25);i--){
+                const it=this.errors[i];
+                if(it&&it.level===norm.level&&it.type===norm.type&&it.message===norm.message&&(it.source||'')===(norm.source||'')&&(now-Number(it.time||0))<60000){mi=i;break;}
+            }
+            let eid='';
+            if(mi>=0){
+                const h=this.errors[mi];if(!h.firstTime)h.firstTime=h.time;h.count=Number(h.count||1)+1;h.time=now;eid=h.id;
+                if(mi!==this.errors.length-1){this.errors.splice(mi,1);this.errors.push(h);}
+            }else{
+                eid='err_'+now.toString(36)+'_'+Math.random().toString(36).slice(2,6);norm.id=eid;this.errors.push(norm);
+                if(this.errors.length>ERRORS_MAX_ITEMS){const d=this.errors.shift();if(d&&d.id)this._rawArgsById.delete(d.id);}
+            }
+            if (Array.isArray(rawArgs) && eid) {
+                this._rawArgsById.set(eid, rawArgs.slice(0, 8));
                 if (this._rawArgsById.size > 60) {
                     const firstKey = this._rawArgsById.keys().next().value;
                     if (firstKey) this._rawArgsById.delete(firstKey);
@@ -685,7 +654,8 @@
                 };
             }
 
-            // 2. DOM metrics
+            // 2. DOM metrics + attach same-origin iframe error listeners
+            this._scanIframes();
             const domCount = document.getElementsByTagName ? document.getElementsByTagName('*').length : 0;
             const iframes = document.querySelectorAll ? document.querySelectorAll('iframe').length : 0;
             const canvases = document.querySelectorAll ? document.querySelectorAll('canvas').length : 0;
@@ -1149,25 +1119,17 @@
         // 7. UI: Crash Autopsy Modal
         // ==========================================
 
+        _loadModal(fn) {
+            if (this._loadingModal) return;
+            this._loadingModal = true;
+            const src = 'features/flight_recorder_modal.js?v=20261207frm6';
+            const done = () => { this._loadingModal = false; fn(); };
+            if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => { this._loadingModal = false; });
+            else { const s = document.createElement('script'); s.src = src; s.onload = done; s.onerror = () => { this._loadingModal = false; }; (document.head || document.documentElement).appendChild(s); }
+        }
         showAutopsyModal(autopsy) {
-            if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
-                window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
-                return;
-            }
-            const src = 'features/flight_recorder_modal.js?v=20261207frm5';
-            const done = () => {
-                if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
-                    window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
-                }
-            };
-            if (typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => {});
-            } else {
-                const s = document.createElement('script');
-                s.src = src;
-                s.onload = done;
-                (document.head || document.documentElement).appendChild(s);
-            }
+            if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') { window.TVFlightRecorderRenderAutopsyModal(this, autopsy); return; }
+            this._loadModal(() => { if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') window.TVFlightRecorderRenderAutopsyModal(this, autopsy); });
         }
 
         // ==========================================
@@ -1260,39 +1222,25 @@
         _installGlobalPopupCloseListeners() {
             if (window.__tvGlobalPopupOutsideInstalled) return;
             window.__tvGlobalPopupOutsideInstalled = true;
-
             const closeAllIfOutside = (target, fromIframe = false) => {
-                const insideFleetPop = !fromIframe && target && target.closest && target.closest('#tv-fleet-mirror-popover');
-                const insideAccPop = !fromIframe && target && target.closest && target.closest('#tv-acc-switcher-popover');
-                const insideCommitPop = !fromIframe && target && target.closest && target.closest('#tv-commit-popover');
-                const insideFrPop = !fromIframe && target && target.closest && target.closest('#tv-fr-inspector-modal');
-                const insideGhPop = !fromIframe && target && target.closest && target.closest('#tv-gh-api-modal');
-                const insideFleetPill = target && target.closest && target.closest('#tv-fleet-mirror-pill');
-                const insideAccPill = target && target.closest && target.closest('#tv-native-acc-pill');
-                const insideCommitPill = !fromIframe && target && target.closest && target.closest('#tv-commit-pill');
-                const insideFrPill = !fromIframe && target && target.closest && target.closest('#tv-fr-hud-pill');
-
-                if (!insideFleetPop && !insideFleetPill && window.TVFleetMirror && window.TVFleetMirror.isPopoverOpen) {
+                const has = (sel, allowIf) => Boolean((allowIf || !fromIframe) && target && target.closest && target.closest(sel));
+                if (!has('#tv-fleet-mirror-popover') && !has('#tv-fleet-mirror-pill', 1) && window.TVFleetMirror?.isPopoverOpen) {
                     window.TVFleetMirror.isPopoverOpen = false;
                     const fp = document.getElementById('tv-fleet-mirror-popover');
                     if (fp) fp.style.display = 'none';
-                    if (typeof window.TVFleetMirror.refreshUI === 'function') window.TVFleetMirror.refreshUI();
+                    window.TVFleetMirror.refreshUI?.();
                 }
-                if (!insideAccPop && !insideAccPill) {
+                if (!has('#tv-acc-switcher-popover') && !has('#tv-native-acc-pill', 1)) {
                     const ap = document.getElementById('tv-acc-switcher-popover');
                     if (ap) ap.style.display = 'none';
                 }
-                if (!insideCommitPop && !insideCommitPill && window.TVCommitStatus && window.TVCommitStatus.isPopoverOpen) {
+                if (!has('#tv-commit-popover') && !has('#tv-commit-pill') && window.TVCommitStatus?.isPopoverOpen) {
                     window.TVCommitStatus.isPopoverOpen = false;
                     if (window.TVCommitStatus.popover) window.TVCommitStatus.popover.style.display = 'none';
-                    if (typeof window.TVCommitStatus.render === 'function') window.TVCommitStatus.render();
+                    window.TVCommitStatus.render?.();
                 }
-                if (!insideFrPop && !insideFrPill && document.getElementById('tv-fr-inspector-modal')) {
-                    this.closeInspectorModal();
-                }
-                if (!insideGhPop && window.TVGitHubApiInspector && window.TVGitHubApiInspector.isOpen() && !(target && target.closest && target.closest('#tv-gh-usage-details-btn'))) {
-                    window.TVGitHubApiInspector.close();
-                }
+                if (!has('#tv-fr-inspector-modal') && !has('#tv-fr-hud-pill') && document.getElementById('tv-fr-inspector-modal')) this.closeInspectorModal();
+                if (!has('#tv-gh-api-modal') && window.TVGitHubApiInspector?.isOpen() && !has('#tv-gh-usage-details-btn')) window.TVGitHubApiInspector.close();
             };
 
             const closeAllForce = () => closeAllIfOutside(null, true);
@@ -1399,33 +1347,9 @@
 
         toggleInspectorModal() {
             const existing = document.getElementById('tv-fr-inspector-modal');
-            if (existing) {
-                existing.remove();
-                if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
-                return;
-            }
-            if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
-                window.TVFlightRecorderRenderInspectorModal(this);
-                return;
-            }
-            if (this._loadingModal) return;
-            this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261207frm5';
-            const done = () => {
-                this._loadingModal = false;
-                if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
-                    window.TVFlightRecorderRenderInspectorModal(this);
-                }
-            };
-            if (typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => { this._loadingModal = false; });
-            } else {
-                const s = document.createElement('script');
-                s.src = src;
-                s.onload = done;
-                s.onerror = () => { this._loadingModal = false; };
-                (document.head || document.documentElement).appendChild(s);
-            }
+            if (existing) { existing.remove(); this._syncHudExpanded?.(); return; }
+            if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') { window.TVFlightRecorderRenderInspectorModal(this); return; }
+            this._loadModal(() => { if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') window.TVFlightRecorderRenderInspectorModal(this); });
         }
 
         showToast(msg) {
