@@ -154,6 +154,7 @@
                     width: 100%;
                     flex-shrink: 0;
                     box-sizing: border-box;
+                    interpolate-size: allow-keywords;
                 }
                 .tv-bp-hdr-bar {
                     display: flex;
@@ -238,6 +239,9 @@
                     .tv-bp-btn, .tv-bp-select-wrap {
                         transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.12s ease;
                     }
+                    .tv-bp-pos-row, .tv-bp-ord-row {
+                        transition: opacity 0.15s ease, background-color 0.15s ease;
+                    }
                 }
                 @media (pointer: coarse) {
                     .tv-bp-btn { min-block-size: 30px; }
@@ -271,14 +275,76 @@
                     line-height: 1.25;
                 }
                 #tv-bp-exit-ticker-bar {
+                    display: grid;
+                    grid-template-rows: 0fr;
+                    opacity: 0;
+                    border-top: 1px solid transparent;
+                    overflow: hidden;
+                    box-sizing: border-box;
+                    width: 100%;
+                    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, border-color 0.2s ease;
+                }
+                #tv-bp-exit-ticker-bar[data-open="true"] {
+                    grid-template-rows: 1fr;
+                    opacity: 1;
+                }
+                #tv-bp-exit-ticker-bar[hidden] {
+                    display: none;
+                }
+                #tv-bp-exit-ticker-bar.tv-bp-exit-no-anim,
+                #tv-bp-exit-ticker-bar.tv-bp-exit-no-anim .tv-bp-exit-bar-inner {
+                    transition: none !important;
+                }
+                .tv-bp-exit-bar-inner {
+                    min-height: 0;
+                    overflow: hidden;
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-                    gap: 8px;
-                    padding: 6px 14px;
-                    flex-wrap: wrap;
-                    box-sizing: border-box;
+                    gap: 10px;
+                    padding: 0 14px;
+                    flex-wrap: nowrap;
                     width: 100%;
+                    box-sizing: border-box;
+                    transform: translateY(-4px);
+                    transition: padding-block 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+                }
+                #tv-bp-exit-ticker-bar[data-open="true"] .tv-bp-exit-bar-inner {
+                    padding: 6px 14px;
+                    transform: translateY(0);
+                }
+                .tv-bp-exit-left {
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    overflow-x: auto;
+                    scrollbar-width: none;
+                    white-space: nowrap;
+                }
+                .tv-bp-exit-left::-webkit-scrollbar { display: none; }
+                .tv-bp-exit-right {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 6px;
+                    flex-shrink: 0;
+                }
+                @starting-style {
+                    #tv-bp-exit-ticker-bar[data-open="true"] {
+                        grid-template-rows: 0fr;
+                        opacity: 0;
+                    }
+                    #tv-bp-exit-ticker-bar[data-open="true"] .tv-bp-exit-bar-inner {
+                        padding-block: 0;
+                        transform: translateY(-4px);
+                    }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    #tv-bp-exit-ticker-bar, .tv-bp-exit-bar-inner, .tv-bp-pos-row, .tv-bp-ord-row {
+                        transition: none !important;
+                        transform: none !important;
+                    }
                 }
                 .tv-bp-subbar {
                     display: flex;
@@ -533,8 +599,9 @@
                         gap: 4px;
                         flex-shrink: 0;
                     }
-                    #tv-bp-exit-ticker-bar {
+                    #tv-bp-exit-ticker-bar[data-open="true"] .tv-bp-exit-bar-inner {
                         padding: 5px 8px;
+                        gap: 6px;
                     }
                     .tv-bp-kpis {
                         display: none;
@@ -1642,6 +1709,7 @@
             if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
 
             this.bindSlotEvents(brokerKey, slot, snap);
+            this._suppressExitBarEntry = false;
         }
 
         patchLiveNumbers(brokerKey, slot, snap, activeSub) {
@@ -1768,55 +1836,84 @@
                     for (const s of Array.from(exitSelSet)) { if (!allTickers.includes(s)) exitSelSet.delete(s); }
                 }
             }
-            const selTotalCnt = isConfirmingExit && exitSelSet
-                ? allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || ''))).length
-                : (openCnt + ordCnt);
+            const selItems = isConfirmingExit && exitSelSet
+                ? allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || '')))
+                : allItems;
+            const selTotalCnt = selItems.length;
+            const selPosCnt = isConfirmingExit && exitSelSet
+                ? snap.positions.filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || ''))).length
+                : openCnt;
+            const selPnl = isConfirmingExit
+                ? (exitSelSet
+                    ? snap.positions
+                        .filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || '')))
+                        .reduce((acc, p) => acc + (brokerKey === 'mt5' ? (this.estimateMt5PosLivePnl(p, targetId).pnl || 0) : Number(p.profit || 0)), 0)
+                    : Number(snap.unrealizedPnl || 0))
+                : 0;
 
             const svgSync = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v3h-3"/></svg>';
             const svgBolt = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z"/></svg>';
             const svgClose = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>';
 
             let exitBtnHtml = '';
+            const hasOpen = openCnt > 0 || ordCnt > 0;
+            const baseExitLabel = openCnt > 0 ? `Exit All (${openCnt})` : (ordCnt > 0 ? `Cancel Orders (${ordCnt})` : 'Exit All');
             if (isExitingAcc) {
                 exitBtnHtml = `
                     <button type="button" class="tv-bp-btn tv-bp-exit-busy" disabled style="background:#f23645;color:#fff;opacity:0.78;cursor:wait;">
                         Exiting (${openCnt + ordCnt})…
                     </button>
                 `;
-            } else if (isConfirmingExit) {
-                exitBtnHtml = `
-                    <div role="group" aria-label="Confirm Exit" style="display:inline-flex;align-items:center;gap:5px;">
-                        <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.45' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${selTotalCnt > 0 ? `Confirm Exit (${selTotalCnt})` : 'Select Ticker'}</button>
-                        <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:transparent;color:${theme.text};border-color:${theme.border};">Cancel</button>
-                    </div>
-                `;
             } else {
-                const hasOpen = openCnt > 0 || ordCnt > 0;
+                const armBg = isConfirmingExit ? 'rgba(242,54,69,0.18)' : (hasOpen ? 'rgba(242,54,69,0.10)' : 'transparent');
+                const armBr = isConfirmingExit ? '#f23645' : (hasOpen ? 'rgba(242,54,69,0.35)' : theme.border);
                 exitBtnHtml = `
-                    <button type="button" class="tv-bp-btn tv-bp-exit-arm" data-confirm-key="${escHtml(exitKey)}" ${hasOpen ? '' : 'disabled'} style="background:${hasOpen ? 'rgba(242,54,69,0.10)' : 'transparent'};color:${hasOpen ? '#f23645' : theme.muted};border-color:${hasOpen ? 'rgba(242,54,69,0.35)' : theme.border};opacity:${hasOpen ? '1' : '0.45'};cursor:${hasOpen ? 'pointer' : 'not-allowed'};">
-                        ${svgClose}<span>${openCnt > 0 ? `Exit All (${openCnt})` : (ordCnt > 0 ? `Cancel Orders (${ordCnt})` : 'Exit All')}</span>
+                    <button type="button" aria-expanded="${isConfirmingExit ? 'true' : 'false'}" aria-controls="tv-bp-exit-ticker-bar" class="tv-bp-btn tv-bp-exit-arm${isConfirmingExit ? ' tv-bp-exit-arm-active' : ''}" data-confirm-key="${escHtml(exitKey)}" ${hasOpen ? '' : 'disabled'} style="background:${armBg};color:${hasOpen ? '#f23645' : theme.muted};border-color:${armBr};opacity:${hasOpen ? '1' : '0.45'};cursor:${hasOpen ? 'pointer' : 'not-allowed'};">
+                        ${svgClose}<span>${baseExitLabel}</span>${hasOpen ? `<span style="font-size:9px;opacity:0.8;">${isConfirmingExit ? '▴' : '▾'}</span>` : ''}
                     </button>
                 `;
             }
-            const exitTickerBarHtml = (isConfirmingExit && allTickers.length > 1) ? (() => {
-                const chipCss = (on, col) => `height:22px;min-block-size:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.10)' : 'rgba(242,54,69,0.10)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:600;cursor:pointer;`;
-                const chips = allTickers.map((sym) => {
+            const showExitBar = Boolean(isConfirmingExit && !isExitingAcc && hasOpen);
+            const exitTickerBarHtml = showExitBar ? (() => {
+                const chipCss = (on, col) => `height:22px;min-block-size:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.10)' : 'rgba(242,54,69,0.10)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:600;cursor:pointer;flex-shrink:0;`;
+                const multiTicker = allTickers.length > 1;
+                const chips = multiTicker ? allTickers.map((sym) => {
                     const on = exitSelSet.has(sym);
                     const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
                     return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cnt}</span></button>`;
-                }).join('');
+                }).join('') : '';
+                const selPnlCol = selPnl > 0.004 ? '#089981' : (selPnl < -0.004 ? '#f23645' : theme.muted);
+                const selPnlHtml = (selPosCnt > 0)
+                    ? `<span style="font-size:11px;font-weight:700;color:${selPnlCol};font-variant-numeric:tabular-nums;flex-shrink:0;">Est. ${fmtSignedMoney(selPnl, snap.currencySym)}</span>`
+                    : '';
+                const leftHtml = multiTicker
+                    ? `
+                        <span style="font-size:11px;font-weight:600;color:${theme.muted};flex-shrink:0;">Close (${exitSelSet.size}/${allTickers.length})</span>
+                        <span class="tv-bp-sep" style="background:${theme.border};"></span>
+                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
+                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
+                        ${chips}
+                        ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
+                    `
+                    : `
+                        <span style="font-size:11px;font-weight:600;color:${theme.text};flex-shrink:0;">Close ${escHtml(allTickers[0] || 'All')} (${selTotalCnt} ${openCnt > 0 ? 'pos' : 'ord'})</span>
+                        ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
+                    `;
+                const confirmBtnLabel = selTotalCnt > 0
+                    ? (openCnt > 0 ? `Confirm Exit (${selTotalCnt})` : `Confirm Cancel (${selTotalCnt})`)
+                    : 'Select Ticker';
                 return `
-                    <div id="tv-bp-exit-ticker-bar" style="background:${theme.subBg};border-top:1px solid ${theme.border};">
-                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                            <span style="font-size:11px;font-weight:600;color:${theme.muted};">Close Tickers (${exitSelSet.size}/${allTickers.length})</span>
-                            <span class="tv-bp-sep" style="background:${theme.border};"></span>
-                            <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
-                            <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
-                            ${chips}
+                    <div id="tv-bp-exit-ticker-bar" data-open="true" class="${this._suppressExitBarEntry ? 'tv-bp-exit-no-anim' : ''}" style="background:${theme.subBg};border-top-color:${theme.border};">
+                        <div class="tv-bp-exit-bar-inner">
+                            <div class="tv-bp-exit-left">${leftHtml}</div>
+                            <div class="tv-bp-exit-right" role="group" aria-label="Confirm Exit">
+                                <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="height:24px;min-block-size:24px;background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.45' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${confirmBtnLabel}</button>
+                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="height:24px;min-block-size:24px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">Cancel</button>
+                            </div>
                         </div>
                     </div>
                 `;
-            })() : '';
+            })() : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.subBg};"><div class="tv-bp-exit-bar-inner"></div></div>`;
 
             let controlsRight = '';
             if (brokerKey === 'mt5') {
@@ -3266,12 +3363,60 @@
                 };
             }
 
+            const closeExitDrawerSmoothly = (exKey) => {
+                this.confirmActionKey = null;
+                if (exKey && exKey.startsWith('exit_acc:')) this.exitSelectedTickers.delete(exKey);
+                const snapNow = this.getBrokerSnapshot(brokerKey);
+                const activeSubNow = this.subTabs[brokerKey] || 'positions';
+                this.structSigByBroker.set(brokerKey, this.computeStructureSignature(brokerKey, snapNow, activeSubNow));
+                slot.querySelectorAll('tr.tv-bp-pos-row, tr.tv-bp-ord-row').forEach((tr) => { tr.style.opacity = ''; });
+                const armEl = slot.querySelector('.tv-bp-exit-arm');
+                if (armEl) {
+                    armEl.setAttribute('aria-expanded', 'false');
+                    armEl.classList.remove('tv-bp-exit-arm-active');
+                    armEl.style.background = 'rgba(242,54,69,0.10)';
+                    armEl.style.borderColor = 'rgba(242,54,69,0.35)';
+                    const carets = armEl.querySelectorAll('span');
+                    if (carets.length > 1) carets[carets.length - 1].textContent = '▾';
+                }
+                const barEl = slot.querySelector('#tv-bp-exit-ticker-bar');
+                if (!barEl || !barEl.hasAttribute('data-open')) {
+                    this.renderOrPatch(brokerKey, true);
+                    return;
+                }
+                barEl.classList.remove('tv-bp-exit-no-anim');
+                void barEl.offsetHeight;
+                barEl.removeAttribute('data-open');
+                barEl.style.borderTopColor = 'transparent';
+                const transitions = typeof barEl.getAnimations === 'function'
+                    ? barEl.getAnimations().filter(a => typeof CSSTransition !== 'undefined' ? a instanceof CSSTransition : true)
+                    : [];
+                const finishHide = () => {
+                    if (this.confirmActionKey === null && barEl && !barEl.hasAttribute('data-open')) {
+                        barEl.hidden = true;
+                    }
+                };
+                if (transitions.length > 0) {
+                    Promise.race([
+                        Promise.allSettled(transitions.map(t => t.finished)),
+                        new Promise(r => setTimeout(r, 260))
+                    ]).then(finishHide);
+                } else {
+                    finishHide();
+                }
+            };
+
             // Inline confirmation arm / cancel / ticker selection / execute (zero browser popups!)
             slot.querySelectorAll('.tv-bp-confirm-arm, .tv-bp-exit-arm').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
                     const key = btn.getAttribute('data-confirm-key');
+                    if (btn.classList.contains('tv-bp-exit-arm') && key && this.confirmActionKey === key) {
+                        closeExitDrawerSmoothly(key);
+                        return;
+                    }
                     if (key && key.startsWith('exit_acc:')) this.exitSelectedTickers.delete(key);
+                    this._suppressExitBarEntry = false;
                     this.confirmActionKey = key;
                     this.renderOrPatch(brokerKey, true);
                 };
@@ -3282,6 +3427,7 @@
                     const key = btn.getAttribute('data-exit-key');
                     const syms = Array.from(new Set([...snap.positions, ...snap.orders].map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
                     if (key) this.exitSelectedTickers.set(key, new Set(syms));
+                    this._suppressExitBarEntry = true;
                     this.renderOrPatch(brokerKey, true);
                 };
             });
@@ -3290,6 +3436,7 @@
                     e.stopPropagation();
                     const key = btn.getAttribute('data-exit-key');
                     if (key) this.exitSelectedTickers.set(key, new Set());
+                    this._suppressExitBarEntry = true;
                     this.renderOrPatch(brokerKey, true);
                 };
             });
@@ -3306,16 +3453,27 @@
                     }
                     if (set.has(sym)) set.delete(sym);
                     else set.add(sym);
+                    this._suppressExitBarEntry = true;
                     this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-confirm-cancel').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
+                    if (btn.closest('#tv-bp-exit-ticker-bar') && this.confirmActionKey && this.confirmActionKey.startsWith('exit_acc:')) {
+                        closeExitDrawerSmoothly(this.confirmActionKey);
+                        return;
+                    }
                     this.confirmActionKey = null;
                     this.renderOrPatch(brokerKey, true);
                 };
             });
+            slot.onkeydown = (e) => {
+                if (e.key === 'Escape' && this.confirmActionKey && this.confirmActionKey.startsWith('exit_acc:')) {
+                    e.stopPropagation();
+                    closeExitDrawerSmoothly(this.confirmActionKey);
+                }
+            };
             slot.querySelectorAll('.tv-bp-exit-confirm').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
