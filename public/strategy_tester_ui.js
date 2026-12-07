@@ -1723,7 +1723,7 @@
                     detached: this.isDetached
                 });
                 if (!this.isDetached) {
-                    window.TVBottomDock.openTab('strategy');
+                    window.TVBottomDock.openTab('strategy', { userInitiated: true });
                 }
             }
             this.updateChartLayout();

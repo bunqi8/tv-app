@@ -904,8 +904,8 @@ const _tvAppBootOnLoad = function() {
         Promise.all([
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip3'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
-            window.TVLazyLoadFeature('features/broker_panel.js?v=20261207notif2'),
-            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207mob19')
+            window.TVLazyLoadFeature('features/broker_panel.js?v=20261207notif3'),
+            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1')
         ]).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();

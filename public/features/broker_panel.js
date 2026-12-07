@@ -1259,8 +1259,12 @@
             const activeAcc = (mt5Api && typeof mt5Api.getActiveAccount === 'function')
                 ? mt5Api.getActiveAccount()
                 : (this.getMt5Accounts()[0] || null);
+            const mt5Online = Boolean(
+                mt5Api && mt5Api.isConnected && activeAcc &&
+                activeAcc.connected !== false && activeAcc.is_connected !== false
+            );
 
-            if (activeAcc) {
+            if (mt5Online) {
                 const m = this.getMt5AccountMetrics(activeAcc);
                 const useDisp = accDisp && accDisp.activeBrokerKey === 'mt5' && accDisp.balanceText;
                 const eqText = useDisp ? accDisp.balanceText : `${m.currencySym}${fmtNum(m.equity)}`;
@@ -1320,8 +1324,8 @@
                     liveText: 'Offline',
                     openLiveText: 'Offline',
                     closedLiveText: 'Offline',
-                    liveColor: '#f23645',
-                    liveTitle: 'MT5 Offline',
+                    liveColor: theme.muted,
+                    liveTitle: activeAcc ? 'MT5 Offline — click to inspect or reconnect' : 'No MT5 account added — click to connect',
                     badge: '',
                     subBadge: '',
                     algoOff: false,
@@ -1329,11 +1333,48 @@
                 });
             }
 
-            const pt = window.PaperTrading;
-            const paperPos = (pt && typeof pt.getPositions === 'function') ? pt.getPositions().length : 0;
+            const fyersSnap = this.getBrokerSnapshot('fyers');
+            if (fyersSnap.connected && fyersSnap.targetAccount) {
+                const fName = String(fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
+                const fCnt = fyersSnap.positions.length + fyersSnap.orders.length;
+                dock.updateTabLiveText('fyers', {
+                    liveText: fName,
+                    openLiveText: fName,
+                    closedLiveText: fName,
+                    liveColor: '#089981',
+                    liveTitle: `Fyers Online · ${fName}`,
+                    badge: fCnt > 0 ? String(fCnt) : ''
+                });
+            } else {
+                dock.updateTabLiveText('fyers', {
+                    liveText: 'Offline',
+                    openLiveText: 'Offline',
+                    closedLiveText: 'Offline',
+                    liveColor: theme.muted,
+                    liveTitle: fyersSnap.accounts.length > 0 ? 'Fyers Offline / Token Expired — click to refresh' : 'No Fyers account added — click to connect',
+                    badge: ''
+                });
+            }
+
+            const paperSnap = this.getBrokerSnapshot('paper');
+            const paperCnt = paperSnap.positions.length + paperSnap.orders.length;
+            const paperPnl = Number(paperSnap.unrealizedPnl || 0);
+            const paperPnlTxt = Math.abs(paperPnl) >= 0.005 ? ` (${fmtSignedMoney(paperPnl, '$')})` : '';
+            const paperEqTxt = `$${fmtNum(paperSnap.equity)}${paperPnlTxt}`;
+            const showPaperLive = Boolean(dock.activeTabId === 'paper' || paperCnt > 0);
             dock.updateTabLiveText('paper', {
-                badge: paperPos > 0 ? String(paperPos) : ''
+                liveText: showPaperLive ? paperEqTxt : '',
+                openLiveText: paperEqTxt,
+                closedLiveText: showPaperLive ? paperEqTxt : '',
+                liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : theme.text,
+                liveTitle: `Paper Trading · Equity ${paperEqTxt}`,
+                badge: paperCnt > 0 ? String(paperCnt) : ''
             });
+
+            if (!this._syncingAvailability && typeof dock.syncActiveTabForAvailability === 'function') {
+                this._syncingAvailability = true;
+                try { dock.syncActiveTabForAvailability(); } finally { this._syncingAvailability = false; }
+            }
         }
 
         getPropEvaluation(brokerKey, snap) {
@@ -4289,10 +4330,11 @@
         }
 
         bindLiveListeners() {
-            ['mt5_accounts_updated', 'mt5_positions_updated', 'mt5_orders_updated', 'fyers_accounts_updated'].forEach((evName) => {
+            ['mt5_accounts_updated', 'mt5_positions_updated', 'mt5_orders_updated', 'fyers_accounts_updated', 'fyers_connection_status', 'fyers_accounts_migrated', 'fyers_token_refreshed'].forEach((evName) => {
                 window.addEventListener(evName, () => {
                     if (evName === 'mt5_accounts_updated') this._triggerEagerAccountHydration();
                     this.scheduleRefresh(evName.startsWith('fyers') ? 'fyers' : 'mt5');
+                    this.syncBadgesToDock();
                 });
             });
             if (window.MT5API && typeof window.MT5API.onPositionUpdate === 'function') {

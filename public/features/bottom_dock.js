@@ -21,6 +21,8 @@
             this.tabOrder = [];
             this.tabEls = new Map(); // id -> { btn, titleEl, liveEl, badgeEl, subEl }
             this.activeTabId = 'mt5';
+            this.userSelectedTabId = null;
+            this._inspectingUnavailableTabId = null;
             this.isOpen = false;
             this.isFullscreen = false;
             this.height = 310;
@@ -57,6 +59,9 @@
                 if (typeof parsed.activeTabId === 'string' && parsed.activeTabId) {
                     this.activeTabId = parsed.activeTabId;
                 }
+                if (typeof parsed.userSelectedTabId === 'string' && parsed.userSelectedTabId) {
+                    this.userSelectedTabId = parsed.userSelectedTabId;
+                }
                 if (typeof parsed.isOpen === 'boolean') {
                     this.isOpen = parsed.isOpen;
                 }
@@ -70,6 +75,7 @@
             try {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify({
                     activeTabId: this.activeTabId,
+                    userSelectedTabId: this.userSelectedTabId || null,
                     isOpen: this.isOpen,
                     height: Math.round(this.height || 310)
                 }));
@@ -630,7 +636,7 @@
                         if (bp && bp.subTabs) {
                             bp.subTabs.mt5 = subId;
                         }
-                        this.openTab('mt5');
+                        this.openTab('mt5', { userInitiated: true });
                         if (bp && typeof bp.renderOrPatch === 'function') {
                             bp.renderOrPatch('mt5', true);
                         }
@@ -732,14 +738,73 @@
             });
         }
 
-        getPreferredBrokerTabId() {
-            const eng = window.TradingEngine;
-            const ui = window.TradeUIInstance;
-            if (eng && typeof eng.getActiveBrokerKey === 'function') {
-                const k = eng.getActiveBrokerKey(ui && ui.currentSymbol);
-                if (this.tabs.has(k)) return k;
+        getBrokerOnlineFlags() {
+            const mt5Api = window.MT5API;
+            const mt5Acc = mt5Api && typeof mt5Api.getActiveAccount === 'function'
+                ? mt5Api.getActiveAccount()
+                : (mt5Api && Array.isArray(mt5Api.accounts) ? mt5Api.accounts[0] : null);
+            const mt5Online = Boolean(
+                mt5Api && mt5Api.isConnected && mt5Acc &&
+                mt5Acc.connected !== false && mt5Acc.is_connected !== false
+            );
+            const fApi = window.FyersAPI;
+            const fAcc = fApi && typeof fApi.getActiveAccount === 'function' ? fApi.getActiveAccount() : null;
+            const fExp = Boolean(!fAcc || (fApi && typeof fApi.isAccountExpired === 'function' && fApi.isAccountExpired(fAcc)));
+            const fyersOnline = Boolean(fAcc && !fExp);
+            return { mt5Online, fyersOnline };
+        }
+
+        isTabAvailable(id) {
+            if (!id || !this.tabs.has(id)) return false;
+            const tab = this.tabs.get(id);
+            if (!tab || !tab.visible) return false;
+            if (id === 'mt5') return this.getBrokerOnlineFlags().mt5Online;
+            if (id === 'fyers') return this.getBrokerOnlineFlags().fyersOnline;
+            if (id === 'paper') return true;
+            if (id === 'strategy') {
+                const st = window.StrategyTesterUI;
+                return Boolean(this.hasActiveStrategy() && !(st && st.isDetached));
             }
-            return 'mt5';
+            return Boolean(tab.visible);
+        }
+
+        getPreferredBrokerTabId() {
+            const { mt5Online, fyersOnline } = this.getBrokerOnlineFlags();
+            if (mt5Online && fyersOnline) return 'mt5';
+            if (mt5Online) return 'mt5';
+            if (fyersOnline) return 'fyers';
+            return 'paper';
+        }
+
+        resolvePreferredTabId() {
+            if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
+                return this.userSelectedTabId;
+            }
+            return this.getPreferredBrokerTabId();
+        }
+
+        syncActiveTabForAvailability() {
+            if (this._inspectingUnavailableTabId) {
+                if (this._inspectingUnavailableTabId === this.activeTabId && !this.isTabAvailable(this._inspectingUnavailableTabId)) {
+                    return;
+                }
+                if (this.isTabAvailable(this._inspectingUnavailableTabId)) {
+                    this._inspectingUnavailableTabId = null;
+                }
+            }
+            const desiredId = this.resolvePreferredTabId();
+            if (!desiredId || desiredId === this.activeTabId) return;
+            this.activeTabId = desiredId;
+            this.applyTheme();
+            this.renderTabs(false);
+            if (this.isOpen) {
+                this.mountTab(desiredId);
+            }
+            this.updateWindowButtons();
+            this.saveState();
+            if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
+                window.TVBrokerPanel.syncBadgesToDock();
+            }
         }
 
         hasActiveStrategy() {
@@ -752,15 +817,17 @@
 
         applyInitialExistingPanels() {
             const st = window.StrategyTesterUI;
+            let forcedOpenStrategy = false;
             if (st && st.container && this.hasActiveStrategy()) {
                 this.syncStrategyTab({ name: st.currentData && st.currentData.strategyName, detached: st.isDetached });
                 if (!st.isDetached && st.container.style.display !== 'none' && !st.isCollapsed) {
                     this.activeTabId = 'strategy';
                     this.isOpen = true;
+                    forcedOpenStrategy = true;
                 }
             }
-            if (!this.tabs.has(this.activeTabId)) {
-                this.activeTabId = this.getPreferredBrokerTabId();
+            if (!forcedOpenStrategy) {
+                this.activeTabId = this.resolvePreferredTabId();
             }
             if (this.isOpen) {
                 this.mountTab(this.activeTabId);
@@ -802,11 +869,11 @@
                 const isFloatingStrategy = tab.id === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
                 const isActive = tab.id === this.activeTabId;
                 if (isFloatingStrategy) {
-                    this.openTab('strategy');
+                    this.openTab('strategy', { userInitiated: true });
                 } else if (isActive && this.isOpen) {
                     this.collapse();
                 } else {
-                    this.openTab(tab.id);
+                    this.openTab(tab.id, { userInitiated: true });
                 }
             });
 
@@ -966,11 +1033,15 @@
             }
         }
 
-        openTab(id) {
-            const targetId = this.tabs.has(id) ? id : this.getPreferredBrokerTabId();
+        openTab(id, opts = {}) {
+            const targetId = this.tabs.has(id) ? id : this.resolvePreferredTabId();
             const tab = this.tabs.get(targetId);
             if (!tab) return;
             if (!tab.visible) tab.visible = true;
+            if (opts && opts.userInitiated) {
+                this.userSelectedTabId = targetId;
+                this._inspectingUnavailableTabId = this.isTabAvailable(targetId) ? null : targetId;
+            }
             const wasSame = this.isOpen && this.activeTabId === targetId;
             this.activeTabId = targetId;
             this.isOpen = true;
@@ -980,6 +1051,8 @@
                 this.mountTab(targetId);
                 this.updateWindowButtons();
                 this.syncLayout();
+                this.saveState();
+            } else if (opts && opts.userInitiated) {
                 this.saveState();
             }
         }
@@ -1243,15 +1316,17 @@
                     st.container.style.display = 'flex';
                 }
                 if (this.activeTabId === 'strategy') {
-                    this.openTab(this.getPreferredBrokerTabId());
+                    this.openTab(this.resolvePreferredTabId());
                 }
                 return;
             }
 
             if (isVis && activate && !isDet) {
-                this.openTab('strategy');
+                this.openTab('strategy', { userInitiated: true });
             } else if (!isVis && this.activeTabId === 'strategy') {
-                this.openTab(this.getPreferredBrokerTabId());
+                this.syncActiveTabForAvailability();
+            } else {
+                this.syncActiveTabForAvailability();
             }
         }
 
@@ -1337,6 +1412,9 @@
                     visible: list.length > 0 || this.hasActiveStrategy(),
                     name: (d && d.activeStrategy) || list[0]
                 });
+            });
+            ['mt5_accounts_updated', 'fyers_connection_status', 'fyers_accounts_migrated', 'fyers_token_refreshed'].forEach((evName) => {
+                window.addEventListener(evName, () => this.syncActiveTabForAvailability());
             });
             window.addEventListener('resize', () => {
                 this.syncResponsiveStatusSlot();
