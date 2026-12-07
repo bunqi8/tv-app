@@ -231,6 +231,34 @@
             return raw.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
         }
 
+        getActiveCdn() {
+            if (typeof window !== 'undefined' && window.TV_APP_CDN) {
+                return String(window.TV_APP_CDN).toLowerCase() === 'hf' ? 'hf' : 'gh';
+            }
+            try {
+                const q = new URLSearchParams(window.location.search).get('tv_cdn') || '';
+                if (/^(hf|huggingface)$/i.test(q.trim())) return 'hf';
+                if (/^(gh|github|default)$/i.test(q.trim())) return 'gh';
+                const saved = (localStorage.getItem('tv_app_cdn_origin') || '').trim().toLowerCase();
+                if (saved === 'hf' || saved === 'gh') return saved;
+                if (/\.hf\.space$/i.test(window.location.hostname || '')) return 'hf';
+            } catch (_) {}
+            return 'gh';
+        }
+
+        switchCdn(cdn) {
+            const target = String(cdn || '').trim().toLowerCase() === 'hf' ? 'hf' : 'gh';
+            try {
+                localStorage.removeItem('tv_app_ver');
+                localStorage.setItem('tv_app_cdn_origin', target);
+                const url = new URL(window.location.href);
+                url.searchParams.set('tv_cdn', target);
+                window.location.href = url.toString();
+            } catch (_) {
+                window.location.reload();
+            }
+        }
+
         switchToSlug(slug) {
             const clean = String(slug || '').trim();
             try {
@@ -312,6 +340,7 @@
 
         renderSectionHtml(activeBranch, esc) {
             const curPreview = (typeof window !== 'undefined' && window.TV_APP_PREVIEW) ? String(window.TV_APP_PREVIEW) : '';
+            const curCdn = this.getActiveCdn();
             const opts = (this.previews || []).map((pr) => {
                 const sel = (curPreview === pr.slug || activeBranch === pr.branch) ? 'selected' : '';
                 return `<option value="${esc(pr.slug)}" ${sel}>${esc(pr.branch)} (${esc(pr.short_sha || '')})</option>`;
@@ -330,6 +359,14 @@
                     </select>
                     <button id="tv-commit-branch-apply" type="button" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
                 </div>
+                <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">CDN:</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <select id="tv-commit-cdn-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:195px;">
+                        <option value="gh" ${curCdn === 'gh' ? 'selected' : ''}>GitHub Pages (Primary)</option>
+                        <option value="hf" ${curCdn === 'hf' ? 'selected' : ''}>HF Mirror (Instant)</option>
+                    </select>
+                    <button id="tv-commit-cdn-apply" type="button" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Use</button>
+                </div>
             `;
         }
 
@@ -340,6 +377,13 @@
                 btn.onclick = () => {
                     const sel = document.getElementById('tv-commit-branch-sel');
                     this.switchToSlug(sel ? sel.value : '');
+                };
+            }
+            const cdnBtn = document.getElementById('tv-commit-cdn-apply');
+            if (cdnBtn) {
+                cdnBtn.onclick = () => {
+                    const sel = document.getElementById('tv-commit-cdn-sel');
+                    this.switchCdn(sel ? sel.value : 'gh');
                 };
             }
             document.querySelectorAll('.tv-bs-match-ui-btn').forEach((mBtn) => {
