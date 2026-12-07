@@ -209,6 +209,96 @@
         return cur;
     }
 
+    /**
+     * Dynamically compute minimal covering CIDRs strictly from unique IPv4 addresses
+     * within the `minPrefix` safety cap (e.g. /19). Isolated IPs expand to /`newPrefix` (default /24).
+     */
+    function computeDynamicCidrsFromIps(ipEntries, {
+        minPrefix = 19,
+        newPrefix = 24,
+        ports = '22,3389',
+    } = {}) {
+        const cleanMin = Math.min(30, Math.max(8, Number(minPrefix) || 19));
+        const cleanSeedPref = Math.min(32, Math.max(cleanMin, Number(newPrefix) || 24));
+        const defPorts = mergePortStrings(ports || '22,3389', '') || '22,3389';
+
+        const byIp = new Map();
+        for (const item of (ipEntries || [])) {
+            const rawIp = typeof item === 'string'
+                ? item.trim()
+                : (item && item.ip ? String(item.ip).trim() : (item && item.cidr ? String(item.cidr).split('/')[0].trim() : ''));
+            if (!isPublicIpv4(rawIp)) continue;
+            const prev = byIp.get(rawIp);
+            const itemPorts = (item && typeof item === 'object' && item.ports) ? item.ports : defPorts;
+            const itemDesc = (item && typeof item === 'object' && item.desc) ? String(item.desc) : '';
+            if (!prev) {
+                byIp.set(rawIp, { ip: rawIp, ports: itemPorts, desc: itemDesc });
+            } else if (!prev.desc && itemDesc) {
+                prev.desc = itemDesc;
+            }
+        }
+        if (byIp.size === 0) return [];
+
+        const initial = Array.from(byIp.values()).map((entry) => {
+            const seed = parseCidr(`${entry.ip}/${cleanSeedPref}`);
+            return {
+                ...seed,
+                proto: 'TCP',
+                ports: entry.ports || defPorts,
+                desc: 'Dynamic CIDR',
+            };
+        });
+        let cur = consolidateRules(initial, { preserveStrict32: false });
+
+        while (cur.length > 1) {
+            let best = null;
+            for (let i = 0; i < cur.length; i++) {
+                for (let j = i + 1; j < cur.length; j++) {
+                    const a = cur[i];
+                    const b = cur[j];
+                    const merged = minimalCommonSupernet(a, ipToUint32(uint32ToIp(b.base)));
+                    // minimalCommonSupernet expects rule + uint32; cover full span of both blocks cleanly
+                    const maskHi = merged.mask;
+                    const coversBoth = ((b.base & maskHi) >>> 0) === merged.base && merged.prefix <= Math.min(a.prefix, b.prefix);
+                    const fullMerged = coversBoth
+                        ? merged
+                        : (() => {
+                            let p = Math.min(a.prefix, b.prefix);
+                            while (p > 0) {
+                                const m = prefixToMask(p);
+                                if (((a.base & m) >>> 0) === ((b.base & m) >>> 0)) {
+                                    return parseCidr(`${uint32ToIp((a.base & m) >>> 0)}/${p}`);
+                                }
+                                p--;
+                            }
+                            return parseCidr('0.0.0.0/0');
+                        })();
+                    if (fullMerged.prefix < cleanMin) continue;
+                    const absorbed = cur.filter((c) => cidrContainsCidr(fullMerged, c));
+                    const coveredIps = absorbed.reduce((acc, c) => acc + c.size, 0);
+                    const addedIps = Math.max(0, fullMerged.size - coveredIps);
+                    if (
+                        !best ||
+                        addedIps < best.addedIps ||
+                        (addedIps === best.addedIps && fullMerged.prefix > best.merged.prefix)
+                    ) {
+                        best = { merged: fullMerged, absorbed, addedIps };
+                    }
+                }
+            }
+            if (!best) break;
+            const remaining = cur.filter((c) => !cidrContainsCidr(best.merged, c));
+            const mergedPorts = best.absorbed.reduce((acc, c) => mergePortStrings(acc, c.ports), defPorts);
+            cur = consolidateRules([
+                ...remaining,
+                { cidr: best.merged.cidr, proto: 'TCP', ports: mergedPorts, desc: 'Dynamic CIDR' },
+            ], { preserveStrict32: false });
+        }
+
+        cur.sort((a, b) => (a.base - b.base) || (a.prefix - b.prefix));
+        return cur;
+    }
+
     // ---------------- Port Matching & OCI Table Parser ----------------
 
     function parsePortSpec(spec) {
@@ -571,6 +661,7 @@
             securityListOcid: '',
             scriptUse24: false,
             strictPruneCidrs: true,
+            cloudSyncedSig: '',
             retiredPendingIps: [],
             archivedCidrs: [],
             syncedRetiredIps: [],
@@ -734,6 +825,7 @@
         securityListOcid = '',
         strictExactOnly = false,
         pruneWideCidrs = false,
+        enforceMode = 'append',
     } = {}) {
         const cleanCidrs = [];
         for (const c of cidrs) {
@@ -741,6 +833,11 @@
             if (p && !cleanCidrs.includes(p.cidr)) cleanCidrs.push(p.cidr);
         }
         if (cleanCidrs.length === 0) return '';
+
+        const modeNorm = (enforceMode === 'strict' || (enforceMode === 'append' && (strictExactOnly || pruneWideCidrs)))
+            ? 'strict'
+            : (enforceMode === 'cidr' ? 'cidr' : 'append');
+        const effectiveStrictExact = modeNorm === 'strict' || Boolean(strictExactOnly);
 
         const pSpec = parsePortSpec(targetPorts);
         const portRanges = pSpec.all
@@ -764,8 +861,10 @@
             'import ipaddress, json, os, subprocess, sys, tempfile',
             `TARGETS = [${targetsPy}]`,
             `TARGET_RANGES = [${targetRangesPy}]`,
-            `STRICT_EXACT = ${strictExactOnly ? 'True' : 'False'}`,
-            `PRUNE_WIDE = ${pruneWideCidrs ? 'True' : 'False'}`,
+            `ENFORCE_MODE = ${JSON.stringify(modeNorm)}`,
+            `STRICT_EXACT = ${effectiveStrictExact ? 'True' : 'False'}`,
+            `PRUNE_WIDE = ${modeNorm === 'strict' || pruneWideCidrs ? 'True' : 'False'}`,
+            `PRUNE_32 = ${modeNorm === 'cidr' ? 'True' : 'False'}`,
             ...buildOciInstanceResolverPyLines(),
             ...buildOciRuleExportPyLines(),
             'sl_id = sys.argv[1].strip()',
@@ -828,21 +927,24 @@
             '    existing.append(rule)',
             '    added.append(f"{cidr} port {lo}-{hi}" if lo is not None else f"{cidr} all TCP")',
             'pruned = []',
-            'if PRUNE_WIDE:',
+            'if PRUNE_WIDE or PRUNE_32:',
             '    kept = []',
             '    for r in existing:',
             '        st = r.get("source-type")',
             '        proto = str(r.get("protocol", "")).lower()',
             '        src = str(r.get("source") or "").strip()',
-            '        remove_wide = False',
+            '        remove_rule = False',
             '        if st in (None, "CIDR_BLOCK") and src and proto in ("6", "all") and ports_overlap_target(r, proto):',
             '            try:',
             '                rnet = ipaddress.ip_network(src, strict=False)',
-            '                if rnet.version == 4 and 0 < rnet.prefixlen < 32:',
-            '                    remove_wide = True',
+            '                if rnet.version == 4:',
+            '                    if PRUNE_WIDE and 0 < rnet.prefixlen < 32:',
+            '                        remove_rule = True',
+            '                    elif PRUNE_32 and rnet.prefixlen == 32:',
+            '                        remove_rule = True',
             '            except Exception:',
             '                pass',
-            '        if remove_wide:',
+            '        if remove_rule:',
             '            pruned.append(src)',
             '        else:',
             '            kept.append(r)',
@@ -850,7 +952,8 @@
             'if not added and not pruned:',
             '    print("All target rules already covered in OCI; 0 changes made.", file=sys.stderr)',
             'else:',
-            '    print(f"Updating OCI SL: +{len(added)} added {added}, -{len(pruned)} wide CIDR(s) pruned {pruned}", file=sys.stderr)',
+            '    prune_lbl = "/32 IP(s)" if PRUNE_32 else "wide CIDR(s)"',
+            '    print(f"Updating OCI SL [{ENFORCE_MODE}]: +{len(added)} added {added}, -{len(pruned)} {prune_lbl} pruned {pruned}", file=sys.stderr)',
             '    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:',
             '        json.dump(existing, tf)',
             '        tmp_path = tf.name',
@@ -943,15 +1046,7 @@
                 const parsedArchived = Array.isArray(parsed.archivedCidrs) ? [...parsed.archivedCidrs] : [];
                 let loadedRules = consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: rawMode === 'strict' });
                 if (rawMode === 'strict') {
-                    const wide = loadedRules.filter((r) => r.prefix > 0 && r.prefix < 32);
-                    if (wide.length > 0) {
-                        for (const w of wide) {
-                            if (!parsedArchived.some((a) => a && a.cidr === w.cidr)) {
-                                parsedArchived.unshift({ cidr: w.cidr, ports: w.ports || def.targetPorts, desc: w.desc || 'Archived CIDR', archivedAt: Date.now() });
-                            }
-                        }
-                        loadedRules = loadedRules.filter((r) => r.prefix === 32);
-                    }
+                    loadedRules = loadedRules.filter((r) => r.prefix === 32);
                 }
                 return {
                     ...def,
@@ -964,6 +1059,7 @@
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
                     dismissedIp: '',
                     strictPruneCidrs: true,
+                    cloudSyncedSig: String(parsed.cloudSyncedSig || ''),
                     retiredPendingIps: Array.isArray(parsed.retiredPendingIps) ? parsed.retiredPendingIps : [],
                     archivedCidrs: parsedArchived,
                     syncedRetiredIps: Array.isArray(parsed.syncedRetiredIps) ? parsed.syncedRetiredIps : [],
@@ -1253,34 +1349,9 @@
             }
         }
 
-        _archiveRemovedCidrs(oldRules, nextRules) {
-            const nextCidrs = new Set((nextRules || []).map((r) => r && r.cidr).filter(Boolean));
-            const archived = Array.isArray(this.state.archivedCidrs) ? [...this.state.archivedCidrs] : [];
-            let changed = false;
-            for (const r of (oldRules || [])) {
-                if (!r || !r.cidr || r.prefix <= 0 || r.prefix >= 32) continue;
-                if (nextCidrs.has(r.cidr)) continue;
-                if (!archived.some((a) => a && a.cidr === r.cidr)) {
-                    archived.unshift({
-                        cidr: r.cidr,
-                        ports: r.ports || this.state.targetPorts || '22,3389',
-                        desc: r.desc || 'Archived CIDR',
-                        archivedAt: Date.now(),
-                    });
-                    changed = true;
-                }
-                if (this._unlockedHistory && !this._unlockedHistory.cidrs.some((c) => c.cidr === r.cidr)) {
-                    this._unlockedHistory.cidrs = [
-                        { cidr: r.cidr, ports: r.ports || this.state.targetPorts || '22,3389', desc: r.desc || 'Archived CIDR', archivedAt: Date.now() },
-                        ...this._unlockedHistory.cidrs,
-                    ];
-                    this._vaultUnlockTick++;
-                }
-            }
-            if (changed) {
-                this.state.archivedCidrs = archived;
-            }
-            return changed;
+        _archiveRemovedCidrs() {
+            // Legacy no-op: CIDRs are now computed dynamically from unique IPs; no new CIDRs are archived on toggle.
+            return false;
         }
 
         async _syncVaultBackground() {
@@ -1292,14 +1363,13 @@
             const collectPending = () => {
                 const liveIp = String(this.state.lastIp || '').trim();
                 const syncedIpSet = new Set(this.state.syncedRetiredIps || []);
-                const syncedCidrSet = new Set(this.state.syncedArchivedCidrs || []);
                 return {
                     liveIp,
                     ipsToAdd: (this.state.retiredPendingIps || []).filter((x) => x && x.ip && x.ip !== liveIp && !syncedIpSet.has(x.ip)),
-                    cidrsToAdd: (this.state.archivedCidrs || []).filter((x) => x && x.cidr && !syncedCidrSet.has(x.cidr)),
+                    cidrsToAdd: [],
                 };
             };
-            if (collectPending().ipsToAdd.length === 0 && collectPending().cidrsToAdd.length === 0) return null;
+            if (collectPending().ipsToAdd.length === 0) return null;
 
             this._vaultSyncInFlight = true;
             this._vaultSyncQueued = false;
@@ -1366,17 +1436,10 @@
                     ...localRules.filter((r) => r.prefix === 32).map((r) => ({
                         ip: r.cidr.split('/')[0],
                         ports: r.ports || this.state.targetPorts || '22,3389',
-                        desc: r.desc || 'Strict IP',
+                        desc: r.desc || 'Saved IP',
                     })),
                 ].filter((x) => x && x.ip && x.ip !== liveIp);
-                const seedCidrs = [
-                    ...(this.state.archivedCidrs || []),
-                    ...localRules.filter((r) => r.prefix > 0 && r.prefix < 32).map((r) => ({
-                        cidr: r.cidr,
-                        ports: r.ports || this.state.targetPorts || '22,3389',
-                        desc: r.desc || 'CIDR Rule',
-                    })),
-                ];
+                const seedCidrs = [];
                 const created = await root.TVOciIpVault.createGistVault({
                     password,
                     hint,
@@ -1580,15 +1643,157 @@
                 ? this._unlockedHistory.cidrs
                 : (this.state.archivedCidrs || []);
             if (pool.length === 0) {
-                this.lastStatusMsg = 'No archived CIDRs to restore.';
+                this.lastStatusMsg = 'No legacy CIDRs to merge.';
                 this.render();
                 return;
             }
             this.state.mode = 'cidr';
             this._applyRuleList([
                 ...(this.state.rules || []),
-                ...pool.map((c) => ({ cidr: c.cidr, proto: 'TCP', ports: c.ports || this.state.targetPorts || '22,3389', desc: c.desc || 'Restored CIDR' })),
-            ], `Restored ${pool.length} archived CIDR(s) to CIDR mode.`);
+                ...pool.map((c) => ({ cidr: c.cidr, proto: 'TCP', ports: c.ports || this.state.targetPorts || '22,3389', desc: c.desc || 'Legacy CIDR' })),
+            ], `Merged ${pool.length} legacy CIDR(s) into CIDR mode.`);
+        }
+
+        _collectKnownIps() {
+            const portsDef = mergePortStrings(this.state.targetPorts || '22,3389', '') || '22,3389';
+            const map = new Map();
+            const put = (rawIp, source, ports, desc, isLive = false) => {
+                const ip = String(rawIp || '').trim();
+                if (!isPublicIpv4(ip)) return;
+                const existing = map.get(ip);
+                if (!existing) {
+                    map.set(ip, {
+                        ip,
+                        cidr: `${ip}/32`,
+                        ports: mergePortStrings(ports || portsDef, '') || portsDef,
+                        desc: desc || (isLive ? 'Current IP' : source),
+                        source,
+                        isLive: Boolean(isLive),
+                    });
+                } else {
+                    if (isLive) {
+                        existing.isLive = true;
+                        existing.source = 'Live';
+                    }
+                    if (source === 'Vault' && existing.source !== 'Live') {
+                        existing.inVault = true;
+                    }
+                    if (!existing.desc && desc) existing.desc = desc;
+                }
+            };
+            if (isPublicIpv4(this.state.lastIp)) {
+                put(this.state.lastIp, 'Live', portsDef, 'Current IP (local only)', true);
+            }
+            for (const r of (this.state.rules || [])) {
+                const p = parseCidr(r && r.cidr ? r.cidr : r);
+                if (p && p.prefix === 32) {
+                    put(p.cidr.split('/')[0], 'Local', r.ports || portsDef, r.desc || 'Saved IP');
+                }
+            }
+            for (const item of (this.state.retiredPendingIps || [])) {
+                if (item && item.ip) {
+                    put(item.ip, 'Local', item.ports || portsDef, item.desc || 'Pending Seal');
+                }
+            }
+            if (this._unlockedHistory && Array.isArray(this._unlockedHistory.ips)) {
+                for (const item of this._unlockedHistory.ips) {
+                    if (item && item.ip) {
+                        put(item.ip, 'Vault', item.ports || portsDef, item.desc || 'Vault History');
+                    }
+                }
+            }
+            return Array.from(map.values());
+        }
+
+        _buildModeTargets() {
+            const mode = this.state.mode === 'cidr' ? 'cidr' : 'strict';
+            const targetPorts = mergePortStrings(this.state.targetPorts || '22,3389', '') || '22,3389';
+            const minPrefix = Number(this.state.minPrefix) || 19;
+            const newPrefix = Number(this.state.newPrefix) || 24;
+            const knownIps = this._collectKnownIps();
+
+            const legacyManualWide = [];
+            for (const r of (this.state.rules || [])) {
+                const p = parseCidr(r && r.cidr ? r.cidr : r);
+                if (p && p.prefix > 0 && p.prefix < 32) {
+                    legacyManualWide.push({
+                        ...p,
+                        proto: 'TCP',
+                        ports: mergePortStrings(r.ports || targetPorts, '') || targetPorts,
+                        desc: r.desc || 'Imported CIDR',
+                    });
+                }
+            }
+
+            let targetRules;
+            if (mode === 'strict') {
+                targetRules = knownIps.map((k) => ({
+                    ...parseCidr(k.cidr),
+                    proto: 'TCP',
+                    ports: k.ports || targetPorts,
+                    desc: k.desc,
+                    source: k.source,
+                    isLive: k.isLive,
+                    inVault: Boolean(k.inVault),
+                }));
+            } else {
+                const dynamicCidrs = computeDynamicCidrsFromIps(knownIps, {
+                    minPrefix,
+                    newPrefix,
+                    ports: targetPorts,
+                });
+                const combined = legacyManualWide.length > 0
+                    ? consolidateRules([...dynamicCidrs, ...legacyManualWide], { preserveStrict32: false })
+                    : dynamicCidrs;
+                const liveIp = isPublicIpv4(this.state.lastIp) ? String(this.state.lastIp).trim() : '';
+                const liveUint = liveIp ? ipToUint32(liveIp) : 0;
+                targetRules = combined.map((c) => ({
+                    ...c,
+                    coversLive: Boolean(liveIp && cidrContainsIp(c, liveUint)),
+                }));
+            }
+
+            const targetCidrs = targetRules.map((r) => r.cidr);
+            const targetSig = `${mode}|${targetPorts}|${mode === 'cidr' ? minPrefix : 32}|${targetCidrs.join(',')}`;
+            const needsSync = targetCidrs.length > 0 && targetSig !== (this.state.cloudSyncedSig || '');
+            return {
+                mode,
+                targetPorts,
+                minPrefix,
+                knownIps,
+                targetRules,
+                targetCidrs,
+                targetSig,
+                needsSync,
+            };
+        }
+
+        markCloudSynced(targetsInfo = null) {
+            const info = targetsInfo || this._buildModeTargets();
+            if (this.state.lastIp && isPublicIpv4(this.state.lastIp)) {
+                const liveCidr = `${this.state.lastIp}/32`;
+                const cur = Array.isArray(this.state.rules) ? [...this.state.rules] : [];
+                if (!cur.some((r) => r && r.cidr === liveCidr)) {
+                    cur.unshift({ cidr: liveCidr, proto: 'TCP', ports: this.state.targetPorts || '22,3389', desc: 'Current IP' });
+                    this.state.rules = consolidateRules(cur, { preserveStrict32: this.state.mode === 'strict' });
+                }
+            }
+            this.state.cloudSyncedSig = info.targetSig;
+            this.state.dismissedIp = '';
+            this._saveState();
+            this.lastStatusMsg = `Marked ${info.mode === 'strict' ? 'Strict IPs' : 'Dynamic CIDRs'} (${info.targetCidrs.length}) synced with OCI.`;
+            this.render();
+        }
+
+        _removeSavedIp(ipStr) {
+            const ip = String(ipStr || '').trim();
+            if (!isPublicIpv4(ip)) return;
+            const cidr32 = `${ip}/32`;
+            this.state.rules = (this.state.rules || []).filter((r) => r && r.cidr !== cidr32);
+            this.state.retiredPendingIps = (this.state.retiredPendingIps || []).filter((x) => x && x.ip !== ip);
+            this._saveState();
+            this.lastStatusMsg = `Removed ${cidr32} from local saved IPs.`;
+            this.render();
         }
 
         _isBridgeConfigured() {
@@ -2091,26 +2296,13 @@
 
         _applyRuleList(newRules, statusMsg) {
             const isStrict = this.state.mode === 'strict';
-            const oldRules = consolidateRules(this.state.rules || [], { preserveStrict32: true });
             const rawNext = consolidateRules(newRules, { preserveStrict32: isStrict });
             const nextRules = isStrict ? rawNext.filter((r) => r.prefix === 32) : rawNext;
-            const droppedWide = isStrict ? rawNext.filter((r) => r.prefix > 0 && r.prefix < 32) : [];
-            const archivedFromOld = this._archiveRemovedCidrs(oldRules, nextRules);
-            const archivedFromNew = this._archiveRemovedCidrs(rawNext, nextRules);
-            const archivedChanged = archivedFromOld || archivedFromNew;
             this.state.rules = nextRules;
             this.state.dismissedIp = '';
             this._saveState();
-            if (archivedChanged) {
-                this._syncVaultBackground();
-            }
-            if (isStrict && droppedWide.length > 0 && !statusMsg) {
-                this.lastStatusMsg = `Archived ${droppedWide.length} CIDR(s); keeping ${nextRules.length} strict /32 IP(s).`;
-            } else if (isStrict && droppedWide.length > 0) {
-                this.lastStatusMsg = `${statusMsg} (archived ${droppedWide.length} CIDR(s) to History)`;
-            } else {
-                this.lastStatusMsg = statusMsg || `Saved ${this.state.rules.length} consolidated rule(s).`;
-            }
+            this._syncVaultBackground();
+            this.lastStatusMsg = statusMsg || `Saved ${this.state.rules.length} rule(s).`;
             this.render();
         }
 
@@ -2121,38 +2313,14 @@
             this.state.dismissedIp = '';
             if (target === 'strict') {
                 this.state.strictPruneCidrs = true;
-                this.scriptMode = 'append';
-                const current = consolidateRules(this.state.rules || [], { preserveStrict32: true });
-                const strictOnly = current.filter((r) => r.prefix === 32);
-                const wideCount = current.filter((r) => r.prefix > 0 && r.prefix < 32).length;
-                if (this._unlockedHistory && Array.isArray(this._unlockedHistory.ips)) {
-                    for (const item of this._unlockedHistory.ips) {
-                        if (item && isPublicIpv4(item.ip) && !strictOnly.some((r) => r.cidr === `${item.ip}/32`)) {
-                            strictOnly.push({ cidr: `${item.ip}/32`, proto: 'TCP', ports: item.ports || this.state.targetPorts || '22,3389', desc: item.desc || 'Vault IP' });
-                        }
-                    }
-                }
-                const archivedChanged = this._archiveRemovedCidrs(current, strictOnly);
-                this.state.rules = consolidateRules(strictOnly, { preserveStrict32: true });
-                this._saveState();
-                if (archivedChanged) this._syncVaultBackground();
-                this.lastStatusMsg = wideCount > 0
-                    ? `Strict IP mode: archived ${wideCount} CIDR(s). Copy Strict Script to delete Cloud CIDRs & keep /32 IPs only.`
-                    : `Strict IP mode (${this.state.rules.length} /32 IPs).`;
-                this.render();
-            } else {
-                const pool = (this._unlockedHistory && Array.isArray(this._unlockedHistory.cidrs) && this._unlockedHistory.cidrs.length > 0)
-                    ? this._unlockedHistory.cidrs
-                    : (this.state.archivedCidrs || []);
-                if (pool.length > 0) {
-                    this.restoreArchivedCidrsToRules();
-                } else {
-                    this.state.rules = consolidateRules(this.state.rules || [], { preserveStrict32: false });
-                    this._saveState();
-                    this.lastStatusMsg = 'CIDR mode active.';
-                    this.render();
-                }
             }
+            this.scriptMode = 'append';
+            this._saveState();
+            const info = this._buildModeTargets();
+            this.lastStatusMsg = target === 'strict'
+                ? `Strict IP mode: ${info.targetCidrs.length} /32 IP(s). Copy Strict Script to prune CIDRs & allow /32 IPs only.`
+                : `CIDR mode: ${info.targetCidrs.length} dynamic CIDR(s) from ${info.knownIps.length} unique IP(s). Copy CIDR Script to replace /32 IPs.`;
+            this.render();
         }
 
         _copyText(txt, label) {
@@ -2182,34 +2350,42 @@
             }
             if (this.pill) this.pill.style.display = 'inline-flex';
             const evalRes = evaluateGuardState(this.state, this.state.lastIp);
+            const targetsInfo = this._buildModeTargets();
             const themeAttr = this._isDarkTheme() ? 'dark' : 'light';
             if (this.pill) this.pill.setAttribute('data-theme', themeAttr);
             if (this.pop) this.pop.setAttribute('data-theme', themeAttr);
             if (this.banner) this.banner.setAttribute('data-theme', themeAttr);
 
-            // 1. Minimal Flat TradingView Pill (icon-only when idle/allowed; text only when action needed)
+            // 1. Minimal Flat TradingView Pill (icon-only when idle/synced; text only when action needed)
             if (this.pill) {
                 let dot = 'var(--oci-muted)';
                 let stateText = '';
                 let tip = 'OCI Firewall (Click to configure)';
                 this.pill.classList.toggle('is-open', Boolean(this.isPopoverOpen));
-                this.pill.classList.toggle('is-warn', Boolean(evalRes.configured && evalRes.allowed === false));
+                const actionNeeded = Boolean(this.state.lastIp && targetsInfo.needsSync && (evalRes.allowed === false || Boolean(this.state.cloudSyncedSig)));
+                this.pill.classList.toggle('is-warn', actionNeeded);
                 if (this.isChecking) {
                     dot = 'var(--oci-accent)';
                     stateText = '…';
                     tip = 'OCI Firewall: Checking IP...';
-                } else if (evalRes.configured && evalRes.allowed === true) {
-                    dot = evalRes.isZeroAll ? 'var(--oci-warn)' : 'var(--oci-ok)';
-                    stateText = evalRes.isZeroAll ? 'Open' : '';
-                    tip = evalRes.isZeroAll
-                        ? `OCI Firewall: Open 0.0.0.0/0 (${evalRes.currentIp})`
-                        : `OCI Firewall: Allowed (${evalRes.currentIp})`;
-                } else if (evalRes.configured && evalRes.allowed === false) {
+                } else if (evalRes.isZeroAll) {
                     dot = 'var(--oci-warn)';
-                    stateText = 'Fix IP';
-                    tip = `OCI Firewall: ${evalRes.currentIp} not covered`;
+                    stateText = 'Open';
+                    tip = `OCI Firewall: Open 0.0.0.0/0 (${this.state.lastIp})`;
+                } else if (this.state.lastIp && targetsInfo.targetCidrs.length > 0 && !targetsInfo.needsSync && evalRes.allowed !== false) {
+                    dot = 'var(--oci-ok)';
+                    stateText = '';
+                    tip = `OCI Firewall (${targetsInfo.mode === 'strict' ? 'Strict IP' : 'CIDR'}): Synced (${this.state.lastIp})`;
+                } else if (actionNeeded) {
+                    dot = 'var(--oci-warn)';
+                    stateText = 'Sync IP';
+                    tip = `OCI Firewall: ${this.state.lastIp} requires OCI Cloud Sync`;
+                } else if (evalRes.configured && evalRes.allowed === true) {
+                    dot = 'var(--oci-ok)';
+                    stateText = '';
+                    tip = `OCI Firewall: Allowed (${evalRes.currentIp})`;
                 } else if (this.state.lastIp) {
-                    tip = `OCI Firewall: Idle (${this.state.lastIp})`;
+                    tip = `OCI Firewall: Ready (${this.state.lastIp})`;
                 }
                 this.pill.title = tip;
                 this.pill.style.padding = stateText ? '0 8px' : '0 6px';
@@ -2218,43 +2394,48 @@
                 if (this.pill.innerHTML !== pillHtml) this.pill.innerHTML = pillHtml;
             }
 
+            const activeScriptTextMode = generateCloudShellAppendScript({
+                cidrs: targetsInfo.targetCidrs,
+                targetPorts: targetsInfo.targetPorts,
+                securityListOcid: this.state.securityListOcid || '',
+                enforceMode: targetsInfo.mode,
+            });
+
             // 2. Non-Intrusive Single-Line Toast (only rebuild when signature changes)
             if (this.banner) {
-                const showBanner = evalRes.configured && evalRes.allowed === false && this.state.dismissedIp !== evalRes.currentIp;
+                const showBanner = Boolean(
+                    this.state.lastIp &&
+                    this.state.dismissedIp !== this.state.lastIp &&
+                    targetsInfo.needsSync &&
+                    ((evalRes.configured && evalRes.allowed === false) || Boolean(this.state.cloudSyncedSig))
+                );
                 if (!showBanner) {
                     this.banner.style.display = 'none';
                     this._lastBannerSig = '';
                 } else {
-                    const copyTarget = evalRes.bestMerge
-                        ? evalRes.bestMerge.merged.cidr
-                        : (evalRes.exactNew ? evalRes.exactNew.cidr : (evalRes.newRule ? evalRes.newRule.cidr : evalRes.currentIp));
-                    const applyList = evalRes.bestMerge
-                        ? evalRes.bestMerge.resulting
-                        : evalRes.addedList;
-                    const actionLabel = evalRes.bestMerge
-                        ? `Expand → ${evalRes.bestMerge.merged.cidr}`
-                        : `Add ${copyTarget}`;
-                    const bSig = `${themeAttr}|${evalRes.currentIp}|${copyTarget}|${actionLabel}`;
+                    const scriptLabel = targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script';
+                    const bSig = `${themeAttr}|${this.state.lastIp}|${targetsInfo.targetSig}|${scriptLabel}`;
                     this.banner.style.display = 'flex';
                     if (bSig !== this._lastBannerSig) {
                         this._lastBannerSig = bSig;
                         this.banner.innerHTML = `
                             <div class="oci-ban-msg">
                                 <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
-                                <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
+                                <span>IP <code style="font-weight:600;">${this._esc(this.state.lastIp)}</code> changed · <span style="color:var(--oci-muted);">${targetsInfo.targetCidrs.length} ${targetsInfo.mode === 'strict' ? '/32 IP(s)' : 'CIDR(s)'} ready for OCI</span></span>
                             </div>
                             <div class="oci-ban-actions">
-                                <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
-                                <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
+                                ${activeScriptTextMode ? `<button id="tv-oci-ban-copy-script" type="button" class="oci-btn-primary">${scriptLabel}</button>` : ''}
+                                <button id="tv-oci-ban-synced" type="button" class="oci-btn-flat">Mark Synced</button>
                                 <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
                                 <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
                             </div>
                         `;
-                        this.banner.querySelector('#tv-oci-ban-copy').onclick = () => this._copyText(copyTarget, 'CIDR');
-                        this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated with ${copyTarget}`);
+                        const banCopy = this.banner.querySelector('#tv-oci-ban-copy-script');
+                        if (banCopy) banCopy.onclick = () => this._copyText(activeScriptTextMode, targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
+                        this.banner.querySelector('#tv-oci-ban-synced').onclick = () => this.markCloudSynced(targetsInfo);
                         this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
                         this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
-                            this.state.dismissedIp = evalRes.currentIp;
+                            this.state.dismissedIp = this.state.lastIp;
                             this._saveState();
                             this.render();
                         };
@@ -2270,10 +2451,9 @@
                     return;
                 }
                 this.pop.style.display = 'block';
-                const rulesList = evalRes.consolidated || [];
+                const targetRules = targetsInfo.targetRules || [];
                 const unlocked = this._unlockedHistory;
                 const pendingRetiredCount = (this.state.retiredPendingIps || []).length;
-                const localArchivedCount = (this.state.archivedCidrs || []).length;
                 const hasTokenReady = this._hasMasterPatSync() || Boolean(this.state.vaultToken);
                 const popSig = JSON.stringify({
                     themeAttr,
@@ -2285,18 +2465,18 @@
                     scriptMode: this.scriptMode,
                     isChecking: this.isChecking,
                     lastStatusMsg: this.lastStatusMsg,
-                    mode: this.state.mode,
-                    minPrefix: this.state.minPrefix,
+                    mode: targetsInfo.mode,
+                    minPrefix: targetsInfo.minPrefix,
                     checkIntervalMin: this.state.checkIntervalMin,
-                    targetPorts: this.state.targetPorts,
+                    targetPorts: targetsInfo.targetPorts,
                     lastIp: this.state.lastIp,
                     lastIpSource: this.state.lastIpSource,
                     lastCheckedAt: this.state.lastCheckedAt,
                     lastProxyHint: this.state.lastProxyHint,
                     lastObservedIps: this.state.lastObservedIps,
                     securityListOcid: this.state.securityListOcid,
-                    scriptUse24: this.state.scriptUse24,
-                    strictPruneCidrs: Boolean(this.state.strictPruneCidrs),
+                    cloudSyncedSig: this.state.cloudSyncedSig,
+                    targetSig: targetsInfo.targetSig,
                     vaultGistId: this.state.vaultGistId,
                     vaultHint: this.state.vaultHint,
                     vaultRememberDevice: Boolean(this.state.vaultRememberDevice),
@@ -2305,32 +2485,29 @@
                     discoveredIds: (this.discoveredVaultGists || []).map((g) => g.id),
                     selectedDiscoveredGistId: this.selectedDiscoveredGistId,
                     pendingRetiredCount,
-                    localArchivedCount,
                     unlockedTick: this._vaultUnlockTick,
                     hasTokenReady,
-                    rules: rulesList.map((r) => [r.cidr, r.ports, r.desc]),
+                    rules: (this.state.rules || []).map((r) => [r.cidr, r.ports, r.desc]),
                 });
                 if (popSig === this._lastPopSig) return;
                 this._lastPopSig = popSig;
                 const checkedStr = this.state.lastCheckedAt
                     ? new Date(this.state.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : 'Never';
-                const showEditor = this.isEditingRules || rulesList.length === 0;
+                const showEditor = Boolean(this.isEditingRules);
                 const rulesText = (this.state.rules || [])
                     .map((r) => `${r.cidr}${r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : ''}${r.desc ? ` # ${r.desc}` : ''}`)
                     .join('\n');
 
                 let statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-subtle);color:var(--oci-muted);font-size:10.5px;font-weight:600;">Idle</span>`;
-                if (evalRes.configured) {
-                    if (evalRes.allowed === true) {
-                        statusBadge = evalRes.isZeroAll
-                            ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">! Open 0.0.0.0/0</span>`
-                            : `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-ok-bg);color:var(--oci-ok);font-size:10.5px;font-weight:600;">✓ Allowed</span>`;
-                    } else if (evalRes.allowed === false) {
-                        statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">✕ Not Covered</span>`;
-                    } else {
-                        statusBadge = `<span style="color:var(--oci-muted);font-size:10.5px;">Unchecked</span>`;
-                    }
+                if (evalRes.isZeroAll) {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">! Open 0.0.0.0/0</span>`;
+                } else if (this.state.lastIp && targetsInfo.targetCidrs.length > 0 && !targetsInfo.needsSync && evalRes.allowed !== false) {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-ok-bg);color:var(--oci-ok);font-size:10.5px;font-weight:600;">✓ Synced</span>`;
+                } else if (targetsInfo.needsSync) {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">! Sync Needed</span>`;
+                } else if (evalRes.configured && evalRes.allowed === true) {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-ok-bg);color:var(--oci-ok);font-size:10.5px;font-weight:600;">✓ Allowed</span>`;
                 }
 
                 // Quiet disclosure only when HTTPS proxy / multi-path differs (zero visual clutter)
@@ -2352,31 +2529,7 @@
                     `;
                 }
 
-                const appendScriptTarget = (evalRes.mode === 'strict' || !this.state.scriptUse24)
-                    ? (this.state.lastIp ? `${this.state.lastIp}/32` : '')
-                    : (this.state.lastIp ? parseCidr(`${this.state.lastIp}/24`).cidr : '');
-                const scriptCidrs = [];
-                if (appendScriptTarget) scriptCidrs.push(appendScriptTarget);
-                if (evalRes.mode === 'strict') {
-                    for (const r of rulesList) {
-                        if (r.prefix === 32 && !scriptCidrs.includes(r.cidr)) scriptCidrs.push(r.cidr);
-                    }
-                    if (unlocked && this.vaultIncludeInScript) {
-                        for (const item of (unlocked.ips || [])) {
-                            const c = `${item.ip}/32`;
-                            if (isPublicIpv4(item.ip) && !scriptCidrs.includes(c)) scriptCidrs.push(c);
-                        }
-                    }
-                }
-                const appendScriptText = scriptCidrs.length > 0
-                    ? generateCloudShellAppendScript({
-                        cidrs: scriptCidrs,
-                        targetPorts: this.state.targetPorts || '22,3389',
-                        securityListOcid: this.state.securityListOcid || '',
-                        strictExactOnly: evalRes.mode === 'strict',
-                        pruneWideCidrs: evalRes.mode === 'strict',
-                    })
-                    : '';
+                const appendScriptText = activeScriptTextMode;
                 const exportScriptText = generateCloudShellExportScript();
                 const activeScriptMode = (this.scriptMode === 'export' || !appendScriptText) ? 'export' : 'append';
                 const activeScriptText = activeScriptMode === 'export' ? exportScriptText : appendScriptText;
@@ -2384,7 +2537,7 @@
                 const vaultBadgeText = !this.state.vaultGistId
                     ? 'Off'
                     : (unlocked
-                        ? `Unlocked · ${(unlocked.ips || []).length} IPs / ${(unlocked.cidrs || []).length} CIDRs`
+                        ? `Unlocked · ${(unlocked.ips || []).length} IP${(unlocked.ips || []).length === 1 ? '' : 's'}`
                         : `Locked${pendingRetiredCount > 0 ? ` · ${pendingRetiredCount} pending` : ''}`);
                 let vaultBodyHtml = '';
                 if (!this.state.vaultGistId) {
@@ -2430,7 +2583,7 @@
                             </div>
                         </div>
                         ${this.state.vaultHint ? `<div style="font-size:10.5px;padding:3px 6px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);color:var(--oci-text);">Hint: <span style="color:var(--oci-muted);">${this._esc(this.state.vaultHint)}</span></div>` : ''}
-                        <div style="font-size:10.5px;color:var(--oci-muted);">Auto-sealing retired IPs with public key (${pendingRetiredCount} pending${localArchivedCount > 0 ? `, ${localArchivedCount} CIDR` : ''}). Current IP never stored.</div>
+                        <div style="font-size:10.5px;color:var(--oci-muted);">Auto-sealing retired IPs with public key (${pendingRetiredCount} pending). Current IP stays local only.</div>
                         <div style="display:flex;gap:6px;align-items:center;">
                             <input id="tv-oci-vault-pass" type="password" autocomplete="current-password" placeholder="Enter password to unlock" style="flex:1;min-width:0;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
                             <button id="tv-oci-vault-unlock" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? '…' : 'Unlock'}</button>
@@ -2456,71 +2609,48 @@
                                 <button id="tv-oci-vault-lock" type="button" class="oci-btn-flat">Lock</button>
                             </div>
                         </div>
-                        ${histCidrs.length > 0 ? `
-                            <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;">
-                                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
-                                    <span style="font-weight:600;color:var(--oci-text);">Archived CIDRs (${histCidrs.length})</span>
-                                    <button id="tv-oci-vault-restore-cidrs" type="button" class="oci-btn-link">Restore All → CIDR</button>
-                                </div>
-                                <div style="font-family:monospace;color:var(--oci-muted);white-space:normal;word-break:break-all;">${this._esc(histCidrs.map((c) => c.cidr).slice(0, 6).join(', '))}${histCidrs.length > 6 ? ` +${histCidrs.length - 6}` : ''}</div>
-                            </div>
-                        ` : ''}
                         ${histIps.length > 0 ? `
                             <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;">
-                                <div style="font-weight:600;color:var(--oci-text);margin-bottom:3px;">Historical Retired /32 IPs (${histIps.length})</div>
+                                <div style="font-weight:600;color:var(--oci-text);margin-bottom:3px;">Retired /32 IPs (${histIps.length}) · Auto-included in Strict &amp; CIDR</div>
                                 <div style="font-family:monospace;color:var(--oci-muted);white-space:normal;word-break:break-all;">${this._esc(histIps.map((x) => x.ip).slice(0, 8).join(', '))}${histIps.length > 8 ? ` +${histIps.length - 8}` : ''}</div>
-                                ${evalRes.mode === 'strict' ? `
-                                    <label style="display:flex;align-items:center;gap:5px;margin-top:4px;color:var(--oci-text);cursor:pointer;">
-                                        <input id="tv-oci-vault-use-strict" type="checkbox" ${this.vaultIncludeInScript ? 'checked' : ''}>
-                                        <span>Include in Strict Append Script</span>
-                                    </label>
-                                ` : ''}
                             </div>
-                        ` : `<div style="font-size:10.5px;color:var(--oci-muted);">No retired IPs or archived CIDRs recorded yet.</div>`}
+                        ` : `<div style="font-size:10.5px;color:var(--oci-muted);">No retired IPs recorded yet (older IPs seal automatically when your IP rotates).</div>`}
+                        ${histCidrs.length > 0 ? `
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10px;color:var(--oci-muted);">
+                                <span>Legacy CIDRs (${histCidrs.length}): ${this._esc(histCidrs.map((c) => c.cidr).slice(0, 3).join(', '))}</span>
+                                <button id="tv-oci-vault-restore-cidrs" type="button" class="oci-btn-link">Merge</button>
+                            </div>
+                        ` : ''}
                     `;
                 }
 
-                let suggestHtml = '';
-                if (evalRes.hasIp && evalRes.allowed === false) {
-                    if (evalRes.mode === 'strict') {
-                        suggestHtml = `
-                            <div style="padding:8px 12px;background:var(--oci-warn-bg);border-bottom:1px solid var(--oci-warn-border);display:flex;flex-direction:column;gap:6px;">
-                                <div style="font-size:11px;font-weight:600;color:var(--oci-warn);">${this._esc(evalRes.summary)}</div>
-                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                    <button id="tv-oci-add-exact" type="button" class="oci-btn-primary">+ Add ${this._esc(evalRes.currentIp)}/32</button>
-                                    ${evalRes.replacedList ? `<button id="tv-oci-replace-exact" type="button" class="oci-btn-flat">Replace ${this._esc(evalRes.replacedTarget.cidr)}</button>` : ''}
-                                    <button id="tv-oci-copy-exact" type="button" class="oci-btn-flat">Copy /32</button>
-                                    ${appendScriptText ? `<button id="tv-oci-copy-script-top" type="button" class="oci-btn-flat">Copy OCI Script</button>` : ''}
+                const rulesPreviewHtml = targetRules.map((r) => {
+                    if (targetsInfo.mode === 'strict') {
+                        const rawIp = r.cidr.split('/')[0];
+                        const srcTag = r.isLive
+                            ? `<span style="padding:1px 4px;border-radius:3px;background:var(--oci-ok-bg);color:var(--oci-ok);font-size:9.5px;font-weight:600;">Live</span>`
+                            : (r.source === 'Vault' || r.inVault
+                                ? `<span style="padding:1px 4px;border-radius:3px;background:var(--oci-subtle);border:1px solid var(--oci-border);color:var(--oci-muted);font-size:9.5px;">Vault</span>`
+                                : `<span style="padding:1px 4px;border-radius:3px;background:var(--oci-subtle);border:1px solid var(--oci-border);color:var(--oci-muted);font-size:9.5px;">Local</span>`);
+                        const canDelete = !r.isLive && r.source === 'Local';
+                        return `
+                            <div class="oci-row-hover" style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;border-top:1px solid var(--oci-border);border-left:2px solid ${r.isLive ? 'var(--oci-ok)' : 'transparent'};font-size:11px;">
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;">
+                                    <code style="color:${r.isLive ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
+                                    ${srcTag}
+                                    <span style="color:var(--oci-muted);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this._esc(r.ports || '22,3389')}</span>
                                 </div>
-                            </div>
-                        `;
-                    } else {
-                        suggestHtml = `
-                            <div style="padding:8px 12px;background:var(--oci-warn-bg);border-bottom:1px solid var(--oci-warn-border);display:flex;flex-direction:column;gap:6px;">
-                                <div style="font-size:11px;color:var(--oci-text);"><b style="color:var(--oci-warn);">Fix:</b> ${this._esc(evalRes.summary)}</div>
-                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                    ${evalRes.bestMerge ? `
-                                        <button id="tv-oci-apply-merge" type="button" class="oci-btn-primary">Expand → ${this._esc(evalRes.bestMerge.merged.cidr)}</button>
-                                        <button id="tv-oci-copy-merge" type="button" class="oci-btn-flat">Copy</button>
-                                    ` : ''}
-                                    <button id="tv-oci-apply-new" type="button" class="oci-btn-flat">+ Add ${this._esc(evalRes.newRule.cidr)}</button>
-                                    <button id="tv-oci-copy-new" type="button" class="oci-btn-flat">Copy New</button>
-                                    ${appendScriptText ? `<button id="tv-oci-copy-script-top" type="button" class="oci-btn-flat">Copy OCI Script</button>` : ''}
-                                </div>
+                                ${canDelete ? `<button class="tv-oci-del-ip" data-ip="${this._esc(rawIp)}" type="button" aria-label="Remove IP" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:12px;padding:0 3px;">✕</button>` : ''}
                             </div>
                         `;
                     }
-                }
-
-                const rulesPreviewHtml = rulesList.map((r, idx) => {
-                    const isMatch = evalRes.matchedBy && evalRes.matchedBy.some((m) => m.cidr === r.cidr);
+                    const coversLive = Boolean(r.coversLive);
                     return `
-                        <div class="oci-row-hover" style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;border-top:1px solid var(--oci-border);border-left:2px solid ${isMatch ? 'var(--oci-ok)' : 'transparent'};font-size:11px;">
+                        <div class="oci-row-hover" style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;border-top:1px solid var(--oci-border);border-left:2px solid ${coversLive ? 'var(--oci-ok)' : 'transparent'};font-size:11px;">
                             <div style="display:flex;align-items:baseline;gap:6px;min-width:0;overflow:hidden;">
-                                <code style="color:${isMatch ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
-                                <span style="color:var(--oci-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.size.toLocaleString()} IPs · ${this._esc(r.ports || '22,3389')}${r.desc ? ' · ' + this._esc(r.desc) : ''}</span>
+                                <code style="color:${coversLive ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
+                                <span style="color:var(--oci-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.size.toLocaleString()} IPs · ${this._esc(r.ports || '22,3389')}${coversLive ? ' · Live IP' : ''}</span>
                             </div>
-                            <button class="tv-oci-del-rule" data-idx="${idx}" type="button" aria-label="Remove rule" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:12px;padding:0 3px;">✕</button>
                         </div>
                     `;
                 }).join('');
@@ -2534,8 +2664,8 @@
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;">
                             <div class="oci-seg">
-                                <button id="tv-oci-mode-cidr" type="button" class="${this.state.mode === 'cidr' ? 'active' : ''}">CIDR</button>
-                                <button id="tv-oci-mode-strict" type="button" class="${this.state.mode === 'strict' ? 'active' : ''}">Strict IP</button>
+                                <button id="tv-oci-mode-cidr" type="button" class="${targetsInfo.mode === 'cidr' ? 'active' : ''}">CIDR</button>
+                                <button id="tv-oci-mode-strict" type="button" class="${targetsInfo.mode === 'strict' ? 'active' : ''}">Strict IP</button>
                             </div>
                             <button id="tv-oci-pop-close" type="button" aria-label="Close" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:14px;line-height:1;padding:2px;">✕</button>
                         </div>
@@ -2555,45 +2685,44 @@
                             </div>
                             <button id="tv-oci-check-now" type="button" class="${this.state.lastIp ? 'oci-btn-flat' : 'oci-btn-primary'}">${this.isChecking ? 'Checking…' : 'Check IP'}</button>
                         </div>
-                        ${this.state.lastIp && (!evalRes.configured || evalRes.allowed === false) ? `
-                            <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">
-                                <button id="tv-oci-quick-32" type="button" class="oci-btn-flat">+ Add ${this._esc(this.state.lastIp)}/32</button>
-                                ${evalRes.mode !== 'strict' ? `<button id="tv-oci-quick-24" type="button" class="oci-btn-flat">+ Add /24 Block</button>` : ''}
+                    </div>
+
+                    ${appendScriptText ? `
+                        <div style="padding:7px 12px;border-bottom:1px solid var(--oci-border);background:var(--oci-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <span style="font-size:10.5px;color:var(--oci-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${targetsInfo.mode === 'strict'
+                                ? `${targetsInfo.targetCidrs.length} /32 IP${targetsInfo.targetCidrs.length > 1 ? 's' : ''} · deletes Cloud CIDRs`
+                                : `${targetsInfo.targetCidrs.length} CIDR${targetsInfo.targetCidrs.length > 1 ? 's' : ''} (${targetsInfo.knownIps.length} IP${targetsInfo.knownIps.length > 1 ? 's' : ''}) · deletes /32s`}</span>
+                            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                                <button id="tv-oci-copy-sync-script" type="button" class="oci-btn-primary">${targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script'}</button>
+                                ${targetsInfo.needsSync ? `<button id="tv-oci-mark-synced" type="button" class="oci-btn-flat" title="Mark these rules as applied in OCI Cloud">Mark Synced</button>` : ''}
                             </div>
-                        ` : ''}
-                    </div>
-
-                    ${suggestHtml}
-
-                    <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px 5px;font-size:10.5px;color:var(--oci-muted);font-weight:600;letter-spacing:0.03em;text-transform:uppercase;">
-                        <span>${evalRes.mode === 'strict' ? 'Allowed /32 IPs' : 'Allowed Rules'} (${rulesList.length})</span>
-                        ${rulesList.length > 0 ? `<button id="tv-oci-toggle-edit" type="button" class="oci-btn-link" style="text-transform:none;">${showEditor ? 'Done' : '+ Paste / Edit'}</button>` : ''}
-                    </div>
-
-                    ${rulesPreviewHtml ? `<div style="max-height:132px;overflow-y:auto;">${rulesPreviewHtml}</div>` : ''}
-
-                    ${evalRes.mode === 'strict' && appendScriptText ? `
-                        <div style="padding:6px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                            <span style="font-size:10.5px;color:var(--oci-muted);">Cloud Sync: add ${scriptCidrs.length} /32 IP${scriptCidrs.length > 1 ? 's' : ''} &amp; delete all CIDRs</span>
-                            <button id="tv-oci-copy-script-strict" type="button" class="oci-btn-flat">Copy Strict Script</button>
                         </div>
                     ` : ''}
 
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px 5px;font-size:10.5px;color:var(--oci-muted);font-weight:600;letter-spacing:0.03em;text-transform:uppercase;">
+                        <span>${targetsInfo.mode === 'strict' ? `Strict /32 IPs (${targetRules.length})` : `Dynamic CIDRs (${targetRules.length})`}</span>
+                        <button id="tv-oci-toggle-edit" type="button" class="oci-btn-link" style="text-transform:none;">${showEditor ? 'Done' : 'Edit / Import'}</button>
+                    </div>
+
+                    ${rulesPreviewHtml
+                        ? `<div style="max-height:146px;overflow-y:auto;">${rulesPreviewHtml}</div>`
+                        : `<div style="padding:6px 12px 8px;font-size:10.5px;color:var(--oci-muted);">Click Check IP or Edit / Import to seed saved IPs.</div>`}
+
                     ${showEditor ? `
                         <div style="padding:8px 12px 10px;background:var(--oci-subtle);border-top:1px solid var(--oci-border);">
-                            <textarea id="tv-oci-input" rows="4" placeholder="Paste OCI Ingress Rules table or CIDRs / IPs (e.g. 203.0.113.0/24)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border-strong);border-radius:5px;padding:6px 8px;font-family:monospace;font-size:11px;resize:vertical;">${this._esc(rulesText)}</textarea>
+                            <textarea id="tv-oci-input" rows="4" placeholder="Paste saved IPs or OCI rules (one per line, e.g. 203.0.113.5)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border-strong);border-radius:5px;padding:6px 8px;font-family:monospace;font-size:11px;resize:vertical;">${this._esc(rulesText)}</textarea>
                             <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
-                                <button id="tv-oci-import" type="button" class="oci-btn-primary">Save & Merge</button>
+                                <button id="tv-oci-import" type="button" class="oci-btn-primary">Save &amp; Merge</button>
                                 <button id="tv-oci-append" type="button" class="oci-btn-flat">+ Append</button>
                                 <button id="tv-oci-open-export" type="button" class="oci-btn-link">Fetch Instance IPs</button>
-                                ${rulesList.length > 0 ? `<button id="tv-oci-clear" type="button" class="oci-btn-link" style="color:var(--oci-err);margin-left:auto;">Clear</button>` : ''}
+                                ${(this.state.rules || []).length > 0 ? `<button id="tv-oci-clear" type="button" class="oci-btn-link" style="color:var(--oci-err);margin-left:auto;">Clear</button>` : ''}
                             </div>
                         </div>
                     ` : ''}
 
                     <details id="tv-oci-vault-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isVaultOpen ? ' open' : ''}>
                         <summary style="width:100%;justify-content:space-between;font-weight:600;">
-                            <span>Encrypted History Vault</span>
+                            <span>Encrypted IP Vault</span>
                             <span style="color:${unlocked ? 'var(--oci-ok)' : 'var(--oci-muted)'};font-weight:500;">${this._esc(vaultBadgeText)} ▾</span>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
@@ -2604,31 +2733,25 @@
                     <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
                         <summary style="width:100%;justify-content:space-between;font-weight:600;">
                             <span>OCI Cloud Shell Scripts</span>
-                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : this._esc(scriptCidrs.length > 1 ? `${scriptCidrs.length} IPs (Strict)` : (appendScriptTarget || 'Append'))} ▾</span>
+                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : `${targetsInfo.mode === 'strict' ? 'Strict' : 'CIDR'} (${targetsInfo.targetCidrs.length})`} ▾</span>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <div class="oci-seg">
-                                    ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">Append Rule</button>` : ''}
+                                    ${appendScriptText ? `<button id="tv-oci-sc-tab-append" type="button" class="${activeScriptMode === 'append' ? 'active' : ''}">${targetsInfo.mode === 'strict' ? 'Strict Sync' : 'CIDR Sync'}</button>` : ''}
                                     <button id="tv-oci-sc-tab-export" type="button" class="${activeScriptMode === 'export' ? 'active' : ''}">Fetch Instance IPs</button>
                                 </div>
-                                ${activeScriptMode === 'append' && evalRes.mode !== 'strict' ? `
-                                    <div class="oci-seg">
-                                        <button id="tv-oci-sc-32" type="button" class="${!this.state.scriptUse24 ? 'active' : ''}">/32</button>
-                                        <button id="tv-oci-sc-24" type="button" class="${this.state.scriptUse24 ? 'active' : ''}">/24</button>
-                                    </div>
-                                ` : ''}
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (blank = pick by Instance)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
-                                <div style="font-size:10.5px;color:var(--oci-muted);">${evalRes.mode === 'strict'
-                                    ? `Adds exact /32 (${scriptCidrs.length} IP${scriptCidrs.length > 1 ? 's' : ''}), deletes ALL wide &lt;/32 CIDRs on Cloud, &amp; outputs final /32 list.`
-                                    : `Preserves existing cloud rules, appends ${this._esc(appendScriptTarget)}, and prints/copies the final updated rules list to paste above.`}</div>
-                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → exports only active VNIC TCP CIDRs (tries OSC52 / pbcopy; select lines to copy if browser Cloud Shell blocks OSC52).</div>`}
+                                <div style="font-size:10.5px;color:var(--oci-muted);">${targetsInfo.mode === 'strict'
+                                    ? `Adds ${targetsInfo.targetCidrs.length} /32 IP(s), deletes ALL &lt;/32 CIDRs on Cloud, &amp; prints final rules.`
+                                    : `Adds ${targetsInfo.targetCidrs.length} dynamic CIDR(s), deletes ALL /32 IPs on Cloud, &amp; prints final rules.`}</div>
+                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP rules from Cloud Shell.</div>`}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
-                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : 'Copy Append Script'}</button>
+                                <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">${activeScriptMode === 'export' ? 'Copy Fetch Script' : (targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script')}</button>
                             </div>
                         </div>
                     </details>
@@ -2660,11 +2783,11 @@
                     ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
                 `;
 
-                this._bindPopoverEvents(evalRes, appendScriptText, activeScriptText);
+                this._bindPopoverEvents(evalRes, targetsInfo, appendScriptText, activeScriptText);
             }
         }
 
-        _bindPopoverEvents(evalRes, appendScriptText = '', activeScriptText = '') {
+        _bindPopoverEvents(evalRes, targetsInfo, appendScriptText = '', activeScriptText = '') {
             const q = (sel) => this.pop.querySelector(sel);
             const closeBtn = q('#tv-oci-pop-close');
             if (closeBtn) closeBtn.onclick = () => this.togglePopover(false);
@@ -2673,22 +2796,6 @@
 
             const checkBtn = q('#tv-oci-check-now');
             if (checkBtn) checkBtn.onclick = () => this.checkCurrentIp({ manual: true });
-
-            const q32 = q('#tv-oci-quick-32');
-            if (q32 && this.state.lastIp) {
-                q32.onclick = () => this._applyRuleList([
-                    ...(this.state.rules || []),
-                    { cidr: `${this.state.lastIp}/32`, proto: 'TCP', ports: this.state.targetPorts, desc: 'Current IP' },
-                ], `Added ${this.state.lastIp}/32`);
-            }
-            const q24 = q('#tv-oci-quick-24');
-            if (q24 && this.state.lastIp) {
-                const c24 = parseCidr(`${this.state.lastIp}/24`);
-                q24.onclick = () => this._applyRuleList([
-                    ...(this.state.rules || []),
-                    { cidr: c24.cidr, proto: 'TCP', ports: this.state.targetPorts, desc: 'Current /24' },
-                ], `Added ${c24.cidr}`);
-            }
 
             const mCidr = q('#tv-oci-mode-cidr');
             if (mCidr) mCidr.onclick = () => this.setMode('cidr');
@@ -2702,21 +2809,17 @@
             const portsInp = q('#tv-oci-ports');
             if (portsInp) portsInp.onchange = () => { this.state.targetPorts = portsInp.value.trim() || '22,3389'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
 
-            this.pop.querySelectorAll('.tv-oci-del-rule').forEach((btn) => {
-                btn.onclick = () => {
-                    const idx = Number(btn.getAttribute('data-idx'));
-                    const next = (evalRes.consolidated || []).filter((_, i) => i !== idx);
-                    this._applyRuleList(next, 'Removed rule.');
-                };
+            this.pop.querySelectorAll('.tv-oci-del-ip').forEach((btn) => {
+                btn.onclick = () => this._removeSavedIp(btn.getAttribute('data-ip'));
             });
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
             if (appendScriptText) {
-                bind('#tv-oci-copy-script-top', () => this._copyText(appendScriptText, 'OCI Strict Script'));
-                bind('#tv-oci-copy-script-strict', () => this._copyText(appendScriptText, 'OCI Strict Script'));
+                bind('#tv-oci-copy-sync-script', () => this._copyText(appendScriptText, targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script'));
             }
+            bind('#tv-oci-mark-synced', () => this.markCloudSynced(targetsInfo));
             if (activeScriptText) {
-                bind('#tv-oci-copy-script', () => this._copyText(activeScriptText, this.scriptMode === 'export' ? 'OCI Export Script' : 'OCI Append Script'));
+                bind('#tv-oci-copy-script', () => this._copyText(activeScriptText, this.scriptMode === 'export' ? 'OCI Export Script' : (targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script')));
             }
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
@@ -2786,7 +2889,7 @@
                 try {
                     const res = await this._syncVaultBackground();
                     this.lastStatusMsg = (res && !res.skipped)
-                        ? `Sealed ${(res.pushedIps || []).length} IP(s), ${(res.pushedCidrs || []).length} CIDR(s) to Vault.`
+                        ? `Sealed ${(res.pushedIps || []).length} IP(s) to Vault.`
                         : 'Nothing new to seal (current IP stays local-only).';
                 } finally {
                     this.isVaultBusy = false;
@@ -2814,26 +2917,9 @@
                 this.lastStatusMsg = 'Disconnected Vault from this browser.';
                 this.render();
             });
-            const vUseStrict = q('#tv-oci-vault-use-strict');
-            if (vUseStrict) {
-                vUseStrict.onchange = () => {
-                    this.vaultIncludeInScript = Boolean(vUseStrict.checked);
-                    this.render();
-                };
-            }
-            const scPrune = q('#tv-oci-sc-prune');
-            if (scPrune) {
-                scPrune.onchange = () => {
-                    this.state.strictPruneCidrs = Boolean(scPrune.checked);
-                    this._saveState();
-                    this.render();
-                };
-            }
             bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
-            bind('#tv-oci-sc-32', () => { this.state.scriptUse24 = false; this._saveState(); this.render(); });
-            bind('#tv-oci-sc-24', () => { this.state.scriptUse24 = true; this._saveState(); this.render(); });
             const slInp = q('#tv-oci-sl-ocid');
             if (slInp) {
                 slInp.onchange = () => {
@@ -2841,21 +2927,6 @@
                     this._saveState();
                     this.render();
                 };
-            }
-            if (evalRes.bestMerge) {
-                bind('#tv-oci-apply-merge', () => this._applyRuleList(evalRes.bestMerge.resulting, `Expanded to ${evalRes.bestMerge.merged.cidr}`));
-                bind('#tv-oci-copy-merge', () => this._copyText(evalRes.bestMerge.merged.cidr, 'CIDR'));
-            }
-            if (evalRes.newRule) {
-                bind('#tv-oci-apply-new', () => this._applyRuleList(evalRes.addedList, `Added ${evalRes.newRule.cidr}`));
-                bind('#tv-oci-copy-new', () => this._copyText(evalRes.newRule.cidr, 'CIDR'));
-            }
-            if (evalRes.exactNew) {
-                bind('#tv-oci-add-exact', () => this._applyRuleList(evalRes.addedList, `Added ${evalRes.exactNew.cidr}`));
-                bind('#tv-oci-copy-exact', () => this._copyText(evalRes.exactNew.cidr, 'Exact IP'));
-                if (evalRes.replacedList) {
-                    bind('#tv-oci-replace-exact', () => this._applyRuleList(evalRes.replacedList, `Replaced with ${evalRes.exactNew.cidr}`));
-                }
             }
 
             const toggleEdit = q('#tv-oci-toggle-edit');
@@ -2870,27 +2941,27 @@
                 const ta = q('#tv-oci-input');
                 const tPorts = (q('#tv-oci-ports') && q('#tv-oci-ports').value.trim()) || this.state.targetPorts || '22,3389';
                 this.state.targetPorts = tPorts;
-                const preserveStrict32 = this.state.mode === 'strict';
-                const parsed = parseOciOrPlainInput(ta ? ta.value : '', tPorts, { preserveStrict32 });
+                const parsed = parseOciOrPlainInput(ta ? ta.value : '', tPorts, { preserveStrict32: true });
                 if (parsed.rules.length === 0 && parsed.invalid.length > 0) {
                     this.lastStatusMsg = `No valid IPv4/CIDRs found (ignored: ${parsed.invalid.slice(0, 3).join(', ')})`;
                     this.render();
                     return;
                 }
                 const combined = replace ? parsed.rules : [...(this.state.rules || []), ...parsed.rules];
-                const finalRules = consolidateRules(combined, { preserveStrict32 });
+                const finalRules = consolidateRules(combined, { preserveStrict32: true });
                 const skipNote = parsed.skipped.length > 0
                     ? ` (skipped ${parsed.skipped.length} non-matching rule${parsed.skipped.length > 1 ? 's' : ''}: ${parsed.skipped.map((s) => `${s.cidr} ${s.reason}`).slice(0, 2).join('; ')})`
                     : '';
                 const invNote = parsed.invalid.length > 0 ? ` (ignored invalid: ${parsed.invalid.slice(0, 2).join(', ')})` : '';
                 if (finalRules.length > 0) this.isEditingRules = false;
-                this._applyRuleList(finalRules, `Saved ${finalRules.length} minimal rule(s)${skipNote}${invNote}.`);
+                this._applyRuleList(finalRules, `Saved ${finalRules.length} local IP/rule entry(s)${skipNote}${invNote}.`);
             };
 
             bind('#tv-oci-import', () => parseBox(true));
             bind('#tv-oci-append', () => parseBox(false));
             bind('#tv-oci-clear', () => {
-                this._applyRuleList([], 'Cleared saved rules (CIDRs archived locally).');
+                this.state.cloudSyncedSig = '';
+                this._applyRuleList([], 'Cleared local saved IPs.');
             });
         }
     }
@@ -2905,6 +2976,7 @@
         cidrContainsCidr,
         minimalCommonSupernet,
         consolidateRules,
+        computeDynamicCidrsFromIps,
         parseOciOrPlainInput,
         evaluateGuardState,
         generateCloudShellAppendScript,
