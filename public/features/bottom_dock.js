@@ -1369,27 +1369,11 @@
                     }
                     oldDock.style.display = 'none';
                 }
-                const banner = document.getElementById('tv-commit-alert-banner');
-                if (banner && noticeSlot && banner.parentElement !== noticeSlot) {
-                    noticeSlot.appendChild(banner);
+                // Notifications and alert banners now stay pinned at the top of the screen (#tv-top-notice-hub)
+                // so they are always visible above panels/modals and never pulled behind the bottom dock.
+                if (noticeSlot && noticeSlot.children.length > 0) {
+                    Array.from(noticeSlot.children).forEach((ch) => document.body.appendChild(ch));
                     this.syncLayout();
-                }
-                if (banner && !banner._dockNoticeObserved) {
-                    banner._dockNoticeObserved = true;
-                    try {
-                        new MutationObserver(() => this.syncLayout()).observe(banner, { attributes: true, attributeFilter: ['style', 'class'] });
-                    } catch (_) {}
-                }
-                const noticeStack = document.getElementById('tv-app-notice-stack');
-                if (noticeStack && noticeSlot && noticeStack.parentElement !== noticeSlot) {
-                    noticeSlot.appendChild(noticeStack);
-                    this.syncLayout();
-                }
-                if (noticeStack && !noticeStack._dockStackObserved) {
-                    noticeStack._dockStackObserved = true;
-                    try {
-                        new MutationObserver(() => this.syncLayout()).observe(noticeStack, { childList: true });
-                    } catch (_) {}
                 }
                 this.syncResponsiveStatusSlot();
             };

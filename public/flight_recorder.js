@@ -1132,104 +1132,16 @@
         }
 
         analyzeTelemetry(timeline, errors) {
-            if (!timeline || timeline.length === 0) {
-                return {
-                    verdict: 'UNKNOWN_TERMINATION',
-                    confidence: 'Low',
-                    headline: 'Insufficient telemetry data captured before termination.',
-                    evidence: []
-                };
+            if (typeof window.TVFlightRecorderAnalyzeTelemetry === 'function') {
+                return window.TVFlightRecorderAnalyzeTelemetry(timeline, errors);
             }
-
-            const evidence = [];
-            const last = timeline[timeline.length - 1];
-            const first = timeline[0];
-
-            let isOOM = false;
-            let isDOMLeak = false;
-            let isErrorStorm = false;
-
-            // 1. Analyze Memory
-            if (last && last.mem) {
-                const finalMB = last.mem.usedMB;
-                const limitMB = last.mem.limitMB;
-                const pct = last.mem.pctOfLimit;
-
-                evidence.push(`Final V8 Heap Used: ${finalMB} MB / ${limitMB} MB (${pct}% of browser ceiling).`);
-
-                if (first && first.mem) {
-                    const startMB = first.mem.usedMB;
-                    const durationHours = Math.max((last.t - first.t) / 3600000, 0.05);
-                    const growthMB = finalMB - startMB;
-                    const rateMBPerHour = Math.round((growthMB / durationHours) * 10) / 10;
-                    evidence.push(`Memory Growth: Started at ${startMB} MB, climbed to ${finalMB} MB (+${growthMB} MB at ${rateMBPerHour} MB/hour).`);
-
-                    if (pct >= 88 || finalMB > 1800 || (pct >= 80 && rateMBPerHour > 150)) {
-                        isOOM = true;
-                    }
-                } else if (pct >= 88 || finalMB > 1800) {
-                    isOOM = true;
-                }
-            }
-
-            // 2. Analyze DOM Nodes
-            if (last && last.dom) {
-                evidence.push(`DOM Elements at death: ${last.dom.total} nodes (${last.dom.canvases} canvases, ${last.dom.iframes} iframes).`);
-                if (first && first.dom && (last.dom.total - first.dom.total > 5000)) {
-                    isDOMLeak = true;
-                    evidence.push(`DOM Node Explosion: Grew by +${last.dom.total - first.dom.total} nodes during session.`);
-                }
-            }
-
-            // 3. Analyze Caches
-            if (last && last.cache) {
-                evidence.push(`Chart Bar Cache: ${last.cache.keys} cached symbol keys, ~${last.cache.bars} historical bars in memory.`);
-            }
-
-            // 4. Analyze Errors
-            const recentErrors = (errors || []).filter(e => e.time >= (last.t - 60000));
-            if (recentErrors.length >= 15) {
-                isErrorStorm = true;
-                evidence.push(`Error Storm: ${recentErrors.length} exceptions/warnings recorded in the final 60 seconds.`);
-            }
-
-            // Formulate Verdict
-            if (isOOM) {
-                return {
-                    verdict: 'OUT_OF_MEMORY_KILL',
-                    confidence: 'Very High',
-                    headline: 'Chrome V8 Heap Exhaustion ("Aw, Snap!" Out of Memory)',
-                    summary: `The browser tab exceeded its V8 JavaScript heap ceiling (${last.mem.usedMB} MB used, ${last.mem.pctOfLimit}% of ${last.mem.limitMB} MB limit). Chrome abruptly killed the renderer process.`,
-                    evidence: evidence
-                };
-            }
-
-            if (isDOMLeak) {
-                return {
-                    verdict: 'DOM_LEAK_EXHAUSTION',
-                    confidence: 'High',
-                    headline: 'Unbounded DOM Tree Accumulation',
-                    summary: `DOM elements multiplied rapidly without release (${last.dom.total} nodes), exhausting GPU/renderer layout tree memory.`,
-                    evidence: evidence
-                };
-            }
-
-            if (isErrorStorm) {
-                return {
-                    verdict: 'EXCEPTION_STORM_LOOP',
-                    confidence: 'High',
-                    headline: 'High-Frequency Exception Loop / Thread Lock',
-                    summary: `A flurry of runtime errors overwhelmed the event loop in the final minute before termination.`,
-                    evidence: evidence
-                };
-            }
-
+            const last = timeline && timeline.length ? timeline[timeline.length - 1] : null;
             return {
-                verdict: 'ABRUPT_RENDERER_CRASH',
+                verdict: last ? 'SUMMARY' : 'UNKNOWN_TERMINATION',
                 confidence: 'Moderate',
-                headline: 'Abrupt Browser Tab Crash (Chrome Renderer Terminated)',
-                summary: `The tab ceased heartbeats abruptly without an orderly pagehide or beforeunload event. Memory was at ${last.mem ? last.mem.usedMB + ' MB' : 'unknown'}.`,
-                evidence: evidence
+                headline: last ? 'Session Snapshot Recorded' : 'Insufficient telemetry data captured before termination.',
+                summary: last && last.mem ? `Memory was ${last.mem.usedMB} MB (${last.mem.pctOfLimit}%).` : '',
+                evidence: []
             };
         }
 
@@ -1242,7 +1154,7 @@
                 window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
                 return;
             }
-            const src = 'features/flight_recorder_modal.js?v=20261207frm3';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm4';
             const done = () => {
                 if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
                     window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
@@ -1498,7 +1410,7 @@
             }
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261207frm3';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm4';
             const done = () => {
                 this._loadingModal = false;
                 if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
@@ -1580,7 +1492,7 @@
             st.textContent = `
                 @keyframes tvNbShrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
                 @keyframes tvNbEnter {
-                    0% { transform: translateY(8px) scale(0.985); opacity: 0; }
+                    0% { transform: translateY(-8px) scale(0.985); opacity: 0; }
                     100% { transform: translateY(0) scale(1); opacity: 1; }
                 }
                 @keyframes tvNbAttention {
@@ -1588,14 +1500,19 @@
                     55% { box-shadow: 0 0 0 4px var(--tv-nb-ring, rgba(41,98,255,0.22)), 0 6px 20px var(--tv-nb-glow, rgba(15,23,42,0.28)); }
                     100% { box-shadow: 0 0 0 0 rgba(0,0,0,0), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.18)); }
                 }
-                #tv-app-notice-stack {
-                    position: fixed; bottom: 0; left: 0; right: 0; z-index: 100010;
-                    display: flex; flex-direction: column; width: 100%; pointer-events: none;
-                    font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
+                #tv-top-notice-hub, #tv-back-notice-hub {
+                    position: fixed; top: 8px; left: 0; right: 0; margin: 0 auto;
+                    width: min(940px, calc(100vw - 20px)); display: flex; flex-direction: column; gap: 6px;
+                    pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
                 }
+                #tv-top-notice-hub { z-index: 2147483647; }
+                #tv-back-notice-hub { z-index: 5; }
+                #tv-top-notice-hub > *, #tv-back-notice-hub > * { pointer-events: auto; position: relative !important; top: auto !important; left: auto !important; right: auto !important; margin: 0 !important; width: 100% !important; }
+                #tv-back-notice-hub .tv-nb-bar, #tv-back-notice-hub #tv-commit-alert-banner, #tv-back-notice-hub #tv-oci-ip-alert-banner { opacity: 0.82 !important; }
+                #tv-app-notice-stack { display: flex; flex-direction: column; gap: 6px; width: 100%; pointer-events: none; }
                 .tv-nb-bar {
                     position: relative; pointer-events: auto; display: flex; align-items: center; justify-content: space-between;
-                    gap: 10px; padding: 7px 12px; min-height: 36px; margin: 5px 10px; width: calc(100% - 20px); box-sizing: border-box;
+                    gap: 10px; padding: 7px 12px; min-height: 36px; margin: 0; width: 100%; box-sizing: border-box;
                     border-radius: 8px; overflow: hidden;
                     font-size: 12px; line-height: 1.3; opacity: 0;
                     transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
@@ -1640,15 +1557,51 @@
             `;
             document.head.appendChild(st);
         };
+        const ensureHub = (behind = false) => {
+            if (!document.body) return null;
+            ensureStyles();
+            const hid = behind ? 'tv-back-notice-hub' : 'tv-top-notice-hub';
+            let hub = document.getElementById(hid);
+            if (!hub) {
+                hub = document.createElement('div');
+                hub.id = hid;
+                document.body.appendChild(hub);
+            }
+            return hub;
+        };
+        const behindState = new Set();
+        const setElBehind = (el, behind, btn) => {
+            if (!el) return;
+            const hub = ensureHub(Boolean(behind));
+            if (hub && el.parentElement !== hub) hub.appendChild(el);
+            if (btn) {
+                btn.textContent = behind ? '↑ Front' : '↓ Behind';
+                btn.title = behind ? 'Bring notification back on top of windows' : 'Send behind open windows after reading';
+            }
+        };
+        const placeBanner = (el, alertKey, behindBtn) => {
+            if (!el) return;
+            const key = String(alertKey || el.id || 'banner');
+            if (el._tvLastLayerKey && el._tvLastLayerKey !== key) behindState.delete(key);
+            el._tvLastLayerKey = key;
+            const isBehind = behindState.has(key);
+            setElBehind(el, isBehind, behindBtn);
+            if (behindBtn) {
+                behindBtn.onclick = (ev) => {
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
+                    const next = !behindState.has(key);
+                    if (next) behindState.add(key); else behindState.delete(key);
+                    setElBehind(el, next, behindBtn);
+                };
+            }
+        };
         const getStack = () => {
             let stack = document.getElementById('tv-app-notice-stack');
-            if (!stack && document.body) {
-                ensureStyles();
+            const hub = ensureHub(false);
+            if (!stack && hub) {
                 stack = document.createElement('div');
                 stack.id = 'tv-app-notice-stack';
-                const noticeSlot = document.getElementById('tv-dock-notice-slot');
-                if (noticeSlot) noticeSlot.appendChild(stack);
-                else document.body.appendChild(stack);
+                hub.appendChild(stack);
             }
             return stack;
         };
@@ -1680,7 +1633,8 @@
             if (!id) return;
             clearBarTimer(id);
             barStates.delete(id);
-            const el = document.querySelector(`#tv-app-notice-stack [data-notice-id="${id}"]`);
+            behindState.delete('nb:' + id);
+            const el = document.querySelector(`.tv-nb-bar[data-notice-id="${id}"]`);
             if (el) {
                 el.style.opacity = '0';
                 setTimeout(() => { if (el.parentNode) el.remove(); syncDock(); }, 180);
@@ -1688,8 +1642,8 @@
         };
         const hasGroup = (groupKey) => {
             if (!groupKey) return false;
-            const stack = document.getElementById('tv-app-notice-stack');
-            return Boolean(stack && stack.querySelector(`[data-group-key="${CSS && CSS.escape ? CSS.escape(groupKey) : groupKey}"]`));
+            const esc = CSS && CSS.escape ? CSS.escape(groupKey) : groupKey;
+            return Boolean(document.querySelector(`.tv-nb-bar[data-group-key="${esc}"]`));
         };
         const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', priority = null, durationMs = null, icon, actions } = {}) => {
             if (typeof document === 'undefined' || !document.body) return null;
@@ -1708,12 +1662,12 @@
             let bar = null;
             let key = id || '';
             if (id) {
-                bar = stack.querySelector(`[data-notice-id="${id}"]`);
+                bar = document.querySelector(`.tv-nb-bar[data-notice-id="${id}"]`);
             } else if (autoGroupKey) {
                 const escapedGk = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
                     ? CSS.escape(autoGroupKey)
                     : autoGroupKey.replace(/"/g, '\\"');
-                bar = stack.querySelector(`[data-group-key="${escapedGk}"]`);
+                bar = document.querySelector(`.tv-nb-bar[data-group-key="${escapedGk}"]`);
                 if (bar) key = bar.getAttribute('data-notice-id') || '';
             }
             if (!key) key = id || `nt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1725,12 +1679,13 @@
 
             if (!bar) {
                 if (!id) {
-                    const transients = Array.from(stack.querySelectorAll('.tv-nb-bar[data-transient="1"]'));
+                    const transients = Array.from(document.querySelectorAll('.tv-nb-bar[data-transient="1"]'));
                     while (transients.length >= 2) {
                         const old = transients.shift();
                         const oid = old.getAttribute('data-notice-id');
                         clearBarTimer(oid);
                         barStates.delete(oid);
+                        behindState.delete('nb:' + oid);
                         old.remove();
                     }
                 }
@@ -1856,6 +1811,28 @@
                     actWrap.appendChild(b);
                 });
             }
+            const layerBtn = document.createElement('button');
+            layerBtn.type = 'button';
+            layerBtn.className = 'tv-nb-btn';
+            layerBtn.style.background = pal.btnBg;
+            layerBtn.style.borderColor = pal.btnBorder;
+            layerBtn.style.color = pal.btnText;
+            const updLayer = (behind) => {
+                layerBtn.textContent = behind ? '↑ Front' : '↓ Behind';
+                layerBtn.title = behind ? 'Bring back on top of windows' : 'Send behind open windows after reading';
+            };
+            const nbLayerKey = 'nb:' + key;
+            updLayer(behindState.has(nbLayerKey));
+            layerBtn.onclick = (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                const next = !behindState.has(nbLayerKey);
+                if (next) behindState.add(nbLayerKey); else behindState.delete(nbLayerKey);
+                if (next) { const bHub = ensureHub(true); if (bHub) bHub.appendChild(bar); }
+                else { const s = getStack(); if (s) s.appendChild(bar); }
+                updLayer(next);
+            };
+            actWrap.appendChild(layerBtn);
+
             const cls = document.createElement('button');
             cls.type = 'button';
             cls.className = 'tv-nb-close';
@@ -1872,7 +1849,7 @@
             scheduleBarDismiss(key);
             return key;
         };
-        window.TVNotify = { show, dismiss, hasGroup };
+        window.TVNotify = { show, dismiss, hasGroup, placeBanner, ensureHub };
     })();
 
     // Early Wave-1 GitHub API & Multi-PAT Quota Tracker + In-Flight Deduplication

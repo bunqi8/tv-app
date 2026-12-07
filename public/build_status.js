@@ -383,7 +383,7 @@
                 styleTag.id = 'tv-commit-anim-style';
                 styleTag.textContent = `@keyframes tvCommitPulseBlue{0%,100%{box-shadow:0 0 0 0 rgba(59,130,246,.55)}50%{box-shadow:0 0 0 4px rgba(59,130,246,0)}}
 @keyframes tvCommitPulseAmber{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.5)}50%{box-shadow:0 0 0 4px rgba(245,158,11,0)}}
-#tv-commit-alert-banner{display:none;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;min-height:28px;width:100%;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:11.5px;line-height:1.25;color:#fff}
+#tv-commit-alert-banner{display:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;min-height:34px;width:100%;box-sizing:border-box;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.28);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:11.5px;line-height:1.25;color:#fff}
 #tv-commit-alert-banner .tv-cb-msg{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
 #tv-commit-alert-banner .tv-cb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 #tv-commit-alert-banner .tv-cb-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
@@ -439,7 +439,7 @@
 
             const banner = document.createElement('div');
             banner.id = 'tv-commit-alert-banner';
-            banner.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:100010;';
+            banner.style.cssText = 'position:fixed;top:8px;left:0;right:0;margin:0 auto;width:min(940px,calc(100vw - 20px));z-index:2147483647;';
             document.body.appendChild(banner);
             this.alertBanner = banner;
 
@@ -844,14 +844,6 @@
             }
         }
 
-        _syncDockLayoutAfterBanner() {
-            try {
-                if (window.TVBottomDock && typeof window.TVBottomDock.syncLayout === 'function') {
-                    window.TVBottomDock.syncLayout();
-                }
-            } catch (_) {}
-        }
-
         renderAlertBanner(st, loaded, live, remote, wf, mm = null) {
             if (!this.alertBanner) return;
             const b = this.alertBanner;
@@ -861,12 +853,13 @@
             if (suppressedPrimary) {
                 if (mm && mm.isMismatch && !mm.dismissed && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderMismatchBanner === 'function') {
                     window.TVBranchSwitcher.renderMismatchBanner(b, mm, this);
-                    this._syncDockLayoutAfterBanner();
+                    if (window.TVNotify && typeof window.TVNotify.placeBanner === 'function') {
+                        window.TVNotify.placeBanner(b, 'branch:' + mm.key, document.getElementById('tv-commit-banner-layer'));
+                    }
                     return;
                 }
                 b.style.display = 'none';
                 b.style.animation = 'none';
-                this._syncDockLayoutAfterBanner();
                 return;
             }
 
@@ -876,6 +869,7 @@
             const buildPageUrl = wf.html_url || remote.html_url || live.html_url || `https://github.com/${getRepoSlug(this)}/actions`;
             const buildLinkLabel = wf.run_number ? `↗ Build #${escapeHtml(wf.run_number)}` : '↗ Build';
             const buildLinkHtml = `<a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" title="Open build page in new tab" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">${buildLinkLabel}</a>`;
+            const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">↓ Behind</button>`;
             if (st.kind === 'reload_needed') {
                 b.style.background = '#1e3a8a';
                 b.style.borderTop = '1px solid #3b82f6';
@@ -890,6 +884,7 @@
                         ${isAutoCounting ? `<button id="tv-commit-banner-cancel-auto" type="button" title="Cancel auto-reload for this update" style="background:rgba(255,255,255,0.16);color:#fde68a;border:1px solid rgba(253,230,138,0.55);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;cursor:pointer;white-space:nowrap;">Cancel</button>` : ''}
                         ${buildLinkHtml}
                         <button id="tv-commit-banner-details" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Details</button>
+                        ${behindBtnHtml}
                         <button id="tv-commit-banner-close" type="button" title="Dismiss" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
                     </div>
                 `;
@@ -907,6 +902,7 @@
                         ${buildLinkHtml}
                         <button id="tv-commit-banner-check" type="button" style="background:#fef3c7;color:#78350f;border:none;border-radius:4px;padding:3px 8px;font-weight:800;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
                         <button id="tv-commit-banner-reload" type="button" title="Reload intermediate build ${escapeHtml(live.short_sha || '')} now" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Reload ${escapeHtml(live.short_sha || '')}</button>
+                        ${behindBtnHtml}
                         <button id="tv-commit-banner-close" type="button" title="Minimize alert" style="background:none;border:none;color:rgba(255,255,255,0.75);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
                     </div>
                 `;
@@ -922,6 +918,7 @@
                     <div class="tv-cb-actions">
                         ${buildLinkHtml}
                         <button id="tv-commit-banner-check" type="button" style="background:rgba(255,255,255,0.14);color:#fef3c7;border:1px solid rgba(251,191,36,0.55);border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
+                        ${behindBtnHtml}
                         <button id="tv-commit-banner-close" type="button" title="Minimize alert" style="background:none;border:none;color:rgba(255,255,255,0.75);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
                     </div>
                 `;
@@ -935,9 +932,13 @@
                     </div>
                     <div class="tv-cb-actions">
                         <a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" style="background:#ffffff;color:#991b1b;border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">Logs</a>
+                        ${behindBtnHtml}
                         <button id="tv-commit-banner-close" type="button" title="Dismiss" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
                     </div>
                 `;
+            }
+            if (window.TVNotify && typeof window.TVNotify.placeBanner === 'function') {
+                window.TVNotify.placeBanner(b, 'commit:' + alertKey, document.getElementById('tv-commit-banner-layer'));
             }
 
             const buildLink = b.querySelector('#tv-commit-banner-build-link');
@@ -948,7 +949,6 @@
                 msgBox.style.cursor = 'pointer';
                 msgBox.onclick = (ev) => { ev.stopPropagation(); if (!this.isPopoverOpen) this.togglePopover(); };
             }
-            this._syncDockLayoutAfterBanner();
 
             const relBtn = document.getElementById('tv-commit-banner-reload');
             if (relBtn) relBtn.onclick = () => this._triggerReloadNow(live.sha || '');

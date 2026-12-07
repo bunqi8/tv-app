@@ -192,6 +192,7 @@
                 <div class="tv-cb-actions">
                     <button id="tv-commit-banner-switch-ui" type="button" style="background:#f59e0b;color:#111827;border:none;border-radius:4px;padding:3px 8px;font-weight:800;font-size:11px;cursor:pointer;white-space:nowrap;">⚡ Switch UI → ${esc(mm.beBranch)}</button>
                     <button id="tv-commit-banner-details" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Details</button>
+                    <button id="tv-commit-banner-layer" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">↓ Behind</button>
                     <button id="tv-commit-banner-close" type="button" title="Dismiss until next frontend/backend commit" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
                 </div>
             `;

@@ -12,7 +12,7 @@
   try { hasInd = (localStorage.getItem('tv_remote_indicators') || '').length > 20; } catch (_) {}
 
   const WAVE1_SCRIPTS = [
-    { src: 'flight_recorder.js?v=20261207ui10' },
+    { src: 'flight_recorder.js?v=20261207ui11' },
     { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
     { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
     { src: 'datafeed.js?v=20261207fastboot3' },
@@ -34,7 +34,7 @@
     { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261021zb' },
     { src: 'mt5_ui.js?v=20261207notif3' },
-    { src: 'build_status.js?v=20261207fastboot10' },
+    { src: 'build_status.js?v=20261207fastboot11' },
     { src: 'paper_trading.js?v=20261207slip1' },
     { src: 'trade_manager.js?v=20261207stealth1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },

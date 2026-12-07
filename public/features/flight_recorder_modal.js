@@ -510,8 +510,58 @@
         }
     };
 
+    window.TVFlightRecorderAnalyzeTelemetry = function (timeline, errors) {
+        if (!timeline || timeline.length === 0) {
+            return { verdict: 'UNKNOWN_TERMINATION', confidence: 'Low', headline: 'Insufficient telemetry data captured before termination.', evidence: [] };
+        }
+        const evidence = [];
+        const last = timeline[timeline.length - 1];
+        const first = timeline[0];
+        let isOOM = false, isDOMLeak = false, isErrorStorm = false;
+        if (last && last.mem) {
+            const finalMB = last.mem.usedMB, limitMB = last.mem.limitMB, pct = last.mem.pctOfLimit;
+            evidence.push(`Final V8 Heap Used: ${finalMB} MB / ${limitMB} MB (${pct}% of browser ceiling).`);
+            if (first && first.mem) {
+                const startMB = first.mem.usedMB;
+                const durationHours = Math.max((last.t - first.t) / 3600000, 0.05);
+                const growthMB = finalMB - startMB;
+                const rateMBPerHour = Math.round((growthMB / durationHours) * 10) / 10;
+                evidence.push(`Memory Growth: Started at ${startMB} MB, climbed to ${finalMB} MB (+${growthMB} MB at ${rateMBPerHour} MB/hour).`);
+                if (pct >= 88 || finalMB > 1800 || (pct >= 80 && rateMBPerHour > 150)) isOOM = true;
+            } else if (pct >= 88 || finalMB > 1800) isOOM = true;
+        }
+        if (last && last.dom) {
+            evidence.push(`DOM Elements at death: ${last.dom.total} nodes (${last.dom.canvases} canvases, ${last.dom.iframes} iframes).`);
+            if (first && first.dom && (last.dom.total - first.dom.total > 5000)) {
+                isDOMLeak = true;
+                evidence.push(`DOM Node Explosion: Grew by +${last.dom.total - first.dom.total} nodes during session.`);
+            }
+        }
+        if (last && last.cache) {
+            evidence.push(`Chart Bar Cache: ${last.cache.keys} cached symbol keys, ~${last.cache.bars} historical bars in memory.`);
+        }
+        const recentErrors = (errors || []).filter((e) => e.time >= (last.t - 60000));
+        if (recentErrors.length >= 15) {
+            isErrorStorm = true;
+            evidence.push(`Error Storm: ${recentErrors.length} exceptions/warnings recorded in the final 60 seconds.`);
+        }
+        if (isOOM) {
+            return { verdict: 'OUT_OF_MEMORY_KILL', confidence: 'Very High', headline: 'Chrome V8 Heap Exhaustion ("Aw, Snap!" Out of Memory)', summary: `The browser tab exceeded its V8 JavaScript heap ceiling (${last.mem.usedMB} MB used, ${last.mem.pctOfLimit}% of ${last.mem.limitMB} MB limit). Chrome abruptly killed the renderer process.`, evidence };
+        }
+        if (isDOMLeak) {
+            return { verdict: 'DOM_LEAK_EXHAUSTION', confidence: 'High', headline: 'Unbounded DOM Tree Accumulation', summary: `DOM elements multiplied rapidly without release (${last.dom.total} nodes), exhausting GPU/renderer layout tree memory.`, evidence };
+        }
+        if (isErrorStorm) {
+            return { verdict: 'EXCEPTION_STORM_LOOP', confidence: 'High', headline: 'High-Frequency Exception Loop / Thread Lock', summary: 'A flurry of runtime errors overwhelmed the event loop in the final minute before termination.', evidence };
+        }
+        return { verdict: 'ABRUPT_RENDERER_CRASH', confidence: 'Moderate', headline: 'Abrupt Browser Tab Crash (Chrome Renderer Terminated)', summary: `The tab ceased heartbeats abruptly without an orderly pagehide or beforeunload event. Memory was at ${last.mem ? last.mem.usedMB + ' MB' : 'unknown'}.`, evidence };
+    };
+
     window.TVFlightRecorderRenderAutopsyModal = function (fr, autopsy) {
         if (!fr || !autopsy || document.getElementById('tv-fr-autopsy-modal')) return;
+        if (autopsy.fullTimeline && autopsy.diagnosis && autopsy.diagnosis.verdict === 'SUMMARY' && typeof window.TVFlightRecorderAnalyzeTelemetry === 'function') {
+            autopsy.diagnosis = window.TVFlightRecorderAnalyzeTelemetry(autopsy.fullTimeline, autopsy.fullErrors || []);
+        }
         const diag = autopsy.diagnosis;
         const finalMem = autopsy.finalSnapshot ? autopsy.finalSnapshot.mem : null;
         const isOOM = diag.verdict === 'OUT_OF_MEMORY_KILL';
