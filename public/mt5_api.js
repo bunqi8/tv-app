@@ -396,13 +396,34 @@
             }
         }
 
+        _scanLocalFallbackPats() {
+            const out = [];
+            for (const [k, f] of [['tv_broker_engine_config', o => [o.githubPat]], ['tv_oci_ip_guard_v1', o => [o.vaultToken]], ['tv_script_tokens', a => Array.isArray(a) ? a.map(t => t?.token) : []]]) {
+                try { const v = JSON.parse(localStorage.getItem(k) || 'null'); if (v) out.push(...f(v)); } catch (_) {}
+            }
+            return out;
+        }
+
+        async _resolveAllGitHubPats(extra = []) {
+            await this.ensureSecretsDecrypted();
+            const raw = [...(Array.isArray(extra) ? extra : [extra])];
+            if (this.masterGistToken) raw.push(this.masterGistToken);
+            (this.endpoints || []).forEach(ep => { if (ep && ep.gistToken) raw.push(ep.gistToken); });
+            raw.push(...this._scanLocalFallbackPats());
+            const uniq = Array.from(new Set(raw.map(t => String(t || '').trim()).filter(t => t.length > 10 && !t.startsWith('enc:') && !t.startsWith('b64:'))));
+            uniq.sort((a, b) => (a.startsWith('ghp_') ? 0 : 1) - (b.startsWith('ghp_') ? 0 : 1));
+            return uniq;
+        }
+
         // --- Master GitHub Gist Token Subsystem ---
         getMasterGistToken() {
-            return this.masterGistToken || '';
+            if (this.masterGistToken && this.masterGistToken.trim()) return this.masterGistToken;
+            const hit = this._scanLocalFallbackPats().map(t => String(t || '').trim()).find(t => t.length > 10 && !t.startsWith('enc:') && !t.startsWith('b64:'));
+            return hit || '';
         }
 
         hasMasterGistToken() {
-            return Boolean(this.masterGistToken && this.masterGistToken.trim());
+            return Boolean(this.getMasterGistToken());
         }
 
         async setMasterGistToken(token) {
@@ -426,7 +447,7 @@
             if (ep && ep.gistToken && ep.gistToken.trim()) {
                 return ep.gistToken.trim();
             }
-            return (this.masterGistToken || '').trim();
+            return this.getMasterGistToken().trim();
         }
 
         // --- Multi-Bridge Endpoint Management ---
@@ -449,18 +470,19 @@
 
             try {
                 const url = `https://api.github.com/gists/${ep.gistId.trim()}?t=${Date.now()}`;
-                const headers = {
-                    'Accept': 'application/vnd.github.v3+json'
-                };
-                if (token && token.trim()) {
-                    headers['Authorization'] = `token ${token.trim()}`;
+                const cands = await this._resolveAllGitHubPats(token ? [token] : []);
+                let res = null;
+                for (const tok of (cands.length > 0 ? cands : [null])) {
+                    const headers = { 'Accept': 'application/vnd.github.v3+json' };
+                    if (tok) headers['Authorization'] = `token ${tok}`;
+                    const fetchOpts = { headers };
+                    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                        fetchOpts.signal = AbortSignal.timeout(4500);
+                    }
+                    res = await fetch(url, fetchOpts);
+                    if (res.ok || !tok || (res.status !== 401 && res.status !== 403)) break;
                 }
-                const fetchOpts = { headers };
-                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-                    fetchOpts.signal = AbortSignal.timeout(4500);
-                }
-                const res = await fetch(url, fetchOpts);
-                if (!res.ok) throw new Error(`GitHub Gist HTTP ${res.status}`);
+                if (!res || !res.ok) throw new Error(`GitHub Gist HTTP ${res ? res.status : 0}`);
                 const data = await res.json();
                 const files = data.files || {};
 

@@ -1224,6 +1224,10 @@
         async _resolveGitHubToken() {
             try {
                 if (typeof window !== 'undefined' && window.MT5API) {
+                    if (typeof window.MT5API._resolveAllGitHubPats === 'function') {
+                        const list = await window.MT5API._resolveAllGitHubPats(this.state.vaultToken ? [this.state.vaultToken] : []);
+                        if (list.length > 0) return list[0];
+                    }
                     if (typeof window.MT5API.ensureSecretsDecrypted === 'function') {
                         await window.MT5API.ensureSecretsDecrypted();
                     }

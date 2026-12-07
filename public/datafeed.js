@@ -1760,9 +1760,9 @@ const Datafeed = {
                 return;
             }
 
-            // Ensure MT5 accounts are loaded before resolving target account (prevents race condition on page reload)
+            // Ensure MT5 accounts are loaded before resolving target account (bounded wait)
             if (window.MT5API && typeof window.MT5API.whenAccountsReady === 'function') {
-                await window.MT5API.whenAccountsReady(4000);
+                await window.MT5API.whenAccountsReady(2500);
             }
 
             const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
@@ -1797,9 +1797,11 @@ const Datafeed = {
             };
 
             resolveTargetAcc();
-            if (!targetAcc && window.MT5API) {
-                // If accounts are still loading from network, retry up to 3.5s before giving up
-                for (let i = 0; i < 35; i++) {
+            const hasActiveEp = window.MT5API && Array.isArray(window.MT5API.endpoints) && window.MT5API.endpoints.some(
+                e => e && e.enabled && (e.gistId || !window.MT5API._isPlaceholderEndpointUrl?.(e.url))
+            );
+            if (!targetAcc && hasActiveEp) {
+                for (let i = 0; i < 10; i++) {
                     await new Promise(r => setTimeout(r, 100));
                     if (resolveTargetAcc()) break;
                 }
@@ -2188,47 +2190,40 @@ const Datafeed = {
         try {
             // 2. Identify Fyers Base Symbol for stitching
             let fyersSymbol = `${symbolInfo.exchange}:${symbolInfo.name}`;
-            const expiriesForFut = (Array.isArray(window.HF_EXPIRIES) && window.HF_EXPIRIES.length > 0)
-                ? window.HF_EXPIRIES
-                : (window.SyncManager ? await window.SyncManager.getAllExpiries() : []);
-            if (symbolInfo.type === 'futures' && expiriesForFut && expiriesForFut.length > 0) {
-                const baseTickerMatch = symbolInfo.name.replace(/^[A-Z]+:/, '').match(/^([A-Z]+?)(?:\d|$)/);
-                if (baseTickerMatch) {
-                    const rawBase = baseTickerMatch[1];
-                    const isMcx = symbolInfo.exchange === 'MCX';
-                    const baseExpiries = expiriesForFut.filter(e => {
-                        if (isMcx) return e.baseTicker === `MCX_${rawBase}`;
-                        return e.baseTicker.includes(rawBase) && e.expiryType === 'M' && !e.isDummy;
-                    });
-                    if (baseExpiries.length > 0) {
-                        baseExpiries.sort((a,b) => a.dateObjValue - b.dateObjValue);
-                        const now = Date.now();
-                        let activeExp = baseExpiries.find(e => now < (e.dateObjValue + 86400000));
-                        if (!activeExp) activeExp = baseExpiries[baseExpiries.length - 1];
-                        const yy = activeExp.dateStr.slice(2,4);
-                        const base = activeExp.baseTicker.replace('NSE_', '').replace('BSE_', '').replace('_INDEX', '').replace('MCX_', '');
-                        if (isMcx) {
-                            const m = parseInt(activeExp.dateStr.slice(4, 6), 10);
-                            const nextM = (m % 12) + 1;
-                            let yyNum = parseInt(yy, 10);
-                            if (m === 12) yyNum = (yyNum + 1) % 100;
-                            const yyStr = String(yyNum).padStart(2, '0');
-                            const monthNames = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-                            fyersSymbol = `${symbolInfo.exchange}:${base}${yyStr}${monthNames[nextM]}FUT`;
-                        } else {
-                            fyersSymbol = `${symbolInfo.exchange}:${base}${yy}${activeExp.expiryCode}FUT`;
+            if (symbolInfo.type === 'futures') {
+                const expiriesForFut = (Array.isArray(window.HF_EXPIRIES) && window.HF_EXPIRIES.length > 0)
+                    ? window.HF_EXPIRIES
+                    : (window.SyncManager ? await window.SyncManager.getAllExpiries() : []);
+                if (expiriesForFut && expiriesForFut.length > 0) {
+                    const baseTickerMatch = symbolInfo.name.replace(/^[A-Z]+:/, '').match(/^([A-Z]+?)(?:\d|$)/);
+                    if (baseTickerMatch) {
+                        const rawBase = baseTickerMatch[1];
+                        const isMcx = symbolInfo.exchange === 'MCX';
+                        const baseExpiries = expiriesForFut.filter(e => isMcx ? e.baseTicker === `MCX_${rawBase}` : (e.baseTicker.includes(rawBase) && e.expiryType === 'M' && !e.isDummy));
+                        if (baseExpiries.length > 0) {
+                            baseExpiries.sort((a,b) => a.dateObjValue - b.dateObjValue);
+                            const now = Date.now();
+                            let activeExp = baseExpiries.find(e => now < (e.dateObjValue + 86400000)) || baseExpiries[baseExpiries.length - 1];
+                            const yy = activeExp.dateStr.slice(2,4);
+                            const base = activeExp.baseTicker.replace('NSE_', '').replace('BSE_', '').replace('_INDEX', '').replace('MCX_', '');
+                            if (isMcx) {
+                                const m = parseInt(activeExp.dateStr.slice(4, 6), 10), nextM = (m % 12) + 1;
+                                let yyNum = parseInt(yy, 10); if (m === 12) yyNum = (yyNum + 1) % 100;
+                                const monthNames = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+                                fyersSymbol = `${symbolInfo.exchange}:${base}${String(yyNum).padStart(2, '0')}${monthNames[nextM]}FUT`;
+                            } else {
+                                fyersSymbol = `${symbolInfo.exchange}:${base}${yy}${activeExp.expiryCode}FUT`;
+                            }
                         }
                     }
                 }
             }
 
-            // 3. Query DuckDB Parquet Data (wait for DuckDB only when entering Parquet path; sync only on cache miss)
-            if (!window.db && typeof window._tvWaitForDuckDB === 'function') {
-                await window._tvWaitForDuckDB(10000);
-            }
-            if (window.db && Datafeed.resolveParquetFiles) {
+            // 3. Query DuckDB Parquet Data: resolve local files FIRST (does not need window.db);
+            // avoid stalling 10s on DuckDB when zero Parquet files exist or Fyers live token is ready.
+            if (Datafeed.resolveParquetFiles) {
                 let fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
-                if (fileUrls.length === 0 && window.SyncManager) {
+                if (fileUrls.length === 0 && !(window.FyersAPI && window.FyersAPI.token) && window.SyncManager) {
                     const syncP = window.SyncManager._kickSyncRootOnce
                         ? window.SyncManager._kickSyncRootOnce()
                         : window.SyncManager._syncPromise;
@@ -2236,13 +2231,16 @@ const Datafeed = {
                         try {
                             await Promise.race([
                                 syncP,
-                                new Promise((r) => setTimeout(r, 6000)),
+                                new Promise((r) => setTimeout(r, 2500)),
                             ]);
                         } catch (_) {}
                         fileUrls = await Datafeed.resolveParquetFiles(symbolInfo, resolution, rawFrom, rawTo);
                     }
                 }
-                if (fileUrls.length > 0) {
+                if (fileUrls.length > 0 && !window.db && typeof window._tvWaitForDuckDB === 'function') {
+                    await window._tvWaitForDuckDB(8000);
+                }
+                if (fileUrls.length > 0 && window.db) {
                     if (symbolInfo.type === 'futures') {
                         const futMatch = fileUrls[0].match(/\/([A-Z0-9]+FUT)_/);
                         if (futMatch) {

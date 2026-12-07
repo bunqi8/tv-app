@@ -15,13 +15,13 @@
     { src: 'flight_recorder.js?v=20261207ui5' },
     { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
     { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
-    { src: 'datafeed.js?v=20261207fastboot2' },
+    { src: 'datafeed.js?v=20261207fastboot3' },
     { src: 'cache.js?v=20261207fastboot3' },
-    { src: 'script_repo_manager.js?v=20261207fastboot3' },
+    { src: 'script_repo_manager.js?v=20261207fastboot4' },
     { src: 'custom_indicators.js?v=20261021b' },
     { src: 'fyers_api.js?v=20261207notif3' },
-    { src: 'mt5_api.js?v=20261207fastboot2' },
-    { src: 'main.js?v=20261207shacache2' }
+    { src: 'mt5_api.js?v=20261207fastboot3' },
+    { src: 'main.js?v=20261207shacache3' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
@@ -34,7 +34,7 @@
     { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261021zb' },
     { src: 'mt5_ui.js?v=20261207notif3' },
-    { src: 'build_status.js?v=20261207fastboot4' },
+    { src: 'build_status.js?v=20261207fastboot5' },
     { src: 'paper_trading.js?v=20261207slip1' },
     { src: 'trade_manager.js?v=20261207stealth1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
@@ -56,7 +56,7 @@
   const openDb=()=>dbP||(dbP=wait(600,(f)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{try{r.result.objectStoreNames.contains(ST)||r.result.createObjectStore(ST,{keyPath:'key'});}catch(_){}};r.onsuccess=()=>f(r.result||null);r.onerror=r.onblocked=()=>f(null);}));
   const idb=(db,m,fn)=>db?wait(400,(f)=>{const tx=db.transaction(ST,m),rq=fn(tx.objectStore(ST));if(rq){rq.onsuccess=()=>f(rq.result??null);rq.onerror=()=>f(null);}else{tx.oncomplete=()=>f(1);tx.onerror=()=>f(0);}}):Promise.resolve(null);
   const sha16=async(b)=>crypto?.subtle?.digest?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)).slice(0,8),(x)=>x.toString(16).padStart(2,'0')).join(''):'';
-  const getMan=async()=>{const c=typeof AbortController!=='undefined'?new AbortController():null,t=c?setTimeout(()=>c.abort(),1800):0;try{const r=await fetch(`${base}asset_manifest.json?_=${Date.now()}`,{cache:'no-store',signal:c?.signal});if(r?.status===404)return{missing:1};const j=r?.ok?await r.json():null;if(j?.schema!=='tv_asset_manifest_v1'||!j.files)throw 0;try{localStorage.setItem(SNAP,JSON.stringify(j));if(j.short_sha)localStorage.setItem('tv_app_ver',String(j.short_sha).slice(0,12));}catch(_){}return j;}catch(_){try{const s=JSON.parse(localStorage.getItem(SNAP)||'null');if(s?.schema==='tv_asset_manifest_v1'&&s.files){st.fromSnap=1;return s;}}catch(_){}return null;}finally{if(t)clearTimeout(t);}};
+  const getMan=async()=>{let s=null;try{const p=JSON.parse(localStorage.getItem(SNAP)||'null');if(p?.schema==='tv_asset_manifest_v1'&&p.files)s=p;}catch(_){}const isRel=performance?.getEntriesByType?.('navigation')?.[0]?.type==='reload';if(s&&!isRel){st.fromSnap=1;return s;}const c=typeof AbortController!=='undefined'?new AbortController():null,t=c?setTimeout(()=>c.abort(),s?800:1800):0;try{const r=await fetch(`${base}asset_manifest.json?_=${Date.now()}`,{cache:'no-store',signal:c?.signal});if(r?.status===404)return{missing:1};const j=r?.ok?await r.json():null;if(j?.schema!=='tv_asset_manifest_v1'||!j.files)throw 0;try{localStorage.setItem(SNAP,JSON.stringify(j));if(j.short_sha)localStorage.setItem('tv_app_ver',String(j.short_sha).slice(0,12));}catch(_){}return j;}catch(_){if(s){st.fromSnap=1;return s;}return null;}finally{if(t)clearTimeout(t);}};
   const prep=async(it,man,db)=>{if(it.external||blobBlk||!man?.files)return{it};const cl=stripQ(it.src),sha=String(man.files[cl]||'');if(!sha)return{it};const key=`${cl}@${sha}`,hit=await idb(db,'readonly',(s)=>s.get(key));if(hit?.code&&!/^\s*</.test(hit.code)){st.hits++;st.hitBytes+=hit.size||hit.code.length;st.files[cl]='idb';return{it,cl,code:hit.code,blob:1,hit:1};}const net=async(b)=>{for(let a=0;a<2;a++){const r=await runNet(()=>fetch(`${base}${cl}${b?`?_=${Date.now()}`:''}`,{cache:b?'no-store':'no-cache'}));if(r?.ok){const buf=await r.arrayBuffer(),code=new TextDecoder().decode(buf);if(!code||/^\s*</.test(code))throw new Error('html');const got=await sha16(buf),exp=man.sizes?.[cl];return{code,size:buf.byteLength,ok:got?got===sha:(!exp||buf.byteLength===exp)};}if(a===0&&(r?.status===503||r?.status===429||r?.status>=500)){await new Promise((z)=>setTimeout(z,180));continue;}throw new Error(r?.status);}};try{let r=await net(0);if(!r.ok)r=await net(1);st.misses++;st.missBytes+=r.size;st.files[cl]='net';if(r.ok&&db)idb(db,'readwrite',(s)=>{s.put({key,sha,code:r.code,size:r.size,at:Date.now()});});return{it,cl,code:r.code,blob:1};}catch(e){st.errors.push(`${cl}:${e?.message||'err'}`);return{it};}};
   const inject=(p,wl,rej)=>{if(!p?.blob||blobBlk)return direct(p?p.it:{},wl,rej);const u=URL.createObjectURL(new Blob([`${p.code}\n//# sourceURL=${base}${p.cl}`],{type:'text/javascript'})),sc=document.createElement('script');sc.src=u;sc.dataset.tvSrc=p.cl;sc.dataset.tvCache=p.hit?'idb-sha':'net-sha';if(p.it.type)sc.type=p.it.type;else sc.async=!1;return new Promise((r,j)=>{sc.onload=()=>{try{URL.revokeObjectURL(u);}catch(_){}r(p.it.src);};sc.onerror=()=>{try{URL.revokeObjectURL(u);sc.remove();}catch(_){}blobBlk=1;st.errors.push(`${p.cl}:fb`);direct(p.it,!0,rej).then(r,j);};H().appendChild(sc);});};
   const doneW2=()=>{window.__tvWave2Loaded=!0;try{window.dispatchEvent(new CustomEvent('tv:wave2Ready'));}catch(_){}return!0;};

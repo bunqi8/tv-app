@@ -656,7 +656,13 @@
                             this.rateLimitedUntil = 0;
                             try { localStorage.removeItem('tv_gh_build_status_rl_until'); } catch (_) {}
                         }
-                        if ((cRes && cRes.status === 403) || (rRes && rRes.status === 403)) {
+                        const isRealRateLimit = (r) => {
+                            if (!r || (r.status !== 403 && r.status !== 429)) return false;
+                            if (r.status === 429) return true;
+                            const rem = r.headers && r.headers.get('X-RateLimit-Remaining');
+                            return rem === '0' || rem === 0;
+                        };
+                        if (isRealRateLimit(cRes) || isRealRateLimit(rRes)) {
                             const resetHeader = (cRes && cRes.headers && cRes.headers.get('X-RateLimit-Reset'))
                                 || (rRes && rRes.headers && rRes.headers.get('X-RateLimit-Reset'));
                             const resetMs = resetHeader ? (Number(resetHeader) * 1000) : 0;
@@ -833,38 +839,10 @@
         }
 
         async _resolveGitHubTokens() {
-            const raw = [];
-            try {
-                if (window.MT5API) {
-                    if (typeof window.MT5API.ensureSecretsDecrypted === 'function') {
-                        await window.MT5API.ensureSecretsDecrypted().catch(() => {});
-                    }
-                    if (window.MT5API.masterGistToken) raw.push(String(window.MT5API.masterGistToken).trim());
-                    (window.MT5API.endpoints || []).forEach(ep => {
-                        if (ep && ep.gistToken) raw.push(String(ep.gistToken).trim());
-                    });
-                }
-            } catch (_) {}
-            try {
-                const engRaw = localStorage.getItem('tv_broker_engine_config');
-                if (engRaw) {
-                    const eng = JSON.parse(engRaw);
-                    if (eng && eng.githubPat) raw.push(String(eng.githubPat).trim());
-                }
-            } catch (_) {}
-            try {
-                const tokRaw = localStorage.getItem('tv_script_tokens');
-                if (tokRaw) {
-                    const toks = JSON.parse(tokRaw);
-                    if (Array.isArray(toks)) {
-                        toks.forEach(t => { if (t && t.token) raw.push(String(t.token).trim()); });
-                    }
-                }
-            } catch (_) {}
-            const unique = Array.from(new Set(raw.filter(t => t && t.length > 10 && !t.startsWith('enc:') && !t.startsWith('b64:'))));
-            // Classic ghp_ tokens work broadly across public repos; fine-grained PATs may be repo-scoped
-            unique.sort((a, b) => (a.startsWith('ghp_') ? 0 : 1) - (b.startsWith('ghp_') ? 0 : 1));
-            return unique;
+            if (window.MT5API && typeof window.MT5API._resolveAllGitHubPats === 'function') {
+                return window.MT5API._resolveAllGitHubPats();
+            }
+            return [];
         }
 
         async _fetchGitHubStatusPair(tokens) {

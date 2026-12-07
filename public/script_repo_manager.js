@@ -354,37 +354,17 @@
         // ==========================================
 
         async _resolveGitHubTokens(repo) {
-            const raw = [];
             const tokenObj = repo && repo.tokenId ? this.getTokenById(repo.tokenId) : null;
-            if (tokenObj && tokenObj.token) {
-                raw.push(String(tokenObj.token).trim());
-            }
-            try {
-                if (window.MT5API) {
-                    if (typeof window.MT5API.ensureSecretsDecrypted === 'function') {
-                        await window.MT5API.ensureSecretsDecrypted().catch(() => {});
-                    }
-                    if (window.MT5API.masterGistToken) raw.push(String(window.MT5API.masterGistToken).trim());
-                    (window.MT5API.endpoints || []).forEach(ep => {
-                        if (ep && ep.gistToken) raw.push(String(ep.gistToken).trim());
-                    });
+            const extra = (tokenObj && tokenObj.token) ? [tokenObj.token] : [];
+            if (window.MT5API && typeof window.MT5API._resolveAllGitHubPats === 'function') {
+                const all = await window.MT5API._resolveAllGitHubPats(extra);
+                if (tokenObj && tokenObj.token) {
+                    const t = String(tokenObj.token).trim();
+                    return [t, ...all.filter(x => x !== t)];
                 }
-            } catch (_) {}
-            try {
-                const engRaw = localStorage.getItem('tv_broker_engine_config');
-                if (engRaw) {
-                    const eng = JSON.parse(engRaw);
-                    if (eng && eng.githubPat) raw.push(String(eng.githubPat).trim());
-                }
-            } catch (_) {}
-            (this.tokens || []).forEach(t => {
-                if (t && t.token) raw.push(String(t.token).trim());
-            });
-            const unique = Array.from(new Set(raw.filter(t => t && t.length > 10 && !t.startsWith('enc:') && !t.startsWith('b64:'))));
-            if (!tokenObj) {
-                unique.sort((a, b) => (a.startsWith('ghp_') ? 0 : 1) - (b.startsWith('ghp_') ? 0 : 1));
+                return all;
             }
-            return unique;
+            return extra.filter(Boolean);
         }
 
         async _fetchGitHubWithAuthRetry(url, repo, accept = 'application/vnd.github.v3+json') {

@@ -889,9 +889,10 @@ const _tvAppBootOnLoad = function() {
 
     window._tvWaitForDuckDB = window._tvWaitForDuckDB || function(timeoutMs = 10000) {
         if (window.db) return Promise.resolve(window.db);
-        if (typeof window._tvStartDuckDB === 'function') {
-            try { window._tvStartDuckDB(); } catch (_) {}
-        }
+        const start = () => { try { window._tvStartDuckDB?.(); } catch (_) {} };
+        if (typeof window._tvStartDuckDB === 'function') start();
+        else if (window.__tvLoadCachedScript) window.__tvLoadCachedScript('duckdb-init.js?v=20261207fastboot3', { type: 'module' }).then(start, () => {});
+        else { const sc = document.createElement('script'); sc.type = 'module'; sc.src = (window.TV_APP_BASE || '') + 'duckdb-init.js?v=20261207fastboot3'; sc.onload = start; document.head.appendChild(sc); }
         return new Promise((resolve) => {
             let done = false;
             const finish = () => {
