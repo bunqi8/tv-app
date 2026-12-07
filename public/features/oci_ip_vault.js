@@ -585,6 +585,25 @@
         };
     }
 
+    async function findVaultGistsByPat(token) {
+        const tok = String(token || '').trim();
+        if (!tok) throw new Error('GitHub PAT is required to search your account Gists.');
+        const list = await gistRequest(`https://api.github.com/gists?per_page=100&t=${Date.now()}`, {
+            method: 'GET',
+            token: tok,
+        });
+        if (!Array.isArray(list)) return [];
+        return list
+            .filter((g) => g && g.id && g.files && Object.prototype.hasOwnProperty.call(g.files, VAULT_FILENAME))
+            .map((g) => ({
+                id: g.id,
+                updatedAt: Date.parse(g.updated_at || g.created_at || '') || 0,
+                description: String(g.description || '').trim(),
+                isPublic: Boolean(g.public),
+            }))
+            .sort((a, b) => b.updatedAt - a.updatedAt);
+    }
+
     root.TVOciIpVault = {
         VAULT_FILENAME,
         PBKDF2_ITERATIONS,
@@ -602,6 +621,7 @@
         clearTrustedDevicePrivKey,
         createGistVault,
         fetchVaultHeader,
+        findVaultGistsByPat,
         appendRetiredToGistVault,
         unlockAndCompactGistVault,
     };

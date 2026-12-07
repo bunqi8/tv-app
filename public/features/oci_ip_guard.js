@@ -912,6 +912,9 @@
             this.isChecking = false;
             this.lastStatusMsg = '';
             this._unlockedHistory = null; // In RAM only while unlocked; never written to localStorage/cloud
+            this.discoveredVaultGists = [];
+            this.selectedDiscoveredGistId = '';
+            this._vaultDiscoveryDone = false;
             this._vaultUnlockTick = 0;
             this._vaultFailCount = 0;
             this._vaultLockoutUntil = 0;
@@ -1427,6 +1430,48 @@
             }
         }
 
+        async discoverVaultGists(customToken = '', { auto = false } = {}) {
+            if (!root.TVOciIpVault || !root.TVOciIpVault.findVaultGistsByPat) return [];
+            if (this.isVaultBusy) return this.discoveredVaultGists || [];
+            this.isVaultBusy = true;
+            this.render();
+            try {
+                if (customToken && String(customToken).trim()) {
+                    this.state.vaultToken = String(customToken).trim();
+                    this._saveState();
+                }
+                const token = await this._resolveGitHubToken();
+                if (!token) {
+                    if (!auto) this.lastStatusMsg = 'Paste your GitHub PAT first to search Gists on your account.';
+                    return [];
+                }
+                const found = await root.TVOciIpVault.findVaultGistsByPat(token);
+                this._vaultDiscoveryDone = true;
+                this.discoveredVaultGists = found;
+                if (found.length > 0) {
+                    if (!found.some((g) => g.id === this.selectedDiscoveredGistId)) {
+                        this.selectedDiscoveredGistId = found[0].id;
+                    }
+                    try {
+                        const doc = await root.TVOciIpVault.fetchVaultHeader({ gistId: this.selectedDiscoveredGistId, token });
+                        if (doc && doc.hint) this.state.vaultHint = doc.hint;
+                    } catch (_) {}
+                    if (!auto) {
+                        this.lastStatusMsg = `Found ${found.length} Vault Gist(s) on your GitHub account.`;
+                    }
+                } else if (!auto) {
+                    this.lastStatusMsg = 'No existing Vault Gist found on this PAT — click Create Vault.';
+                }
+                return found;
+            } catch (err) {
+                if (!auto) this.lastStatusMsg = (err && err.message) ? err.message : 'Gist search failed.';
+                return [];
+            } finally {
+                this.isVaultBusy = false;
+                this.render();
+            }
+        }
+
         async unlockVault(password, customGistId = '', customToken = '', rememberDevice = this.state.vaultRememberDevice, cachedPrivKey = null) {
             if (!root.TVOciIpVault) throw new Error('Encrypted Vault module still loading.');
             if (this.isVaultBusy) return;
@@ -1440,13 +1485,24 @@
             this.isVaultBusy = true;
             this.render();
             try {
-                if (customGistId && String(customGistId).trim()) {
-                    this.state.vaultGistId = String(customGistId).trim();
-                }
                 if (customToken && String(customToken).trim()) {
                     this.state.vaultToken = String(customToken).trim();
                 }
                 const token = await this._resolveGitHubToken();
+                let targetGistId = String(customGistId || this.state.vaultGistId || this.selectedDiscoveredGistId || '').trim();
+                if (!targetGistId && token && root.TVOciIpVault.findVaultGistsByPat) {
+                    const found = await root.TVOciIpVault.findVaultGistsByPat(token);
+                    this.discoveredVaultGists = found;
+                    this._vaultDiscoveryDone = true;
+                    if (found.length > 0) {
+                        this.selectedDiscoveredGistId = found[0].id;
+                        targetGistId = found[0].id;
+                    }
+                }
+                if (!targetGistId) {
+                    throw new Error(token ? 'No Vault Gist found on this PAT — paste Gist ID or click Create Vault.' : 'Enter Vault Gist ID or GitHub PAT.');
+                }
+                this.state.vaultGistId = targetGistId;
                 const liveIp = String(this.state.lastIp || '').trim();
                 const extraIps = (this.state.retiredPendingIps || []).filter((x) => x && x.ip && x.ip !== liveIp);
                 const extraCidrs = this.state.archivedCidrs || [];
@@ -2181,6 +2237,8 @@
                     vaultRememberDevice: Boolean(this.state.vaultRememberDevice),
                     vaultChunkCount: this.state.vaultChunkCount,
                     vaultLastSyncAt: this.state.vaultLastSyncAt,
+                    discoveredIds: (this.discoveredVaultGists || []).map((g) => g.id),
+                    selectedDiscoveredGistId: this.selectedDiscoveredGistId,
                     pendingRetiredCount,
                     localArchivedCount,
                     unlockedTick: this._vaultUnlockTick,
@@ -2265,20 +2323,36 @@
                         : `Locked${pendingRetiredCount > 0 ? ` · ${pendingRetiredCount} pending` : ''}`);
                 let vaultBodyHtml = '';
                 if (!this.state.vaultGistId) {
+                    const found = this.discoveredVaultGists || [];
+                    const foundBlockHtml = found.length > 0 ? `
+                        <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;display:flex;flex-direction:column;gap:4px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                <span style="color:var(--oci-ok);font-weight:600;">✓ Found ${found.length} Vault Gist${found.length > 1 ? 's' : ''} via PAT</span>
+                                ${this.state.vaultHint ? `<span style="color:var(--oci-muted);">Hint: ${this._esc(this.state.vaultHint)}</span>` : ''}
+                            </div>
+                            ${found.length > 1 ? `
+                                <select id="tv-oci-vault-discovered" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
+                                    ${found.map((g) => `<option value="${this._esc(g.id)}" ${g.id === this.selectedDiscoveredGistId ? 'selected' : ''}>${this._esc(g.id.slice(0, 12))}… · ${g.updatedAt ? new Date(g.updatedAt).toLocaleDateString() : ''}</option>`).join('')}
+                                </select>
+                            ` : `<code style="font-size:10.5px;color:var(--oci-text);">${this._esc(found[0].id)}</code>`}
+                        </div>
+                    ` : '';
                     vaultBodyHtml = `
                         <div style="font-size:10.5px;color:var(--oci-muted);line-height:1.4;">RSA-2048 + PBKDF2-SHA512 (1.2M iter). Openly seals retired IPs (never live IP) without password; password required to decrypt.</div>
+                        ${foundBlockHtml}
                         <input id="tv-oci-vault-pass" type="password" autocomplete="new-password" placeholder="Vault password (min 10 chars, high entropy)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
                         <div id="tv-oci-vault-strength" style="font-size:10px;color:var(--oci-muted);">Min 10 characters · mix upper/lower/digits/symbols or passphrase.</div>
                         <input id="tv-oci-vault-hint" type="text" maxlength="120" placeholder="Optional password hint (stored in Gist, never put password)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:10.5px;">
-                        <input id="tv-oci-vault-gist" type="text" placeholder="Existing Vault Gist ID (or blank to create new Gist)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
-                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (only needed to create/append Gist; blank to unlock)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved Master GitHub PAT (for Gist create/append)</div>`}
+                        <input id="tv-oci-vault-gist" type="text" value="${this._esc(this.selectedDiscoveredGistId || '')}" placeholder="Vault Gist ID (auto-detected from PAT, or blank to create new)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
+                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (needed to create/find/append Gist; blank to read Gist ID)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved Master GitHub PAT</div>`}
                         <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
                             <input id="tv-oci-vault-remember" type="checkbox" ${this.state.vaultRememberDevice ? 'checked' : ''}>
                             <span>Stay unlocked on this browser (unexportable WebCrypto key)</span>
                         </label>
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">
                             <button id="tv-oci-vault-create" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? 'Working…' : 'Create Vault'}</button>
-                            <button id="tv-oci-vault-connect" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Unlock Existing Gist</button>
+                            <button id="tv-oci-vault-connect" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>${found.length > 0 ? 'Unlock Found Vault' : 'Unlock Existing'}</button>
+                            <button id="tv-oci-vault-discover" type="button" class="oci-btn-link" ${this.isVaultBusy ? 'disabled' : ''}>Find by PAT</button>
                         </div>
                     `;
                 } else if (!unlocked) {
@@ -2580,7 +2654,25 @@
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
             const vDet = q('#tv-oci-vault-det');
-            if (vDet) vDet.addEventListener('toggle', () => { this.isVaultOpen = Boolean(vDet.open); });
+            if (vDet) {
+                vDet.addEventListener('toggle', () => {
+                    this.isVaultOpen = Boolean(vDet.open);
+                    if (this.isVaultOpen && !this.state.vaultGistId && !this._vaultDiscoveryDone) {
+                        this.discoverVaultGists('', { auto: true });
+                    }
+                });
+            }
+            const vDiscSel = q('#tv-oci-vault-discovered');
+            if (vDiscSel) {
+                vDiscSel.onchange = () => {
+                    this.selectedDiscoveredGistId = vDiscSel.value;
+                    this.fetchVaultHintOnly(this.selectedDiscoveredGistId);
+                };
+            }
+            bind('#tv-oci-vault-discover', () => {
+                const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
+                this.discoverVaultGists(pat, { auto: false });
+            });
 
             const vPassInp = q('#tv-oci-vault-pass');
             const vStrengthEl = q('#tv-oci-vault-strength');
@@ -2601,7 +2693,8 @@
             bind('#tv-oci-vault-create', () => {
                 const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
                 const hint = q('#tv-oci-vault-hint') ? q('#tv-oci-vault-hint').value : '';
-                const gid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value : '';
+                const typedGid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value.trim() : '';
+                const gid = (typedGid && typedGid !== this.selectedDiscoveredGistId) ? typedGid : '';
                 const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
                 const rem = q('#tv-oci-vault-remember') ? Boolean(q('#tv-oci-vault-remember').checked) : this.state.vaultRememberDevice;
                 this.createVault(pass, hint, gid, pat, rem);
