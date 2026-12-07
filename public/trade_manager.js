@@ -120,6 +120,9 @@
                             baseLots: params.lots,
                             sl: params.sl,
                             tp: params.tp,
+                            hideSl: params.hideSl,
+                            hideTp: params.hideTp,
+                            exactLimit: params.exactLimit,
                             entryTimeframe: params.entryTimeframe || window.MT5API.activeResolution || null
                         });
                     }

@@ -1466,11 +1466,11 @@
                     flex-direction: column !important;
                     justify-content: space-between !important;
                     gap: 2px !important;
-                    min-width: 204px !important;
+                    min-width: 196px !important;
                 }
                 .tv-dom-row {
                     display: grid !important;
-                    grid-template-columns: 58px minmax(82px, 1fr) 58px !important;
+                    grid-template-columns: 50px minmax(88px, 1fr) 50px !important;
                     align-items: center !important;
                     gap: 4px !important;
                     height: 23px !important;
@@ -1551,19 +1551,18 @@
                     overflow: hidden !important;
                     box-sizing: border-box !important;
                     height: 23px !important;
-                    width: 58px !important;
+                    width: 50px !important;
                     border-radius: 4px !important;
                     font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important;
                     font-size: 9.5px !important;
                     font-weight: 700 !important;
-                    letter-spacing: 0.2px !important;
+                    letter-spacing: 0.3px !important;
                     text-transform: uppercase !important;
                     cursor: pointer !important;
                     display: inline-flex !important;
                     align-items: center !important;
                     justify-content: center !important;
-                    gap: 3px !important;
-                    padding: 0 3px !important;
+                    padding: 0 !important;
                     margin: 0 !important;
                     white-space: nowrap !important;
                     outline: none !important;
@@ -2220,15 +2219,15 @@
                         <!-- 2-ROW MINI DOM EXACT-LIMIT MATRIX (ASK top / BID bottom · SELL left / BUY right) -->
                         <div class="tv-dom-matrix">
                             <div class="tv-dom-row">
-                                <button id="tv-native-btn-ask-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-limit" data-side="SELL" data-quote="ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL<span class="tv-dom-mode-tag">LMT</span></span>
+                                <button id="tv-native-btn-ask-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-limit" data-side="SELL" data-quote="ask" aria-label="Sell Limit at Ask">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">LIMIT</span>
                                 </button>
                                 <div class="tv-dom-quote-cell" title="Current Ask Quote">
                                     <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
                                     <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
                                 </div>
-                                <button id="tv-native-btn-ask-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-instant" data-side="BUY" data-quote="ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY<span class="tv-dom-mode-tag">NOW</span></span>
+                                <button id="tv-native-btn-ask-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-instant" data-side="BUY" data-quote="ask" aria-label="Buy Instant at Ask">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">NOW</span>
                                 </button>
                             </div>
 
@@ -2237,15 +2236,15 @@
                             </div>
 
                             <div class="tv-dom-row">
-                                <button id="tv-native-btn-bid-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-instant" data-side="SELL" data-quote="bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">SELL<span class="tv-dom-mode-tag">NOW</span></span>
+                                <button id="tv-native-btn-bid-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-instant" data-side="SELL" data-quote="bid" aria-label="Sell Instant at Bid">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">NOW</span>
                                 </button>
                                 <div class="tv-dom-quote-cell" title="Current Bid Quote">
                                     <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
                                     <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
                                 </div>
-                                <button id="tv-native-btn-bid-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-limit" data-side="BUY" data-quote="bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">BUY<span class="tv-dom-mode-tag">LMT</span></span>
+                                <button id="tv-native-btn-bid-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-limit" data-side="BUY" data-quote="bid" aria-label="Buy Limit at Bid">
+                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">LIMIT</span>
                                 </button>
                             </div>
                         </div>
@@ -2635,24 +2634,44 @@
                     e.stopPropagation();
                     hideTooltip();
                     const nextVal = !this._isGlobalStealthEnabled();
+                    this._ticketStealthOverride = null;
                     if (window.TradingEngine && typeof window.TradingEngine.setGlobalStealthEnabled === 'function') {
                         window.TradingEngine.setGlobalStealthEnabled(nextVal);
                     } else if (window.MT5API && typeof window.MT5API.setGlobalStealthEnabled === 'function') {
                         window.MT5API.setGlobalStealthEnabled(nextVal);
                     }
+                    if (this._draftPendingOrder) {
+                        this._draftPendingOrder.hide_sl = nextVal;
+                        this._draftPendingOrder.hide_tp = nextVal;
+                        if (this._draftPendingOrder.dynSlRule) {
+                            this._draftPendingOrder.dynSlRule.hide_sl = nextVal;
+                        }
+                    }
                     if (this._pendingTargetConfirm && this._pendingTargetConfirm.status === 'idle') {
                         if (this._pendingTargetConfirm.actionType === 'edit_pending_order' || this._pendingTargetConfirm.actionType === 'edit_both') {
                             this._pendingTargetConfirm.hideTp = nextVal;
                             this._pendingTargetConfirm.hideSl = nextVal;
+                            if (this._pendingTargetConfirm.dynStealth !== undefined) {
+                                this._pendingTargetConfirm.dynStealth = nextVal;
+                            }
                             this._renderTargetConfirmBar();
                             this.syncNativeChartLines();
                         } else if (this._pendingTargetConfirm.actionType === 'modify_pending_target' || this._pendingTargetConfirm.actionType === 'modify_target') {
                             this._pendingTargetConfirm.hideTarget = nextVal;
                             this._renderTargetConfirmBar();
                             this.syncNativeChartLines();
+                        } else if (this._pendingTargetConfirm.actionType === 'modify_dyn_sl') {
+                            this._pendingTargetConfirm.dynStealth = nextVal;
+                            this._renderTargetConfirmBar();
+                            this.syncNativeChartLines();
                         }
+                    } else if (this._draftPendingOrder) {
+                        this.syncNativeChartLines();
                     }
                     this.renderOnChartWidget();
+                    if (this.isOrderTicketOpen) {
+                        this.renderSideOrderTicket();
+                    }
                     if (window.FyersAPI && window.FyersAPI.showToast) {
                         window.FyersAPI.showToast(
                             nextVal
@@ -8872,8 +8891,8 @@
                                     digits: pending.decimals,
                                     wickTrail: stagedDyn.wick_trail !== false,
                                     hardSlLocked: Boolean(stagedDyn.hard_sl_locked),
-                                    hideSl: Boolean(stagedDyn.hide_sl),
-                                    hideTp: Boolean(stagedDyn.hide_sl)
+                                    hideSl: nextSl > 0 ? wantHideSl : (stagedDyn.hide_sl !== undefined ? Boolean(stagedDyn.hide_sl) : this._isGlobalStealthEnabled()),
+                                    hideTp: nextTp > 0 ? wantHideTp : (stagedDyn.hide_sl !== undefined ? Boolean(stagedDyn.hide_sl) : this._isGlobalStealthEnabled())
                                 });
                             } catch (_) {}
                         }
@@ -16164,6 +16183,7 @@
 
         openOrderTicket(side = 'BUY') {
             this.selectedSide = side;
+            this._ticketStealthOverride = null;
             this.isOrderTicketOpen = true;
             this.isPanelOpen = true;
             this.renderSideOrderTicket();
@@ -17358,6 +17378,7 @@
         _handleQuickOrderResponse(res, { side, lots, targetPrice, isExactLimit = false, quoteSource = null, targetBtn = null }) {
             if (targetBtn) targetBtn.style.opacity = '1';
             if (res && res.success) {
+                this._ticketStealthOverride = null;
                 this.playExecutionSound();
                 const brokerName = window.TradingEngine.getActiveAdapter(this.currentSymbol).name;
                 const fillPx = res.price ? this.formatPrice(res.price) : this.formatPrice(targetPrice);
@@ -17515,6 +17536,7 @@
             }
 
             if (res && res.success) {
+                this._ticketStealthOverride = null;
                 this.playExecutionSound();
                 const ordLabel = (res.order_type || `${type}${this.orderType === 'market' ? '' : '_' + this.orderType.toUpperCase()}`).replace('_', ' ');
                 const fillPx = res.price ? this.formatPrice(res.price) : this.formatPrice(price);

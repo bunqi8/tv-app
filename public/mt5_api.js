@@ -6537,7 +6537,7 @@
         }
 
         // --- Multi-Bridge Parallel Broadcast Execution ---
-        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, entryTimeframe = null }) {
+        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, hideSl = null, hideTp = null, exactLimit = null, entryTimeframe = null }) {
             try {
                 const activeAccountIds = (accountIds || []).filter(id => !this.isAccountPaused(id));
                 if (activeAccountIds.length === 0) {
@@ -6559,6 +6559,11 @@
 
                 const cleanSym = (symbol || 'EURUSD').split(':').pop();
                 const effectiveType = this._resolveEffectiveOrderType(type, orderType);
+                const isExactLimit = (exactLimit !== null && exactLimit !== undefined)
+                    ? Boolean(exactLimit)
+                    : (orderType === 'exact_limit' || effectiveType.includes('EXACT_LIMIT'));
+                const effHideSl = (hideSl !== null && hideSl !== undefined) ? Boolean(hideSl) : (Boolean(this.globalStealthEnabled) && Number(sl) > 0);
+                const effHideTp = (hideTp !== null && hideTp !== undefined) ? Boolean(hideTp) : (Boolean(this.globalStealthEnabled) && Number(tp) > 0);
                 const resolvedEntryTf = this._normalizeTfToken(entryTimeframe || this.activeResolution || '');
 
                 // Group deduped accounts by their optimal bridge endpoint
@@ -6588,6 +6593,9 @@
                             base_lots: Number(baseLots),
                             sl: Number(sl) || 0.0,
                             tp: Number(tp) || 0.0,
+                            hide_sl: effHideSl,
+                            hide_tp: effHideTp,
+                            exact_limit: isExactLimit,
                             entry_timeframe: resolvedEntryTf || null
                         }, 6000);
                         if (wsRes && (wsRes.success !== undefined || wsRes.results)) {
@@ -6609,6 +6617,9 @@
                                     base_lots: Number(baseLots),
                                     sl: Number(sl) || 0.0,
                                     tp: Number(tp) || 0.0,
+                                    hide_sl: effHideSl,
+                                    hide_tp: effHideTp,
+                                    exact_limit: isExactLimit,
                                     entry_timeframe: resolvedEntryTf || null
                                 })
                             });
@@ -7080,6 +7091,15 @@
             if (!msg) return;
             if (!this.stealthTargets) this.stealthTargets = new Map();
             if (!this.stealthEventsSeen) this.stealthEventsSeen = new Set();
+
+            if (msg.global_enabled !== undefined && msg.global_enabled !== null) {
+                try {
+                    if (localStorage.getItem('tv_stealth_enabled') === null) {
+                        this.globalStealthEnabled = Boolean(msg.global_enabled);
+                        localStorage.setItem('tv_stealth_enabled', this.globalStealthEnabled ? '1' : '0');
+                    }
+                } catch (_) {}
+            }
 
             const incoming = Array.isArray(msg.targets) ? msg.targets : [];
             const readySet = Array.isArray(msg.ready_accounts) ? new Set(msg.ready_accounts.map(a => String(a))) : null;
