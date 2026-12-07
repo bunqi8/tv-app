@@ -376,7 +376,7 @@
                 styleTag.id = 'tv-commit-anim-style';
                 styleTag.textContent = `@keyframes tvCommitPulseBlue{0%,100%{box-shadow:0 0 0 0 rgba(59,130,246,.55)}50%{box-shadow:0 0 0 4px rgba(59,130,246,0)}}
 @keyframes tvCommitPulseAmber{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.5)}50%{box-shadow:0 0 0 4px rgba(245,158,11,0)}}
-#tv-commit-alert-banner{display:none;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;min-height:28px;width:100%;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:11.5px;line-height:1.25;color:#fff}
+#tv-commit-alert-banner{display:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 11px;min-height:32px;width:fit-content;max-width:100%;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,0.22);box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:11.5px;line-height:1.25;color:#fff}
 #tv-commit-alert-banner .tv-cb-msg{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
 #tv-commit-alert-banner .tv-cb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 #tv-commit-alert-banner .tv-cb-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
@@ -432,7 +432,7 @@
 
             const banner = document.createElement('div');
             banner.id = 'tv-commit-alert-banner';
-            banner.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:2147483647;';
+            banner.style.cssText = 'position:fixed;bottom:40px;right:12px;z-index:2147483647;';
             document.body.appendChild(banner);
             this.alertBanner = banner;
 

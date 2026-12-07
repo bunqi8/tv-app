@@ -1501,22 +1501,33 @@
                     100% { box-shadow: 0 0 0 0 rgba(0,0,0,0), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.18)); }
                 }
                 #tv-top-notice-hub, #tv-back-notice-hub {
-                    position: fixed; bottom: 0; left: 0; right: 0; width: 100%;
-                    display: flex; flex-direction: column; gap: 0;
+                    position: fixed; bottom: 40px; left: 12px; right: 12px; width: auto;
+                    display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
                     pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
                 }
                 #tv-top-notice-hub { z-index: 2147483647; }
                 #tv-back-notice-hub { z-index: 5; }
-                #tv-top-notice-hub > *, #tv-back-notice-hub > * { pointer-events: auto !important; position: relative !important; top: auto !important; bottom: auto !important; left: auto !important; right: auto !important; margin: 0 !important; width: 100% !important; max-width: none !important; border-radius: 0 !important; }
-                #tv-back-notice-hub .tv-nb-bar, #tv-back-notice-hub #tv-commit-alert-banner { opacity: 0.82 !important; }
-                #tv-app-notice-stack { display: flex; flex-direction: column; width: 100%; pointer-events: none; }
+                #tv-app-notice-stack {
+                    display: flex; flex-direction: column; gap: 6px; align-items: inherit;
+                    width: 100%; max-width: 100%; pointer-events: none;
+                }
+                #tv-top-notice-hub > *:not(#tv-app-notice-stack),
+                #tv-back-notice-hub > *:not(#tv-app-notice-stack),
                 .tv-nb-bar {
-                    position: relative; pointer-events: auto; display: flex; align-items: center; justify-content: space-between;
-                    gap: 10px; padding: 7px 12px; min-height: 36px; margin: 0; width: 100%; box-sizing: border-box;
-                    border-radius: 0; overflow: hidden;
+                    pointer-events: auto !important; position: relative !important; top: auto !important; bottom: auto !important;
+                    left: auto !important; right: auto !important; margin: 0 !important;
+                    width: fit-content !important; max-width: 100% !important; border-radius: 8px !important; box-sizing: border-box !important;
+                }
+                #tv-back-notice-hub .tv-nb-bar, #tv-back-notice-hub #tv-commit-alert-banner, #tv-back-notice-hub #tv-oci-ip-alert-banner { opacity: 0.82 !important; }
+                .tv-nb-bar {
+                    display: flex; align-items: center; justify-content: space-between;
+                    gap: 10px; padding: 7px 12px; min-height: 34px; overflow: hidden;
                     font-size: 12px; line-height: 1.3; opacity: 0;
                     transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
                     animation: tvNbEnter 0.22s ease-out forwards;
+                }
+                @media (max-width: 720px) {
+                    #tv-top-notice-hub, #tv-back-notice-hub { left: 8px; right: 8px; align-items: center; }
                 }
                 .tv-nb-bar.tv-nb-pulse {
                     animation: tvNbEnter 0.22s ease-out forwards, tvNbAttention 0.9s ease-out 2;
