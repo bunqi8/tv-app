@@ -4585,6 +4585,7 @@
         }
         _cacheSymbolInfo(clean, info, skipSave) {
             if (!info) return;
+            if (!skipSave) info._fetchedAt = Date.now();
             (this._symbolMap || (this._symbolMap = new Map())).set(clean, info);
             if (info.earliest_time_ms) (window._symbolEarliestTime || (window._symbolEarliestTime = {}))[clean] = info.earliest_time_ms;
             if (info.earliest_date) (window._symbolEarliestDate || (window._symbolEarliestDate = {}))[clean] = info.earliest_date;
@@ -5168,9 +5169,24 @@
                 last: Number(quoteObj.last || quoteObj.close || bid || ask || 0),
                 time: Number(quoteObj.time || Date.now()),
                 updatedAt: Date.now(),
+                market_open: typeof quoteObj.market_open === 'boolean' ? quoteObj.market_open : null,
+                trade_mode: quoteObj.trade_mode != null ? Number(quoteObj.trade_mode) : null,
                 accountId: accountId ? String(accountId) : '',
                 endpointId: quoteObj.endpointId ? String(quoteObj.endpointId) : ''
             };
+            const prevRec = this._liveQuotesBySymbol ? this._liveQuotesBySymbol.get(cleanSym) : null;
+            if (typeof qRec.market_open === 'boolean' && this._symbolMap) {
+                const cachedSym = this._symbolMap.get(cleanSym);
+                if (cachedSym) {
+                    cachedSym.market_open = qRec.market_open;
+                    cachedSym._fetchedAt = Date.now();
+                }
+            }
+            if (typeof qRec.market_open === 'boolean' && prevRec && typeof prevRec.market_open === 'boolean' && prevRec.market_open !== qRec.market_open) {
+                if (typeof this.fetchSymbolInfo === 'function') {
+                    setTimeout(() => { this.fetchSymbolInfo(cleanSym, qRec.accountId || null, true).catch(() => {}); }, 100);
+                }
+            }
             if (!this._liveQuotesBySymbol) this._liveQuotesBySymbol = new Map();
             if (!this._liveQuotesByAccountSymbol) this._liveQuotesByAccountSymbol = new Map();
             const canonSym = typeof this.canonicalizeSymbol === 'function' ? this.canonicalizeSymbol(cleanSym) : cleanSym;

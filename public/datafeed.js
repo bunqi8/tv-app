@@ -279,8 +279,37 @@ window.getMarketStatus = function(symbol) {
     const serverStr = (acc && acc.server) ? acc.server : '';
     const cleanBroker = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function') ? window.MT5API.getCleanBrokerExchange(acc) : '';
     const is5ers = cleanBroker === 'THE 5%ERS' || serverStr.toLowerCase().includes('fivepercent');
+    const symInfo = (window.MT5API && typeof window.MT5API.getSymbolInfo === 'function') ? window.MT5API.getSymbolInfo(clean) : null;
+    const liveQ = (window.MT5API && window.MT5API._liveQuotesBySymbol) ? window.MT5API._liveQuotesBySymbol.get(clean) : null;
+    const mktCat = isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX');
+    const fallbackSess = is5ers && isMetal
+        ? '2205-0000:1|0000-2050,2205-0000:2345|0000-2050:6'
+        : '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6';
+    const defaultSession = (symInfo && symInfo.session) ? symInfo.session : fallbackSess;
 
-    const defaultSession = '24x7';
+    if (window.MT5API && window.MT5API.isConnected) {
+        if (symInfo && Number(symInfo.trade_mode) === 0) {
+            return { isOpen: false, session: defaultSession, timezone: 'Etc/UTC', market: mktCat, reason: 'Trading Disabled (MT5)' };
+        }
+        if (liveQ && typeof liveQ.market_open === 'boolean' && (Date.now() - Number(liveQ.updatedAt || 0)) < 20000) {
+            return {
+                isOpen: liveQ.market_open,
+                session: defaultSession,
+                timezone: 'Etc/UTC',
+                market: mktCat,
+                reason: liveQ.market_open ? 'Market Open - MT5 Live' : `Market Closed (${cleanBroker || 'MT5'} Session)`
+            };
+        }
+        if (symInfo && typeof symInfo.market_open === 'boolean' && (Date.now() - Number(symInfo._fetchedAt || 0)) < 60000) {
+            return {
+                isOpen: symInfo.market_open,
+                session: defaultSession,
+                timezone: 'Etc/UTC',
+                market: mktCat,
+                reason: symInfo.market_open ? 'Market Open - MT5 Session' : `Market Closed (${cleanBroker || 'MT5'} Session)`
+            };
+        }
+    }
 
     // Weekend Closure:
     // Closes Friday 17:00 NY (5:00 PM NY)
@@ -1271,8 +1300,20 @@ const Datafeed = {
                 }
 
                 const desc = info && info.description ? info.description : cleanSym;
-                const sessionStr = '24x7';
+                const sessionStr = (info && info.session)
+                    ? info.session
+                    : ((mkt && mkt.session) ? mkt.session : '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6');
                 const tzStr = (info && info.timezone) ? info.timezone : (mkt ? mkt.timezone : 'Etc/UTC');
+                const isExplicitClosed = Boolean((info && info.market_open === false) || (mkt && mkt.isOpen === false));
+                const nowUtc = new Date();
+                const todayYmd = `${nowUtc.getUTCFullYear()}${String(nowUtc.getUTCMonth() + 1).padStart(2, '0')}${String(nowUtc.getUTCDate()).padStart(2, '0')}`;
+                const forceHoliday = Boolean(
+                    isExplicitClosed && (
+                        (info && Number(info.trade_mode) === 0) ||
+                        sessionStr === '24x7' ||
+                        (info && info.market_open === false && (Date.now() - Number(info._fetchedAt || 0)) < 60000 && !info.session_source)
+                    )
+                );
 
                 const earliestSec = (info && info.earliest_time) ? info.earliest_time : 1086912000;
                 const earliestMs = earliestSec * 1000;
@@ -1295,6 +1336,7 @@ const Datafeed = {
                     listed_exchange: brokerExchange,
                     format: 'price',
                     session: sessionStr,
+                    ...(forceHoliday ? { session_holidays: todayYmd } : {}),
                     timezone: tzStr,
                     minmov: 1,
                     pricescale: priceScale,
