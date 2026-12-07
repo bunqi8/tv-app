@@ -1229,7 +1229,7 @@
                     };
                     if (window.TVGitHubApiInspector) openMod();
                     else if (typeof window.TVLazyLoadFeature === 'function') {
-                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh2', { immediate: true }).then(openMod, openMod);
+                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh4', { immediate: true }).then(openMod, openMod);
                     }
                 };
             }

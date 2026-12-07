@@ -109,7 +109,7 @@
                 --gh-warn: #d97706;
                 --gh-bad: #dc2626;
                 --gh-row-hover: rgba(148, 163, 184, 0.12);
-                width: min(940px, 96vw);
+                width: min(1100px, 96vw);
                 max-height: min(86vh, 780px);
                 background: var(--gh-bg);
                 color: var(--gh-fg);
@@ -205,9 +205,11 @@
             }
             #${MODAL_ID} th {
                 text-align: left;
-                padding: 6px 8px;
+                padding: 5px 7px;
                 color: var(--gh-mut);
                 font-weight: 600;
+                font-size: 11px;
+                white-space: nowrap;
                 border-bottom: 1px solid var(--gh-bdr);
                 background: var(--gh-bg-sub);
                 position: sticky;
@@ -215,9 +217,12 @@
                 z-index: 1;
             }
             #${MODAL_ID} td {
-                padding: 6px 8px;
+                padding: 5px 7px;
                 border-bottom: 1px solid var(--gh-bdr);
                 vertical-align: middle;
+            }
+            #${MODAL_ID} .gh-nw {
+                white-space: nowrap;
             }
             #${MODAL_ID} tbody tr:hover {
                 background: var(--gh-row-hover);
@@ -701,26 +706,27 @@
                     const pct = Math.max(0, Math.min(100, Math.round((q.remaining / q.limit) * 100)));
                     const barCol = pct < 15 ? 'var(--gh-bad)' : (pct < 40 ? 'var(--gh-warn)' : 'var(--gh-ok)');
                     const resetTxt = formatResetCountdown(q.resetAtMs);
+                    const shortReset = resetTxt ? resetTxt.replace(/^resets in\s+/i, '') : '';
                     remHtml = `
-                        <div style="display:flex;align-items:center;gap:6px;">
-                            <b style="color:${barCol};">${q.remaining.toLocaleString()} / ${q.limit.toLocaleString()}</b>
-                            <span style="color:var(--gh-mut);font-size:10.5px;">(${q.used} used${resetTxt ? ' · ' + escapeHtml(resetTxt) : ''})</span>
+                        <div class="gh-nw" style="display:flex;align-items:center;gap:5px;" title="${escapeHtml(`${q.used} used${resetTxt ? ' · ' + resetTxt : ''}`)}">
+                            <b style="color:${barCol};">${q.remaining.toLocaleString()}/${q.limit.toLocaleString()}</b>
+                            <span style="color:var(--gh-mut);font-size:10px;">(${q.used}u${shortReset ? ' · ' + escapeHtml(shortReset) : ''})</span>
                         </div>
-                        <div style="height:4px;border-radius:999px;background:var(--gh-bdr);margin-top:3px;overflow:hidden;max-width:210px;">
+                        <div style="height:3.5px;border-radius:999px;background:var(--gh-bdr);margin-top:3px;overflow:hidden;min-width:110px;max-width:160px;">
                             <div style="height:100%;width:${pct}%;background:${barCol};"></div>
                         </div>
                     `;
                 }
                 const labelText = row.isAnon
-                    ? 'Unauthenticated fallback (60/hr IP limit)'
+                    ? 'Unauthenticated (60/hr IP limit)'
                     : (row.cfg ? row.cfg.sources.join(' · ') : 'Historical / Unlisted PAT');
                 const pool = row.login ? accountPools.get(row.login) : null;
                 const sharedSiblings = pool && pool.patTags.length > 1;
                 let acctCellHtml = '<span style="color:var(--gh-mut);">—</span>';
                 if (row.isAnon) {
-                    acctCellHtml = '<span class="gh-badge" style="color:var(--gh-warn);background:rgba(217,119,6,0.12);">IP Pool (60/hr)</span>';
+                    acctCellHtml = '<span class="gh-badge" style="color:var(--gh-warn);background:rgba(217,119,6,0.12);">IP 60/h</span>';
                 } else if (row.login) {
-                    acctCellHtml = `<span class="gh-badge" style="color:var(--gh-acc);background:rgba(37,99,235,0.12);">@${escapeHtml(row.login)}</span>${sharedSiblings ? ' <span style="font-size:10px;color:var(--gh-mut);" title="Shares account quota with another PAT">(shared)</span>' : ''}`;
+                    acctCellHtml = `<span class="gh-badge" style="color:var(--gh-acc);background:rgba(37,99,235,0.12);" title="${sharedSiblings ? 'Shares 5,000/hr quota pool with sibling PAT(s) on this account' : 'GitHub account owner'}">@${escapeHtml(row.login)}</span>`;
                 } else if (row.acctInfo && row.acctInfo.status && row.acctInfo.status !== 200) {
                     acctCellHtml = `<span style="color:var(--gh-mut);font-size:10.5px;" title="/user returned HTTP ${row.acctInfo.status}">HTTP ${row.acctInfo.status}</span>`;
                 } else if (this._checkingSinglePat === row.tag || this._isCheckingAll) {
@@ -729,20 +735,20 @@
                 const isSelectedPat = this.selectedPatFilter === row.tag;
                 return `
                     <tr data-pat-row="${escapeHtml(row.tag)}" style="${isSelectedPat ? 'background:rgba(37,99,235,0.10);' : ''}">
-                        <td>
-                            <button type="button" class="gh-btn gh-pat-filter-btn" data-pat="${escapeHtml(row.tag)}" title="Filter calls for this PAT" style="padding:2px 7px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;${isSelectedPat ? 'border-color:var(--gh-acc);color:var(--gh-acc);' : ''}">
+                        <td class="gh-nw">
+                            <button type="button" class="gh-btn gh-pat-filter-btn" data-pat="${escapeHtml(row.tag)}" title="Filter calls for this PAT" style="padding:2px 6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;${isSelectedPat ? 'border-color:var(--gh-acc);color:var(--gh-acc);' : ''}">
                                 ${row.isAnon ? 'No PAT' : escapeHtml(row.tag)}
                             </button>
                         </td>
-                        <td style="white-space:nowrap;">${acctCellHtml}</td>
-                        <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(labelText)}">
-                            ${escapeHtml(labelText)}
+                        <td class="gh-nw">${acctCellHtml}</td>
+                        <td>
+                            <div style="max-width:155px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(labelText)}">${escapeHtml(labelText)}</div>
                         </td>
-                        <td><b>${row.calls1h}</b>${row.dups1h > 0 ? ` <span style="color:var(--gh-warn);font-size:10.5px;">(${row.dups1h} dup)</span>` : ''}</td>
-                        <td>${row.errs1h > 0 ? `<b style="color:var(--gh-bad);">${row.errs1h}</b>` : '<span style="color:var(--gh-mut);">0</span>'}</td>
-                        <td>${remHtml}</td>
-                        <td style="text-align:right;white-space:nowrap;">
-                            ${row.cfg || row.isAnon ? `<button type="button" class="gh-btn gh-check-one-btn" data-pat="${escapeHtml(row.tag)}" ${this._checkingSinglePat === row.tag || this._isCheckingAll ? 'disabled' : ''}>${this._checkingSinglePat === row.tag ? 'Checking…' : 'Check Quota'}</button>` : '<span style="color:var(--gh-mut);font-size:10.5px;">Locked / Not present</span>'}
+                        <td class="gh-nw"><b>${row.calls1h}</b>${row.dups1h > 0 ? ` <span style="color:var(--gh-warn);font-size:10.5px;" title="${row.dups1h} rapid repeats (<20s)">(${row.dups1h}d)</span>` : ''}</td>
+                        <td class="gh-nw">${row.errs1h > 0 ? `<b style="color:var(--gh-bad);">${row.errs1h}</b>` : '<span style="color:var(--gh-mut);">0</span>'}</td>
+                        <td class="gh-nw">${remHtml}</td>
+                        <td class="gh-nw" style="text-align:right;">
+                            ${row.cfg || row.isAnon ? `<button type="button" class="gh-btn gh-check-one-btn" style="padding:3px 8px;" data-pat="${escapeHtml(row.tag)}" ${this._checkingSinglePat === row.tag || this._isCheckingAll ? 'disabled' : ''}>${this._checkingSinglePat === row.tag ? 'Checking…' : 'Check'}</button>` : '<span style="color:var(--gh-mut);font-size:10.5px;">Locked</span>'}
                         </td>
                     </tr>
                 `;
@@ -767,14 +773,14 @@
             if (this.viewMode === 'grouped') {
                 const body = groupedRows.length ? groupedRows.map((g) => `
                     <tr>
-                        <td>${srcBadge(g.src)}</td>
-                        <td class="gh-mono" style="font-weight:700;">${escapeHtml(g.m)}</td>
-                        <td class="gh-mono" style="word-break:break-all;">${escapeHtml(g.path)}</td>
-                        <td class="gh-mono">${g.pat === 'none' ? '<span style="color:var(--gh-bad);font-weight:600;">No PAT</span>' : escapeHtml(g.pat)}</td>
-                        <td><b>${g.count}</b></td>
-                        <td>${g.dups > 0 ? `<span style="color:var(--gh-warn);font-weight:700;">${g.dups}</span>` : '<span style="color:var(--gh-mut);">0</span>'}</td>
-                        <td>${g.errs > 0 ? `<b style="color:var(--gh-bad);">${g.errs}</b>` : `<span style="color:${Number(g.lastSt) === 200 || Number(g.lastSt) === 304 ? 'var(--gh-ok)' : 'var(--gh-mut)'};">${g.lastSt || '—'}</span>`}</td>
-                        <td style="color:var(--gh-mut);white-space:nowrap;">${formatRelAgo(g.lastTs)}</td>
+                        <td class="gh-nw">${srcBadge(g.src)}</td>
+                        <td class="gh-mono gh-nw" style="font-weight:700;">${escapeHtml(g.m)}</td>
+                        <td class="gh-mono" style="word-break:break-word;max-width:360px;">${escapeHtml(g.path)}</td>
+                        <td class="gh-mono gh-nw">${g.pat === 'none' ? '<span style="color:var(--gh-bad);font-weight:600;">No PAT</span>' : escapeHtml(g.pat)}</td>
+                        <td class="gh-nw"><b>${g.count}</b></td>
+                        <td class="gh-nw">${g.dups > 0 ? `<span style="color:var(--gh-warn);font-weight:700;">${g.dups}</span>` : '<span style="color:var(--gh-mut);">0</span>'}</td>
+                        <td class="gh-nw">${g.errs > 0 ? `<b style="color:var(--gh-bad);">${g.errs}</b>` : `<span style="color:${Number(g.lastSt) === 200 || Number(g.lastSt) === 304 ? 'var(--gh-ok)' : 'var(--gh-mut)'};">${g.lastSt || '—'}</span>`}</td>
+                        <td class="gh-nw" style="color:var(--gh-mut);">${formatRelAgo(g.lastTs)}</td>
                     </tr>
                 `).join('') : `<tr><td colspan="8" style="text-align:center;color:var(--gh-mut);padding:18px;">No matching API calls in the last hour.</td></tr>`;
 
@@ -851,19 +857,19 @@
                     <div style="margin-bottom:14px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
                             <div style="font-weight:700;font-size:12px;">Configured &amp; Observed PATs (${configuredPats.length} configured${accountPools.size ? ` · ${accountPools.size} ${accountPools.size === 1 ? 'account' : 'accounts'}` : ''}${this.selectedPatFilter ? ` · Filtering: <span class="gh-mono">${escapeHtml(this.selectedPatFilter)}</span> <button type="button" id="tv-gh-clear-pat-filter" class="gh-chip" style="margin-left:4px;">Show All PATs</button>` : ''})</div>
-                            <span style="color:var(--gh-mut);font-size:10.5px;">Tokens masked locally · GET /rate_limit uses 0 quota · Click any PAT chip to filter its calls</span>
+                            <span style="color:var(--gh-mut);font-size:10.5px;">Tokens masked · /rate_limit = 0 quota · Click PAT to filter</span>
                         </div>
                         ${poolSummaryHtml}
                         <div style="border:1px solid var(--gh-bdr);border-radius:7px;overflow:auto;max-height:220px;">
                             <table>
                                 <thead>
                                     <tr>
-                                        <th>PAT (Masked)</th>
+                                        <th>PAT</th>
                                         <th>Account</th>
-                                        <th>Configured In</th>
-                                        <th>Calls (1h)</th>
-                                        <th>Errors</th>
-                                        <th>Remaining Quota</th>
+                                        <th>Source</th>
+                                        <th>Calls</th>
+                                        <th>Err</th>
+                                        <th>Quota Left</th>
                                         <th style="text-align:right;">Verify</th>
                                     </tr>
                                 </thead>
