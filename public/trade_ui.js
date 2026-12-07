@@ -6147,7 +6147,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._hoverProjTimer = null;
             }
             const el = document.getElementById('tv-line-hover-projection');
+            const wasVis = Boolean(el && el.style.display !== 'none');
             if (el) el.style.display = 'none';
+            if (wasVis) this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? null);
         }
 
         _renderLineHoverProjection(hoverTarget) {
@@ -6329,6 +6331,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 el.style.top = 'auto';
                 el.style.height = '24px';
                 el.style.borderRadius = '3px';
+            }
+            if (this._hoveredOrderTicket != null) {
+                this._renderOrderGroupBracket(null, this._hoveredOrderTicket);
             }
         }
 
@@ -7633,6 +7638,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._confirmAutoHideTimer = null;
             }
             const key = `${curPos.ticket}:close_position`;
+            if (this._pendingTargetConfirm && this._pendingTargetConfirm.key === key && this._pendingTargetConfirm.status === 'idle') {
+                this._dismissTargetConfirmBar({ revert: false });
+                return;
+            }
             if (this._pendingTargetConfirm && this._pendingTargetConfirm.key !== key && this._pendingTargetConfirm.status === 'idle') {
                 this._dismissTargetConfirmBar({ revert: true });
             }
@@ -7666,6 +7675,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._confirmAutoHideTimer = null;
             }
             const key = `${ord.ticket}:cancel_order`;
+            if (this._pendingTargetConfirm && this._pendingTargetConfirm.key === key && this._pendingTargetConfirm.status === 'idle') {
+                this._dismissTargetConfirmBar({ revert: false });
+                return;
+            }
             if (this._pendingTargetConfirm && this._pendingTargetConfirm.key !== key && this._pendingTargetConfirm.status === 'idle') {
                 this._dismissTargetConfirmBar({ revert: true });
             }
@@ -8011,6 +8024,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this.syncNativeChartLines();
                 this.openPendingOrderInlineEditor(this._draftPendingOrder, data, data.line);
                 return;
+            }
+
+            if (!opts.isDraft && nextPrice === 0) {
+                const sameKey = `${curOrd.ticket}:pend:${field}`;
+                if (this._pendingTargetConfirm && this._pendingTargetConfirm.key === sameKey && this._pendingTargetConfirm.status === 'idle') {
+                    this._dismissTargetConfirmBar({ revert: true });
+                    return;
+                }
             }
 
             if (!opts.isDraft && nextPrice === prevPrice) {
@@ -9375,6 +9396,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return;
             }
 
+            if (!opts.isDraft && nextPrice === 0) {
+                const sameKey = `${curPos.ticket}:${field}`;
+                if (this._pendingTargetConfirm && this._pendingTargetConfirm.key === sameKey && this._pendingTargetConfirm.status === 'idle') {
+                    this._dismissTargetConfirmBar({ revert: true });
+                    return;
+                }
+            }
+
             if (!opts.isDraft && nextPrice === prevPrice) {
                 const sameKey = `${curPos.ticket}:${field}`;
                 if (this._pendingTargetConfirm && this._pendingTargetConfirm.key === sameKey) {
@@ -9515,6 +9544,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 ? this._pendingTargetConfirm
                 : null;
 
+            if (nextPrice === 0 && this._pendingTargetConfirm && this._pendingTargetConfirm.key === key && this._pendingTargetConfirm.status === 'idle') {
+                this._dismissTargetConfirmBar({ revert: true });
+                return;
+            }
+
             if (nextPrice !== 0 && nextPrice === prevPrice) {
                 if (this._pendingTargetConfirm && (this._pendingTargetConfirm.key === key || prevPend)) {
                     this._dismissTargetConfirmBar({ revert: true });
@@ -9637,6 +9671,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!bar || !pending) return;
             const actionsEl = document.getElementById('tv-target-confirm-actions');
             const hasActions = Boolean(actionsEl && actionsEl.style.display !== 'none');
+            const hasBar = Boolean(bar && bar.style.display !== 'none');
             let anchorLine = pending.lineObj;
             if (anchorLine && anchorLine._line && anchorLine._line._removed) anchorLine = null;
             if (!anchorLine && pending.data) {
@@ -9648,26 +9683,50 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if ((pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') && pending.data && pending.data.dynSlLine) {
                 anchorLine = pending.data.dynSlLine;
             }
-            const coords = this._getConfirmBarAnchor(anchorLine, bar, { dock: true, dockGap: 5 });
+            const coords = this._getConfirmBarAnchor(anchorLine, hasBar ? bar : actionsEl, { dock: true, dockGap: 5 });
             if (coords && coords.hidden) {
                 if (bar.style.visibility !== 'hidden') bar.style.visibility = 'hidden';
                 if (actionsEl && actionsEl.style.visibility !== 'hidden') actionsEl.style.visibility = 'hidden';
                 return;
             }
-            if (bar.style.visibility === 'hidden') bar.style.visibility = 'visible';
+            if (hasBar && bar.style.visibility === 'hidden') bar.style.visibility = 'visible';
             if (actionsEl && actionsEl.style.visibility === 'hidden') actionsEl.style.visibility = 'visible';
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionCompactConfirmBar === 'function' && window.TVHoverPriceScale.positionCompactConfirmBar(this, bar, actionsEl, coords, hasActions)) {
                 return;
             }
 
+            const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
             if (coords) {
                 const hPx = `${Math.max(25, coords.lineH || 26)}px`;
                 const isDarkPos = Boolean(this.getTheme && this.getTheme().isDark);
                 const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
                 const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
                 const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
-                const barRect = (typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
+                const barRect = (hasBar && typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
                 const barW = (barRect && barRect.width > 0) ? barRect.width : 170;
+
+                if (hasActions && !hasBar) {
+                    const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
+                    const actW = (actRect && actRect.width > 0) ? actRect.width : 48;
+                    const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
+                    const minLeft = coords.minLeft || 6;
+                    const viewRight = coords.viewRight || (window.innerWidth || 1200);
+                    const fitsLeft = hasBadge ? (coords.badgeLeft - actW - 5 >= minLeft) : (coords.dockSide !== 'right');
+                    const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
+                    const actLeft = hasBadge
+                        ? (fitsLeft ? Math.round(coords.badgeLeft - actW - 5) : Math.round(Math.min(viewRight - actW - 6, coords.badgeRight + 5)))
+                        : coords.left;
+                    setIf(actionsEl, 'top', `${actTop}px`);
+                    setIf(actionsEl, 'left', `${actLeft}px`);
+                    setIf(actionsEl, 'height', hPx);
+                    setIf(actionsEl, 'bottom', 'auto');
+                    setIf(actionsEl, 'transform', 'none');
+                    setIf(actionsEl, 'borderRadius', '8px');
+                    setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
+                    setIf(actionsEl, 'borderLeft', `1px solid ${actBorderC}`);
+                    setIf(actionsEl, 'flexDirection', fitsLeft ? 'row-reverse' : 'row');
+                    return;
+                }
 
                 if (hasActions && Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight)) {
                     const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
@@ -9676,7 +9735,6 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     // Dock actions cleanly 5px left of ss2 card as a unified rounded capsule ([Info][Apply|Edit|Undo])
                     const actLeft = Math.max(coords.minLeft || 6, Math.round(coords.badgeLeft - actW - 5));
                     const infoLeft = Math.max(coords.minLeft || 6, Math.round(actLeft - barW + 1));
-                    const setIf = (el, prop, val) => { if (el.style[prop] !== val) el.style[prop] = val; };
                     setIf(actionsEl, 'top', `${dockedTop}px`);
                     setIf(actionsEl, 'left', `${actLeft}px`);
                     setIf(actionsEl, 'height', hPx);
@@ -9733,9 +9791,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const hairCFb = isDarkFb ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
                 const borderCFb = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
                 const actBorderCFb = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderCFb;
-                const barRect = (typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
+                const barRect = (hasBar && typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
                 const barW = (barRect && barRect.width > 0) ? barRect.width : 170;
-                if (hasActions) {
+                if (hasActions && !hasBar) {
+                    setIf(actionsEl, 'top', 'auto');
+                    setIf(actionsEl, 'bottom', '52px');
+                    setIf(actionsEl, 'left', '50%');
+                    setIf(actionsEl, 'transform', 'translateX(-50%)');
+                    setIf(actionsEl, 'height', '26px');
+                    setIf(actionsEl, 'borderRadius', '8px');
+                    setIf(actionsEl, 'borderRight', `1px solid ${actBorderCFb}`);
+                    setIf(actionsEl, 'borderLeft', `1px solid ${actBorderCFb}`);
+                    setIf(actionsEl, 'flexDirection', 'row-reverse');
+                } else if (hasActions) {
                     const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
                     const actW = (actRect && actRect.width > 0) ? actRect.width : 80;
                     const totalW = barW + actW;
@@ -9935,7 +10003,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const inlineErrBadge = isErr
                 ? `<span title="${errTitleSafe}" style="display:inline-flex;align-items:center;padding:0 6px;max-width:260px;overflow:hidden;text-overflow:ellipsis;color:#f23645;font-size:10px;font-weight:700;">! ${errDisplayTxt}</span>`
                 : '';
-            const renderActionPair = ({ confirmBg, confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
+            const renderActionPair = ({ confirmBg, confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
                 const editBtnHtml = showEdit
                     ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
                     : '';
@@ -9951,8 +10019,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const hiddenFallbackBtnHtml = (isErr && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.buildHiddenFallbackActionHtml === 'function')
                     ? window.TVDraftOrderModes.buildHiddenFallbackActionHtml(pending, dividerColor)
                     : '';
+                const cancelBtnHtml = hideUndo
+                    ? ''
+                    : `<button id="tv-target-confirm-cancel" type="button" title="${undoTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>`;
                 actionsEl.innerHTML = `
-                    <button id="tv-target-confirm-cancel" type="button" title="${undoTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>
+                    ${cancelBtnHtml}
                     ${rejectLinkBtnHtml}${editBtnHtml}${extraActionHtml}${hiddenFallbackBtnHtml}
                     <button id="tv-target-confirm-apply" type="button" title="${effTitle}" style="cursor:pointer;border:none;height:100%;padding:0 9px;background:${effBg};color:#fff;display:inline-flex;align-items:center;justify-content:center;">${effContent}</button>
                 `;
@@ -10897,28 +10968,27 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
 
             if (isClosePos || isCancelOrder) {
-                const lcCloseInfo = (isClosePos && curPos && window.TVDraftOrderModes)
-                    ? window.TVDraftOrderModes.evaluateActiveCloseLastClose(this, curPos)
-                    : null;
                 const lcActionHtml = (isClosePos && curPos && window.TVDraftOrderModes)
                     ? window.TVDraftOrderModes.buildClosePosLastCloseActionHtml(this, curPos, dividerColor)
                     : '';
-                const lcHintHtml = (lcCloseInfo && lcCloseInfo.lastClosePx > 0)
-                    ? `<span style="color:${lcCloseInfo.isFavored ? '#d97706' : '#0ea5e9'};font-size:10px;font-weight:800;">${lcCloseInfo.isFavored ? '⚡ Close @Mkt' : `🕯 TP ${lcCloseInfo.lastClosePx.toFixed(pending.decimals)}`}</span>`
-                    : '';
-                bar.innerHTML = `
-                    <span style="padding:0 7px;display:inline-flex;align-items:center;gap:5px;font-weight:600;color:${textColor};">${ticketTag}<span style="color:${mutedColor};">&middot;</span><span>${nextStr}</span>${lcHintHtml}</span>
-                    ${inlineErrBadge}
-                `;
+                if (isErr) {
+                    bar.innerHTML = `${inlineErrBadge}`;
+                } else {
+                    bar.innerHTML = '';
+                    bar.style.display = 'none';
+                }
                 renderActionPair({
                     confirmBg: '#f23645',
                     confirmSvg: iconTrashSvg,
                     confirmTitle: isClosePos ? 'Confirm Close Position at Market' : 'Confirm Cancel Order',
                     undoTitle: 'Keep position / Dismiss',
+                    hideUndo: !isErr,
                     extraActionHtml: lcActionHtml
                 });
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
+                this._refreshOrderGroupHighlight();
+                this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
                 const btnApply = queryBoth('#tv-target-confirm-apply');
                 const btnCancel = queryBoth('#tv-target-confirm-cancel');
                 const btnCloseLastClose = queryBoth('#tv-target-confirm-close-last-close');
@@ -10984,42 +11054,50 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : '';
 
             const isRemovingDynSl = Boolean(isDynLineEdit && pending.nextPrice === 0);
-            const isRemovingHardSl = Boolean(!isClosePos && !isCancelOrder && !isEditBoth && !isDynLineEdit && !pending.isTpEdit && pending.nextPrice === 0 && (pending.actionType === 'modify_target' || isPendTargetEdit));
             const curHardSlVal = Number((curPos && curPos.sl) || 0);
-            const curDynRuleVal = this._getDynamicSlRuleForPos(curPos);
-            const hasCounterpartSl = Boolean((isRemovingDynSl && curHardSlVal > 0) || (isRemovingHardSl && curDynRuleVal));
-            const removeBothChipHtml = (hasCounterpartSl && pending.mode === 'confirm' && !isSending && !isDone && !isErr)
-                ? `<button id="tv-remove-both-sl-btn" type="button" title="${isRemovingDynSl ? 'Remove both Dynamic SL and Hard MT5 SL' : 'Remove both Hard MT5 SL and Dynamic SL'}" style="cursor:pointer;padding:0 6px;height:19px;border-radius:5px;border:1px solid rgba(242,54,69,0.55);background:${isDark ? 'rgba(242,54,69,0.16)' : 'rgba(242,54,69,0.09)'};color:#f23645;font-size:10px;font-weight:700;display:inline-flex;align-items:center;">${isRemovingDynSl ? '+ Hard SL' : '+ Dyn SL'}</button>`
+            const showHardSlRemovalBtn = Boolean(isRemovingDynSl && curHardSlVal > 0 && pending.mode === 'confirm' && !isSending && !isDone && !isErr);
+            const removeBothActionHtml = showHardSlRemovalBtn
+                ? `<button id="tv-remove-both-sl-btn" type="button" title="Remove both Dynamic SL and Hard MT5 SL" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 8px;background:${isDark ? 'rgba(242,54,69,0.16)' : 'rgba(242,54,69,0.09)'};color:#f23645;font-size:10px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;">+ Hard SL</button>`
                 : '';
 
             const dynControlsHtml = buildDynControlsHtml(true);
 
-            bar.innerHTML = `
-                ${compactPriceHtml()}
-                ${stealthChipHtml}
-                ${slModeChipHtml}
-                ${removeBothChipHtml}
-                ${dynControlsHtml}
-                ${!isDynActive ? inlineErrBadge : ''}
-                ${marketHintTag}
-            `;
+            if (isDestructive) {
+                if (isErr) {
+                    bar.innerHTML = `${inlineErrBadge}`;
+                } else {
+                    bar.innerHTML = '';
+                    bar.style.display = 'none';
+                }
+            } else {
+                bar.innerHTML = `
+                    ${compactPriceHtml()}
+                    ${stealthChipHtml}
+                    ${slModeChipHtml}
+                    ${dynControlsHtml}
+                    ${!isDynActive ? inlineErrBadge : ''}
+                    ${marketHintTag}
+                `;
+            }
             const confirmBtnTitle = isDestructive
-                ? (isRemovingDynSl && hasCounterpartSl
-                    ? 'Remove Dynamic SL only'
-                    : (isRemovingHardSl && hasCounterpartSl ? 'Remove Hard MT5 SL only' : 'Confirm Remove'))
+                ? (showHardSlRemovalBtn ? 'Remove Dynamic SL only' : 'Confirm Remove')
                 : (isDynActive ? 'Arm Dynamic SL' : (pending.prevPrice > 0 ? 'Confirm Update' : 'Confirm Set'));
             renderActionPair({
                 confirmBg: isDestructive ? '#f23645' : (marketHintCheck ? '#d97706' : badgeColor),
                 confirmSvg: isDestructive ? iconTrashSvg : iconCheckSvg,
                 confirmTitle: confirmBtnTitle,
                 undoTitle: 'Undo / Discard modification (Esc)',
-                showEdit: !isDestructive && pending.nextPrice > 0
+                showEdit: !isDestructive && pending.nextPrice > 0,
+                hideUndo: isDestructive && !isErr,
+                extraActionHtml: removeBothActionHtml
             });
             this._positionTargetConfirmBar(bar, pending);
+            this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
             if (typeof requestAnimationFrame === 'function') {
                 requestAnimationFrame(() => {
                     if (this._pendingTargetConfirm === pending) {
                         this._positionTargetConfirmBar(bar, pending);
+                        this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
                     }
                 });
             }
@@ -11077,7 +11155,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 };
             }
             if (btnCancel) btnCancel.onclick = () => this._dismissTargetConfirmBar({ revert: true });
-            const btnRemoveBoth = bar.querySelector('#tv-remove-both-sl-btn');
+            const btnRemoveBoth = queryBoth('#tv-remove-both-sl-btn');
             if (btnRemoveBoth) {
                 btnRemoveBoth.onclick = () => this._executeRemoveBothSls(pending);
             }
@@ -11474,6 +11552,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }
                 this.syncNativeChartLines();
+                this._refreshOrderGroupHighlight();
                 return;
             }
 
@@ -11545,6 +11624,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }
             }
+            this._refreshOrderGroupHighlight();
             if (this._hoveredOrderTicket == null && window.TVHoverPriceScale && this._hoverScaleState && this._hoverScaleState.isExpanded) {
                 setTimeout(() => {
                     if (this._hoveredOrderTicket == null && !this._pendingTargetConfirm && !this._isDraggingTargetLine && window.TVHoverPriceScale) {

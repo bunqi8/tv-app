@@ -330,12 +330,61 @@
         if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
         if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
 
+        let floatMinLeft = Infinity;
+        let floatMaxRight = -Infinity;
+        let floatMinTop = Infinity;
+        let floatMaxBottom = -Infinity;
+        try {
+            const iframe = document.querySelector('#tv_chart_container iframe')
+                || document.querySelector('iframe[id^="tradingview_"]')
+                || document.querySelector('iframe');
+            const iframeDoc = iframe ? (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document)) : null;
+            const cv0 = (iframeDoc && typeof ui._getMainChartPaneCanvas === 'function')
+                ? ui._getMainChartPaneCanvas(iframeDoc)
+                : (iframeDoc ? iframeDoc.querySelector('canvas') : null);
+            const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+            const iframeRect = iframe && typeof iframe.getBoundingClientRect === 'function' ? iframe.getBoundingClientRect() : { left: 0, top: 0 };
+            if (cvRect) {
+                const originLeft = iframeRect.left + cvRect.left;
+                const originTop = iframeRect.top + cvRect.top;
+                const ids = ['tv-line-hover-projection'];
+                if (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket)) {
+                    ids.push('tv-target-confirm-bar', 'tv-target-confirm-actions');
+                }
+                for (const id of ids) {
+                    const el = document.getElementById(id);
+                    if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
+                    const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+                    if (!r || !(r.width > 0) || !(r.height > 0)) continue;
+                    const lx = r.left - originLeft;
+                    const rx = r.right - originLeft;
+                    const ty = r.top - originTop;
+                    const by = r.bottom - originTop;
+                    if (lx < floatMinLeft) floatMinLeft = lx;
+                    if (rx > floatMaxRight) floatMaxRight = rx;
+                    if (ty < floatMinTop) floatMinTop = ty;
+                    if (by > floatMaxBottom) floatMaxBottom = by;
+                }
+            }
+        } catch (_) {}
+
         const padX = isLeft ? (isExpanded ? 72 : 56) : (isExpanded ? 320 : 140);
         const padY = isExpanded ? 52 : 42;
-        const corrLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
-        const corrRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
-        const corrTop = minTop - padY;
-        const corrBottom = maxBottom + padY;
+        const floatPad = 18;
+        const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
+        const corrLeft = Number.isFinite(floatMinLeft)
+            ? Math.max(0, Math.min(baseLeft, floatMinLeft - floatPad))
+            : baseLeft;
+        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
+        const corrRight = Number.isFinite(floatMaxRight)
+            ? (isLeft ? Math.min(paneW, Math.max(baseRight, floatMaxRight + floatPad)) : Math.max(baseRight, floatMaxRight + floatPad))
+            : baseRight;
+        const corrTop = Number.isFinite(floatMinTop)
+            ? Math.min(minTop - padY, floatMinTop - floatPad)
+            : (minTop - padY);
+        const corrBottom = Number.isFinite(floatMaxBottom)
+            ? Math.max(maxBottom + padY, floatMaxBottom + floatPad)
+            : (maxBottom + padY);
         return { corrLeft, corrRight, corrTop, corrBottom, paneW, paneH, isLeft, isExpanded };
     }
 
@@ -1586,6 +1635,7 @@
                 if (!prevStyle) document.head.appendChild(st);
             }
 
+            const hasBar = Boolean(bar && bar.style.display !== 'none');
             const vw = window.innerWidth || 1200;
             const vh = window.innerHeight || 800;
             bar.classList.remove('tv-confirm-compact');
@@ -1593,8 +1643,10 @@
             bar.style.width = '';
             if (actionsEl) actionsEl.style.width = '';
 
-            const rawBarRect = typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect() : null;
-            const rawBarW = Math.max((rawBarRect && rawBarRect.width > 0) ? rawBarRect.width : 170, bar.scrollWidth || 0);
+            const rawBarRect = (hasBar && typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
+            const rawBarW = hasBar
+                ? Math.max((rawBarRect && rawBarRect.width > 0) ? rawBarRect.width : 170, bar.scrollWidth || 0)
+                : 0;
             const rawActRect = (hasActions && typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
             const rawActW = hasActions
                 ? Math.max((rawActRect && rawActRect.width > 0) ? rawActRect.width : 60, (actionsEl && actionsEl.scrollWidth) || 0)
@@ -1610,17 +1662,19 @@
             const cardW = Math.max(240, Math.min(vw - 16, vw <= 680 ? 440 : 520));
             const startLeft = Math.max(8, Math.round((vw - cardW) / 2));
 
-            bar.classList.add('tv-confirm-compact');
-            bar.style.width = `${cardW}px`;
-            bar.style.maxWidth = `${cardW}px`;
-            bar.style.left = `${startLeft}px`;
-            bar.style.transform = 'none';
-            bar.style.bottom = 'auto';
-            bar.style.flexDirection = 'row';
-            bar.style.borderRadius = hasActions ? '10px 10px 0px 0px' : '10px';
-            bar.style.borderLeft = `1px solid ${borderC}`;
-            bar.style.borderRight = `1px solid ${borderC}`;
-            bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+            if (hasBar) {
+                bar.classList.add('tv-confirm-compact');
+                bar.style.width = `${cardW}px`;
+                bar.style.maxWidth = `${cardW}px`;
+                bar.style.left = `${startLeft}px`;
+                bar.style.transform = 'none';
+                bar.style.bottom = 'auto';
+                bar.style.flexDirection = 'row';
+                bar.style.borderRadius = hasActions ? '10px 10px 0px 0px' : '10px';
+                bar.style.borderLeft = `1px solid ${borderC}`;
+                bar.style.borderRight = `1px solid ${borderC}`;
+                bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+            }
 
             if (hasActions) {
                 actionsEl.classList.add('tv-confirm-compact');
@@ -1630,13 +1684,13 @@
                 actionsEl.style.transform = 'none';
                 actionsEl.style.bottom = 'auto';
                 actionsEl.style.flexDirection = 'row-reverse';
-                actionsEl.style.borderRadius = '0px 0px 10px 10px';
+                actionsEl.style.borderRadius = hasBar ? '0px 0px 10px 10px' : '10px';
                 actionsEl.style.borderLeft = `1px solid ${actBorderC}`;
                 actionsEl.style.borderRight = `1px solid ${actBorderC}`;
-                actionsEl.style.borderTop = `1px solid ${hairC}`;
+                actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `1px solid ${actBorderC}`;
             }
 
-            const barH = Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || 40);
+            const barH = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || 40) : 0;
             const actH = hasActions ? 34 : 0;
             const totalH = barH + actH;
             const dockEl = window.TVBottomDock && window.TVBottomDock.root;
@@ -1652,9 +1706,9 @@
                 }
             }
             topPos = Math.max(minTop, Math.min(maxBottom - totalH, Math.round(topPos)));
-            bar.style.top = `${topPos}px`;
+            if (hasBar) bar.style.top = `${topPos}px`;
             if (hasActions) {
-                actionsEl.style.top = `${topPos + barH - 1}px`;
+                actionsEl.style.top = hasBar ? `${topPos + barH - 1}px` : `${topPos}px`;
             }
             return true;
         } catch (_) {
@@ -2016,13 +2070,13 @@
             }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
-                if (ui._pendingTargetConfirm || (e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-line-hover-projection'))) {
+                if (ui._pendingTargetConfirm || (e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection'))) {
                     return;
                 }
                 try {
-                    const ch0 = window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null;
-                    const paneW0 = ch0?._chartWidget?._paneWidgets?.[0];
-                    const cv0 = paneW0 && (typeof paneW0.canvas === 'function' ? paneW0.canvas() : paneW0._canvas);
+                    const cv0 = (typeof ui._getMainChartPaneCanvas === 'function')
+                        ? ui._getMainChartPaneCanvas(iframeDoc)
+                        : (iframeDoc ? iframeDoc.querySelector('canvas') : null);
                     const r0 = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
                     const rightAllow = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 90 : 0;
                     if (ui._hoveredOrderTicket != null && r0 && e.clientX >= r0.left && e.clientX <= r0.right + rightAllow && e.clientY >= r0.top && e.clientY <= r0.bottom && isInOrderCorridor(ui, ui._hoveredOrderTicket, e.clientX - r0.left, e.clientY - r0.top)) {
