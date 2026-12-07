@@ -554,7 +554,7 @@
     function defaultState() {
         return {
             enabled: false,
-            mode: 'cidr',
+            mode: 'strict',
             rules: [],
             targetPorts: '22,3389',
             minPrefix: 19,
@@ -936,12 +936,13 @@
                 if (!raw) return def;
                 const parsed = JSON.parse(raw);
                 if (!parsed || typeof parsed !== 'object') return def;
+                const resolvedMode = parsed.mode === 'cidr' ? 'cidr' : 'strict';
                 return {
                     ...def,
                     ...parsed,
                     enabled: Boolean(parsed.enabled),
-                    mode: parsed.mode === 'strict' ? 'strict' : 'cidr',
-                    rules: consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: parsed.mode === 'strict' }),
+                    mode: resolvedMode,
+                    rules: consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: resolvedMode === 'strict' }),
                     minPrefix: Number(parsed.minPrefix) || 19,
                     newPrefix: Number(parsed.newPrefix) || 24,
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
