@@ -1465,30 +1465,31 @@
                     margin: 0 2px !important;
                     height: 34px !important;
                 }
-                .tv-dom-wrap {
-                    display: flex !important;
-                    align-items: center !important;
-                    gap: 3px !important;
-                }
                 .tv-dom-matrix {
+                    display: grid !important;
+                    grid-template-columns: 50px minmax(88px, 1fr) 50px !important;
+                    align-items: stretch !important;
+                    gap: 4px !important;
+                    min-width: 196px !important;
+                }
+                .tv-dom-side-col {
+                    display: flex !important;
+                    flex-direction: column !important;
+                    gap: 2px !important;
+                    height: 51px !important;
+                }
+                .tv-dom-quotes-col {
                     display: flex !important;
                     flex-direction: column !important;
                     justify-content: space-between !important;
                     gap: 2px !important;
-                    min-width: 196px !important;
-                }
-                .tv-dom-row {
-                    display: grid !important;
-                    grid-template-columns: 50px minmax(88px, 1fr) 50px !important;
-                    align-items: center !important;
-                    gap: 4px !important;
-                    height: 23px !important;
+                    height: 51px !important;
                 }
                 .tv-dom-spread-divider {
                     position: relative !important;
                     height: 1px !important;
                     background: rgba(19, 23, 34, 0.09) !important;
-                    margin: 1px 0 !important;
+                    margin: 0 !important;
                     display: flex !important;
                     align-items: center !important;
                     justify-content: center !important;
@@ -1559,13 +1560,16 @@
                     position: relative !important;
                     overflow: hidden !important;
                     box-sizing: border-box !important;
-                    height: 23px !important;
-                    width: 50px !important;
+                    flex: 1 1 0 !important;
+                    min-height: 0 !important;
+                    height: auto !important;
+                    width: 100% !important;
                     border-radius: 4px !important;
                     font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important;
-                    font-size: 9.5px !important;
+                    font-size: 8.5px !important;
                     font-weight: 700 !important;
                     letter-spacing: 0.3px !important;
+                    line-height: 1 !important;
                     text-transform: uppercase !important;
                     cursor: pointer !important;
                     display: inline-flex !important;
@@ -1580,15 +1584,26 @@
                     -webkit-touch-callout: none !important;
                     -webkit-user-drag: none !important;
                     touch-action: manipulation !important;
-                    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease !important;
+                    transition: flex-grow 0.16s ease, font-size 0.14s ease, opacity 0.14s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important;
                 }
+                .tv-dom-side-col:hover .tv-dom-action-btn {
+                    flex-grow: 0.78 !important;
+                    font-size: 7.5px !important;
+                    opacity: 0.78 !important;
+                }
+                .tv-dom-side-col .tv-dom-action-btn:hover {
+                    flex-grow: 2.25 !important;
+                    font-size: 10.5px !important;
+                    opacity: 1 !important;
+                    z-index: 2 !important;
+                    transform: scale(1.06) !important;
+                    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
+                }
+                .tv-dom-side-col .tv-dom-action-btn:active,
                 .tv-dom-action-btn:active {
                     transform: scale(0.97) !important;
                 }
                 .tv-dom-btn-mkt {
-                    width: 34px !important;
-                    height: 26px !important;
-                    align-self: center !important;
                     font-weight: 800 !important;
                 }
                 .tv-dom-btn-sell {
@@ -2233,28 +2248,28 @@
                     `<button id="${id}" type="button" class="tv-dom-action-btn ${cls}" data-side="${side}" data-quote="${q}"${mkt ? ' data-mode="market"' : ''} aria-label="${aria}"><span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">${label}</span></button>`;
                 widget.innerHTML = `
                     <div class="tv-dock-card ${darkCls}">
-                        <div class="tv-dom-wrap">
-                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
-                            <div class="tv-dom-matrix">
-                                <div class="tv-dom-row">
-                                    ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
-                                    <div class="tv-dom-quote-cell" title="Current Ask Quote">
-                                        <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
-                                        <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
-                                    </div>
-                                    ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'NOW', 'Buy Instant at Ask')}
+                        <div class="tv-dom-matrix">
+                            <div class="tv-dom-side-col tv-dom-col-sell">
+                                ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
+                                ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
+                                ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'NOW', 'Sell Instant at Bid')}
+                            </div>
+                            <div class="tv-dom-quotes-col">
+                                <div class="tv-dom-quote-cell" title="Current Ask Quote">
+                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
+                                    <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
                                 </div>
                                 <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
-                                <div class="tv-dom-row">
-                                    ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'NOW', 'Sell Instant at Bid')}
-                                    <div class="tv-dom-quote-cell" title="Current Bid Quote">
-                                        <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
-                                        <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
-                                    </div>
-                                    ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
+                                <div class="tv-dom-quote-cell" title="Current Bid Quote">
+                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
+                                    <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
                                 </div>
                             </div>
-                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
+                            <div class="tv-dom-side-col tv-dom-col-buy">
+                                ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'NOW', 'Buy Instant at Ask')}
+                                ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
+                                ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
+                            </div>
                         </div>
 
                         <div class="tv-dock-divider"></div>

@@ -761,12 +761,10 @@
                         #tv-native-onchart-trade-widget .tv-dom-matrix {
                             min-width: 0 !important;
                             width: 100% !important;
-                        }
-                        #tv-native-onchart-trade-widget .tv-dom-row {
                             grid-template-columns: 44px minmax(78px, 1fr) 44px !important;
                         }
                         #tv-native-onchart-trade-widget .tv-dom-action-btn {
-                            width: 44px !important;
+                            width: 100% !important;
                         }
                         #tv-native-onchart-trade-widget .tv-dock-divider {
                             width: 100% !important;
@@ -802,13 +800,13 @@
                                 padding: 3px !important;
                                 gap: 3px !important;
                             }
-                            #tv-native-onchart-trade-widget .tv-dom-row {
+                            #tv-native-onchart-trade-widget .tv-dom-matrix {
                                 grid-template-columns: 38px minmax(62px, 1fr) 38px !important;
                                 gap: 3px !important;
                             }
                             #tv-native-onchart-trade-widget .tv-dom-action-btn {
-                                width: 38px !important;
-                                font-size: 9.5px !important;
+                                width: 100% !important;
+                                font-size: 8px !important;
                             }
                             #tv-native-onchart-trade-widget .tv-dom-price {
                                 font-size: 10.5px !important;
