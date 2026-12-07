@@ -51,6 +51,9 @@
             // In-memory ring buffers (mirrored to localStorage)
             this.timeline = [];
             this.errors = [];
+            this._rawArgsById = new Map();
+            this._origConsole = null;
+            this._hudLogTimer = null;
 
             // UI elements
             this.hudPill = null;
@@ -475,18 +478,77 @@
         // 2. Error & Console Interception
         // ==========================================
 
+        _formatConsoleArgs(args) {
+            // Strip CSS %c format directives so library logs read cleanly
+            const out = [];
+            for (let i = 0; i < args.length; i++) {
+                const a = args[i];
+                if (typeof a === 'string' && a.includes('%c') && i + 1 < args.length && typeof args[i + 1] === 'string') {
+                    const cleaned = a.replace(/%c/g, '').trim();
+                    if (cleaned) out.push(cleaned);
+                    i++; // skip paired CSS string
+                    continue;
+                }
+                if (a instanceof Error) {
+                    out.push(a.stack ? String(a.stack) : `${a.name}: ${a.message}`);
+                } else if (typeof a === 'string') {
+                    out.push(a);
+                } else {
+                    try {
+                        const seen = new WeakSet();
+                        out.push(JSON.stringify(a, (k, v) => {
+                            if (v && typeof v === 'object') {
+                                if (seen.has(v)) return '[Circular]';
+                                seen.add(v);
+                            }
+                            return v;
+                        }, 2));
+                    } catch (_) {
+                        out.push(String(a));
+                    }
+                }
+            }
+            return out.join(' ').trim().slice(0, 1400);
+        }
+
+        _extractStackMeta(rawStack) {
+            if (!rawStack || typeof rawStack !== 'string') return { source: '', stack: null };
+            const lines = rawStack.split('\n').map((l) => l.trim()).filter(Boolean);
+            const clean = [];
+            let source = '';
+            for (const ln of lines) {
+                if (ln === 'Error' || ln.includes('flight_recorder.js')) continue;
+                const pretty = ln
+                    .replace(/https?:\/\/[^/\s]+\/tv-app\/previews\/[^/\s]+\//g, '')
+                    .replace(/https?:\/\/[^/\s]+\/tv-app\//g, '')
+                    .replace(/https?:\/\/[^/\s]+\//g, '')
+                    .replace(/\?v=[^:)\s]+/g, '');
+                if (!source) {
+                    const m = pretty.match(/([^\s(/]+:\d+:\d+)/);
+                    if (m) source = m[1];
+                }
+                clean.push(pretty);
+                if (clean.length >= 8) break;
+            }
+            return { source, stack: clean.length ? clean.join('\n') : null };
+        }
+
         installErrorInterceptors() {
             const self = this;
 
             // Uncaught JS Runtime Exceptions
             window.addEventListener('error', function(e) {
+                const fileClean = String(e.filename || 'unknown').replace(/https?:\/\/[^/]+\/(?:tv-app\/)?/, '').replace(/\?v=[^:]+/, '');
+                const { stack } = self._extractStackMeta(e.error && e.error.stack ? e.error.stack : '');
                 self.recordError({
+                    level: 'error',
                     type: 'uncaught_exception',
                     message: e.message || String(e),
                     filename: e.filename || 'unknown',
                     lineno: e.lineno || 0,
                     colno: e.colno || 0,
-                    stack: e.error && e.error.stack ? e.error.stack.slice(0, 800) : null,
+                    source: fileClean && e.lineno ? `${fileClean}:${e.lineno}${e.colno ? ':' + e.colno : ''}` : fileClean,
+                    stack: stack || (e.error && e.error.stack ? e.error.stack.slice(0, 800) : null),
                     time: Date.now()
                 });
             }, true);
@@ -494,10 +556,13 @@
             // Unhandled Promise Rejections
             window.addEventListener('unhandledrejection', function(e) {
                 const reason = e.reason || {};
+                const { source, stack } = self._extractStackMeta(reason.stack ? reason.stack : '');
                 self.recordError({
+                    level: 'error',
                     type: 'unhandled_rejection',
                     message: reason.message || String(reason),
-                    stack: reason.stack ? reason.stack.slice(0, 800) : null,
+                    source,
+                    stack: stack || (reason.stack ? reason.stack.slice(0, 800) : null),
                     time: Date.now()
                 });
             });
@@ -506,49 +571,99 @@
             try {
                 const origConsoleError = console.error;
                 const origConsoleWarn = console.warn;
+                self._origConsole = {
+                    error: origConsoleError.bind(console),
+                    warn: origConsoleWarn.bind(console),
+                    log: console.log ? console.log.bind(console) : () => {},
+                    group: console.group ? console.group.bind(console) : null,
+                    groupEnd: console.groupEnd ? console.groupEnd.bind(console) : null
+                };
+
+                const captureConsole = (level, type, origFn, args) => {
+                    try {
+                        const msg = self._formatConsoleArgs(args);
+                        const errArg = args.find((a) => a instanceof Error && a.stack);
+                        const rawStack = errArg ? errArg.stack : (new Error()).stack;
+                        const { source, stack } = self._extractStackMeta(rawStack);
+                        self.recordError({
+                            level,
+                            type,
+                            message: msg || `[Empty ${type}]`,
+                            source,
+                            stack,
+                            time: Date.now()
+                        }, args);
+                    } catch (_) {}
+                    return origFn.apply(console, args);
+                };
 
                 console.error = function(...args) {
-                    try {
-                        const msg = args.map(a => {
-                            if (typeof a === 'string') return a;
-                            try { return JSON.stringify(a); } catch (_) { return String(a); }
-                        }).join(' ').slice(0, 600);
-
-                        self.recordError({
-                            type: 'console_error',
-                            message: msg,
-                            time: Date.now()
-                        });
-                    } catch (_) {}
-                    return origConsoleError.apply(console, args);
+                    return captureConsole('error', 'console_error', origConsoleError, args);
                 };
 
                 console.warn = function(...args) {
-                    try {
-                        const msg = args.map(a => {
-                            if (typeof a === 'string') return a;
-                            try { return JSON.stringify(a); } catch (_) { return String(a); }
-                        }).join(' ').slice(0, 600);
-
-                        self.recordError({
-                            type: 'console_warn',
-                            message: msg,
-                            time: Date.now()
-                        });
-                    } catch (_) {}
-                    return origConsoleWarn.apply(console, args);
+                    return captureConsole('warn', 'console_warn', origConsoleWarn, args);
                 };
             } catch (_) {}
         }
 
-        recordError(errObj) {
-            this.errors.push(errObj);
-            if (this.errors.length > ERRORS_MAX_ITEMS) {
-                this.errors.shift();
+        recordError(errObj, rawArgs) {
+            if (!errObj) return;
+            const now = Number(errObj.time || Date.now());
+            const level = errObj.level || (errObj.type === 'console_warn' ? 'warn' : 'error');
+            const norm = { ...errObj, level, time: now, count: Number(errObj.count || 1) };
+            const last = this.errors.length ? this.errors[this.errors.length - 1] : null;
+            let entryId = '';
+            if (last && last.type === norm.type && last.message === norm.message && (now - Number(last.time || 0)) < 60000) {
+                last.count = Number(last.count || 1) + 1;
+                last.time = now;
+                entryId = last.id;
+            } else {
+                entryId = 'err_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+                norm.id = entryId;
+                this.errors.push(norm);
+                if (this.errors.length > ERRORS_MAX_ITEMS) {
+                    const dropped = this.errors.shift();
+                    if (dropped && dropped.id) this._rawArgsById.delete(dropped.id);
+                }
+            }
+            if (Array.isArray(rawArgs) && entryId) {
+                this._rawArgsById.set(entryId, rawArgs.slice(0, 8));
+                if (this._rawArgsById.size > 60) {
+                    const firstKey = this._rawArgsById.keys().next().value;
+                    if (firstKey) this._rawArgsById.delete(firstKey);
+                }
             }
             try {
                 localStorage.setItem(STORAGE_KEY_ERRORS, JSON.stringify(this.errors));
             } catch (_) {}
+            if (!this._hudLogTimer) {
+                this._hudLogTimer = setTimeout(() => {
+                    this._hudLogTimer = null;
+                    try { this.updateHUD(this.takeSnapshot()); } catch (_) {}
+                    try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
+                }, 80);
+            }
+        }
+
+        getConsoleCounts() {
+            let errCount = 0;
+            let warnCount = 0;
+            for (const e of (this.errors || [])) {
+                if (!e) continue;
+                const c = Math.max(1, Number(e.count || 1));
+                if (e.level === 'warn' || e.type === 'console_warn') warnCount += c;
+                else errCount += c;
+            }
+            return { errCount, warnCount, entryCount: (this.errors || []).length };
+        }
+
+        clearErrors() {
+            this.errors = [];
+            if (this._rawArgsById) this._rawArgsById.clear();
+            try { localStorage.removeItem(STORAGE_KEY_ERRORS); } catch (_) {}
+            try { this.updateHUD(this.takeSnapshot()); } catch (_) {}
+            try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
         }
 
         // ==========================================
@@ -1123,81 +1238,24 @@
         // ==========================================
 
         showAutopsyModal(autopsy) {
-            if (document.getElementById('tv-fr-autopsy-modal')) return;
-            const diag = autopsy.diagnosis;
-            const finalMem = autopsy.finalSnapshot ? autopsy.finalSnapshot.mem : null;
-            const isOOM = diag.verdict === 'OUT_OF_MEMORY_KILL';
-            const accent = isOOM ? '#f23645' : '#d97706';
-
-            const modal = document.createElement('div');
-            modal.id = 'tv-fr-autopsy-modal';
-            modal.style.cssText = 'position:fixed;inset:0;background:rgba(19,23,34,0.38);z-index:9999999;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;color:#131722;';
-            modal.innerHTML = `
-                <div style="background:#ffffff;border:1px solid #e0e3eb;border-radius:8px;box-shadow:0 12px 36px rgba(19,23,34,0.16);width:92%;max-width:560px;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;font-size:12px;">
-                    <div style="padding:11px 14px;border-bottom:1px solid #e0e3eb;display:flex;align-items:center;justify-content:space-between;">
-                        <div>
-                            <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;">
-                                <span style="color:${accent};">!</span>
-                                <span>Unclean Session Exit Report</span>
-                            </div>
-                            <div style="font-size:11px;color:#6a6d78;margin-top:2px;">Ended ${new Date(autopsy.crashTime).toLocaleString()} · Ran ${autopsy.uptimeMinutes}m</div>
-                        </div>
-                        <button id="tv-fr-btn-close-modal" type="button" style="background:none;border:none;color:#6a6d78;font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>
-                    </div>
-                    <div style="padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;">
-                        <div style="padding:9px 11px;border-radius:6px;background:${isOOM ? '#fef2f2' : '#fffbeb'};border:1px solid ${isOOM ? '#fecaca' : '#fde68a'};">
-                            <div style="font-size:10px;font-weight:700;color:${accent};text-transform:uppercase;">${diag.confidence} Confidence Verdict</div>
-                            <div style="font-weight:700;font-size:13px;margin:2px 0;">${diag.headline}</div>
-                            <div style="color:#4b5563;line-height:1.4;">${diag.summary}</div>
-                        </div>
-                        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-size:11px;">
-                            <div style="padding:7px 9px;background:#f8fafd;border:1px solid #e0e3eb;border-radius:5px;"><span style="color:#6a6d78;">RAM:</span> <b>${finalMem ? `${finalMem.usedMB} / ${finalMem.limitMB} MB (${finalMem.pctOfLimit}%)` : 'N/A'}</b></div>
-                            <div style="padding:7px 9px;background:#f8fafd;border:1px solid #e0e3eb;border-radius:5px;"><span style="color:#6a6d78;">Uptime / DOM:</span> <b>${autopsy.uptimeMinutes}m · ${autopsy.finalSnapshot && autopsy.finalSnapshot.dom ? autopsy.finalSnapshot.dom.total : '—'} nodes</b></div>
-                        </div>
-                        <ul style="margin:0;padding-left:18px;font-size:11.5px;color:#374151;line-height:1.45;">
-                            ${diag.evidence.map(e => `<li>${e}</li>`).join('')}
-                        </ul>
-                        ${autopsy.recentErrors.length > 0 ? `<div style="font-family:monospace;font-size:10.5px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;padding:7px 9px;max-height:84px;overflow-y:auto;">${autopsy.recentErrors.map(err => `<div>• [${new Date(err.time).toLocaleTimeString()}] ${err.message || 'Error'}</div>`).join('')}</div>` : ''}
-                    </div>
-                    <div style="padding:10px 14px;border-top:1px solid #e0e3eb;background:#f8fafd;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                        <span style="font-size:11px;color:#6a6d78;">Saved in browser diagnostics</span>
-                        <div style="display:flex;gap:6px;">
-                            <button id="tv-fr-btn-download-autopsy" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Download JSON (${autopsy.fullTimeline.length})</button>
-                            <button id="tv-fr-btn-dismiss" type="button" style="background:#fff;color:#131722;border:1px solid #d1d4dc;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Dismiss</button>
-                        </div>
-                    </div>
-                </div>
-            `;
-
-            document.body.appendChild(modal);
-            document.getElementById('tv-fr-btn-close-modal').onclick = () => modal.remove();
-            document.getElementById('tv-fr-btn-dismiss').onclick = () => {
-                this._pendingCrashAutopsy = null;
-                try { localStorage.removeItem(STORAGE_KEY_LAST_CRASH); } catch (_) {}
-                const lbl = document.getElementById('tv-fr-hud-mini-label');
-                if (lbl && lbl.textContent === 'Crash') { lbl.textContent = ''; lbl.style.display = 'none'; }
-                this.updateHUD(this.takeSnapshot());
-                modal.remove();
+            if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
+                window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
+                return;
+            }
+            const src = 'features/flight_recorder_modal.js?v=20261207frm2';
+            const done = () => {
+                if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
+                    window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
+                }
             };
-            document.getElementById('tv-fr-btn-download-autopsy').onclick = () => {
-                const now = new Date();
-                const pad = (n) => String(n).padStart(2, '0');
-                const timeStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}`;
-                const filename = `tv_crash_autopsy_${autopsy.sessionId}_${timeStr}.json`;
-
-                const blob = new Blob([JSON.stringify(autopsy, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.style.display = 'none';
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                setTimeout(() => {
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                }, 2000);
-            };
+            if (typeof window.TVLazyLoadFeature === 'function') {
+                window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => {});
+            } else {
+                const s = document.createElement('script');
+                s.src = src;
+                s.onload = done;
+                (document.head || document.documentElement).appendChild(s);
+            }
         }
 
         // ==========================================
@@ -1398,32 +1456,33 @@
             // DOM count
             if (domEl && snapshot.dom) domEl.textContent = `DOM: ${snapshot.dom.total}`;
 
-            // Memory & Status Dot color (only show text when RAM/errors/crash need attention)
-            if (snapshot.mem) {
-                const usedMB = Math.round(snapshot.mem.usedMB);
-                const errCount = Array.isArray(this.errors) ? this.errors.length : 0;
-                const isDanger = snapshot.mem.pctOfLimit > 85 || usedMB > 1800;
-                const isWarn = snapshot.mem.pctOfLimit > 70 || usedMB > 1200 || errCount > 0;
-                const hasCrash = Boolean(this._pendingCrashAutopsy);
-                if (ramEl) ramEl.textContent = `RAM: ${snapshot.mem.usedMB} MB`;
-                if (miniLabelEl) {
-                    if (isDanger || isWarn) {
-                        miniLabelEl.textContent = isDanger || snapshot.mem.pctOfLimit > 70 || usedMB > 1200 ? `${usedMB}M` : `${errCount} err`;
-                        miniLabelEl.style.display = 'inline';
-                    } else if (hasCrash) {
-                        miniLabelEl.textContent = 'Crash';
-                        miniLabelEl.style.display = 'inline';
-                    } else {
-                        miniLabelEl.textContent = '';
-                        miniLabelEl.style.display = 'none';
-                    }
-                }
-                this.hudPill.title = `${hasCrash ? 'Previous unclean exit logged | ' : ''}RAM: ${usedMB} MB (${snapshot.mem.pctOfLimit}%) · Err: ${errCount} (Click for details)`;
-                if (dotEl) {
-                    dotEl.style.background = isDanger ? '#f23645' : ((isWarn || hasCrash) ? '#d97706' : '#089981');
-                }
-                if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
+            // Memory, Console Errors/Warnings & Status Dot color (works even if performance.memory is unavailable)
+            const { errCount, warnCount } = this.getConsoleCounts();
+            const usedMB = snapshot.mem ? Math.round(snapshot.mem.usedMB) : 0;
+            const pctOfLimit = snapshot.mem ? Number(snapshot.mem.pctOfLimit || 0) : 0;
+            const isRamDanger = Boolean(snapshot.mem && (pctOfLimit > 85 || usedMB > 1800));
+            const isRamWarn = Boolean(snapshot.mem && (pctOfLimit > 70 || usedMB > 1200));
+            const hasCrash = Boolean(this._pendingCrashAutopsy);
+
+            if (ramEl && snapshot.mem) ramEl.textContent = `RAM: ${snapshot.mem.usedMB} MB`;
+            if (miniLabelEl) {
+                let badgeTxt = '';
+                if (isRamDanger || isRamWarn) badgeTxt = `${usedMB}M`;
+                else if (errCount > 0 && warnCount > 0) badgeTxt = `${errCount} err · ${warnCount} warn`;
+                else if (errCount > 0) badgeTxt = `${errCount} err`;
+                else if (warnCount > 0) badgeTxt = `${warnCount} warn`;
+                else if (hasCrash) badgeTxt = 'Crash';
+                miniLabelEl.textContent = badgeTxt;
+                miniLabelEl.style.display = badgeTxt ? 'inline' : 'none';
             }
+            const ramInfo = snapshot.mem ? `RAM: ${usedMB} MB (${pctOfLimit}%) · ` : '';
+            this.hudPill.title = `${hasCrash ? 'Previous unclean exit logged | ' : ''}${ramInfo}Errors: ${errCount} · Warnings: ${warnCount} (Click for details)`;
+            if (dotEl) {
+                dotEl.style.background = (isRamDanger || errCount > 0)
+                    ? '#f23645'
+                    : ((isRamWarn || warnCount > 0 || hasCrash) ? '#d97706' : '#089981');
+            }
+            if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
         }
 
         toggleInspectorModal() {
@@ -1439,7 +1498,7 @@
             }
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261207frm1';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm2';
             const done = () => {
                 this._loadingModal = false;
                 if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
