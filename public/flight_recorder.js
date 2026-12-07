@@ -104,7 +104,7 @@
                 if (raw) return JSON.parse(raw);
             } catch (_) {}
             return {
-                autoDownloadHourly: true,
+                autoDownloadHourly: false,
                 autoDownloadIntervalMs: DEFAULT_AUTO_DL_INTERVAL_MS,
                 enableHUD: true
             };

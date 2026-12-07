@@ -780,7 +780,7 @@
                 if (now - this._lastManualClickAt < MANUAL_CLICK_COOLDOWN_MS) return this.state.lastIp;
                 this._lastManualClickAt = now;
             } else {
-                if ((this.state.rules || []).length === 0) return null;
+                if (!this._isBridgeConfigured() || (this.state.rules || []).length === 0) return null;
                 const ttlMs = (Number(this.state.checkIntervalMin) || 0) * 60 * 1000;
                 if (ttlMs <= 0) return this.state.lastIp || null;
                 if (this.state.lastIp && (now - (this.state.lastCheckedAt || 0)) < ttlMs) {
@@ -824,7 +824,46 @@
             }
         }
 
+        _isBridgeConfigured() {
+            const nonEmpty = (v) => Boolean(v && String(v).trim().length > 0);
+            const isLocal = (u) => {
+                const s = String(u || '').trim().toLowerCase();
+                return !s || s.includes('localhost') || s.includes('127.0.0.1');
+            };
+            try {
+                if (typeof window !== 'undefined' && window.MT5API) {
+                    const api = window.MT5API;
+                    if (api.isConnected || api.bridgeBuildInfo) return true;
+                    const eps = Array.isArray(api.endpoints) ? api.endpoints : [];
+                    if (eps.some((ep) => ep && ep.enabled !== false && (
+                        nonEmpty(ep.apiKey) || nonEmpty(ep.gistId) || (ep.id !== 'ep_localhost' && !isLocal(ep.url))
+                    ))) {
+                        return true;
+                    }
+                }
+            } catch (_) {}
+            try {
+                if (typeof localStorage !== 'undefined') {
+                    const raw = localStorage.getItem('tv_mt5_bridge_config');
+                    if (raw) {
+                        const cfg = JSON.parse(raw);
+                        if (cfg && typeof cfg === 'object') {
+                            const eps = Array.isArray(cfg.endpoints) ? cfg.endpoints : [];
+                            if (eps.some((ep) => ep && ep.enabled !== false && (
+                                nonEmpty(ep.apiKey) || nonEmpty(ep.gistId) || (ep.id !== 'ep_localhost' && !isLocal(ep.url))
+                            ))) {
+                                return true;
+                            }
+                            if (nonEmpty(cfg.endpoint) && !isLocal(cfg.endpoint)) return true;
+                        }
+                    }
+                }
+            } catch (_) {}
+            return false;
+        }
+
         _onNetworkEvent() {
+            if (!this._isBridgeConfigured()) return;
             if ((this.state.rules || []).length === 0) return;
             if (Number(this.state.checkIntervalMin) <= 0) return;
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -1162,16 +1201,41 @@
                 }
             } catch (_) {}
 
-            // Low-frequency timer (checks TTL; only hits network when stale)
+            // Low-frequency timer (checks TTL; only hits network when bridge & rules configured and stale)
             this._timer = setInterval(() => {
-                if ((this.state.rules || []).length > 0 && document.visibilityState !== 'hidden') {
+                if (this._isBridgeConfigured() && (this.state.rules || []).length > 0 && document.visibilityState !== 'hidden') {
                     this.checkCurrentIp({ manual: false });
                 }
             }, 5 * 60 * 1000);
 
+            // Sync visibility dynamically when bridge setup changes
+            const syncBridge = () => {
+                this.render();
+                if (this._isBridgeConfigured() && (this.state.rules || []).length > 0) {
+                    this.checkCurrentIp({ manual: false });
+                }
+            };
+            window.addEventListener('mt5_accounts_updated', syncBridge);
+            window.addEventListener('mt5_bridge_build_update', syncBridge);
+            window.addEventListener('storage', (e) => {
+                if (!e || !e.key || e.key === 'tv_mt5_bridge_config') syncBridge();
+            });
+            window.addEventListener('focus', () => this.render());
+            try {
+                if (window.MT5API && typeof window.MT5API.saveConfig === 'function' && !window.MT5API._ociSaveWrapped) {
+                    window.MT5API._ociSaveWrapped = true;
+                    const origSave = window.MT5API.saveConfig.bind(window.MT5API);
+                    window.MT5API.saveConfig = async (...args) => {
+                        const out = await origSave(...args);
+                        syncBridge();
+                        return out;
+                    };
+                }
+            } catch (_) {}
+
             this.render();
-            // Respect TTL on boot: if cache is fresh or rules empty, makes 0 HTTP requests
-            if ((this.state.rules || []).length > 0) {
+            // Respect TTL on boot: if bridge unconfigured, cache is fresh, or rules empty -> 0 HTTP requests
+            if (this._isBridgeConfigured() && (this.state.rules || []).length > 0) {
                 this.checkCurrentIp({ manual: false });
             }
         }
@@ -1210,6 +1274,14 @@
 
         render() {
             if (!this._mounted) return;
+            if (!this._isBridgeConfigured()) {
+                this.isPopoverOpen = false;
+                if (this.pill) this.pill.style.display = 'none';
+                if (this.pop) this.pop.style.display = 'none';
+                if (this.banner) this.banner.style.display = 'none';
+                return;
+            }
+            if (this.pill) this.pill.style.display = 'inline-flex';
             const evalRes = evaluateGuardState(this.state, this.state.lastIp);
             const themeAttr = this._isDarkTheme() ? 'dark' : 'light';
             if (this.pill) this.pill.setAttribute('data-theme', themeAttr);
