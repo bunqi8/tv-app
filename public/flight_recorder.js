@@ -28,8 +28,8 @@
     const STORE_CHECKPOINTS = 'hourly_checkpoints';
     const STORE_SLOW_BOOTS = 'slow_boot_reports';
     const SLOW_BOOT_CHART_READY_MS = 5000;
-    const SLOW_BOOT_WIDGET_STALL_MS = 2000;
-    const SLOW_BOOT_FREEZE_MS = 300;
+    const SLOW_BOOT_WIDGET_STALL_MS = 4000;
+    const SLOW_BOOT_FREEZE_MS = 600;
     const SLOW_BOOT_SAFETY_CHECK_MS = 12000;
 
     const HEARTBEAT_INTERVAL_MS = 5000;         // 5 seconds
@@ -390,6 +390,12 @@
             const report = this.buildSanitizedSlowBootReport(reasons);
             this._bootState.lastReport = report;
             this.saveSlowBootToIndexedDB(report);
+
+            // Only show the warning toast when total boot actually exceeds 5s or watchdog times out
+            const shouldToast = triggerSource === 'watchdog_timeout'
+                || (chartReadyMs !== null && chartReadyMs > SLOW_BOOT_CHART_READY_MS)
+                || this._bootState.maxLongTaskMs > SLOW_BOOT_FREEZE_MS;
+            if (!shouldToast) return;
 
             const showToast = () => this.showSlowBootToast(report);
             if (document.body) {
