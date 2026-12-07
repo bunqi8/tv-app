@@ -497,15 +497,37 @@
                         flex-shrink: 0;
                     }
                     @media (max-width: 720px) {
-                        #tv-commit-alert-banner {
-                            padding: 4px 8px;
-                            gap: 6px;
-                            font-size: 11px;
-                        }
-                        #tv-commit-alert-banner #tv-commit-banner-details {
-                            display: none;
-                        }
+                        #tv-commit-alert-banner { padding: 4px 8px; gap: 6px; font-size: 11px; }
+                        #tv-commit-alert-banner #tv-commit-banner-details { display: none; }
+                        #tv-commit-popover { left: 10px; right: 10px; bottom: 44px; width: auto; max-width: none; transform: none; }
                     }
+                    #tv-commit-popover {
+                        --p-bg:#ffffff; --p-sub:#f8fafd; --p-hov:#f0f3fa; --p-bd:#e0e3eb; --p-bds:#d1d4dc;
+                        --p-fg:#131722; --p-mut:#6a6d78; --p-acc:#2962ff; --p-ok:#089981; --p-warn:#d97706; --p-err:#f23645;
+                        position:fixed; bottom:38px; right:12px; width:368px; max-width:calc(100vw - 16px); max-height:calc(100vh - 64px);
+                        box-sizing:border-box; overflow-x:hidden; overflow-y:auto; z-index:100020;
+                        background:var(--p-bg); border:1px solid var(--p-bd); border-radius:8px;
+                        box-shadow:0 8px 28px rgba(19,23,34,0.12); color:var(--p-fg);
+                        font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light; display:none;
+                    }
+                    #tv-commit-popover[data-theme="dark"] {
+                        --p-bg:#1e222d; --p-sub:#181c27; --p-hov:#2a2e39; --p-bd:#2a2e39; --p-bds:#363c4e;
+                        --p-fg:#d1d4dc; --p-mut:#868993; --p-warn:#f59e0b; color-scheme:dark;
+                    }
+                    .cbs-hd { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; border-bottom:1px solid var(--p-bd); }
+                    .cbs-st { padding:7px 12px; border-bottom:1px solid var(--p-bd); font-size:11px; font-weight:600; line-height:1.35; }
+                    .cbs-sec { padding:8px 12px; border-bottom:1px solid var(--p-bd); }
+                    .cbs-grid { display:grid; grid-template-columns:72px minmax(0,1fr); row-gap:5px; column-gap:8px; font-size:11px; align-items:baseline; }
+                    .cbs-k { color:var(--p-mut); }
+                    .cbs-v { min-width:0; overflow-wrap:anywhere; }
+                    .cbs-btn { background:var(--p-bg); color:var(--p-fg); border:1px solid var(--p-bds); border-radius:4px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer; }
+                    .cbs-btn:hover { background:var(--p-hov); }
+                    .cbs-pri { background:var(--p-acc); color:#fff; border-color:var(--p-acc); }
+                    .cbs-sel { background:var(--p-bg); color:var(--p-fg); border:1px solid var(--p-bds); border-radius:4px; padding:3px 6px; font-size:11px; cursor:pointer; }
+                    .cbs-det summary { cursor:pointer; color:var(--p-mut); font-size:11px; font-weight:600; list-style:none; padding:7px 12px; user-select:none; display:flex; align-items:center; justify-content:space-between; }
+                    .cbs-det summary::-webkit-details-marker { display:none; }
+                    .cbs-det[open] summary { color:var(--p-acc); border-bottom:1px solid var(--p-bd); }
+                    .cbs-ft { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:var(--p-sub); border-top:1px solid var(--p-bd); }
                 `;
                 document.head.appendChild(styleTag);
             }
@@ -530,28 +552,7 @@
 
             const pop = document.createElement('div');
             pop.id = 'tv-commit-popover';
-            pop.style.cssText = [
-                'position:fixed',
-                'bottom:38px',
-                'left:50%',
-                'transform:translateX(-50%)',
-                'width:400px',
-                'max-width:calc(100vw - 16px)',
-                'max-height:calc(100vh - 64px)',
-                'box-sizing:border-box',
-                'overflow-x:hidden',
-                'overflow-y:auto',
-                'z-index:100020',
-                'background:#131722',
-                'border:1px solid #2a2e39',
-                'border-radius:10px',
-                'padding:12px 14px',
-                'box-shadow:0 16px 40px rgba(0,0,0,0.55)',
-                'color:#d1d4dc',
-                'font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif',
-                'font-size:12px',
-                'display:none'
-            ].join(';');
+            pop.style.display = 'none';
             pop.addEventListener('click', (e) => e.stopPropagation());
             document.body.appendChild(pop);
             this.popover = pop;
@@ -1113,16 +1114,19 @@
             const bridgeAllowed = this.hasAuthenticatedBridgeConfig();
             const be = bridgeAllowed ? (this.bridgeBuild || {}) : {};
 
+            const isDark = Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
+            this.popover.setAttribute('data-theme', isDark ? 'dark' : 'light');
+
             const bannerColors = {
-                ok: { bg: 'rgba(16,185,129,0.14)', border: 'rgba(16,185,129,0.45)', fg: '#34d399' },
-                update: { bg: 'rgba(59,130,246,0.18)', border: 'rgba(59,130,246,0.55)', fg: '#60a5fa' },
-                warn: { bg: 'rgba(245,158,11,0.16)', border: 'rgba(245,158,11,0.5)', fg: '#fbbf24' },
-                error: { bg: 'rgba(239,68,68,0.18)', border: 'rgba(239,68,68,0.55)', fg: '#f87171' },
-                neutral: { bg: 'rgba(156,163,175,0.12)', border: 'rgba(156,163,175,0.35)', fg: '#d1d5db' }
+                ok: { bg: isDark ? 'rgba(8,153,129,0.14)' : 'rgba(8,153,129,0.08)', fg: 'var(--p-ok)' },
+                update: { bg: isDark ? 'rgba(41,98,255,0.16)' : '#eff6ff', fg: 'var(--p-acc)' },
+                warn: { bg: isDark ? 'rgba(245,158,11,0.14)' : '#fffbeb', fg: 'var(--p-warn)' },
+                error: { bg: isDark ? 'rgba(242,54,69,0.16)' : '#fef2f2', fg: 'var(--p-err)' },
+                neutral: { bg: 'var(--p-sub)', fg: 'var(--p-mut)' }
             }[st.severity || 'neutral'];
 
             const wfLabel = wf.status
-                ? `${wf.status}${wf.conclusion ? ` (${wf.conclusion})` : ''}${wf.run_number ? ` · Run #${wf.run_number}` : ''}`
+                ? `${wf.status}${wf.conclusion ? ` (${wf.conclusion})` : ''}${wf.run_number ? ` · #${wf.run_number}` : ''}`
                 : 'Unknown';
 
             const showReloadPrimary = st.kind === 'reload_needed';
@@ -1150,144 +1154,105 @@
             const tvDocsUrl = (tvInfo && tvInfo.source_url) || 'https://www.tradingview.com/charting-library-docs/latest/releases/release-notes';
 
             this.popover.innerHTML = `
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-                    <div style="font-weight:800;font-size:13px;color:#ffffff;display:flex;align-items:center;gap:6px;">
-                        <span>Deploy & Commit Status</span>
-                        ${this.isChecking ? '<span style="font-size:10px;color:#60a5fa;font-weight:600;">Checking…</span>' : ''}
+                <div class="cbs-hd">
+                    <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--p-acc)" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>
+                        <span>Deploy &amp; Status</span>
+                        ${this.isChecking ? '<span style="font-size:10px;color:var(--p-acc);font-weight:600;">Checking…</span>' : ''}
                     </div>
-                    <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:14px;padding:0 4px;">✕</button>
+                    <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:var(--p-mut);cursor:pointer;font-size:14px;padding:0 2px;">✕</button>
                 </div>
 
-                <div style="padding:7px 9px;border-radius:6px;background:${bannerColors.bg};border:1px solid ${bannerColors.border};color:${bannerColors.fg};font-weight:600;font-size:11.5px;margin-bottom:10px;line-height:1.35;">
+                <div class="cbs-st" style="background:${bannerColors.bg};color:${bannerColors.fg};">
                     ${escapeHtml(st.headline)}${escapeHtml(autoCountdownNote)}
                 </div>
 
-                <div style="border:1px solid #2a2e39;border-radius:7px;padding:8px 10px;margin-bottom:9px;background:#1a1e2b;box-sizing:border-box;overflow:hidden;">
-                    <div style="font-weight:700;font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:6px;">Frontend · GitHub Pages</div>
-                    <div style="display:grid;grid-template-columns:82px minmax(0,1fr);row-gap:6px;column-gap:8px;font-size:11px;align-items:baseline;">
-                        <span style="color:#8b949e;">Tab Loaded:</span>
-                        <div style="min-width:0;overflow-wrap:anywhere;">
-                            <code style="color:#ffffff;font-weight:700;">${escapeHtml(loaded.short_sha || 'dev')}</code>
-                            <span style="color:#9ca3af;margin-left:5px;">${escapeHtml(formatAge(loaded.committed_at || loaded.deployed_at))} (${escapeHtml(formatLocalTime(loaded.committed_at || loaded.deployed_at))})</span>
-                            ${loaded.message ? `<div style="color:#9ca3af;font-size:10.5px;margin-top:2px;line-height:1.35;white-space:normal;word-break:break-word;">${escapeHtml(loaded.message)}</div>` : ''}
+                <div class="cbs-sec">
+                    <div class="cbs-grid">
+                        <span class="cbs-k">Frontend:</span>
+                        <div class="cbs-v" title="${escapeHtml(loaded.message || '')}">
+                            <code style="font-weight:700;">${escapeHtml(loaded.short_sha || 'dev')}</code>
+                            <span style="color:var(--p-mut);margin-left:4px;">${escapeHtml(formatAge(loaded.committed_at || loaded.deployed_at))}</span>
+                            ${live.short_sha && live.short_sha !== loaded.short_sha
+                                ? `<span style="color:var(--p-acc);margin-left:6px;font-weight:600;">Live ${escapeHtml(live.short_sha)}</span>`
+                                : `<span style="color:var(--p-mut);margin-left:4px;">· Live${live.run_number ? ` #${escapeHtml(live.run_number)}` : ''}</span>`}
                         </div>
 
-                        <span style="color:#8b949e;">Pages Live:</span>
-                        <div style="min-width:0;overflow-wrap:anywhere;">
-                            <code style="color:${live.sha && live.sha !== loaded.sha ? '#60a5fa' : '#d1d4dc'};font-weight:700;">${escapeHtml(live.short_sha || '—')}</code>
-                            <span style="color:#9ca3af;margin-left:5px;">${escapeHtml(formatAge(live.deployed_at))} · Deployed ${escapeHtml(formatLocalTime(live.deployed_at))}${live.run_number ? ` (#${escapeHtml(live.run_number)})` : ''}</span>
+                        <span class="cbs-k">GitHub:</span>
+                        <div class="cbs-v" title="${escapeHtml(remote.message || '')}">
+                            ${remote.short_sha
+                                ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
+                                : '<code style="color:var(--p-mut);">—</code>'}
+                            <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · </span>
+                            ${wf.html_url
+                                ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
+                                : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`}
                         </div>
 
                         ${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
 
-                        <span style="color:#8b949e;">GitHub (${escapeHtml(getActiveBranchName(this))}):</span>
-                        <div style="min-width:0;overflow-wrap:anywhere;">
-                            ${remote.short_sha
-                                ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
-                                : '<code style="color:#9ca3af;">—</code>'}
-                            <span style="color:#9ca3af;margin-left:5px;">${remote.committed_at ? `${escapeHtml(formatAge(remote.committed_at))} (${escapeHtml(formatLocalTime(remote.committed_at))})` : 'Not fetched'}</span>
-                            ${remote.message ? `<div style="color:#9ca3af;font-size:10.5px;margin-top:2px;line-height:1.35;white-space:normal;word-break:break-word;">${escapeHtml(remote.message)}</div>` : ''}
-                        </div>
-
-                        <span style="color:#8b949e;">Pages Build:</span>
-                        <div style="min-width:0;overflow-wrap:anywhere;">
-                            ${wf.html_url
-                                ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:#d1d4dc;text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
-                                : `<span style="color:#9ca3af;">${escapeHtml(wfLabel)}</span>`}
-                        </div>
-
-                        <span style="color:#8b949e;">Chart Engine:</span>
-                        <div style="min-width:0;overflow-wrap:anywhere;" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}">
-                            <div>
-                                <code style="color:#ffffff;font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:#9ca3af;margin-left:5px;">(${escapeHtml(tvMeta)})</span>` : ''}
-                            </div>
-                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px;">
+                        <span class="cbs-k">Engine:</span>
+                        <div class="cbs-v" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}">
+                            <code style="font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:var(--p-mut);margin-left:4px;font-size:10px;">${escapeHtml(tvMeta)}</span>` : ''}
+                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:3px;">
                                 ${tvLatestVer
                                     ? (tvCmp > 0
-                                        ? `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(59,130,246,0.18);border:1px solid rgba(59,130,246,0.4);color:#60a5fa;">Latest: v${escapeHtml(tvLatestVer)}${tvInfo.latest_date ? ` (${escapeHtml(tvInfo.latest_date.replace(/^[A-Za-z]+\s+/, ''))})` : ''}</span>`
-                                        : `<span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.38);color:#34d399;">✓ Up to date (v${escapeHtml(tvLatestVer)})</span>`)
-                                    : `<span style="font-size:10px;color:#8b949e;">${this._tvReleaseFetching ? 'Checking latest…' : 'Latest check unavailable'}</span>`}
-                                <button id="tv-cl-changelog-btn" type="button" style="font-size:10px;font-weight:600;padding:1px 7px;border-radius:4px;border:1px solid #363c4e;background:${this.isChangelogExpanded ? '#232837' : '#131722'};color:#d1d4dc;cursor:pointer;">${this.isChangelogExpanded ? 'Hide Changelog ▴' : 'Changelog ▾'}</button>
-                                <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10px;color:#60a5fa;text-decoration:none;">Docs ↗</a>
+                                        ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#eff6ff;color:var(--p-acc);border:1px solid rgba(41,98,255,0.28);">v${escapeHtml(tvLatestVer)} avail</span>`
+                                        : `<span style="font-size:10px;font-weight:600;color:var(--p-ok);">✓ Latest</span>`)
+                                    : ''}
+                                <button id="tv-cl-changelog-btn" type="button" style="background:none;border:none;color:var(--p-mut);font-size:10.5px;font-weight:600;padding:0;cursor:pointer;">${this.isChangelogExpanded ? 'Changelog ▴' : 'Changelog ▾'}</button>
+                                <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10.5px;color:var(--p-acc);text-decoration:none;">Docs ↗</a>
                             </div>
                         </div>
                     </div>
                     ${this.isChangelogExpanded ? this._renderChartEngineChangelog(tvLoadedSemver, tvInfo, tvDocsUrl) : ''}
                 </div>
 
-                <div style="border:1px solid #2a2e39;border-radius:7px;padding:8px 10px;margin-bottom:10px;background:#1a1e2b;box-sizing:border-box;overflow:hidden;">
-                    <div style="font-weight:700;font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:6px;">Backend · MT5 Bridge Server</div>
+                <div class="cbs-sec">
                     ${be && be.short_sha
-                        ? `<div style="display:grid;grid-template-columns:82px minmax(0,1fr);row-gap:6px;column-gap:8px;font-size:11px;align-items:baseline;">
-                            <span style="color:#8b949e;">Server Host:</span>
-                            <span style="color:#a7f3d0;font-weight:600;min-width:0;overflow-wrap:anywhere;">${escapeHtml(be.host || 'bridge')} (${escapeHtml(be.branch || 'main')})</span>
-                            <span style="color:#8b949e;">Running SHA:</span>
-                            <div style="min-width:0;overflow-wrap:anywhere;">
-                                <code style="color:#ffffff;font-weight:700;">${escapeHtml(be.short_sha)}</code>
-                                ${be.dirty ? '<span style="margin-left:5px;color:#fbbf24;font-weight:700;">(dirty)</span>' : '<span style="margin-left:5px;color:#34d399;">(clean)</span>'}
-                                <span style="color:#9ca3af;margin-left:5px;">${escapeHtml(formatAge(be.committed_at))} (${escapeHtml(formatLocalTime(be.committed_at))})</span>
-                                ${be.message ? `<div style="color:#9ca3af;font-size:10.5px;margin-top:2px;line-height:1.35;white-space:normal;word-break:break-word;">${escapeHtml(be.message)}</div>` : ''}
+                        ? `<div class="cbs-grid">
+                            <span class="cbs-k">Bridge:</span>
+                            <div class="cbs-v" title="${escapeHtml(be.message || '')}">
+                                <code style="font-weight:700;">${escapeHtml(be.short_sha)}</code>
+                                <span style="margin-left:4px;color:${be.dirty ? 'var(--p-warn)' : 'var(--p-ok)'};font-weight:600;">${be.dirty ? 'dirty' : 'clean'}</span>
+                                <span style="color:var(--p-mut);margin-left:4px;">· ${escapeHtml(be.host || 'bridge')} (${escapeHtml(be.branch || 'main')}) · up ${escapeHtml(formatAge(be.started_at))}</span>
                             </div>
-                            <span style="color:#8b949e;">Process Up:</span>
-                            <span style="color:#9ca3af;min-width:0;overflow-wrap:anywhere;">Started ${escapeHtml(formatAge(be.started_at))} (${escapeHtml(formatLocalTime(be.started_at))})</span>
                             ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBackendExtrasHtml === 'function' ? window.TVBranchSwitcher.renderBackendExtrasHtml(be, getActiveBranchName(this), { esc: escapeHtml, formatAge, formatLocalTime }) : ''}
                            </div>`
-                        : `<div style="color:#9ca3af;font-size:11px;line-height:1.35;">Protected — requires valid Bridge token &amp; Gist connection.</div>`}
+                        : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}
                 </div>
 
-                <div style="border:1px solid #2a2e39;border-radius:7px;padding:8px 10px;margin-bottom:10px;background:#1a1e2b;box-sizing:border-box;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                        <span style="font-weight:700;font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.4px;">Auto-Refresh Cadence</span>
-                        <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;background:${this._isWindowFocusedAndVisible() ? 'rgba(16,185,129,0.16)' : 'rgba(245,158,11,0.16)'};color:${this._isWindowFocusedAndVisible() ? '#34d399' : '#fbbf24'};">${this._isWindowFocusedAndVisible() ? '● Focused' : '◐ Background / Minimized'}</span>
-                    </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;">
-                        <label style="display:flex;flex-direction:column;gap:3px;color:#9ca3af;">
-                            <span>When Focused</span>
-                            <select id="tv-commit-focused-interval" style="background:#131722;color:#e5e7eb;border:1px solid #363c4e;border-radius:5px;padding:4px 6px;font-size:11px;outline:none;cursor:pointer;">
-                                ${[
-                                    { v: 15, label: '15 sec (Fast)' },
-                                    { v: 30, label: '30 sec' },
-                                    { v: 60, label: '1 min' },
-                                    { v: 90, label: '90 sec (Default)' },
-                                    { v: 180, label: '3 min' },
-                                    { v: 300, label: '5 min' },
-                                    { v: 0, label: 'Manual only' }
-                                ].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.focusedSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
-                            </select>
-                        </label>
-                        <label style="display:flex;flex-direction:column;gap:3px;color:#9ca3af;">
-                            <span>When Unfocused</span>
-                            <select id="tv-commit-bg-interval" style="background:#131722;color:#e5e7eb;border:1px solid #363c4e;border-radius:5px;padding:4px 6px;font-size:11px;outline:none;cursor:pointer;">
-                                ${[
-                                    { v: 0, label: 'Pause until return (Default)' },
-                                    { v: 300, label: '5 min' },
-                                    { v: 600, label: '10 min' },
-                                    { v: 900, label: '15 min' },
-                                    { v: 1800, label: '30 min' }
-                                ].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.backgroundSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
-                            </select>
-                        </label>
-                    </div>
-                    <div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                        <div style="display:flex;flex-direction:column;gap:1px;">
-                            <span style="font-size:11px;font-weight:600;color:#e5e7eb;">Auto-Reload Tab When Update Live</span>
-                            <span style="font-size:10px;color:#8b949e;">Automatically reloads tab when Pages update is ready</span>
+                <details class="cbs-det">
+                    <summary>
+                        <span>Auto-Refresh &amp; API Quota</span>
+                        <span style="font-weight:500;">${this._isWindowFocusedAndVisible() ? 'Focused' : 'Paused'} · ${autoReloadOn ? 'Auto-Reload' : 'Manual'} ▾</span>
+                    </summary>
+                    <div class="cbs-sec" style="background:var(--p-sub);border-bottom:none;">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;margin-bottom:7px;">
+                            <label style="display:flex;flex-direction:column;gap:2px;color:var(--p-mut);">Focused
+                                <select id="tv-commit-focused-interval" class="cbs-sel">
+                                    ${[{ v: 15, label: '15s' }, { v: 30, label: '30s' }, { v: 60, label: '1m' }, { v: 90, label: '90s (Default)' }, { v: 180, label: '3m' }, { v: 300, label: '5m' }, { v: 0, label: 'Manual' }].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.focusedSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                                </select>
+                            </label>
+                            <label style="display:flex;flex-direction:column;gap:2px;color:var(--p-mut);">Unfocused
+                                <select id="tv-commit-bg-interval" class="cbs-sel">
+                                    ${[{ v: 0, label: 'Pause (Default)' }, { v: 300, label: '5m' }, { v: 600, label: '10m' }, { v: 900, label: '15m' }, { v: 1800, label: '30m' }].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.backgroundSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                                </select>
+                            </label>
                         </div>
-                        <button id="tv-commit-auto-reload-btn" type="button" aria-pressed="${autoReloadOn ? 'true' : 'false'}" style="padding:3px 9px;border-radius:12px;border:1px solid ${autoReloadOn ? 'rgba(16,185,129,0.55)' : '#363c4e'};background:${autoReloadOn ? 'rgba(16,185,129,0.18)' : '#131722'};color:${autoReloadOn ? '#34d399' : '#9ca3af'};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">${autoReloadOn ? '● ON (Default)' : '○ OFF'}</button>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:7px;border-bottom:1px solid var(--p-bd);">
+                            <span style="font-size:11px;font-weight:600;">Auto-reload tab when update live</span>
+                            <button id="tv-commit-auto-reload-btn" type="button" aria-pressed="${autoReloadOn ? 'true' : 'false'}" class="cbs-btn" style="${autoReloadOn ? 'color:var(--p-ok);border-color:var(--p-ok);' : ''}">${autoReloadOn ? 'ON' : 'OFF'}</button>
+                        </div>
+                        ${this._renderGitHubQuotaCard()}
                     </div>
-                    <div style="margin-top:6px;font-size:10px;color:#8b949e;display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                        <span>⚡ Auto-checks immediately when you return to tab</span>
-                        ${this.rateLimitedUntil > Date.now() ? `<span style="color:#fbbf24;">Cooldown (${Math.ceil((this.rateLimitedUntil - Date.now()) / 60000)}m)</span>` : ''}
-                    </div>
-                </div>
+                </details>
 
-                ${this._renderGitHubQuotaCard()}
-
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                    <span style="font-size:10.5px;color:#6b7280;">Checked ${this.lastCheckedAt ? escapeHtml(formatAge(new Date(this.lastCheckedAt).toISOString())) : 'never'}</span>
+                <div class="cbs-ft">
+                    <span style="font-size:10.5px;color:var(--p-mut);">Checked ${this.lastCheckedAt ? escapeHtml(formatAge(new Date(this.lastCheckedAt).toISOString())) : 'never'}</span>
                     <div style="display:flex;gap:6px;">
-                        <button id="tv-commit-check-btn" type="button" style="padding:5px 10px;border-radius:5px;border:1px solid #363c4e;background:#232837;color:#e5e7eb;font-size:11px;font-weight:600;cursor:pointer;">↻ Check Now</button>
-                        <button id="tv-commit-reload-btn" type="button" style="padding:5px 11px;border-radius:5px;border:1px solid ${showReloadPrimary ? '#3b82f6' : '#363c4e'};background:${showReloadPrimary ? '#2563eb' : '#232837'};color:#ffffff;font-size:11px;font-weight:700;cursor:pointer;">⚡ Reload Tab</button>
+                        <button id="tv-commit-check-btn" type="button" class="cbs-btn">Check</button>
+                        <button id="tv-commit-reload-btn" type="button" class="cbs-btn ${showReloadPrimary ? 'cbs-pri' : ''}">Reload Tab</button>
                     </div>
                 </div>
             `;
@@ -1415,29 +1380,23 @@
                 }).join('');
 
                 return `
-                    <div style="padding:7px 8px;border:1px solid rgba(255,255,255,0.07);border-radius:6px;background:#131722;margin-bottom:6px;">
+                    <div style="padding:6px 8px;border:1px solid var(--p-bd);border-radius:5px;background:var(--p-bg);margin-bottom:5px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                                <code style="color:#ffffff;font-weight:700;font-size:11px;">v${escapeHtml(ver)}</code>
+                                <code style="font-weight:700;font-size:11px;">v${escapeHtml(ver)}</code>
                                 ${badge}
-                                ${rel.date ? `<span style="font-size:9.5px;color:#8b949e;">${escapeHtml(rel.date)}</span>` : ''}
+                                ${rel.date ? `<span style="font-size:9.5px;color:var(--p-mut);">${escapeHtml(rel.date)}</span>` : ''}
                             </div>
-                            ${rel.blog_url ? `<a href="${escapeHtml(rel.blog_url)}" target="_blank" rel="noopener noreferrer" style="font-size:9.5px;color:#60a5fa;text-decoration:none;white-space:nowrap;">Walkthrough ↗</a>` : ''}
+                            ${rel.blog_url ? `<a href="${escapeHtml(rel.blog_url)}" target="_blank" rel="noopener noreferrer" style="font-size:9.5px;color:var(--p-acc);text-decoration:none;white-space:nowrap;">Notes ↗</a>` : ''}
                         </div>
-                        ${secHtml || (rel.summary ? `<div style="margin-top:4px;font-size:10px;color:#9ca3af;line-height:1.35;">${escapeHtml(rel.summary)}</div>` : '')}
+                        ${secHtml || (rel.summary ? `<div style="margin-top:3px;font-size:10px;color:var(--p-mut);line-height:1.35;">${escapeHtml(rel.summary)}</div>` : '')}
                     </div>
                 `;
             }).join('');
 
             return `
-                <div style="margin-top:9px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                        <span style="font-size:10px;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:0.3px;">Charting Library Releases</span>
-                        ${tvInfo && tvInfo.fetched_at ? `<span style="font-size:9.5px;color:#6b7280;">Synced ${escapeHtml(formatAge(tvInfo.fetched_at))}</span>` : ''}
-                    </div>
-                    <div style="max-height:220px;overflow-y:auto;padding-right:2px;">
-                        ${rowsHtml}
-                    </div>
+                <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--p-bd);">
+                    <div style="max-height:200px;overflow-y:auto;">${rowsHtml}</div>
                 </div>
             `;
         }
@@ -1448,28 +1407,18 @@
             const s = tracker.getStats();
             const h = s.header;
             const quotaLine = (h && h.limit)
-                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} left (${h.auth ? 'PAT' : 'No PAT'})${h.resetAtMs ? ` · resets ${escapeHtml(formatLocalTime(new Date(h.resetAtMs).toISOString()))}` : ''}`
-                : 'No response headers captured yet';
-            const srcParts = Object.entries(s.bySrc || {})
-                .filter(([, cnt]) => cnt > 0)
-                .map(([k, cnt]) => `${k}:${cnt}`)
-                .join(' · ') || 'none';
-            const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? '#f87171' : ((h && h.auth) ? '#34d399' : '#fbbf24');
+                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${h.auth ? 'PAT' : 'No PAT'})`
+                : 'No headers yet';
+            const srcParts = Object.entries(s.bySrc || {}).filter(([, cnt]) => cnt > 0).map(([k, cnt]) => `${k}:${cnt}`).join(' · ') || 'none';
+            const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? 'var(--p-err)' : ((h && h.auth) ? 'var(--p-ok)' : 'var(--p-warn)');
 
             return `
-                <div style="border:1px solid #2a2e39;border-radius:7px;padding:8px 10px;margin-bottom:10px;background:#1a1e2b;box-sizing:border-box;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
-                        <span style="font-weight:700;font-size:11px;color:#9ca3af;text-transform:uppercase;letter-spacing:0.4px;">Global GitHub API Usage (All Tabs)</span>
-                        <button id="tv-gh-usage-clear-btn" type="button" style="background:none;border:none;color:#6b7280;font-size:10px;cursor:pointer;padding:0;">Reset</button>
+                <div style="margin-top:7px;font-size:10.5px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);">
+                        <span>API: <b style="color:var(--p-fg);">${s.calls1m}/1m · ${s.calls1h}/1h</b></span>
+                        <button id="tv-gh-usage-clear-btn" type="button" style="background:none;border:none;color:var(--p-mut);font-size:10px;cursor:pointer;padding:0;">Reset</button>
                     </div>
-                    <div style="display:grid;grid-template-columns:92px minmax(0,1fr);row-gap:4px;column-gap:8px;font-size:10.5px;align-items:baseline;">
-                        <span style="color:#8b949e;">Browser Calls:</span>
-                        <span style="color:#e5e7eb;font-weight:600;">${s.calls1m}/1m · ${s.calls15m}/15m · ${s.calls1h}/1h <span style="color:#9ca3af;font-weight:400;">(~${s.ratePerMin}/m)</span></span>
-                        <span style="color:#8b949e;">By Caller:</span>
-                        <span style="color:#9ca3af;">${escapeHtml(srcParts)}${s.err403 > 0 ? ` · <span style="color:#f87171;">403:${s.err403}</span>` : ''}</span>
-                        <span style="color:#8b949e;">Server Quota:</span>
-                        <span style="color:${quotaColor};font-weight:600;">${quotaLine}</span>
-                    </div>
+                    <div style="color:${quotaColor};font-weight:600;">${quotaLine} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)})</span></div>
                 </div>
             `;
         }

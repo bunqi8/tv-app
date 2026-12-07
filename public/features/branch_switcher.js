@@ -109,22 +109,21 @@
             let remoteRow = '';
             if (r) {
                 const syncBadge = behind
-                    ? '<span style="margin-left:5px;color:#fbbf24;font-weight:700;">Behind remote · restart needed</span>'
-                    : '<span style="margin-left:5px;color:#34d399;font-weight:700;">✓ Up to date</span>';
+                    ? '<span style="margin-left:5px;color:var(--p-warn,#d97706);font-weight:600;">Behind remote</span>'
+                    : '<span style="margin-left:5px;color:var(--p-ok,#089981);font-weight:600;">✓ Synced</span>';
                 remoteRow = `
-                    <span style="color:#8b949e;">GitHub (${esc(beBranch)}):</span>
-                    <div style="min-width:0;overflow-wrap:anywhere;">
-                        <a href="${esc(r.html_url)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;font-family:monospace;font-weight:700;text-decoration:none;">${esc(r.short_sha)}</a>
+                    <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Remote:</span>
+                    <div class="cbs-v">
+                        <a href="${esc(r.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc,#2962ff);font-family:monospace;font-weight:700;text-decoration:none;">${esc(r.short_sha)}</a>
                         ${syncBadge}
-                        <span style="color:#9ca3af;margin-left:5px;">${r.committed_at ? `${esc(formatAge(r.committed_at))} (${esc(formatLocalTime(r.committed_at))})` : ''}</span>
-                        ${(behind && r.message) ? `<div style="color:#9ca3af;font-size:10.5px;margin-top:2px;line-height:1.35;white-space:normal;word-break:break-word;">${esc(r.message)}</div>` : ''}
+                        <span style="color:var(--p-mut,#6a6d78);margin-left:4px;">${r.committed_at ? esc(formatAge(r.committed_at)) : ''}</span>
                     </div>
                 `;
             }
             const mismatchBanner = isMismatch
-                ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.42);color:#fbbf24;font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                    <span>⚠ Branch mismatch: UI is <b>${esc(feBranch)}</b> while Bridge is <b>${esc(beBranch)}</b>.</span>
-                    <button type="button" class="tv-bs-match-ui-btn" data-branch="${esc(beBranch)}" style="background:#f59e0b;color:#111827;border:none;border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:800;cursor:pointer;white-space:nowrap;">⚡ Switch UI → ${esc(beBranch)}</button>
+                ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <span>Mismatch: UI <b>${esc(feBranch)}</b> · Bridge <b>${esc(beBranch)}</b></span>
+                    <button type="button" class="tv-bs-match-ui-btn cbs-btn" data-branch="${esc(beBranch)}" style="background:#f59e0b;color:#111827;border-color:#f59e0b;">Switch → ${esc(beBranch)}</button>
                    </div>`
                 : '';
 
@@ -228,14 +227,14 @@
                 : '';
 
             return `
-                <span style="color:#8b949e;">Branch Preview:</span>
+                <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Branch:</span>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <select id="tv-commit-branch-sel" style="background:#131722;color:#e5e7eb;border:1px solid #363c4e;border-radius:5px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:210px;">
+                    <select id="tv-commit-branch-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:195px;">
                         <option value="" ${activeBranch === 'main' ? 'selected' : ''}>main (Production)</option>
                         ${opts}
                         ${fallbackOpt}
                     </select>
-                    <button id="tv-commit-branch-apply" type="button" style="background:#2962ff;color:#ffffff;border:none;border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">Switch</button>
+                    <button id="tv-commit-branch-apply" type="button" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
                 </div>
             `;
         }

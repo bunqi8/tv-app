@@ -1516,84 +1516,57 @@
             const current = this.takeSnapshot();
             const uptimeMinutes = Math.floor((Date.now() - this.startTime) / 60000);
 
+            if (!document.getElementById('tv-fr-ui-style') && document.head) {
+                const s = document.createElement('style');
+                s.id = 'tv-fr-ui-style';
+                s.textContent = `
+                    #tv-fr-inspector-modal { --fr-bg:#ffffff; --fr-sub:#f8fafd; --fr-bd:#e0e3eb; --fr-bds:#d1d4dc; --fr-fg:#131722; --fr-mut:#6a6d78; --fr-acc:#2962ff; --fr-ok:#089981; --fr-err:#f23645;
+                        position:fixed; bottom:38px; right:12px; width:340px; max-width:calc(100vw - 20px); max-height:calc(100vh - 64px); overflow-y:auto; z-index:100025;
+                        background:var(--fr-bg); border:1px solid var(--fr-bd); border-radius:8px; box-shadow:0 8px 28px rgba(19,23,34,0.12); color:var(--fr-fg);
+                        font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light; }
+                    #tv-fr-inspector-modal[data-theme="dark"] { --fr-bg:#1e222d; --fr-sub:#181c27; --fr-bd:#2a2e39; --fr-bds:#363c4e; --fr-fg:#d1d4dc; --fr-mut:#868993; color-scheme:dark; }
+                    .fr-row { display:flex; justify-content:space-between; align-items:center; padding:6px 12px; border-bottom:1px solid var(--fr-bd); font-size:11px; }
+                    .fr-det summary { cursor:pointer; color:var(--fr-mut); font-size:10.5px; list-style:none; user-select:none; }
+                    .fr-det summary::-webkit-details-marker { display:none; }
+                    @media (max-width:640px) { #tv-fr-inspector-modal { left:10px; right:10px; bottom:44px; width:auto; max-width:none; } }
+                `;
+                document.head.appendChild(s);
+            }
+
+            const isDark = Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
             const modal = document.createElement('div');
             modal.id = 'tv-fr-inspector-modal';
+            modal.setAttribute('data-theme', isDark ? 'dark' : 'light');
             modal.onclick = (e) => { if (e) e.stopPropagation(); };
-            modal.style.cssText = `
-                position: fixed;
-                bottom: 36px;
-                left: 50%;
-                transform: translateX(-50%);
-                width: 380px;
-                max-width: calc(100vw - 24px);
-                max-height: calc(100vh - 64px);
-                overflow-y: auto;
-                background: #131722;
-                border: 1px solid rgba(41, 98, 255, 0.35);
-                border-radius: 10px;
-                box-shadow: 0 10px 30px rgba(0,0,0,0.6);
-                z-index: 100025;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                color: #e5e7eb;
-                animation: tvFrFadeIn 0.15s ease-out;
-            `;
 
             modal.innerHTML = `
-                <div style="padding:12px 14px; border-bottom:1px solid rgba(255,255,255,0.08); display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,0.02);">
-                    <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="font-size:14px;">⚡</span>
-                        <span style="font-weight:700; font-size:13px; color:#fff;">Blackbox Flight Recorder</span>
+                <div style="padding:9px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;">
+                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
+                        <span>Diagnostics</span>
                     </div>
-                    <button id="tv-fr-btn-close-inspector" style="background:none; border:none; color:#9ca3af; font-size:16px; cursor:pointer;">✕</button>
+                    <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 2px;">✕</button>
                 </div>
 
-                <div style="padding:14px; display:flex; flex-direction:column; gap:12px; font-size:12px;">
-                    <!-- Real-time Stats -->
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.06); border-radius:6px; padding:10px; display:flex; flex-direction:column; gap:6px;">
-                        <div style="display:flex; justify-content:space-between;">
-                            <span style="color:#9ca3af;">Session Uptime:</span>
-                            <span style="font-weight:600; color:#fff;">${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</span>
-                        </div>
-                        <div style="display:flex; justify-content:space-between;">
-                            <span style="color:#9ca3af;">V8 JavaScript RAM:</span>
-                            <span style="font-weight:600; color:#fff;">${current.mem ? current.mem.usedMB + ' MB / ' + current.mem.limitMB + ' MB (' + current.mem.pctOfLimit + '%)' : 'N/A'}</span>
-                        </div>
-                        <div style="display:flex; justify-content:space-between;">
-                            <span style="color:#9ca3af;">Active DOM Elements:</span>
-                            <span style="font-weight:600; color:#fff;">${current.dom.total} nodes (${current.dom.canvases} canvases)</span>
-                        </div>
-                        <div style="display:flex; justify-content:space-between;">
-                            <span style="color:#9ca3af;">Chart Bar Caches:</span>
-                            <span style="font-weight:600; color:#fff;">${current.cache.keys} keys (~${current.cache.bars} bars)</span>
-                        </div>
-                        <div style="display:flex; justify-content:space-between;">
-                            <span style="color:#9ca3af;">Logged Exceptions:</span>
-                            <span style="font-weight:600; color:${this.errors.length > 0 ? '#f87171' : '#10b981'};">${this.errors.length} in buffer</span>
-                        </div>
-                    </div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">DOM Elements</span><b>${current.dom.total} (${current.dom.canvases} canvases)</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">Chart Cache</span><b>${current.cache.keys} keys (~${current.cache.bars} bars)</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">Exceptions</span><b style="color:${this.errors.length > 0 ? 'var(--fr-err)' : 'var(--fr-ok)'};">${this.errors.length} logged</b></div>
 
-                    <!-- Hourly Auto-Download Setting -->
-                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; user-select:none; background:rgba(41,98,255,0.06); border:1px solid rgba(41,98,255,0.2); border-radius:6px; padding:8px 10px;">
+                <div style="padding:9px 12px;background:var(--fr-sub);display:flex;flex-direction:column;gap:8px;">
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:11px;color:var(--fr-mut);user-select:none;">
                         <input type="checkbox" id="tv-fr-cb-auto-dl" ${this.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
-                        <div>
-                            <div style="font-weight:600; font-size:12px; color:#fff;">Auto-download flight log every 1 hour</div>
-                            <div style="font-size:10.5px; color:#9ca3af;">Preserves hourly checkpoints overnight even if browser crashes</div>
-                        </div>
+                        <span>Auto-download hourly log (.json)</span>
                     </label>
-
-                    <!-- Export Actions -->
-                    <div style="display:flex; flex-direction:column; gap:6px;">
-                        <button id="tv-fr-btn-dl-now" style="background:#2962ff; color:#fff; border:none; border-radius:6px; padding:8px; font-weight:600; font-size:12px; cursor:pointer;">
-                            📥 Export Current Flight Log (.json)
-                        </button>
-                        ${this._bootState && this._bootState.lastReport ? `
-                        <button id="tv-fr-btn-dl-slowboot" style="background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.35); border-radius:6px; padding:6px; font-weight:600; font-size:11px; cursor:pointer;">
-                            🐢 Download Sanitized Slow-Boot Log (.json)
-                        </button>` : ''}
-                        <button id="tv-fr-btn-test-crash" style="background:rgba(255,255,255,0.06); color:#9ca3af; border:1px solid rgba(255,255,255,0.1); border-radius:6px; padding:6px; font-size:11px; cursor:pointer;">
-                            🧪 Preview Crash Autopsy Modal (Test Mode)
-                        </button>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button id="tv-fr-btn-dl-now" type="button" style="flex:1;background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Export Flight Log</button>
+                        ${this._bootState && this._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" style="background:var(--fr-bg);color:var(--fr-fg);border:1px solid var(--fr-bds);border-radius:4px;padding:5px 8px;font-size:11px;cursor:pointer;">Slow-Boot Log</button>` : ''}
                     </div>
+                    <details class="fr-det">
+                        <summary>Tools ▾</summary>
+                        <button id="tv-fr-btn-test-crash" type="button" style="margin-top:6px;width:100%;background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:4px 8px;font-size:10.5px;cursor:pointer;">Preview Crash Autopsy Modal</button>
+                    </details>
                 </div>
             `;
 
