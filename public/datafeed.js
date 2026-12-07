@@ -1979,9 +1979,9 @@ const Datafeed = {
                         delete window._tvPendingTailStitch[stitchUnifiedKey];
                     }
                 } else {
-                    // Parquet miss: fallback to live bridge
+                    // Parquet miss: fallback to live bridge (on firstDataRequest fetch full fallbackCount ending at rawTo via copy_rates_from so viewport + indicators fill in 1 call)
                     const fallbackCount = firstDataRequest ? Math.max(countBack || 500, 2000) : (countBack || 500);
-                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, fallbackCount, accId);
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, firstDataRequest ? null : rawFrom, rawTo, fallbackCount, accId);
 
                     // Enqueue background archival only when MT5 HF Sync is explicitly enabled
                     if (window.MT5_HF_SYNC_ENABLED === true && window.MT5API && typeof window.MT5API.triggerHFSync === 'function') {

@@ -1460,7 +1460,7 @@
                     this.ensureWebSocket();
                 }
                 if (hasGistConfigured) {
-                    const gistTask = this.syncAllEndpointsFromGist(false).then(res => {
+                    const runGistCheck = () => this.syncAllEndpointsFromGist(false).then(res => {
                         if (res && res.updated > 0) {
                             console.log(`[MT5API] 🚀 Startup Gist auto-discovery updated ${res.updated} bridge URL(s).`);
                             if (this._bootGistGateSettled) {
@@ -1473,8 +1473,10 @@
                         console.warn('[MT5API] Startup Gist auto-discovery check:', err);
                         return null;
                     });
-                    if (!hasCachedUrl) {
-                        await Promise.race([gistTask, new Promise(r => setTimeout(r, 1500))]);
+                    if (hasCachedUrl) {
+                        this._afterChartReady(() => { runGistCheck(); });
+                    } else {
+                        await Promise.race([runGistCheck(), new Promise(r => setTimeout(r, 1500))]);
                     }
                 }
                 if (!hasCachedUrl) {
@@ -2060,13 +2062,9 @@
                 this.refreshActiveChart();
             }
 
-            // Preload full symbol catalog into memory once connected for 0ms instant search
-            if (!this._allSymbols && !this._loadingSymbolsPromise && anyOnline) {
-                this.loadAllSymbolsCache();
-            }
-
-            // Chart-First: defer heavy multi-account symbol preload & trading state syncs until chart ready
+            // Chart-First: defer full symbol catalog, multi-account preload & trading state syncs until chart ready
             this._afterChartReady(() => {
+                if (!this._allSymbols && !this._loadingSymbolsPromise && anyOnline) this.loadAllSymbolsCache();
                 this.preloadAllAccountsData();
                 this.checkAndAutoHealLocalVaults().catch(() => {});
                 if (this.activeAccountId) {
