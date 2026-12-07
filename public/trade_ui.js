@@ -1514,9 +1514,12 @@
                 }
                 .tv-dom-price { font-size: 11.5px !important; font-weight: 700 !important; font-feature-settings: 'tnum' !important; line-height: 14px !important; color: #131722 !important; white-space: nowrap !important; }
                 .tv-dock-dark .tv-dom-price { color: #d1d4dc !important; }
-                .tv-dom-action-btn { position: relative !important; overflow: hidden !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 8.5px !important; font-weight: 700 !important; letter-spacing: 0.3px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.16s ease, font-size 0.14s ease, opacity 0.14s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important; }
-                .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.78 !important; font-size: 7.5px !important; opacity: 0.78 !important; }
-                .tv-dom-side-col .tv-dom-action-btn:hover, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus { flex-grow: 2.25 !important; font-size: 10.5px !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.06) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important; }
+                .tv-dom-action-btn { position: relative !important; overflow: visible !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 8.5px !important; font-weight: 700 !important; letter-spacing: 0.3px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important; }
+                .tv-dom-action-btn::after { content: '' !important; position: absolute !important; inset: -2px 0 !important; }
+                .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.72 !important; opacity: 0.76 !important; }
+                .tv-dom-side-col:hover .tv-dom-action-btn .tv-dom-btn-label, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn .tv-dom-btn-label { transform: scale(0.9) !important; }
+                .tv-dom-side-col .tv-dom-action-btn:hover, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus { flex-grow: 1.56 !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.03) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16) !important; }
+                .tv-dom-side-col .tv-dom-action-btn:hover .tv-dom-btn-label, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label { transform: scale(1.18) !important; }
                 .tv-dom-side-col .tv-dom-action-btn:active, .tv-dom-action-btn:active { transform: scale(0.97) !important; }
                 .tv-dom-btn-mkt { font-weight: 800 !important; }
                 .tv-dom-btn-sell {
@@ -1589,6 +1592,7 @@
                     top: 0 !important;
                     bottom: 0 !important;
                     width: 0% !important;
+                    border-radius: 3px !important;
                     background: rgba(255, 255, 255, 0.38) !important;
                     pointer-events: none !important;
                     z-index: 0 !important;
@@ -1601,6 +1605,9 @@
                     align-items: center !important;
                     gap: 2.5px !important;
                     line-height: 1 !important;
+                    transform-origin: center !important;
+                    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
+                    will-change: transform;
                 }
                 .tv-dom-mode-tag {
                     font-size: 7px !important;
