@@ -2011,6 +2011,11 @@
                 if (!this._unlockedHistory && this.state.vaultGistId && this.state.vaultRememberDevice) {
                     this.tryAutoUnlockFromTrustedDevice();
                 }
+                if (typeof window !== 'undefined' && window.MT5API && typeof window.MT5API.ensureSecretsDecrypted === 'function') {
+                    window.MT5API.ensureSecretsDecrypted().then(() => {
+                        if (this.isPopoverOpen) this.render();
+                    }).catch(() => {});
+                }
             }
             this.render();
         }
@@ -2265,8 +2270,8 @@
                         <input id="tv-oci-vault-pass" type="password" autocomplete="new-password" placeholder="Vault password (min 10 chars, high entropy)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
                         <div id="tv-oci-vault-strength" style="font-size:10px;color:var(--oci-muted);">Min 10 characters · mix upper/lower/digits/symbols or passphrase.</div>
                         <input id="tv-oci-vault-hint" type="text" maxlength="120" placeholder="Optional password hint (stored in Gist, never put password)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:10.5px;">
-                        <input id="tv-oci-vault-gist" type="text" placeholder="Optional existing Vault Gist ID (blank = create Secret Gist)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
-                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (gist scope, stored locally)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved GitHub PAT</div>`}
+                        <input id="tv-oci-vault-gist" type="text" placeholder="Existing Vault Gist ID (or blank to create new Gist)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
+                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (only needed to create/append Gist; blank to unlock)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved Master GitHub PAT (for Gist create/append)</div>`}
                         <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
                             <input id="tv-oci-vault-remember" type="checkbox" ${this.state.vaultRememberDevice ? 'checked' : ''}>
                             <span>Stay unlocked on this browser (unexportable WebCrypto key)</span>

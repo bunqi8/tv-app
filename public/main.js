@@ -908,10 +908,13 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts2'),
             window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1'),
-            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci13')
+            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci14')
                 .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci13'))
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci14'))
         ]).then(() => {
+            if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
+                window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
+            }
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();
             }
