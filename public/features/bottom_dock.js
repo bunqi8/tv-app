@@ -1252,6 +1252,14 @@
             const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked');
             const sideWidth = isSideDocked ? 315 : 0;
             const dockHeight = this.isFullscreen ? window.innerHeight : (this.isOpen ? Math.round(this.height || 310) : STRIP_HEIGHT);
+            ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
+                const hub = document.getElementById(hid);
+                if (!hub) return;
+                hub.style.bottom = this.isFullscreen ? '0px' : `${dockHeight}px`;
+                hub.style.left = (isSideDocked && ui.dockSide === 'left') ? `${sideWidth}px` : '0';
+                hub.style.right = (isSideDocked && ui.dockSide === 'right') ? `${sideWidth}px` : '0';
+                hub.style.width = isSideDocked ? `calc(100% - ${sideWidth}px)` : '100%';
+            });
 
             if (!this.isFullscreen) {
                 this.root.style.height = `${dockHeight}px`;
