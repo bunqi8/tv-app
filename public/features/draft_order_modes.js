@@ -749,15 +749,6 @@
                         #tv-native-onchart-trade-widget .tv-dock-card.tv-dock-dark {
                             background: rgba(30, 34, 45, 0.90) !important;
                         }
-                        #tv-native-onchart-trade-widget .tv-dock-card.tv-dock-card-instant {
-                            flex-direction: row !important;
-                            flex-wrap: wrap !important;
-                            align-items: center !important;
-                        }
-                        #tv-native-onchart-trade-widget .tv-dock-card-instant .tv-legend-btn {
-                            width: 78px !important;
-                            flex: 1 1 74px !important;
-                        }
                         #tv-native-onchart-trade-widget .tv-dom-matrix {
                             min-width: 0 !important;
                             width: 100% !important;
@@ -774,11 +765,12 @@
                         #tv-native-onchart-trade-widget .tv-dock-controls {
                             width: 100% !important;
                             min-width: 0 !important;
+                            height: auto !important;
                         }
                         #tv-native-onchart-trade-widget .tv-dock-ctrl-row {
                             width: 100% !important;
                             height: auto !important;
-                            flex-wrap: wrap !important;
+                            flex-wrap: nowrap !important;
                             gap: 4px !important;
                         }
                         #tv-native-onchart-trade-widget .tv-dock-controls .tv-legend-acc-pill {
@@ -786,14 +778,9 @@
                             min-width: 0 !important;
                         }
                         #tv-native-onchart-trade-widget .tv-dock-controls .tv-dock-mini-btn {
-                            flex: 1 1 auto !important;
+                            flex: 1 1 0 !important;
                             height: 25px !important;
                             padding: 0 6px !important;
-                        }
-                        #tv-native-onchart-trade-widget .tv-dock-card-instant .tv-legend-acc-pill {
-                            flex: 1 1 110px !important;
-                            min-width: 0 !important;
-                            height: 26px !important;
                         }
                         @media (max-width: 440px) {
                             #tv-native-onchart-trade-widget .tv-dock-card {

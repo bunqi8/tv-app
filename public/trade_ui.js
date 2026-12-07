@@ -1440,31 +1440,7 @@
                     -webkit-backdrop-filter: blur(6px) !important;
                     box-shadow: 0 3px 14px rgba(0, 0, 0, 0.42) !important;
                 }
-                .tv-dock-card-instant {
-                    padding: 3px 4px !important;
-                    align-items: center !important;
-                    gap: 4px !important;
-                }
-                .tv-dock-card-instant .tv-legend-lot-wrap,
-                .tv-dock-card-instant .tv-legend-icon-btn:not(.tv-legend-icon-btn-active),
-                .tv-dock-card-instant .tv-legend-acc-pill {
-                    background: rgba(255, 255, 255, 0.28) !important;
-                }
-                .tv-dock-card-instant.tv-dock-dark .tv-legend-lot-wrap,
-                .tv-dock-card-instant.tv-dock-dark .tv-legend-icon-btn:not(.tv-legend-icon-btn-active),
-                .tv-dock-card-instant.tv-dock-dark .tv-legend-acc-pill {
-                    background: rgba(255, 255, 255, 0.06) !important;
-                }
-                .tv-dock-card .tv-legend-lot-wrap,
-                .tv-dock-card .tv-legend-icon-btn,
-                .tv-dock-card .tv-legend-acc-pill {
-                    margin-left: 0 !important;
-                }
-                .tv-dock-card-instant .tv-legend-spread-wrap {
-                    min-width: 28px !important;
-                    margin: 0 2px !important;
-                    height: 34px !important;
-                }
+                /* TOOLTIP */
                 .tv-dom-matrix {
                     display: grid !important;
                     grid-template-columns: 50px minmax(72px, 1fr) 50px !important;
@@ -1477,6 +1453,7 @@
                     flex-direction: column !important;
                     gap: 2px !important;
                     height: 51px !important;
+                    touch-action: none !important;
                 }
                 .tv-dom-quotes-col {
                     display: flex !important;
@@ -1538,8 +1515,8 @@
                 .tv-dom-price { font-size: 11.5px !important; font-weight: 700 !important; font-feature-settings: 'tnum' !important; line-height: 14px !important; color: #131722 !important; white-space: nowrap !important; }
                 .tv-dock-dark .tv-dom-price { color: #d1d4dc !important; }
                 .tv-dom-action-btn { position: relative !important; overflow: hidden !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 8.5px !important; font-weight: 700 !important; letter-spacing: 0.3px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.16s ease, font-size 0.14s ease, opacity 0.14s ease, background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease !important; }
-                .tv-dom-side-col:hover .tv-dom-action-btn { flex-grow: 0.78 !important; font-size: 7.5px !important; opacity: 0.78 !important; }
-                .tv-dom-side-col .tv-dom-action-btn:hover { flex-grow: 2.25 !important; font-size: 10.5px !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.06) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important; }
+                .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.78 !important; font-size: 7.5px !important; opacity: 0.78 !important; }
+                .tv-dom-side-col .tv-dom-action-btn:hover, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus { flex-grow: 2.25 !important; font-size: 10.5px !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.06) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important; }
                 .tv-dom-side-col .tv-dom-action-btn:active, .tv-dom-action-btn:active { transform: scale(0.97) !important; }
                 .tv-dom-btn-mkt { font-weight: 800 !important; }
                 .tv-dom-btn-sell {
@@ -1593,12 +1570,14 @@
                     border-color: rgba(41, 98, 255, 0.36) !important;
                 }
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell:hover,
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-touch-focus,
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-holding {
                     background: #f23645 !important;
                     border: 1px solid #f23645 !important;
                     color: #ffffff !important;
                 }
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy:hover,
+                .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy.tv-dom-touch-focus,
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy.tv-dom-holding {
                     background: #2962ff !important;
                     border: 1px solid #2962ff !important;
@@ -1659,13 +1638,21 @@
                     display: flex !important;
                     flex-direction: column !important;
                     justify-content: space-between !important;
-                    gap: 4px !important;
+                    gap: 5px !important;
+                    height: 51px !important;
+                    min-width: 178px !important;
                 }
                 .tv-dock-ctrl-row {
                     display: flex !important;
                     align-items: center !important;
                     gap: 4px !important;
+                    width: 100% !important;
                     height: 23px !important;
+                }
+                .tv-dock-ctrl-row .tv-dock-mini-btn {
+                    flex: 1 1 0 !important;
+                    min-width: 0 !important;
+                    padding: 0 6px !important;
                 }
                 .tv-dock-controls .tv-legend-lot-wrap {
                     height: 23px !important;
@@ -2048,7 +2035,6 @@
 
             const accDisp = this._getLiveAccountStatusDisplay();
             const isBrokerConnected = accDisp.isBrokerConnected;
-            const isOneClick = Boolean(this.settings.oneClickTrading);
             const isOrderGuard = this.settings.orderGuardEnabled !== false;
             const isGlobalStealth = this._isGlobalStealthEnabled();
             const volSpec = this._getSymbolVolumeSpec(this.currentSymbol);
@@ -2058,13 +2044,11 @@
             const theme = this.getTheme();
 
             const curConnectedAttr = widget.getAttribute('data-connected');
-            const curOneClickAttr = widget.getAttribute('data-oneclick');
             const curGuardAttr = widget.getAttribute('data-guard');
             const curStealthAttr = widget.getAttribute('data-stealth');
             const curAccAttr = widget.getAttribute('data-acc');
             const curDarkAttr = widget.getAttribute('data-dark');
             const needsFullRebuild = curConnectedAttr !== String(isBrokerConnected)
-                || curOneClickAttr !== String(isOneClick)
                 || curGuardAttr !== String(isOrderGuard)
                 || curStealthAttr !== String(isGlobalStealth)
                 || curAccAttr !== accBadgeLabel
@@ -2084,25 +2068,12 @@
                     if (lotInput && (!iframeDoc || iframeDoc.activeElement !== lotInput)) {
                         lotInput.value = String(this.lots);
                     }
-                    const btnInstant = widget.querySelector('#tv-native-btn-instant');
                     const btnStealth = widget.querySelector('#tv-native-btn-stealth');
                     const btnTicket = widget.querySelector('#tv-native-btn-ticket');
                     const btnGuard = widget.querySelector('#tv-native-btn-guard');
-                    if (btnInstant) {
-                        const actClass = isOneClick ? 'tv-legend-icon-btn-active' : 'tv-dock-mini-btn-active';
-                        btnInstant.classList.toggle(actClass, isOneClick);
-                        const svg = btnInstant.querySelector('svg');
-                        if (svg) svg.setAttribute('fill', isOneClick ? 'currentColor' : 'none');
-                    }
-                    if (btnStealth) {
-                        btnStealth.classList.toggle(isOneClick ? 'tv-legend-icon-btn-active' : 'tv-dock-mini-btn-active', isGlobalStealth);
-                    }
-                    if (btnTicket) {
-                        btnTicket.classList.toggle(isOneClick ? 'tv-legend-icon-btn-active' : 'tv-dock-mini-btn-active', this.isOrderTicketOpen);
-                    }
-                    if (btnGuard) {
-                        btnGuard.classList.toggle('tv-dock-mini-btn-guard-on', isOrderGuard);
-                    }
+                    if (btnStealth) btnStealth.classList.toggle('tv-dock-mini-btn-active', isGlobalStealth);
+                    if (btnTicket) btnTicket.classList.toggle('tv-dock-mini-btn-active', this.isOrderTicketOpen);
+                    if (btnGuard) btnGuard.classList.toggle('tv-dock-mini-btn-guard-on', isOrderGuard);
                     if (window.TVFleetMirror && typeof window.TVFleetMirror.renderPill === 'function') {
                         window.TVFleetMirror.renderPill(widget, iframeDoc);
                     }
@@ -2111,141 +2082,74 @@
             }
 
             widget.setAttribute('data-connected', String(isBrokerConnected));
-            widget.setAttribute('data-oneclick', String(isOneClick));
             widget.setAttribute('data-guard', String(isOrderGuard));
             widget.setAttribute('data-stealth', String(isGlobalStealth));
             widget.setAttribute('data-acc', accBadgeLabel);
             widget.setAttribute('data-dark', String(Boolean(theme.isDark)));
 
-            const sellTextColor = isBrokerConnected ? '#ffffff' : '#f23645';
-            const buyTextColor = isBrokerConnected ? '#ffffff' : '#2962ff';
-            const spreadColor = theme.isDark ? '#d1d4dc' : '#131722';
             const darkCls = theme.isDark ? 'tv-dock-dark' : '';
             const lockSvg = isOrderGuard
                 ? `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`
                 : `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>`;
             const stealthSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="${isGlobalStealth ? '#0d9488' : 'currentColor'}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
 
-            if (isOneClick) {
-                widget.innerHTML = `
-                    <div class="tv-dock-card tv-dock-card-instant ${darkCls}">
-                        <!-- SELL MARKET BUTTON -->
-                        <button id="tv-native-btn-sell" type="button" class="tv-legend-btn ${isBrokerConnected ? 'tv-legend-btn-sell-connected' : 'tv-legend-btn-sell-disconnected'}" title="Sell Market (1-Click)">
-                            <span class="tv-legend-btn-content">
-                                <span id="tv-native-bid-disp" class="tv-legend-price-text" style="color: ${sellTextColor};">${this.formatPipPriceHtml(this.currentBid)}</span>
-                                <span class="tv-legend-title-text" style="color: ${sellTextColor};">SELL</span>
-                            </span>
-                        </button>
-
-                        <!-- SPREAD -->
-                        <div class="tv-legend-spread-wrap">
-                            <span id="tv-native-spread-disp" class="tv-legend-spread-text" style="color: ${spreadColor};">${spreadPoints}</span>
+            const domBtn = (id, cls, side, q, label, aria, mkt = false) =>
+                `<button id="${id}" type="button" class="tv-dom-action-btn ${cls}" data-side="${side}" data-quote="${q}"${mkt ? ' data-mode="market"' : ''} aria-label="${aria}"><span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">${label}</span></button>`;
+            widget.innerHTML = `
+                <div class="tv-dock-card ${darkCls}">
+                    <div class="tv-dom-matrix">
+                        <div class="tv-dom-side-col tv-dom-col-sell">
+                            ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
+                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
+                            ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'BID', 'Sell Instant at Bid')}
                         </div>
-
-                        <!-- BUY MARKET BUTTON -->
-                        <button id="tv-native-btn-buy" type="button" class="tv-legend-btn ${isBrokerConnected ? 'tv-legend-btn-buy-connected' : 'tv-legend-btn-buy-disconnected'}" title="Buy Market (1-Click)">
-                            <span class="tv-legend-btn-content">
-                                <span id="tv-native-ask-disp" class="tv-legend-price-text" style="color: ${buyTextColor};">${this.formatPipPriceHtml(this.currentAsk)}</span>
-                                <span class="tv-legend-title-text" style="color: ${buyTextColor};">BUY</span>
-                            </span>
-                        </button>
-
-                        <div class="tv-dock-divider"></div>
-
-                        <!-- LOT SIZE STEPPER -->
-                        <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
-                            <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" title="Decrease by ${volSpec.lot_step}">−</button>
-                            <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" value="${this.lots}" aria-label="Order Lots">
-                            <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
-                        </div>
-
-                        <!-- QUICK ACTIONS -->
-                        <button id="tv-native-btn-instant" type="button" class="tv-legend-icon-btn tv-legend-icon-btn-active" title="Instant Market: ON (click for Exact-Limit DOM Dock)">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2.2">
-                                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                            </svg>
-                        </button>
-                        <button id="tv-native-btn-stealth" type="button" class="tv-legend-icon-btn ${isGlobalStealth ? 'tv-legend-icon-btn-active' : ''}" title="${isGlobalStealth ? 'Stealth SL/TP: ON' : 'Stealth SL/TP: OFF'}">${stealthSvg}</button>
-                        <button id="tv-native-btn-ticket" type="button" class="tv-legend-icon-btn ${this.isOrderTicketOpen ? 'tv-legend-icon-btn-active' : ''}" title="Order Panel (Market / Limit / Stop)">
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                <rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><line x1="15" y1="3" x2="15" y2="21"/>
-                            </svg>
-                        </button>
-                        <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
-                            <span style="width: 7px; height: 7px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
-                            <span>${this._escHtml(accBadgeLabel)}</span>
-                            <span style="opacity:0.65;font-size:9px;margin-left:1px;">▾</span>
-                        </button>
-                    </div>
-                    <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
-                `;
-            } else {
-                const domBtn = (id, cls, side, q, label, aria, mkt = false) =>
-                    `<button id="${id}" type="button" class="tv-dom-action-btn ${cls}" data-side="${side}" data-quote="${q}"${mkt ? ' data-mode="market"' : ''} aria-label="${aria}"><span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">${label}</span></button>`;
-                widget.innerHTML = `
-                    <div class="tv-dock-card ${darkCls}">
-                        <div class="tv-dom-matrix">
-                            <div class="tv-dom-side-col tv-dom-col-sell">
-                                ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
-                                ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
-                                ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'BID', 'Sell Instant at Bid')}
+                        <div class="tv-dom-quotes-col">
+                            <div class="tv-dom-quote-cell" title="Current Ask Quote (Buy price)">
+                                <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
                             </div>
-                            <div class="tv-dom-quotes-col">
-                                <div class="tv-dom-quote-cell" title="Current Ask Quote (Buy price)">
-                                    <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
-                                </div>
-                                <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
-                                <div class="tv-dom-quote-cell" title="Current Bid Quote (Sell price)">
-                                    <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
-                                </div>
-                            </div>
-                            <div class="tv-dom-side-col tv-dom-col-buy">
-                                ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'ASK', 'Buy Instant at Ask')}
-                                ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
-                                ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
+                            <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
+                            <div class="tv-dom-quote-cell" title="Current Bid Quote (Sell price)">
+                                <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
                             </div>
                         </div>
-
-                        <div class="tv-dock-divider"></div>
-
-                        <!-- 2-ROW GROUPED CONTROL RAIL -->
-                        <div class="tv-dock-controls">
-                            <div class="tv-dock-ctrl-row">
-                                <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
-                                    <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" title="Decrease by ${volSpec.lot_step}">−</button>
-                                    <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" value="${this.lots}" aria-label="Order Lots">
-                                    <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
-                                </div>
-                                <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
-                                    <span style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
-                                    <span>${this._escHtml(accBadgeLabel)}</span>
-                                    <span style="opacity:0.65;font-size:8.5px;margin-left:1px;">▾</span>
-                                </button>
-                            </div>
-                            <div class="tv-dock-ctrl-row">
-                                <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" title="${isOrderGuard ? 'Accidental-Click Guard ON: Hold 0.3s to execute' : 'Guard OFF: Instant 1-Tap Exact-Limit'}">
-                                    ${lockSvg}<span>${isOrderGuard ? 'Hold' : '1-Tap'}</span>
-                                </button>
-                                <button id="tv-native-btn-instant" type="button" class="tv-dock-mini-btn" title="Switch to Instant Market Mode">
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-                                    </svg>
-                                    <span>MKT</span>
-                                </button>
-                                <button id="tv-native-btn-stealth" type="button" class="tv-dock-mini-btn ${isGlobalStealth ? 'tv-dock-mini-btn-active' : ''}" title="${isGlobalStealth ? 'Stealth SL/TP: ON' : 'Stealth SL/TP: OFF'}">
-                                    ${stealthSvg}
-                                </button>
-                                <button id="tv-native-btn-ticket" type="button" class="tv-dock-mini-btn ${this.isOrderTicketOpen ? 'tv-dock-mini-btn-active' : ''}" title="Order Panel (Market / Limit / Stop)">
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                                        <rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><line x1="15" y1="3" x2="15" y2="21"/>
-                                    </svg>
-                                </button>
-                            </div>
+                        <div class="tv-dom-side-col tv-dom-col-buy">
+                            ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'ASK', 'Buy Instant at Ask')}
+                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
+                            ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
                         </div>
                     </div>
-                    <div id="${this.tooltipId}" class="tv-legend-tooltip" style="top: 58px;"></div>
-                `;
-            }
+
+                    <div class="tv-dock-divider"></div>
+
+                    <!-- 2-ROW ALIGNED CONTROL RAIL -->
+                    <div class="tv-dock-controls">
+                        <div class="tv-dock-ctrl-row">
+                            <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
+                                <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" title="Decrease by ${volSpec.lot_step}">−</button>
+                                <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" value="${this.lots}" aria-label="Order Lots">
+                                <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
+                            </div>
+                            <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
+                                <span style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
+                                <span>${this._escHtml(accBadgeLabel)}</span>
+                                <span style="opacity:0.65;font-size:8.5px;margin-left:1px;">▾</span>
+                            </button>
+                        </div>
+                        <div class="tv-dock-ctrl-row">
+                            <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" title="${isOrderGuard ? 'Hold 0.3s · Tap again on touch to execute' : '1-Tap Immediate Execution'}">
+                                ${lockSvg}<span>${isOrderGuard ? 'Hold' : '1-Tap'}</span>
+                            </button>
+                            <button id="tv-native-btn-stealth" type="button" class="tv-dock-mini-btn ${isGlobalStealth ? 'tv-dock-mini-btn-active' : ''}" title="${isGlobalStealth ? 'Stealth SL/TP: ON' : 'Stealth SL/TP: OFF'}">
+                                ${stealthSvg}<span>Stealth</span>
+                            </button>
+                            <button id="tv-native-btn-ticket" type="button" class="tv-dock-mini-btn ${this.isOrderTicketOpen ? 'tv-dock-mini-btn-active' : ''}" title="Order Panel (Market / Limit / Stop)">
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3" ry="3"/><line x1="15" y1="3" x2="15" y2="21"/></svg><span>Panel</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
+            `;
 
             this.bindOnChartEvents(widget, iframeDoc, isBrokerConnected);
             if (window.TVFleetMirror && typeof window.TVFleetMirror.renderPill === 'function') {
@@ -2254,9 +2158,6 @@
         }
 
         bindOnChartEvents(widget, iframeDoc, isBrokerConnected) {
-            const btnSell = widget.querySelector('#tv-native-btn-sell');
-            const btnBuy = widget.querySelector('#tv-native-btn-buy');
-            const btnInstant = widget.querySelector('#tv-native-btn-instant');
             const btnStealth = widget.querySelector('#tv-native-btn-stealth');
             const btnTicket = widget.querySelector('#tv-native-btn-ticket');
             const btnExitAll = widget.querySelector('#tv-native-btn-exit-all');
@@ -2311,77 +2212,61 @@
                 return isMob ? '2×Tap: Draft' : 'Right-Click: Draft';
             };
 
-            if (btnSell) {
-                btnSell.onmouseenter = () => {
-                    showTooltip(btnSell, this.settings.oneClickTrading ? `Sell ${this.lots} Market (${getDraftHint()})` : 'Sell (Open Ticket)', 'Shift S');
-                    this._showOrderHoverPreview({ side: 'SELL', orderType: 'market' });
-                };
-                btnSell.onmouseleave = () => {
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                };
-                btnSell.addEventListener('touchstart', (e) => { this._lastTouchInteractAt = Date.now(); e.stopPropagation(); }, { passive: true });
-                btnSell.oncontextmenu = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                    if (e.pointerType === 'touch' || (Date.now() - (this._lastTouchInteractAt || 0)) < 1800) return false;
-                    this.openDraftOrderLine('SELL', Number(this.currentBid) || null);
-                };
-                btnSell.onclick = (e) => {
-                    e.stopPropagation();
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                    if (!this._ensureLiveBrokerReady()) return;
-                    if (e.shiftKey) {
-                        this.openDraftOrderLine('SELL', Number(this.currentBid) || null);
-                        return;
-                    }
-                    if (this.settings.oneClickTrading) this.executeInstantOrder('SELL');
-                    else this.openOrderTicket('SELL');
-                };
-            }
-
-            if (btnBuy) {
-                btnBuy.onmouseenter = () => {
-                    showTooltip(btnBuy, this.settings.oneClickTrading ? `Buy ${this.lots} Market (${getDraftHint()})` : 'Buy (Open Ticket)', 'Shift B');
-                    this._showOrderHoverPreview({ side: 'BUY', orderType: 'market' });
-                };
-                btnBuy.onmouseleave = () => {
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                };
-                btnBuy.addEventListener('touchstart', (e) => { this._lastTouchInteractAt = Date.now(); e.stopPropagation(); }, { passive: true });
-                btnBuy.oncontextmenu = (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                    if (e.pointerType === 'touch' || (Date.now() - (this._lastTouchInteractAt || 0)) < 1800) return false;
-                    this.openDraftOrderLine('BUY', Number(this.currentAsk) || null);
-                };
-                btnBuy.onclick = (e) => {
-                    e.stopPropagation();
-                    hideTooltip();
-                    this._hideOrderHoverPreview();
-                    if (!this._ensureLiveBrokerReady()) return;
-                    if (e.shiftKey) {
-                        this.openDraftOrderLine('BUY', Number(this.currentAsk) || null);
-                        return;
-                    }
-                    if (this.settings.oneClickTrading) this.executeInstantOrder('BUY');
-                    else this.openOrderTicket('BUY');
-                };
-            }
-
             const domButtons = widget.querySelectorAll('.tv-dom-action-btn');
             const isGuardOn = this.settings.orderGuardEnabled !== false;
+            let touchFocusTmr = null;
+            const clearTouchFocus = () => {
+                if (touchFocusTmr) { clearTimeout(touchFocusTmr); touchFocusTmr = null; }
+                widget.querySelectorAll('.tv-dom-touch-col').forEach(c => c.classList.remove('tv-dom-touch-col'));
+                widget.querySelectorAll('.tv-dom-touch-focus').forEach(b => b.classList.remove('tv-dom-touch-focus'));
+            };
+            const focusDomBtn = (col, b) => {
+                clearTouchFocus();
+                if (!col || !b) return;
+                col.classList.add('tv-dom-touch-col');
+                b.classList.add('tv-dom-touch-focus');
+                const s = b.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
+                const q = b.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
+                const m = b.getAttribute('data-mode') === 'market';
+                const px = q === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
+                const lbl = b.querySelector('.tv-dom-btn-label')?.textContent || (m ? 'MKT' : q.toUpperCase());
+                this._showOrderHoverPreview({ side: s, orderType: m ? 'market' : 'exact_limit', quoteSource: q });
+                showTooltip(b, `${s} ${lbl}${px > 0 ? ` (${this.formatPrice(px)})` : ''}`, 'Slide ↑↓ · Tap again');
+                touchFocusTmr = setTimeout(() => { clearTouchFocus(); hideTooltip(); this._hideOrderHoverPreview(); }, 4500);
+            };
+            widget.querySelectorAll('.tv-dom-side-col').forEach((col) => {
+                col.addEventListener('wheel', (ev) => {
+                    const colBtns = Array.from(col.querySelectorAll('.tv-dom-action-btn'));
+                    if (!colBtns.length) return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const curIdx = colBtns.findIndex(b => b.classList.contains('tv-dom-touch-focus'));
+                    const dir = ev.deltaY >= 0 ? 1 : -1;
+                    const nextIdx = curIdx < 0 ? 0 : Math.min(colBtns.length - 1, Math.max(0, curIdx + dir));
+                    focusDomBtn(col, colBtns[nextIdx]);
+                }, { passive: false });
+            });
+            if (!iframeDoc._tvDomOutsideTapClear) {
+                iframeDoc._tvDomOutsideTapClear = true;
+                iframeDoc.addEventListener('pointerdown', (ev) => {
+                    if (ev.target && ev.target.closest && ev.target.closest('.tv-dom-side-col')) return;
+                    widget.querySelectorAll('.tv-dom-touch-col').forEach(c => c.classList.remove('tv-dom-touch-col'));
+                    widget.querySelectorAll('.tv-dom-touch-focus').forEach(b => b.classList.remove('tv-dom-touch-focus'));
+                }, true);
+            }
+
             domButtons.forEach(btn => {
                 const side = btn.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
                 const quoteSource = btn.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
                 const isMkt = btn.getAttribute('data-mode') === 'market';
+                const col = btn.closest('.tv-dom-side-col');
                 const execDomOrder = (fp) => (isMkt ? this.executeInstantOrder(side) : this.executeExactLimitOrder(side, quoteSource, btn, fp));
+                const execBtn = (targetB, fp) => {
+                    const ts = targetB.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
+                    const tq = targetB.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
+                    const tm = targetB.getAttribute('data-mode') === 'market';
+                    return tm ? this.executeInstantOrder(ts) : this.executeExactLimitOrder(ts, tq, targetB, fp);
+                };
                 const fillEl = btn.querySelector('.tv-dom-hold-fill');
                 let holdTimer = null;
                 let holdStartMs = 0;
@@ -2402,6 +2287,7 @@
                 };
 
                 btn.onmouseenter = () => {
+                    if ((Date.now() - (this._lastTouchInteractAt || 0)) < 1200) return;
                     const livePx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
                     const pxLabel = livePx > 0 ? ` (${this.formatPrice(livePx)})` : '';
                     const isInstantSide = isMkt || (side === 'BUY' && quoteSource === 'ask') || (side === 'SELL' && quoteSource === 'bid');
@@ -2434,12 +2320,14 @@
                     e.stopPropagation();
                 };
                 btn.onmouseleave = () => {
+                    if ((Date.now() - (this._lastTouchInteractAt || 0)) < 1200) return;
                     resetHoldVisual();
                     hideTooltip();
                     this._hideOrderHoverPreview();
                 };
                 btn.onpointerdown = (e) => {
-                    if (e.pointerType === 'touch') this._lastTouchInteractAt = Date.now();
+                    const isTouch = e.pointerType === 'touch';
+                    if (isTouch) this._lastTouchInteractAt = Date.now();
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     e.stopPropagation();
                     if (e.shiftKey) {
@@ -2449,6 +2337,94 @@
                         this._hideOrderHoverPreview();
                         const qPx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
                         this.openDraftOrderLine(side, qPx > 0 ? qPx : null);
+                        return;
+                    }
+                    if (isTouch) {
+                        const wasFocused = btn.classList.contains('tv-dom-touch-focus');
+                        const startY = e.clientY;
+                        let slid = false;
+                        let activeBtn = btn;
+                        holdExecuted = false;
+                        focusDomBtn(col, btn);
+                        frozenPx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
+                        if (!(frozenPx > 0)) {
+                            this.syncPricesWithChart();
+                            frozenPx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
+                        }
+                        if (isGuardOn && frozenPx > 0) {
+                            holdStartMs = Date.now();
+                            btn.classList.add('tv-dom-holding');
+                            if (fillEl) {
+                                fillEl.style.transition = 'none';
+                                fillEl.style.width = '0%';
+                                void fillEl.offsetWidth;
+                                fillEl.style.transition = 'width 300ms linear';
+                                fillEl.style.width = '100%';
+                            }
+                            holdTimer = setTimeout(() => {
+                                holdTimer = null;
+                                if (slid) return;
+                                holdExecuted = true;
+                                clearTouchFocus();
+                                resetHoldVisual();
+                                hideTooltip();
+                                this._hideOrderHoverPreview();
+                                if (this._ensureLiveBrokerReady()) execDomOrder(frozenPx);
+                            }, 300);
+                        }
+                        const colBtns = col ? Array.from(col.querySelectorAll('.tv-dom-action-btn')) : [btn];
+                        const onDocMove = (mv) => {
+                            if (mv.pointerId !== e.pointerId) return;
+                            if (Math.abs(mv.clientY - startY) > 6) {
+                                slid = true;
+                                resetHoldVisual();
+                            }
+                            if (slid && col) {
+                                const r = col.getBoundingClientRect();
+                                const idx = Math.min(colBtns.length - 1, Math.max(0, Math.floor(((mv.clientY - r.top) / Math.max(1, r.height)) * colBtns.length)));
+                                if (colBtns[idx] && colBtns[idx] !== activeBtn) {
+                                    activeBtn = colBtns[idx];
+                                    focusDomBtn(col, activeBtn);
+                                }
+                            }
+                        };
+                        const cleanupDoc = () => {
+                            iframeDoc.removeEventListener('pointermove', onDocMove, true);
+                            iframeDoc.removeEventListener('pointerup', onDocUp, true);
+                            iframeDoc.removeEventListener('pointercancel', onDocCancel, true);
+                        };
+                        const onDocUp = (up) => {
+                            if (up.pointerId !== e.pointerId) return;
+                            cleanupDoc();
+                            resetHoldVisual();
+                            holdStartMs = 0;
+                            if (holdExecuted) return;
+                            if (slid) {
+                                focusDomBtn(col, activeBtn);
+                                return;
+                            }
+                            if (wasFocused) {
+                                clearTouchFocus();
+                                hideTooltip();
+                                this._hideOrderHoverPreview();
+                                if (this._ensureLiveBrokerReady()) {
+                                    const aq = btn.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
+                                    const tapPx = aq === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
+                                    execBtn(btn, tapPx > 0 ? tapPx : frozenPx);
+                                }
+                            } else {
+                                focusDomBtn(col, btn);
+                            }
+                        };
+                        const onDocCancel = (cc) => {
+                            if (cc.pointerId !== e.pointerId) return;
+                            cleanupDoc();
+                            resetHoldVisual();
+                            holdStartMs = 0;
+                        };
+                        iframeDoc.addEventListener('pointermove', onDocMove, true);
+                        iframeDoc.addEventListener('pointerup', onDocUp, true);
+                        iframeDoc.addEventListener('pointercancel', onDocCancel, true);
                         return;
                     }
                     if (!isGuardOn) return;
@@ -2483,7 +2459,7 @@
                     }, 300);
                 };
                 btn.onpointerup = (e) => {
-                    if (!isGuardOn) return;
+                    if (e.pointerType === 'touch' || !isGuardOn) return;
                     e.stopPropagation();
                     const elapsed = Date.now() - holdStartMs;
                     const didExec = holdExecuted;
@@ -2510,6 +2486,7 @@
                 };
                 btn.onclick = (e) => {
                     e.stopPropagation();
+                    if ((Date.now() - (this._lastTouchInteractAt || 0)) < 650) return;
                     if (e.shiftKey || isGuardOn) return;
                     hideTooltip();
                     this._hideOrderHoverPreview();
@@ -2572,29 +2549,6 @@
                 accPill.onclick = (e) => {
                     e.stopPropagation();
                     this.toggleAccountSwitcherPopover(accPill, iframeDoc);
-                };
-            }
-
-            if (btnInstant) {
-                btnInstant.onmouseenter = () => showTooltip(btnInstant, this.settings.oneClickTrading ? 'Instant Market: ON (click for Exact-Limit DOM)' : 'Switch to 2-Button Instant Market', 'Shift I');
-                btnInstant.onmouseleave = hideTooltip;
-                btnInstant.onclick = (e) => {
-                    e.stopPropagation();
-                    hideTooltip();
-                    this.settings.oneClickTrading = !this.settings.oneClickTrading;
-                    this.saveSettings();
-                    this.renderOnChartWidget();
-                    this.updateToolbarBtnState();
-                    const checkQuick = document.getElementById('tv-check-quick-trading');
-                    if (checkQuick) checkQuick.checked = this.settings.oneClickTrading;
-                    if (window.FyersAPI && window.FyersAPI.showToast) {
-                        window.FyersAPI.showToast(
-                            this.settings.oneClickTrading
-                                ? '⚡ Instant Market Mode: ON (2-Button 1-Click)'
-                                : '📊 Exact-Limit DOM Mode: ON (4-Button Matrix)',
-                            'info'
-                        );
-                    }
                 };
             }
 
