@@ -282,7 +282,7 @@
                 }
             });
             window.addEventListener('tv_gh_usage_updated', () => {
-                if (this.isPopoverOpen) this.renderPopover(this.computeFrontendState());
+                if (this.isPopoverOpen) this._updateUsageCardInPlace();
             });
 
             const markUnfocused = () => {
@@ -336,42 +336,35 @@
             });
             window.addEventListener('focus', onReturnFocus);
 
-            // Adaptive scheduler: uses Focused cadence when active & focused, slower Background cadence when unfocused/minimized
+            // Unified 1s clock + scheduler so countdown reaches 0s cleanly and immediately refreshes
             setInterval(() => {
+                if (!this._mounted) return;
                 const isFocused = this._isWindowFocusedAndVisible();
-                const targetSec = isFocused
+                const rawTarget = isFocused
                     ? Number(this.refreshConfig.focusedSec)
                     : Number(this.refreshConfig.backgroundSec);
-                if (!Number.isFinite(targetSec) || targetSec <= 0) return;
-
-                const now = Date.now();
-                const intervalMs = targetSec * 1000;
-                const elapsedCheck = now - (this.lastCheckedAt || 0);
-                if (elapsedCheck >= intervalMs) {
-                    const needRemote = (now - (this.lastRemoteCheckedAt || 0)) >= intervalMs;
-                    this.refresh({ checkRemote: needRemote });
+                const effSec = this._getEffectiveTargetSec(rawTarget, isFocused);
+                if (Number.isFinite(effSec) && effSec > 0 && Date.now() >= this.rateLimitedUntil) {
+                    const now = Date.now();
+                    const intervalMs = effSec * 1000;
+                    if ((now - (this.lastCheckedAt || 0)) >= intervalMs) {
+                        const needRemote = (now - (this.lastRemoteCheckedAt || 0)) >= intervalMs;
+                        this.refresh({ checkRemote: needRemote });
+                    }
                 }
-            }, 5000);
-
-            this._fastPollTimer = setInterval(() => {
-                if (!this._isWindowFocusedAndVisible()) return;
-                if (Number(this.refreshConfig.focusedSec) <= 0) return;
-                const st = this.computeFrontendState();
-                if (st && (st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer')) {
-                    this.refresh({ checkRemote: (Date.now() - this.lastRemoteCheckedAt) >= 30000 });
-                }
-            }, 30000);
-
-            setInterval(() => {
-                if (!this._mounted || document.hidden) return;
-                if (this.isPopoverOpen) this._updateLiveClock();
-                else this.render();
-            }, 20000);
-            setInterval(() => {
-                if (this._mounted && this.isPopoverOpen && !document.hidden) {
-                    this._updateLiveClock();
-                }
+                if (this.isPopoverOpen && !document.hidden) this._updateLiveClock();
             }, 1000);
+            setInterval(() => {
+                if (this._mounted && !document.hidden && !this.isPopoverOpen) this.render();
+            }, 20000);
+        }
+
+        _getEffectiveTargetSec(rawTarget, isFocused) {
+            if (!Number.isFinite(rawTarget) || rawTarget <= 0) return 0;
+            if (!isFocused) return rawTarget;
+            const st = this.computeFrontendState();
+            const isProg = Boolean(st && (st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer'));
+            return isProg ? Math.min(rawTarget, 30) : rawTarget;
         }
 
         mount() {
@@ -835,7 +828,11 @@
                 ? 'tvCommitPulseBlue 1.6s infinite'
                 : (isProgressKind ? 'tvCommitPulseAmber 1.8s infinite' : 'none');
             this.pill.title = `${compactSha} · ${hasMm ? `Branch mismatch: UI ${mm.feBranch} vs Bridge ${mm.beBranch} | ` : ''}${st.headline}${beShort ? ` | Bridge: ${beShort}` : ''} (Click for details)`;
-            this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${pillDot};flex-shrink:0;"></span><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>${pillText ? `<span>${escapeHtml(pillText)}</span>` : ''}`;
+            const nextPillHtml = `<span style="width:6px;height:6px;border-radius:50%;background:${pillDot};flex-shrink:0;"></span><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>${pillText ? `<span>${escapeHtml(pillText)}</span>` : ''}`;
+            if (this._lastPillHtml !== nextPillHtml) {
+                this._lastPillHtml = nextPillHtml;
+                this.pill.innerHTML = nextPillHtml;
+            }
 
             this.renderAlertBanner(st, loaded, live, remote, wf, mm);
             this.syncPosition();
@@ -999,9 +996,10 @@
                 ? `Checked ${this._fmtSec((now - this.lastCheckedAt) / 1000)} ago`
                 : 'Not checked yet';
             const isFocused = this._isWindowFocusedAndVisible();
-            const targetSec = isFocused
+            const rawTarget = isFocused
                 ? Number(this.refreshConfig && this.refreshConfig.focusedSec)
                 : Number(this.refreshConfig && this.refreshConfig.backgroundSec);
+            const targetSec = this._getEffectiveTargetSec(rawTarget, isFocused);
             let nextTxt = '';
             if (!Number.isFinite(targetSec) || targetSec <= 0) {
                 nextTxt = isFocused ? 'Next: Manual' : 'Next: Paused';
@@ -1017,6 +1015,46 @@
         _updateLiveClock() {
             const el = (typeof document !== 'undefined') ? document.getElementById('tv-commit-live-timing') : null;
             if (el) el.textContent = this._getLiveTimingText();
+        }
+
+        _updateUsageCardInPlace() {
+            clearTimeout(this._usageUpdTimer);
+            this._usageUpdTimer = setTimeout(() => {
+                const slot = document.getElementById('tv-gh-usage-card-slot');
+                if (!slot) return;
+                const html = this._renderGitHubQuotaCard();
+                if (slot._lastHtml === html) return;
+                slot._lastHtml = html;
+                slot.innerHTML = html;
+                this._bindUsageButtons();
+            }, 80);
+        }
+
+        _bindUsageButtons() {
+            const clearUsageBtn = document.getElementById('tv-gh-usage-clear-btn');
+            if (clearUsageBtn) {
+                clearUsageBtn.onclick = () => {
+                    if (window.TVGitHubQuotaTracker) window.TVGitHubQuotaTracker.clear();
+                    this._updateUsageCardInPlace();
+                };
+            }
+            const detUsageBtn = document.getElementById('tv-gh-usage-details-btn');
+            if (detUsageBtn) {
+                detUsageBtn.onclick = (ev) => {
+                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+                    detUsageBtn.disabled = true;
+                    detUsageBtn.textContent = 'Opening…';
+                    const openMod = () => {
+                        detUsageBtn.disabled = false;
+                        detUsageBtn.textContent = 'Details ↗';
+                        if (window.TVGitHubApiInspector) window.TVGitHubApiInspector.open();
+                    };
+                    if (window.TVGitHubApiInspector) openMod();
+                    else if (typeof window.TVLazyLoadFeature === 'function') {
+                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh4', { immediate: true }).then(openMod, openMod);
+                    }
+                };
+            }
         }
 
         renderPopover(st) {
@@ -1069,12 +1107,12 @@
             const tvCmp = (tvLatestVer && tvLoadedSemver) ? this._compareSemver(tvLatestVer, tvLoadedSemver) : 0;
             const tvDocsUrl = (tvInfo && tvInfo.source_url) || 'https://www.tradingview.com/charting-library-docs/latest/releases/release-notes';
 
-            this.popover.innerHTML = `
+            const bodyHtml = `
                 <div class="cbs-hd">
                     <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
                         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--p-acc)" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>
                         <span>Deploy &amp; Status</span>
-                        ${this.isChecking ? '<span style="font-size:10px;color:var(--p-acc);font-weight:600;">Checking…</span>' : ''}
+                        <span id="tv-commit-hdr-checking" style="font-size:10px;color:var(--p-acc);font-weight:600;display:${this.isChecking ? 'inline' : 'none'};">Checking…</span>
                     </div>
                     <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:var(--p-mut);cursor:pointer;font-size:14px;padding:0 2px;">✕</button>
                 </div>
@@ -1161,18 +1199,35 @@
                             <button id="tv-commit-auto-reload-btn" type="button" aria-pressed="${autoReloadOn ? 'true' : 'false'}" class="cbs-btn" style="${autoReloadOn ? 'color:var(--p-ok);border-color:var(--p-ok);' : ''}">${autoReloadOn ? 'ON' : 'OFF'}</button>
                         </div>
                         ${window.TVOciIpGuard && window.TVOciIpGuard.renderBuildStatusToggleHtml ? window.TVOciIpGuard.renderBuildStatusToggleHtml() : ''}
-                        ${this._renderGitHubQuotaCard()}
+                        <div id="tv-gh-usage-card-slot">${this._renderGitHubQuotaCard()}</div>
                     </div>
                 </details>
-
+            `;
+            const structSig = bodyHtml.replace(/display:(?:inline|none);">Checking…/, 'Checking…');
+            let bodySlot = document.getElementById('tv-commit-popover-body');
+            let ftEl = this.popover.querySelector('.cbs-ft');
+            if (!bodySlot || !ftEl) {
+                this.popover.innerHTML = `<div id="tv-commit-popover-body"></div>
                 <div class="cbs-ft">
-                    <span id="tv-commit-live-timing" style="font-size:10.5px;color:var(--p-mut);font-variant-numeric:tabular-nums;">${escapeHtml(this._getLiveTimingText())}</span>
+                    <span id="tv-commit-live-timing" style="font-size:10.5px;color:var(--p-mut);font-variant-numeric:tabular-nums;white-space:nowrap;">${escapeHtml(this._getLiveTimingText())}</span>
                     <div style="display:flex;gap:6px;flex-shrink:0;">
-                        <button id="tv-commit-check-btn" type="button" class="cbs-btn">Check</button>
+                        <button id="tv-commit-check-btn" type="button" class="cbs-btn" style="min-width:56px;">Check</button>
                         <button id="tv-commit-reload-btn" type="button" class="cbs-btn ${showReloadPrimary ? 'cbs-pri' : ''}">Reload Tab</button>
                     </div>
-                </div>
-            `;
+                </div>`;
+                bodySlot = document.getElementById('tv-commit-popover-body');
+                this._lastPopoverSig = '';
+                document.getElementById('tv-commit-check-btn').onclick = () => this.refresh({ checkRemote: true, force: true });
+                document.getElementById('tv-commit-reload-btn').onclick = () => this._triggerReloadNow((this.liveDeployedBuild || {}).sha || '');
+            }
+            const hdrChecking = document.getElementById('tv-commit-hdr-checking');
+            if (hdrChecking) hdrChecking.style.display = this.isChecking ? 'inline' : 'none';
+            const relBtnFt = document.getElementById('tv-commit-reload-btn');
+            if (relBtnFt) relBtnFt.className = `cbs-btn ${showReloadPrimary ? 'cbs-pri' : ''}`;
+            this._updateLiveClock();
+            if (this._lastPopoverSig === structSig) return;
+            this._lastPopoverSig = structSig;
+            bodySlot.innerHTML = bodyHtml;
 
             const closeBtn = document.getElementById('tv-commit-close-btn');
             if (closeBtn) closeBtn.onclick = () => { this.isPopoverOpen = false; this.popover.style.display = 'none'; this.render(); };
@@ -1180,14 +1235,8 @@
             const det = document.getElementById('tv-commit-settings-det');
             if (det) det.addEventListener('toggle', () => { this.isSettingsExpanded = Boolean(det.open); });
 
-            const chkBtn = document.getElementById('tv-commit-check-btn');
-            if (chkBtn) chkBtn.onclick = () => this.refresh({ checkRemote: true, force: true });
-
             if (window.TVBranchSwitcher) window.TVBranchSwitcher.bindEvents();
-            if (window.TVOciIpGuard && window.TVOciIpGuard.bindBuildStatusToggle) window.TVOciIpGuard.bindBuildStatusToggle(() => this.renderPopover(st));
-
-            const relBtn = document.getElementById('tv-commit-reload-btn');
-            if (relBtn) relBtn.onclick = () => this._triggerReloadNow(live.sha || '');
+            if (window.TVOciIpGuard && window.TVOciIpGuard.bindBuildStatusToggle) window.TVOciIpGuard.bindBuildStatusToggle(() => { this._lastPopoverSig = ''; this.renderPopover(st); });
 
             const autoRelBtn = document.getElementById('tv-commit-auto-reload-btn');
             if (autoRelBtn) {
@@ -1209,30 +1258,7 @@
                     this._saveRefreshConfig({ backgroundSec: Number(e.target.value) });
                 };
             }
-            const clearUsageBtn = document.getElementById('tv-gh-usage-clear-btn');
-            if (clearUsageBtn) {
-                clearUsageBtn.onclick = () => {
-                    if (window.TVGitHubQuotaTracker) window.TVGitHubQuotaTracker.clear();
-                    this.renderPopover(st);
-                };
-            }
-            const detUsageBtn = document.getElementById('tv-gh-usage-details-btn');
-            if (detUsageBtn) {
-                detUsageBtn.onclick = (ev) => {
-                    if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
-                    detUsageBtn.disabled = true;
-                    detUsageBtn.textContent = 'Opening…';
-                    const openMod = () => {
-                        detUsageBtn.disabled = false;
-                        detUsageBtn.textContent = 'Details ↗';
-                        if (window.TVGitHubApiInspector) window.TVGitHubApiInspector.open();
-                    };
-                    if (window.TVGitHubApiInspector) openMod();
-                    else if (typeof window.TVLazyLoadFeature === 'function') {
-                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh4', { immediate: true }).then(openMod, openMod);
-                    }
-                };
-            }
+            this._bindUsageButtons();
             const clChangelogBtn = document.getElementById('tv-cl-changelog-btn');
             if (clChangelogBtn) {
                 clChangelogBtn.onclick = (ev) => {
@@ -1281,62 +1307,14 @@
         }
 
         _renderChartEngineChangelog(loadedSemver, tvInfo, tvDocsUrl) {
-            const releases = (tvInfo && Array.isArray(tvInfo.releases)) ? tvInfo.releases : [];
-            if (!releases.length) {
-                return `
-                    <div style="margin-top:8px;padding:8px;border-top:1px solid rgba(255,255,255,0.08);font-size:10.5px;color:#9ca3af;">
-                        ${this._tvReleaseFetching ? 'Loading TradingView release notes…' : `No cached release notes found. <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">Open TradingView Release Notes ↗</a>`}
-                    </div>
-                `;
+            if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderChartEngineChangelog === 'function') {
+                return window.TVBranchSwitcher.renderChartEngineChangelog(loadedSemver, tvInfo, tvDocsUrl, {
+                    escapeHtml,
+                    compareSemver: (a, b) => this._compareSemver(a, b),
+                    isFetching: Boolean(this._tvReleaseFetching)
+                });
             }
-
-            const rowsHtml = releases.map(rel => {
-                const ver = String(rel.version || '');
-                const cmp = loadedSemver ? this._compareSemver(ver, loadedSemver) : 0;
-                const badge = cmp > 0
-                    ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(59,130,246,0.2);color:#60a5fa;">NEW</span>`
-                    : (cmp === 0 && loadedSemver
-                        ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.18);color:#34d399;">INSTALLED</span>`
-                        : '');
-                const sections = Array.isArray(rel.sections)
-                    ? rel.sections.filter(sec => String(sec.title || '').toLowerCase() !== 'documentation')
-                    : [];
-                const secHtml = sections.map(sec => {
-                    const titleLower = String(sec.title || '').toLowerCase();
-                    const titleColor = titleLower.includes('breaking')
-                        ? '#f87171'
-                        : (titleLower.includes('feature') ? '#34d399' : (titleLower.includes('fix') ? '#fbbf24' : '#93c5fd'));
-                    const items = Array.isArray(sec.items) ? sec.items.slice(0, 6) : [];
-                    return `
-                        <div style="margin-top:4px;">
-                            <div style="font-size:9.5px;font-weight:700;color:${titleColor};text-transform:uppercase;letter-spacing:0.3px;">${escapeHtml(sec.title || '')}</div>
-                            <ul style="margin:2px 0 0 14px;padding:0;list-style:disc;color:#cbd5e1;font-size:10px;line-height:1.38;">
-                                ${items.map(it => `<li style="margin-bottom:2px;">${escapeHtml(it)}</li>`).join('')}
-                            </ul>
-                        </div>
-                    `;
-                }).join('');
-
-                return `
-                    <div style="padding:6px 8px;border:1px solid var(--p-bd);border-radius:5px;background:var(--p-bg);margin-bottom:5px;">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                                <code style="font-weight:700;font-size:11px;">v${escapeHtml(ver)}</code>
-                                ${badge}
-                                ${rel.date ? `<span style="font-size:9.5px;color:var(--p-mut);">${escapeHtml(rel.date)}</span>` : ''}
-                            </div>
-                            ${rel.blog_url ? `<a href="${escapeHtml(rel.blog_url)}" target="_blank" rel="noopener noreferrer" style="font-size:9.5px;color:var(--p-acc);text-decoration:none;white-space:nowrap;">Notes ↗</a>` : ''}
-                        </div>
-                        ${secHtml || (rel.summary ? `<div style="margin-top:3px;font-size:10px;color:var(--p-mut);line-height:1.35;">${escapeHtml(rel.summary)}</div>` : '')}
-                    </div>
-                `;
-            }).join('');
-
-            return `
-                <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--p-bd);">
-                    <div style="max-height:200px;overflow-y:auto;">${rowsHtml}</div>
-                </div>
-            `;
+            return `<div style="margin-top:8px;padding:8px;border-top:1px solid var(--p-bd);font-size:10.5px;color:var(--p-mut);"><a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);">Open TradingView Release Notes ↗</a></div>`;
         }
 
         _renderGitHubQuotaCard() {

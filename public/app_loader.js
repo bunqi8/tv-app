@@ -34,7 +34,7 @@
     { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261021zb' },
     { src: 'mt5_ui.js?v=20261207notif3' },
-    { src: 'build_status.js?v=20261207fastboot11' },
+    { src: 'build_status.js?v=20261207fastboot12' },
     { src: 'paper_trading.js?v=20261207slip1' },
     { src: 'trade_manager.js?v=20261207stealth1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },

@@ -256,6 +256,34 @@
                 };
             });
         }
+
+        renderChartEngineChangelog(loadedSemver, tvInfo, tvDocsUrl, helpers) {
+            const { escapeHtml, compareSemver, isFetching } = helpers;
+            const releases = (tvInfo && Array.isArray(tvInfo.releases)) ? tvInfo.releases : [];
+            if (!releases.length) {
+                return `<div style="margin-top:8px;padding:8px;border-top:1px solid var(--p-bd);font-size:10.5px;color:var(--p-mut);">${isFetching ? 'Loading TradingView release notes…' : `No cached release notes found. <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);">Open TradingView Release Notes ↗</a>`}</div>`;
+            }
+            const rowsHtml = releases.map(rel => {
+                const ver = String(rel.version || '');
+                const cmp = loadedSemver ? compareSemver(ver, loadedSemver) : 0;
+                const badge = cmp > 0
+                    ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(59,130,246,0.2);color:#60a5fa;">NEW</span>`
+                    : (cmp === 0 && loadedSemver
+                        ? `<span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:3px;background:rgba(16,185,129,0.18);color:#34d399;">INSTALLED</span>`
+                        : '');
+                const sections = Array.isArray(rel.sections)
+                    ? rel.sections.filter(sec => String(sec.title || '').toLowerCase() !== 'documentation')
+                    : [];
+                const secHtml = sections.map(sec => {
+                    const tl = String(sec.title || '').toLowerCase();
+                    const tc = tl.includes('breaking') ? 'var(--p-err)' : (tl.includes('feature') ? 'var(--p-ok)' : (tl.includes('fix') ? 'var(--p-warn)' : 'var(--p-acc)'));
+                    const items = Array.isArray(sec.items) ? sec.items.slice(0, 6) : [];
+                    return `<div style="margin-top:4px;"><div style="font-size:9.5px;font-weight:700;color:${tc};text-transform:uppercase;letter-spacing:0.3px;">${escapeHtml(sec.title || '')}</div><ul style="margin:2px 0 0 14px;padding:0;list-style:disc;color:var(--p-fg);font-size:10px;line-height:1.38;">${items.map(it => `<li style="margin-bottom:2px;">${escapeHtml(it)}</li>`).join('')}</ul></div>`;
+                }).join('');
+                return `<div style="padding:6px 8px;border:1px solid var(--p-bd);border-radius:5px;background:var(--p-bg);margin-bottom:5px;"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><code style="font-weight:700;font-size:11px;">v${escapeHtml(ver)}</code>${badge}${rel.date ? `<span style="font-size:9.5px;color:var(--p-mut);">${escapeHtml(rel.date)}</span>` : ''}</div>${rel.blog_url ? `<a href="${escapeHtml(rel.blog_url)}" target="_blank" rel="noopener noreferrer" style="font-size:9.5px;color:var(--p-acc);text-decoration:none;white-space:nowrap;">Notes ↗</a>` : ''}</div>${secHtml || (rel.summary ? `<div style="margin-top:3px;font-size:10px;color:var(--p-mut);line-height:1.35;">${escapeHtml(rel.summary)}</div>` : '')}</div>`;
+            }).join('');
+            return `<div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--p-bd);"><div style="max-height:200px;overflow-y:auto;">${rowsHtml}</div></div>`;
+        }
     }
 
     window.TVBranchSwitcher = new BranchSwitcher();
