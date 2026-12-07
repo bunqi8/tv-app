@@ -383,7 +383,7 @@
             this.state.positions.splice(idx, 1);
             this.closePositionInternal(pos, currentPrice, 'Manual Close');
             this.saveState();
-            return { success: true, profit: pos.profit };
+            return { success: true, ticket, profit: pos.profit, fill_price: currentPrice, realized_profit: pos.profit };
         }
 
         closePositionInternal(pos, exitPrice, reason = 'Closed') {

@@ -5235,6 +5235,114 @@
             }
         }
 
+        _snapshotPositionsForExit(positions) {
+            const chartSym = this._normalizeCleanSymbol(this.currentSymbol);
+            const liveBid = Number(this.currentBid || 0);
+            const liveAsk = Number(this.currentAsk || 0);
+            return (positions || []).map(p => {
+                const isBuy = String(p.type || 'BUY').toUpperCase() === 'BUY';
+                const symClean = this._normalizeCleanSymbol(p.symbol || this.currentSymbol);
+                const dec = this._getSymbolDecimals(p.symbol || this.currentSymbol);
+                const expectedExitPx = (chartSym && symClean === chartSym)
+                    ? ((isBuy ? liveBid : liveAsk) || Number(p.current_price || 0))
+                    : Number(p.current_price || 0);
+                const expectedGrossPnl = (chartSym && symClean === chartSym && expectedExitPx > 0 && typeof this._estimatePositionPnlAtPrice === 'function')
+                    ? this._estimatePositionPnlAtPrice(p, expectedExitPx)
+                    : Number(p.profit || 0);
+                return {
+                    ticket: String(p.ticket),
+                    symbol: symClean || 'TRADE',
+                    isBuy,
+                    lots: Number(p.lots || 0),
+                    dec,
+                    pos: p,
+                    expectedExitPx,
+                    expectedGrossPnl
+                };
+            });
+        }
+
+        _summarizeExitAllSlippage({ preSnapshots = [], closeResponses = [], currencySym = '$' } = {}) {
+            let measuredCount = 0;
+            let totalExpectedGross = 0;
+            let totalActualGross = 0;
+            let totalSlippageMoney = 0;
+            let totalSlippagePts = 0;
+            let ptsCount = 0;
+            const breakdown = [];
+
+            const byTicket = new Map();
+            (closeResponses || []).forEach(r => {
+                if (r && r.success !== false && r.ticket != null) {
+                    byTicket.set(String(r.ticket), r);
+                }
+            });
+
+            (preSnapshots || []).forEach((pre, idx) => {
+                const res = byTicket.get(pre.ticket) || closeResponses[idx];
+                if (!res || res.success === false) return;
+
+                const fillPx = Number(res.fill_price || res.fillPrice || 0);
+                let actualGross = null;
+                if (res.realized_profit != null && Number.isFinite(Number(res.realized_profit))) {
+                    actualGross = Number(res.realized_profit);
+                } else if (fillPx > 0 && pre.pos && typeof this._estimatePositionPnlAtPrice === 'function') {
+                    actualGross = this._estimatePositionPnlAtPrice(pre.pos, fillPx);
+                } else if (res.pre_profit != null && Number.isFinite(Number(res.pre_profit))) {
+                    actualGross = Number(res.pre_profit);
+                }
+
+                const point = Number(res.point || 0);
+                let clickToFillPts = null;
+                if (fillPx > 0 && pre.expectedExitPx > 0 && point > 0) {
+                    const sign = pre.isBuy ? 1 : -1;
+                    clickToFillPts = ((fillPx - pre.expectedExitPx) * sign) / point;
+                    totalSlippagePts += clickToFillPts;
+                    ptsCount++;
+                } else if (res.slippage_pts != null && Number.isFinite(Number(res.slippage_pts))) {
+                    clickToFillPts = Number(res.slippage_pts);
+                    totalSlippagePts += clickToFillPts;
+                    ptsCount++;
+                }
+
+                if (actualGross != null && Number.isFinite(pre.expectedGrossPnl)) {
+                    const slip = actualGross - pre.expectedGrossPnl;
+                    measuredCount++;
+                    totalExpectedGross += pre.expectedGrossPnl;
+                    totalActualGross += actualGross;
+                    totalSlippageMoney += slip;
+                    const pxPart = (pre.expectedExitPx > 0 && fillPx > 0)
+                        ? `${pre.expectedExitPx.toFixed(pre.dec)}→${fillPx.toFixed(pre.dec)}`
+                        : '';
+                    const ptsPart = clickToFillPts != null ? ` (${clickToFillPts >= 0 ? '+' : ''}${Math.round(clickToFillPts)} pts)` : '';
+                    const slipTxt = `${slip >= 0 ? '+' : '-'}${currencySym}${Math.abs(slip).toFixed(2)}`;
+                    breakdown.push(`#${pre.ticket} ${pre.isBuy ? 'BUY' : 'SELL'} ${pre.symbol}${pxPart ? ' ' + pxPart : ''}: ${slipTxt}${ptsPart}`);
+                }
+            });
+
+            if (measuredCount === 0) return null;
+            const fmtSigned = (v) => `${v >= 0 ? '+' : '-'}${currencySym}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            const kind = totalSlippageMoney < -0.005 ? 'cost' : (totalSlippageMoney > 0.005 ? 'gain' : 'flat');
+            const summaryLabel = kind === 'cost'
+                ? `Slippage Cost: ${fmtSigned(totalSlippageMoney)}`
+                : (kind === 'gain'
+                    ? `Slippage: ${fmtSigned(totalSlippageMoney)} gain`
+                    : `Slippage: ${currencySym}0.00`);
+            const avgPtsNote = ptsCount > 0 ? ` (${totalSlippagePts >= 0 ? '+' : ''}${Math.round(totalSlippagePts)} pts)` : '';
+            const pnlNote = `Exp ${fmtSigned(totalExpectedGross)} → Actual ${fmtSigned(totalActualGross)}`;
+            return {
+                measuredCount,
+                totalExpectedGross,
+                totalActualGross,
+                totalSlippageMoney,
+                totalSlippagePts: ptsCount > 0 ? totalSlippagePts : null,
+                summaryLabel,
+                pnlNote,
+                toastClause: `${summaryLabel}${avgPtsNote} · ${pnlNote}`,
+                breakdownText: breakdown.join(' | ')
+            };
+        }
+
         async exitAllActivePositions({ includePending = false, skipConfirm = false } = {}) {
             if (!skipConfirm) {
                 this.openExitAllConfirmModal({ includePending });
@@ -5253,11 +5361,13 @@
                 return { success: true, closed: 0, cancelled: 0 };
             }
 
+            const preSnapshots = this._snapshotPositionsForExit(openPositions);
             this._isExitingAll = true;
             this._syncLiveAccountBalanceElements();
             let closed = 0;
             let failed = 0;
             let cancelled = 0;
+            const closeResponses = [];
             try {
                 if (openPositions.length > 0) {
                     const results = await Promise.allSettled(openPositions.map(pos => window.TradingEngine.closePosition({
@@ -5267,8 +5377,13 @@
                         accountId: pos.account_id || accId
                     })));
                     for (const r of results) {
-                        if (r.status === 'fulfilled' && r.value && r.value.success !== false) closed++;
-                        else failed++;
+                        if (r.status === 'fulfilled' && r.value && r.value.success !== false) {
+                            closed++;
+                            closeResponses.push(r.value);
+                        } else {
+                            failed++;
+                            closeResponses.push(r.status === 'fulfilled' ? r.value : { success: false });
+                        }
                     }
                 }
                 if (includePending && rawOrders.length > 0 && typeof window.TradingEngine.cancelOrder === 'function') {
@@ -5287,19 +5402,35 @@
                         typeof window.MT5API.syncAccounts === 'function' ? window.MT5API.syncAccounts(true) : Promise.resolve()
                     ]);
                 }
+                const slippageInfo = closed > 0
+                    ? this._summarizeExitAllSlippage({
+                        preSnapshots,
+                        closeResponses,
+                        currencySym: accDisp.currencySym || '$'
+                    })
+                    : null;
                 this.closeExitAllConfirmModal();
                 this.syncNativeChartLines();
                 this.renderOnChartWidget();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
                 this.updateBottomLauncherBadge();
+                if (slippageInfo && typeof this.logActivity === 'function') {
+                    this.logActivity(
+                        'Exit All Slippage',
+                        `${slippageInfo.toastClause}${slippageInfo.breakdownText ? ' — ' + slippageInfo.breakdownText : ''}`,
+                        accDisp.accBadgeLabel || 'Broker'
+                    );
+                }
                 if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                     const parts = [];
-                    if (closed > 0) parts.push(`Exited ${closed} open trade${closed === 1 ? '' : 's'} at market`);
+                    if (closed > 0) parts.push(`Exited ${closed} trade${closed === 1 ? '' : 's'}`);
+                    if (slippageInfo) parts.push(slippageInfo.toastClause);
                     if (cancelled > 0) parts.push(`cancelled ${cancelled} pending`);
                     if (failed > 0) parts.push(`${failed} failed`);
-                    window.FyersAPI.showToast(parts.join(' · ') || 'Exit All completed', failed > 0 ? 'warning' : 'success');
+                    const toastType = failed > 0 ? 'warning' : (slippageInfo && slippageInfo.totalSlippageMoney < -0.005 ? 'warning' : 'success');
+                    window.FyersAPI.showToast(parts.join(' · ') || 'Exit All completed', toastType, slippageInfo ? 9000 : 4500);
                 }
-                return { success: failed === 0, closed, cancelled, failed };
+                return { success: failed === 0, closed, cancelled, failed, slippage: slippageInfo };
             } finally {
                 this._isExitingAll = false;
                 this._syncLiveAccountBalanceElements();

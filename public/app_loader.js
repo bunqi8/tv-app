@@ -40,10 +40,10 @@
         { src: 'mt5_api.js?v=20261207stealth1' },
         { src: 'mt5_ui.js?v=20261207mob15' },
         { src: 'build_status.js?v=20261207split4' },
-        { src: 'paper_trading.js?v=20261205exactlimit1' },
+        { src: 'paper_trading.js?v=20261207slip1' },
         { src: 'trade_manager.js?v=20261207stealth1' },
         { src: 'fleet_mirror.js?v=20261205dock32' },
-        { src: 'trade_ui.js?v=20261207dom2' },
+        { src: 'trade_ui.js?v=20261207slip1' },
         { src: 'watchlist_ui.js?v=20261125exec1' },
         { src: 'main.js?v=20261207split1' }
     ];
