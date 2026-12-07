@@ -695,16 +695,16 @@
     }
 
     /**
-     * Generates an OCI Cloud Shell script that lists Compute instances, lets you choose one,
-     * inspects all attached VNICs -> Subnet Security Lists & NSGs, extracts TCP/ALL ingress CIDRs
-     * (safely filtering out ICMP rules like 0.0.0.0/0 ICMP), prints them cleanly, and copies to clipboard.
+     * Generates a safe read-only Oracle Cloud Shell script that lets you pick any Compute instance,
+     * filters to active public VNICs (falling back to primary/attached VNICs), extracts valid IPv4 TCP/All
+     * CIDR ingress rules with zero empty SL/header clutter, prints cleanly, and attempts auto-copy.
      */
     function generateCloudShellExportScript() {
         return [
             'bash <<\'OCI_EXPORT_EOF\'',
             'set -euo pipefail',
             'OUT=$(python3 - <<\'PYEOF\'',
-            'import json, os, subprocess, sys',
+            'import ipaddress, json, os, subprocess, sys',
             'def run_oci(args):',
             '    out = subprocess.check_output(["oci"] + args + ["--output", "json"], text=True)',
             '    return json.loads(out) if out.strip() else {}',
@@ -746,18 +746,25 @@
             '    chosen = instances[int(raw_pick) - 1]',
             'icomp = chosen["compartment-id"]',
             'vas = run_oci(["compute", "vnic-attachment", "list", "--compartment-id", icomp, "--instance-id", chosen["id"], "--all"]).get("data", [])',
-            'sl_ids, nsg_ids, pub_ips = [], [], []',
+            'attached_vnics = []',
             'for va in vas:',
             '    if va.get("lifecycle-state") != "ATTACHED" or not va.get("vnic-id"): continue',
             '    vnic = run_oci(["network", "vnic", "get", "--vnic-id", va["vnic-id"]]).get("data", {})',
-            '    if vnic.get("public-ip"): pub_ips.append(vnic["public-ip"])',
+            '    if vnic and vnic.get("lifecycle-state", "AVAILABLE") == "AVAILABLE":',
+            '        attached_vnics.append(vnic)',
+            'public_vnics = [v for v in attached_vnics if str(v.get("public-ip") or "").strip()]',
+            'active_vnics = public_vnics if public_vnics else ([v for v in attached_vnics if v.get("is-primary")] or attached_vnics)',
+            'sl_ids, nsg_ids, pub_ips = [], [], []',
+            'for vnic in active_vnics:',
+            '    pip = str(vnic.get("public-ip") or "").strip()',
+            '    if pip: pub_ips.append(pip)',
             '    for nid in (vnic.get("nsg-ids") or []):',
             '        if nid not in nsg_ids: nsg_ids.append(nid)',
             '    if vnic.get("subnet-id"):',
             '        subn = run_oci(["network", "subnet", "get", "--subnet-id", vnic["subnet-id"]]).get("data", {})',
             '        for sid in (subn.get("security-list-ids") or []):',
             '            if sid not in sl_ids: sl_ids.append(sid)',
-            'lines = [f"# Instance: {chosen.get(\'display-name\')} | Public: {\',\'.join(pub_ips) or \'none\'}"]',
+            'lines = []',
             'seen_rules = set()',
             'def fmt_ports(rule, proto):',
             '    if proto == "all": return "All"',
@@ -770,33 +777,45 @@
             '    src = str(rule.get("source") or "").strip()',
             '    st = str(rule.get("source-type") or "CIDR_BLOCK")',
             '    if not src or st != "CIDR_BLOCK" or proto not in ("6", "all"): return',
+            '    try:',
+            '        net = ipaddress.ip_network(src, strict=False)',
+            '        if net.version != 4: return',
+            '        src_norm = str(net)',
+            '    except Exception:',
+            '        return',
             '    ports = fmt_ports(rule, proto)',
             '    desc = str(rule.get("description") or tag or "").replace("#", "").strip()',
-            '    key = (src, ports)',
+            '    key = (src_norm, ports)',
             '    if key in seen_rules: return',
             '    seen_rules.add(key)',
-            '    lines.append(f"{src} [{ports}]" + (f" # {desc}" if desc else ""))',
+            '    lines.append(f"{src_norm} [{ports}]" + (f" # {desc}" if desc else ""))',
             'for sid in sl_ids:',
             '    sl = run_oci(["network", "security-list", "get", "--security-list-id", sid]).get("data", {})',
-            '    lines.append(f"# SL: {sl.get(\'display-name\')} ({sid})")',
-            '    for r in (sl.get("ingress-security-rules") or []): add_rule(r, "SL")',
+            '    for r in (sl.get("ingress-security-rules") or []): add_rule(r, "")',
             'for nid in nsg_ids:',
             '    for r in run_oci(["network", "nsg", "rules", "list", "--nsg-id", nid, "--direction", "INGRESS", "--all"]).get("data", []):',
             '        add_rule(r, "NSG")',
+            'print(f"# Instance: {chosen.get(\'display-name\')} | Public: {\',\'.join(pub_ips) or \'none\'} | Active VNICs: {len(active_vnics)}/{len(attached_vnics)} | Rules: {len(lines)}", file=sys.stderr)',
             'print("\\n".join(lines))',
             'PYEOF',
             ')',
+            'if [ -z "$OUT" ]; then echo "No active VNIC TCP/All CIDR rules found."; exit 0; fi',
             'B64=$(printf "%s" "$OUT" | base64 | tr -d "\\n")',
-            'printf "\\033]52;c;%s\\a" "$B64"',
+            'if [ -w /dev/tty ]; then',
+            '  if [ -n "${TMUX:-}" ]; then printf "\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\" "$B64" >/dev/tty 2>/dev/null || true',
+            '  else printf "\\033]52;c;%s\\007\\033]52;c;%s\\033\\\\" "$B64" "$B64" >/dev/tty 2>/dev/null || true; fi',
+            'else',
+            '  printf "\\033]52;c;%s\\007" "$B64"',
+            'fi',
             'COPIED=0',
-            'for cmd in "pbcopy" "wl-copy" "xclip -selection clipboard" "xsel --clipboard --input"; do',
+            'for cmd in "pbcopy" "clip.exe" "wl-copy" "xclip -selection clipboard" "xsel --clipboard --input"; do',
             '  bin=$(echo "$cmd" | awk \'{print $1}\')',
             '  if command -v "$bin" >/dev/null 2>&1; then printf "%s" "$OUT" | $cmd && COPIED=1 && break || true; fi',
             'done',
             'echo ""',
-            'echo "# --- COPY INTO OCI FIREWALL (also sent to clipboard via OSC52/system) ---"',
             'printf "%s\\n" "$OUT"',
-            'echo "# --- END ($COPIED local clip) ---"',
+            'echo ""',
+            'if [ "$COPIED" = "1" ]; then echo "# Auto-copied to clipboard. Paste directly into OCI Firewall."; else echo "# OSC52 sent (if OCI Cloud Shell blocks clipboard, copy lines above with Cmd+C / Ctrl+C)."; fi',
             'OCI_EXPORT_EOF',
         ].join('\n');
     }
@@ -1822,7 +1841,7 @@
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (auto-detects in Cloud Shell)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
-                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → gathers all VNIC/Subnet/NSG TCP CIDRs and copies to clipboard so you can paste above.</div>`}
+                            ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → exports only active VNIC TCP CIDRs (tries OSC52 / pbcopy; select lines to copy if browser Cloud Shell blocks OSC52).</div>`}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                                 <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
