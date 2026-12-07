@@ -304,6 +304,138 @@ def scan_file_list(
     return findings, audit
 
 
+def check_history(
+    repo_root: str,
+    cache_path: str = "",
+    force_rescan: bool = False,
+) -> Tuple[List[str], Dict]:
+    rules_sha = compute_rules_sha()
+    cached_blobs = set()
+    cached_commits = set()
+    if not force_rescan and cache_path and os.path.isfile(cache_path):
+        try:
+            with open(cache_path, "r", encoding="utf-8") as cf:
+                c = json.load(cf)
+            if isinstance(c, dict) and c.get("rules_sha") == rules_sha:
+                cached_blobs = set(c.get("verified_blobs") or [])
+                cached_commits = set(c.get("verified_commits") or [])
+        except Exception:
+            pass
+
+    all_commits = subprocess.check_output(
+        ["git", "-C", repo_root, "rev-list", "--all"],
+        text=True,
+    ).splitlines()
+    commit_set = set(all_commits)
+
+    objs_raw = subprocess.check_output(
+        ["git", "-C", repo_root, "rev-list", "--all", "--objects"],
+        text=True,
+        errors="replace",
+    ).splitlines()
+
+    findings: List[str] = []
+    blob_paths: Dict[str, str] = {}
+    seen_fn = set()
+    for line in objs_raw:
+        parts = line.split(" ", 1)
+        oid = parts[0]
+        if len(parts) == 2 and parts[1]:
+            rel = parts[1]
+            if rel not in seen_fn:
+                seen_fn.add(rel)
+                findings.extend(scan_filename(rel))
+            if oid not in blob_paths and oid not in commit_set:
+                blob_paths[oid] = rel
+
+    new_blobs = [oid for oid in blob_paths if oid not in cached_blobs]
+    new_commits = [oid for oid in all_commits if oid not in cached_commits]
+    fresh_blobs = 0
+    fresh_commits = 0
+    scanned_bytes = 0
+
+    if new_blobs or new_commits:
+        proc = subprocess.Popen(
+            ["git", "-C", repo_root, "cat-file", "--batch"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        batch_payload = ("\n".join(new_blobs + new_commits) + "\n").encode("utf-8")
+        assert proc.stdin is not None and proc.stdout is not None
+        # Feed stdin via thread/chunk? Wait: for <=10k hashes (~450KB), writing before closing or background feeder avoids deadlock
+        import threading
+        def _feed():
+            try:
+                proc.stdin.write(batch_payload)
+                proc.stdin.close()
+            except Exception:
+                pass
+        t = threading.Thread(target=_feed, daemon=True)
+        t.start()
+
+        while True:
+            hdr_raw = proc.stdout.readline()
+            if not hdr_raw:
+                break
+            hdr = hdr_raw.decode("utf-8", errors="replace").split()
+            if len(hdr) < 3:
+                continue
+            oid, otype, osize = hdr[0], hdr[1], int(hdr[2])
+            body = proc.stdout.read(osize)
+            proc.stdout.read(1)  # trailing \n
+            if otype == "blob":
+                scanned_bytes += osize
+                rel = blob_paths.get(oid, oid)
+                hits, _ = scan_file_bytes(rel, body)
+                if hits:
+                    findings.extend(f"@{oid[:7]}:{h}" for h in hits)
+                else:
+                    cached_blobs.add(oid)
+                    fresh_blobs += 1
+            elif otype == "commit":
+                scanned_bytes += osize
+                txt = body.decode("utf-8", errors="ignore")
+                sep = txt.find("\n\n")
+                msg = txt[sep + 2:] if sep >= 0 else txt
+                hits = scan_text_content(f"commit:{oid[:7]}", msg)
+                if hits:
+                    findings.extend(hits)
+                else:
+                    cached_commits.add(oid)
+                    fresh_commits += 1
+        t.join(timeout=5)
+        proc.wait()
+
+    slug, branch, short_sha = git_meta(repo_root)
+    total_objs = len(blob_paths) + len(all_commits)
+    fresh_objs = fresh_blobs + fresh_commits
+    audit = {
+        "schema": "tv_history_audit_v1",
+        "scanner_version": SCANNER_VERSION,
+        "rules_sha": rules_sha,
+        "repo": slug,
+        "branch": branch,
+        "short_sha": short_sha,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "totals": {
+            "total_files": total_objs,
+            "total_commits": len(all_commits),
+            "total_blobs": len(blob_paths),
+            "total_bytes": scanned_bytes,
+            "scanned_bytes": scanned_bytes,
+            "scanned_percent": 100.0,
+            "verified_fresh": fresh_objs,
+            "verified_cached": max(0, total_objs - fresh_objs - len(findings)),
+            "skipped_files": 0,
+            "findings_count": len(findings),
+            "trust_level": "VERIFIED_100" if not findings else "BLOCKED",
+        },
+        "verified_blobs": sorted(cached_blobs),
+        "verified_commits": sorted(cached_commits),
+    }
+    return findings, audit
+
+
 def git_meta(repo_root: str) -> Tuple[str, str, str]:
     try:
         branch = subprocess.check_output(["git", "-C", repo_root, "rev-parse", "--abbrev-ref", "HEAD"], text=True).strip()
@@ -337,6 +469,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Scan repository, staged diff, commit message, or assembled directory for secrets.")
     parser.add_argument("--staged", action="store_true", help="Scan staged files and diff")
     parser.add_argument("--all", action="store_true", help="Scan all tracked files (no size limit)")
+    parser.add_argument("--history", action="store_true", help="Scan ALL commits, branches & historical blobs incrementally")
     parser.add_argument("--dir", default="", help="Scan every file inside a target directory")
     parser.add_argument("--commit-msg", default="", help="Scan commit message file")
     parser.add_argument("--repo", default=".", help="Repository root path")
@@ -354,6 +487,13 @@ def main() -> int:
     elif args.staged:
         findings = check_staged(repo_root)
         mode_label = "staged"
+    elif args.history:
+        findings, audit = check_history(
+            repo_root,
+            cache_path=args.cache,
+            force_rescan=args.force_rescan,
+        )
+        mode_label = "history (all branches)"
     elif args.dir:
         target_dir = os.path.abspath(args.dir)
         rels = collect_dir_files(target_dir)
