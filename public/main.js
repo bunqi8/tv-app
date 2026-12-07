@@ -469,9 +469,41 @@ function bootWidget() {
     const widget = new TradingView.widget(widgetOptions);
     window.tvWidget = widget;
     
-    // Set up our custom two-tab Indicators dialog
-    if (typeof setupCustomIndicatorsDialog === 'function') {
-        setupCustomIndicatorsDialog(widget);
+    window.__tvCustomIndDialogSetup = false;
+    window.__tvEnsureCustomIndicatorsSetup = () => {
+        if (!window.__tvCustomIndDialogSetup && typeof setupCustomIndicatorsDialog === 'function' && window.tvWidget) {
+            window.__tvCustomIndDialogSetup = true;
+            setupCustomIndicatorsDialog(window.tvWidget);
+        }
+    };
+    window.__tvEnsureCustomIndicatorsSetup();
+
+    window.__tvInjectHeaderToolbarExtras = (targetEl, iframeDoc) => {
+        if (!targetEl || !iframeDoc) return;
+        if (window.checkGlobalGoldenPeriod) window.checkGlobalGoldenPeriod();
+        if (window.FyersUI) window.FyersUI.injectButton(targetEl, iframeDoc);
+        if (window.MT5UI) window.MT5UI.injectButton(targetEl, iframeDoc);
+        if (window.TradeUI && typeof window.TradeUI.injectToolbarButton === 'function') window.TradeUI.injectToolbarButton(targetEl, iframeDoc);
+        if (window.DatasetTimingUI) window.DatasetTimingUI.injectButton(targetEl, iframeDoc);
+        if (window.WatchlistUI) window.WatchlistUI.injectButton(targetEl, iframeDoc);
+        if (window.BarLimitUI) window.BarLimitUI.injectButton(targetEl, iframeDoc);
+    };
+
+    window.__tvResolveHeaderToolbarTarget = (iframeDoc) => {
+        if (!iframeDoc) return null;
+        return iframeDoc.getElementById('header-toolbar-option-chain')
+            || iframeDoc.getElementById('header-toolbar-symbol-search')
+            || iframeDoc.getElementById('header-toolbar-indicators')
+            || iframeDoc.querySelector('.group-wWM3zP_M')
+            || iframeDoc.querySelector('.group-MBOVGQRI');
+    };
+
+    if (typeof window.__tvLoadWave2 === 'function') {
+        setTimeout(() => {
+            if (!window.__tvChartReady && typeof window.__tvLoadWave2 === 'function') {
+                window.__tvLoadWave2();
+            }
+        }, 3000);
     }
 
     widget.chartReady().then(() => {
@@ -596,15 +628,8 @@ function bootWidget() {
                             realBtn.removeAttribute('title');
                         });
                         
-                        // Explicitly check golden period immediately after button is in DOM
-                        if (window.checkGlobalGoldenPeriod) window.checkGlobalGoldenPeriod();
-                        
-                        if (window.FyersUI) window.FyersUI.injectButton(targetEl, iframeDoc);
-                        if (window.MT5UI) window.MT5UI.injectButton(targetEl, iframeDoc);
-                        if (window.TradeUI && typeof window.TradeUI.injectToolbarButton === 'function') window.TradeUI.injectToolbarButton(targetEl, iframeDoc);
-                        if (window.DatasetTimingUI) window.DatasetTimingUI.injectButton(targetEl, iframeDoc);
-                        if (window.WatchlistUI) window.WatchlistUI.injectButton(targetEl, iframeDoc);
-                        if (window.BarLimitUI) window.BarLimitUI.injectButton(targetEl, iframeDoc);
+                        // Explicitly check golden period and inject available toolbar buttons
+                        window.__tvInjectHeaderToolbarExtras(targetEl, iframeDoc);
                     }
                 }
             }, 500);
@@ -902,7 +927,33 @@ const _tvAppBootOnLoad = function() {
     };
     
     window.TVOnChartReady(() => {
-        window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261207mob13')
+        const wave2Promise = (typeof window.__tvLoadWave2 === 'function')
+            ? window.__tvLoadWave2()
+            : Promise.resolve(true);
+
+        wave2Promise.then(() => {
+            if (typeof window.__tvEnsureCustomIndicatorsSetup === 'function') window.__tvEnsureCustomIndicatorsSetup();
+            if (window.tvWidget && typeof window.tvWidget.headerReady === 'function') {
+                window.tvWidget.headerReady().then(() => {
+                    const iframe = document.querySelector('iframe[id^="tradingview_"]');
+                    const iframeDoc = iframe && (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document));
+                    const targetEl = window.__tvResolveHeaderToolbarTarget ? window.__tvResolveHeaderToolbarTarget(iframeDoc) : null;
+                    if (targetEl && iframeDoc && window.__tvInjectHeaderToolbarExtras) window.__tvInjectHeaderToolbarExtras(targetEl, iframeDoc);
+                }).catch(() => {});
+            }
+            if (window.TradeUIInstance && typeof window.TradeUIInstance.detectSymbolChange === 'function') {
+                try { window.TradeUIInstance.detectSymbolChange(); } catch (_) {}
+            }
+            if (window.WatchlistUI && typeof window.WatchlistUI.highlightActiveRow === 'function' && window.tvWidget) {
+                try {
+                    const ac = window.tvWidget.activeChart();
+                    if (ac) window.WatchlistUI.activeChartSymbol = ac.symbol().toUpperCase();
+                    window.WatchlistUI.highlightActiveRow();
+                } catch (_) {}
+            }
+        }).catch(() => {});
+
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261207mob13'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
@@ -915,16 +966,16 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1')
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        Promise.all([
+        wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui1'),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts2'),
             window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1')
-        ]).then(() => {
+        ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();
             }
