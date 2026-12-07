@@ -248,6 +248,9 @@
             this.alertBanner = null;
             this._mounted = false;
             this._posTimer = null;
+            this._bootTs = Date.now();
+            this._tabId = `${Math.random().toString(36).slice(2, 10)}_${this._bootTs.toString(36)}`;
+            this._bc = null;
         }
 
         _loadRefreshConfig() {
@@ -294,20 +297,50 @@
             this._autoReloadRemainingSec = 0;
         }
 
-        _triggerReloadNow(targetSha) {
+        _triggerReloadNow(targetSha, { fromBroadcast = false } = {}) {
             this._cancelAutoReloadTimer();
+            const now = Date.now();
+            const shaStr = String(targetSha || '');
+            let verTok = String(now).slice(0, 12);
             try {
-                const verTok = String(
-                    targetSha ||
+                verTok = String(
+                    shaStr ||
                     (this.liveDeployedBuild && (this.liveDeployedBuild.short_sha || this.liveDeployedBuild.sha)) ||
                     (this.remoteCommit && (this.remoteCommit.short_sha || this.remoteCommit.sha)) ||
-                    Date.now()
+                    now
                 ).slice(0, 12);
                 localStorage.setItem('tv_app_ver', verTok);
-                sessionStorage.setItem('tv_commit_last_autoreload_sha', String(targetSha || ''));
-                sessionStorage.setItem('tv_commit_last_autoreload_ts', String(Date.now()));
+                sessionStorage.setItem('tv_commit_last_autoreload_sha', shaStr);
+                sessionStorage.setItem('tv_commit_last_autoreload_ts', String(now));
+                if (!fromBroadcast) {
+                    const msg = { type: 'tv_reload_build', sha: shaStr, verTok, from: this._tabId, ts: now };
+                    try { localStorage.setItem('tv_commit_reload_broadcast_v1', JSON.stringify(msg)); } catch (_) {}
+                    try {
+                        if (this._bc) this._bc.postMessage(msg);
+                        else if (typeof BroadcastChannel === 'function') {
+                            const ch = new BroadcastChannel('tv_commit_reload_sync_v1');
+                            ch.postMessage(msg);
+                            ch.close();
+                        }
+                    } catch (_) {}
+                }
             } catch (_) {}
             window.location.reload();
+        }
+
+        _handleCrossTabReloadSignal(msg) {
+            if (!msg || msg.type !== 'tv_reload_build' || msg.from === this._tabId) return;
+            const ts = Number(msg.ts || 0);
+            if (!Number.isFinite(ts) || ts <= this._bootTs || (Date.now() - ts) > 120000) return;
+            this.refreshConfig = this._loadRefreshConfig();
+            if (!this.refreshConfig || this.refreshConfig.autoReload === false) return;
+            const loadedSha = (this.loadedBuild && this.loadedBuild.sha) ? String(this.loadedBuild.sha) : '';
+            if (msg.sha && loadedSha && loadedSha === String(msg.sha)) return;
+            try {
+                const lastTs = Number(sessionStorage.getItem('tv_commit_last_autoreload_ts') || 0);
+                if (Number.isFinite(lastTs) && (Date.now() - lastTs) < 20000) return;
+            } catch (_) {}
+            this._triggerReloadNow(msg.sha || msg.verTok, { fromBroadcast: true });
         }
 
         _maybeScheduleAutoReload(st, live) {
@@ -390,6 +423,10 @@
 
             const onReturnFocus = () => {
                 if (typeof document !== 'undefined' && document.hidden) return;
+                try {
+                    const rawBcast = localStorage.getItem('tv_commit_reload_broadcast_v1');
+                    if (rawBcast) this._handleCrossTabReloadSignal(JSON.parse(rawBcast));
+                } catch (_) {}
                 const now = Date.now();
                 const awayMs = this.unfocusedSince ? (now - this.unfocusedSince) : 0;
                 this.unfocusedSince = 0;
@@ -408,6 +445,21 @@
             document.addEventListener('visibilitychange', () => {
                 if (document.hidden) markUnfocused();
                 else onReturnFocus();
+            });
+            try {
+                if (typeof BroadcastChannel === 'function') {
+                    this._bc = new BroadcastChannel('tv_commit_reload_sync_v1');
+                    this._bc.onmessage = (ev) => this._handleCrossTabReloadSignal(ev && ev.data);
+                }
+            } catch (_) {}
+            window.addEventListener('storage', (e) => {
+                if (!e || !e.newValue) return;
+                if (e.key === 'tv_commit_reload_broadcast_v1') {
+                    try { this._handleCrossTabReloadSignal(JSON.parse(e.newValue)); } catch (_) {}
+                } else if (e.key === 'tv_commit_refresh_settings_v1') {
+                    this.refreshConfig = this._loadRefreshConfig();
+                    if (this._mounted) this.render();
+                }
             });
             window.addEventListener('blur', () => {
                 setTimeout(markUnfocused, 60);
@@ -459,83 +511,26 @@
             if (typeof document !== 'undefined' && document.head && !document.getElementById('tv-commit-anim-style')) {
                 const styleTag = document.createElement('style');
                 styleTag.id = 'tv-commit-anim-style';
-                styleTag.textContent = `
-                    @keyframes tvCommitPulseBlue {
-                        0%, 100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.55); }
-                        50% { box-shadow: 0 0 0 4px rgba(59, 130, 246, 0); }
-                    }
-                    @keyframes tvCommitPulseAmber {
-                        0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
-                        50% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0); }
-                    }
-                    #tv-commit-alert-banner {
-                        display: none;
-                        align-items: center;
-                        justify-content: space-between;
-                        gap: 8px;
-                        padding: 4px 10px;
-                        min-height: 28px;
-                        width: 100%;
-                        box-sizing: border-box;
-                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                        font-size: 11.5px;
-                        line-height: 1.25;
-                        color: #ffffff;
-                    }
-                    #tv-commit-alert-banner .tv-cb-msg {
-                        display: flex;
-                        align-items: center;
-                        gap: 6px;
-                        min-width: 0;
-                        flex: 1 1 auto;
-                        overflow: hidden;
-                    }
-                    #tv-commit-alert-banner .tv-cb-text {
-                        min-width: 0;
-                        overflow: hidden;
-                        text-overflow: ellipsis;
-                        white-space: nowrap;
-                        font-weight: 600;
-                    }
-                    #tv-commit-alert-banner .tv-cb-actions {
-                        display: inline-flex;
-                        align-items: center;
-                        gap: 5px;
-                        flex-shrink: 0;
-                    }
-                    @media (max-width: 720px) {
-                        #tv-commit-alert-banner { padding: 4px 8px; gap: 6px; font-size: 11px; }
-                        #tv-commit-alert-banner #tv-commit-banner-details { display: none; }
-                        #tv-commit-popover { left: 10px; right: 10px; bottom: 44px; width: auto; max-width: none; transform: none; }
-                    }
-                    #tv-commit-popover {
-                        --p-bg:#ffffff; --p-sub:#f8fafd; --p-hov:#f0f3fa; --p-bd:#e0e3eb; --p-bds:#d1d4dc;
-                        --p-fg:#131722; --p-mut:#6a6d78; --p-acc:#2962ff; --p-ok:#089981; --p-warn:#d97706; --p-err:#f23645;
-                        position:fixed; bottom:34px; right:12px; width:368px; max-width:calc(100vw - 16px); max-height:calc(100vh - 44px);
-                        box-sizing:border-box; overflow-x:hidden; overflow-y:auto; z-index:100020;
-                        background:var(--p-bg); border:1px solid var(--p-bd); border-radius:8px;
-                        box-shadow:0 8px 28px rgba(19,23,34,0.12); color:var(--p-fg);
-                        font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light; display:none;
-                    }
-                    #tv-commit-popover[data-theme="dark"] {
-                        --p-bg:#1e222d; --p-sub:#181c27; --p-hov:#2a2e39; --p-bd:#2a2e39; --p-bds:#363c4e;
-                        --p-fg:#d1d4dc; --p-mut:#868993; --p-warn:#f59e0b; color-scheme:dark;
-                    }
-                    .cbs-hd { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; border-bottom:1px solid var(--p-bd); }
-                    .cbs-st { padding:7px 12px; border-bottom:1px solid var(--p-bd); font-size:11px; font-weight:600; line-height:1.35; }
-                    .cbs-sec { padding:8px 12px; border-bottom:1px solid var(--p-bd); }
-                    .cbs-grid { display:grid; grid-template-columns:72px minmax(0,1fr); row-gap:5px; column-gap:8px; font-size:11px; align-items:baseline; }
-                    .cbs-k { color:var(--p-mut); }
-                    .cbs-v { min-width:0; overflow-wrap:anywhere; }
-                    .cbs-btn { background:var(--p-bg); color:var(--p-fg); border:1px solid var(--p-bds); border-radius:4px; padding:4px 9px; font-size:11px; font-weight:600; cursor:pointer; }
-                    .cbs-btn:hover { background:var(--p-hov); }
-                    .cbs-pri { background:var(--p-acc); color:#fff; border-color:var(--p-acc); }
-                    .cbs-sel { background:var(--p-bg); color:var(--p-fg); border:1px solid var(--p-bds); border-radius:4px; padding:3px 6px; font-size:11px; cursor:pointer; }
-                    .cbs-det summary { cursor:pointer; color:var(--p-mut); font-size:11px; font-weight:600; list-style:none; padding:7px 12px; user-select:none; display:flex; align-items:center; justify-content:space-between; }
-                    .cbs-det summary::-webkit-details-marker { display:none; }
-                    .cbs-det[open] summary { color:var(--p-acc); border-bottom:1px solid var(--p-bd); }
-                    .cbs-ft { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; background:var(--p-sub); border-top:1px solid var(--p-bd); }
-                `;
+                styleTag.textContent = `@keyframes tvCommitPulseBlue{0%,100%{box-shadow:0 0 0 0 rgba(59,130,246,.55)}50%{box-shadow:0 0 0 4px rgba(59,130,246,0)}}
+@keyframes tvCommitPulseAmber{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.5)}50%{box-shadow:0 0 0 4px rgba(245,158,11,0)}}
+#tv-commit-alert-banner{display:none;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;min-height:28px;width:100%;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:11.5px;line-height:1.25;color:#fff}
+#tv-commit-alert-banner .tv-cb-msg{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
+#tv-commit-alert-banner .tv-cb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+#tv-commit-alert-banner .tv-cb-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
+@media(max-width:720px){#tv-commit-alert-banner{padding:4px 8px;gap:6px;font-size:11px}#tv-commit-alert-banner #tv-commit-banner-details{display:none}#tv-commit-popover{left:10px;right:10px;bottom:44px;width:auto;max-width:none;transform:none}}
+#tv-commit-popover{--p-bg:#fff;--p-sub:#f8fafd;--p-hov:#f0f3fa;--p-bd:#e0e3eb;--p-bds:#d1d4dc;--p-fg:#131722;--p-mut:#6a6d78;--p-acc:#2962ff;--p-ok:#089981;--p-warn:#d97706;--p-err:#f23645;position:fixed;bottom:34px;right:12px;width:368px;max-width:calc(100vw - 16px);max-height:calc(100vh - 44px);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;z-index:100020;background:var(--p-bg);border:1px solid var(--p-bd);border-radius:8px;box-shadow:0 8px 28px rgba(19,23,34,.12);color:var(--p-fg);font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11.5px;color-scheme:light;display:none}
+#tv-commit-popover[data-theme="dark"]{--p-bg:#1e222d;--p-sub:#181c27;--p-hov:#2a2e39;--p-bd:#2a2e39;--p-bds:#363c4e;--p-fg:#d1d4dc;--p-mut:#868993;--p-warn:#f59e0b;color-scheme:dark}
+.cbs-hd{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--p-bd)}
+.cbs-st{padding:7px 12px;border-bottom:1px solid var(--p-bd);font-size:11px;font-weight:600;line-height:1.35}
+.cbs-sec{padding:8px 12px;border-bottom:1px solid var(--p-bd)}
+.cbs-grid{display:grid;grid-template-columns:72px minmax(0,1fr);row-gap:5px;column-gap:8px;font-size:11px;align-items:baseline}
+.cbs-k{color:var(--p-mut)}.cbs-v{min-width:0;overflow-wrap:anywhere}
+.cbs-btn{background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:4px 9px;font-size:11px;font-weight:600;cursor:pointer}.cbs-btn:hover{background:var(--p-hov)}
+.cbs-pri{background:var(--p-acc);color:#fff;border-color:var(--p-acc)}
+.cbs-sel{background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer}
+.cbs-det summary{cursor:pointer;color:var(--p-mut);font-size:11px;font-weight:600;list-style:none;padding:7px 12px;user-select:none;display:flex;align-items:center;justify-content:space-between}
+.cbs-det summary::-webkit-details-marker{display:none}.cbs-det[open] summary{color:var(--p-acc);border-bottom:1px solid var(--p-bd)}
+.cbs-ft{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;background:var(--p-sub);border-top:1px solid var(--p-bd)}`;
                 document.head.appendChild(styleTag);
             }
 
