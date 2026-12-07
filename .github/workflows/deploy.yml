@@ -2,7 +2,7 @@ name: Deploy App JS Bundle to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "feat/*"]
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Run Secret & Zero-Credential Guard
         run: python3 scripts/secret_guard.py --all
@@ -44,40 +46,92 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Stamp public/build_info.json
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess
-          from datetime import datetime, timezone
-
-          def git_out(args):
-              return subprocess.check_output(["git"] + args).decode("utf-8", errors="replace").strip()
-
-          meta = git_out(["log", "-1", "--format=%H%n%h%n%cI%n%an%n%s"]).splitlines()
-          payload = {
-              "repo": os.environ.get("GITHUB_REPOSITORY", "bunqi8/tv-app"),
-              "branch": os.environ.get("GITHUB_REF_NAME", "main"),
-              "sha": meta[0] if len(meta) > 0 else os.environ.get("GITHUB_SHA", ""),
-              "short_sha": meta[1] if len(meta) > 1 else os.environ.get("GITHUB_SHA", "")[:7],
-              "committed_at": meta[2] if len(meta) > 2 else "",
-              "author": meta[3] if len(meta) > 3 else "",
-              "message": meta[4] if len(meta) > 4 else "",
-              "deployed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-              "run_number": os.environ.get("GITHUB_RUN_NUMBER", ""),
-              "run_id": os.environ.get("GITHUB_RUN_ID", "")
-          }
-          with open("./public/build_info.json", "w", encoding="utf-8") as f:
-              json.dump(payload, f, indent=2)
-          print("Stamped public/build_info.json:", payload["short_sha"], payload["committed_at"])
-          PY
-
       - name: Refresh TradingView Charting Library Release Info
         run: python3 scripts/fetch_tv_releases.py --out public/tv_release_info.json
+
+      - name: Assemble Pages Root (main) & Non-Main Branch Previews
+        run: |
+          python3 - <<'PY'
+          import json, os, re, shutil, subprocess, tempfile
+          from datetime import datetime, timezone
+
+          def git_out(args, cwd="."):
+              return subprocess.check_output(["git"] + args, cwd=cwd).decode("utf-8", errors="replace").strip()
+
+          def stamp_build_info(repo_dir, out_public, branch_name):
+              meta = git_out(["log", "-1", "--format=%H%n%h%n%cI%n%an%n%s"], cwd=repo_dir).splitlines()
+              payload = {
+                  "repo": os.environ.get("GITHUB_REPOSITORY", "bunqi8/tv-app"),
+                  "branch": branch_name,
+                  "sha": meta[0] if len(meta) > 0 else "",
+                  "short_sha": meta[1] if len(meta) > 1 else "",
+                  "committed_at": meta[2] if len(meta) > 2 else "",
+                  "author": meta[3] if len(meta) > 3 else "",
+                  "message": meta[4] if len(meta) > 4 else "",
+                  "deployed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "run_number": os.environ.get("GITHUB_RUN_NUMBER", ""),
+                  "run_id": os.environ.get("GITHUB_RUN_ID", "")
+              }
+              with open(os.path.join(out_public, "build_info.json"), "w", encoding="utf-8") as f:
+                  json.dump(payload, f, indent=2)
+              return payload
+
+          cur_branch = os.environ.get("GITHUB_REF_NAME", "main")
+          subprocess.call(["git", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+          subprocess.call(["git", "fetch", "--no-tags", "origin", "+refs/heads/feat/*:refs/remotes/origin/feat/*"])
+          site_dir = os.path.abspath("_deploy_site")
+          if os.path.exists(site_dir):
+              shutil.rmtree(site_dir)
+
+          if cur_branch == "main":
+              shutil.copytree("public", site_dir)
+              info = stamp_build_info(".", site_dir, "main")
+              print("Root (main) stamped:", info["short_sha"])
+          else:
+              with tempfile.TemporaryDirectory() as tmp:
+                  subprocess.check_call(["git", "worktree", "add", "--detach", tmp, "origin/main"])
+                  try:
+                      shutil.copytree(os.path.join(tmp, "public"), site_dir)
+                      info = stamp_build_info(tmp, site_dir, "main")
+                      print("Root preserved from origin/main:", info["short_sha"])
+                  finally:
+                      subprocess.call(["git", "worktree", "remove", "--force", tmp])
+
+          # Publish previews for remote feat/* branches and current non-main branch
+          previews_root = os.path.join(site_dir, "previews")
+          os.makedirs(previews_root, exist_ok=True)
+          refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/feat/*"])
+          branches = [r[len("origin/"):] for r in refs_raw.splitlines() if r.startswith("origin/")]
+          if cur_branch != "main" and cur_branch not in branches:
+              branches.append(cur_branch)
+
+          previews_manifest = []
+          for br in branches:
+              slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", br).strip("-")
+              dst = os.path.join(previews_root, slug)
+              if br == cur_branch:
+                  shutil.copytree("public", dst)
+                  info = stamp_build_info(".", dst, br)
+                  print(f"Preview /{slug}/ stamped from HEAD:", info["short_sha"])
+              else:
+                  with tempfile.TemporaryDirectory() as tmp:
+                      subprocess.check_call(["git", "worktree", "add", "--detach", tmp, f"origin/{br}"])
+                      try:
+                          shutil.copytree(os.path.join(tmp, "public"), dst)
+                          info = stamp_build_info(tmp, dst, br)
+                          print(f"Preview /{slug}/ stamped from origin/{br}:", info["short_sha"])
+                      finally:
+                          subprocess.call(["git", "worktree", "remove", "--force", tmp])
+              previews_manifest.append({"branch": br, "slug": slug, "short_sha": info.get("short_sha", ""), "committed_at": info.get("committed_at", "")})
+
+          with open(os.path.join(site_dir, "previews.json"), "w", encoding="utf-8") as mf:
+              json.dump(previews_manifest, mf, indent=2)
+          PY
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './public'
+          path: './_deploy_site'
 
   deploy:
     environment:
