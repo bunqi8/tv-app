@@ -1020,6 +1020,7 @@
                     right: 12px;
                     z-index: 99999;
                     max-width: calc(100vw - 24px);
+                    box-sizing: border-box;
                     display: none;
                     align-items: center;
                     gap: 8px;
@@ -1032,11 +1033,56 @@
                     font-size: 11px;
                     box-shadow: 0 6px 20px rgba(19, 23, 34, 0.12);
                 }
-                @media (max-width: 600px) {
-                    #tv-oci-ip-popover, #tv-oci-ip-alert-banner {
-                        left: 50%;
-                        right: auto;
-                        transform: translateX(-50%);
+                .oci-ban-msg {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    min-width: 0;
+                    line-height: 1.35;
+                }
+                .oci-ban-actions {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    flex-shrink: 0;
+                }
+                @media (max-width: 640px) {
+                    #tv-oci-ip-popover {
+                        left: 10px;
+                        right: 10px;
+                        bottom: calc(42px + env(safe-area-inset-bottom, 0px));
+                        width: auto;
+                        max-width: none;
+                        transform: none;
+                    }
+                    #tv-oci-ip-alert-banner {
+                        left: 10px;
+                        right: 10px;
+                        bottom: calc(42px + env(safe-area-inset-bottom, 0px));
+                        width: auto;
+                        max-width: none;
+                        transform: none;
+                        flex-direction: column;
+                        align-items: stretch;
+                        gap: 7px;
+                        padding: 8px 10px;
+                    }
+                    .oci-ban-msg {
+                        padding-right: 22px;
+                        font-size: 11.5px;
+                    }
+                    .oci-ban-actions {
+                        justify-content: flex-end;
+                    }
+                    .oci-ban-actions .oci-btn-primary,
+                    .oci-ban-actions .oci-btn-flat {
+                        padding: 5px 10px;
+                    }
+                    #tv-oci-ban-close {
+                        position: absolute;
+                        top: 6px;
+                        right: 7px;
+                        padding: 2px 4px;
                     }
                 }
             `;
@@ -1204,12 +1250,16 @@
 
                     this.banner.style.display = 'flex';
                     this.banner.innerHTML = `
-                        <span style="color:var(--oci-warn);font-weight:700;">!</span>
-                        <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
-                        <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
-                        <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
-                        <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
-                        <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
+                        <div class="oci-ban-msg">
+                            <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
+                            <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
+                        </div>
+                        <div class="oci-ban-actions">
+                            <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
+                            <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
+                            <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
+                            <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
+                        </div>
                     `;
                     this.banner.querySelector('#tv-oci-ban-copy').onclick = () => this._copyText(copyTarget, 'CIDR');
                     this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated with ${copyTarget}`);
