@@ -88,6 +88,7 @@
             this._renderedHistoryRows = [];
             this._renderedHistoryIsPaired = true;
             this.confirmActionKey = null; // e.g. 'pos:123', 'ord:456', 'exit_acc:acc1'
+            this.exitSelectedTickers = new Map();
             this.exitingAccountKeys = new Set();
             this.inlineDraft = null;      // { key, kind, brokerKey, accountId, item, tp, sl, hideTp, hideSl, price, lots, dynEnabled, dynTrigger, dynTf, dynExitMode, dynExitPrice, dynWickTrail, hadExistingDyn, saving, err }
             this._pendingRefreshRaf = null;
@@ -1442,10 +1443,13 @@
                     ? (this.isMobDenseRows(brokerKey, snap.positions.length) ? 'DP1' : 'DP0')
                     : (activeSub === 'orders' ? (this.isMobDenseRows(brokerKey, snap.orders.length) ? 'DO1' : 'DO0') : ''))
                 : '';
+            const exitSelSig = this.confirmActionKey && this.confirmActionKey.startsWith('exit_acc:')
+                ? Array.from((this.exitSelectedTickers.get(this.confirmActionKey) || [])).sort().join(',')
+                : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
                 activeSub, symQ, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
-                algoStateVal, this.confirmActionKey || '', Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, this.getTheme().isDark
+                algoStateVal, this.confirmActionKey || '', exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, this.getTheme().isDark
             ].join('|');
         }
 
@@ -1691,6 +1695,21 @@
             const openCnt = snap.positions.length;
             const ordCnt = snap.orders.length;
 
+            const allItems = [...snap.positions, ...snap.orders];
+            const allTickers = Array.from(new Set(allItems.map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
+            let exitSelSet = this.exitSelectedTickers.get(exitKey);
+            if (isConfirmingExit) {
+                if (!exitSelSet) {
+                    exitSelSet = new Set(allTickers);
+                    this.exitSelectedTickers.set(exitKey, exitSelSet);
+                } else {
+                    for (const s of Array.from(exitSelSet)) { if (!allTickers.includes(s)) exitSelSet.delete(s); }
+                }
+            }
+            const selTotalCnt = isConfirmingExit && exitSelSet
+                ? allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || ''))).length
+                : (openCnt + ordCnt);
+
             let exitBtnHtml = '';
             if (isExitingAcc) {
                 exitBtnHtml = `
@@ -1701,7 +1720,7 @@
             } else if (isConfirmingExit) {
                 exitBtnHtml = `
                     <span style="display:inline-flex;align-items:center;gap:4px;">
-                        <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" style="background:#f23645;color:#fff;">Confirm Exit (${openCnt + ordCnt})</button>
+                        <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.5' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${selTotalCnt > 0 ? `Confirm Exit (${selTotalCnt})` : 'Select Ticker'}</button>
                         <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Cancel</button>
                     </span>
                 `;
@@ -1712,6 +1731,22 @@
                     </button>
                 `;
             }
+            const exitTickerBarHtml = (isConfirmingExit && allTickers.length > 1) ? (() => {
+                const chipCss = (on, col) => `height:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:700;cursor:pointer;`;
+                const chips = allTickers.map((sym) => {
+                    const on = exitSelSet.has(sym);
+                    const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
+                    return `<button type="button" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} (${cnt})</button>`;
+                }).join('');
+                return `
+                    <div id="tv-bp-exit-ticker-bar" style="background:${theme.subBg};border-top:1px solid ${theme.border};padding:5px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span style="font-size:11px;font-weight:700;color:${theme.muted};">Exit Tickers (${exitSelSet.size}/${allTickers.length}):</span>
+                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
+                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
+                        ${chips}
+                    </div>
+                `;
+            })() : '';
 
             let controlsRight = '';
             if (brokerKey === 'mt5') {
@@ -1767,6 +1802,7 @@
                         </div>
                     </div>
 
+                    ${exitTickerBarHtml}
                     ${brokerKey !== 'fyers' ? (() => {
                         const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
                             ? window.TVPropAudit.computeAccountHistoryTotals(snap.history)
@@ -2092,8 +2128,11 @@
                                 const cellBorder = isEditing ? `1px solid ${theme.accent}` : `1px solid ${theme.border}`;
 
                                 const isExpandedMob = this.expandedMobileRows && this.expandedMobileRows.has(rowEditKey);
+                                const activeExKey = `exit_acc:${brokerKey}:${targetId}`;
+                                const exSelSet = this.confirmActionKey === activeExKey ? this.exitSelectedTickers.get(activeExKey) : null;
+                                const isSkippedExit = Boolean(exSelSet && !exSelSet.has(cleanSymName(p.symbol || '')));
                                 return `
-                                    <tr class="tv-bp-pos-row ${isEditing ? 'tv-bp-inline-edit-row' : ''}${isExpandedMob ? ' tv-bp-mob-row-open' : ''}" data-row-key="${escHtml(rowEditKey)}" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-kind="pos" data-symbol="${escHtml(p.symbol || '')}" style="cursor:pointer;${rowBg}">
+                                    <tr class="tv-bp-pos-row ${isEditing ? 'tv-bp-inline-edit-row' : ''}${isExpandedMob ? ' tv-bp-mob-row-open' : ''}" data-row-key="${escHtml(rowEditKey)}" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-kind="pos" data-symbol="${escHtml(p.symbol || '')}" style="cursor:pointer;${rowBg}${isSkippedExit ? 'opacity:0.38;' : ''}">
                                         <td style="border-bottom:${cellBorder};"><strong>${escHtml(p.symbol)}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(p.ticket)}</span>${linkPillHtml}${diffPillHtml}${dErr}</td>
                                         <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${isBuy ? 'Long' : 'Short'}</span></td>
                                         <td style="border-bottom:${cellBorder};">${escHtml(p.lots != null ? p.lots : (p.qty || 0))}</td>
@@ -3155,11 +3194,46 @@
                 };
             }
 
-            // Inline confirmation arm / cancel / execute (zero browser popups!)
+            // Inline confirmation arm / cancel / ticker selection / execute (zero browser popups!)
             slot.querySelectorAll('.tv-bp-confirm-arm, .tv-bp-exit-arm').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
-                    this.confirmActionKey = btn.getAttribute('data-confirm-key');
+                    const key = btn.getAttribute('data-confirm-key');
+                    if (key && key.startsWith('exit_acc:')) this.exitSelectedTickers.delete(key);
+                    this.confirmActionKey = key;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-exit-tick-all').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const key = btn.getAttribute('data-exit-key');
+                    const syms = Array.from(new Set([...snap.positions, ...snap.orders].map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
+                    if (key) this.exitSelectedTickers.set(key, new Set(syms));
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-exit-tick-none').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const key = btn.getAttribute('data-exit-key');
+                    if (key) this.exitSelectedTickers.set(key, new Set());
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-exit-tick-chip').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const key = btn.getAttribute('data-exit-key');
+                    const sym = cleanSymName(btn.getAttribute('data-ticker') || '');
+                    if (!key || !sym) return;
+                    let set = this.exitSelectedTickers.get(key);
+                    if (!set) {
+                        set = new Set();
+                        this.exitSelectedTickers.set(key, set);
+                    }
+                    if (set.has(sym)) set.delete(sym);
+                    else set.add(sym);
                     this.renderOrPatch(brokerKey, true);
                 };
             });
@@ -3173,8 +3247,12 @@
             slot.querySelectorAll('.tv-bp-exit-confirm').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
+                    const exKey = btn.getAttribute('data-confirm-key') || `exit_acc:${brokerKey}:${btn.getAttribute('data-account')}`;
+                    const selSet = this.exitSelectedTickers.get(exKey);
+                    const selArr = selSet ? Array.from(selSet) : null;
                     this.confirmActionKey = null;
-                    this.executeExitAccountTrades(brokerKey, btn.getAttribute('data-account'));
+                    this.exitSelectedTickers.delete(exKey);
+                    this.executeExitAccountTrades(brokerKey, btn.getAttribute('data-account'), selArr);
                 };
             });
 
@@ -3863,14 +3941,17 @@
             this.renderOrPatch('mt5', true);
         }
 
-        async executeExitAccountTrades(brokerKey, accountId) {
+        async executeExitAccountTrades(brokerKey, accountId, selectedSymbols = null) {
             const ui = window.TradeUIInstance;
             const exitKey = `exit_acc:${brokerKey}:${accountId}`;
             if (this.exitingAccountKeys.has(exitKey)) return;
+            const symFilter = Array.isArray(selectedSymbols) ? new Set(selectedSymbols.map(cleanSymName)) : null;
+            const symMatch = (it) => !symFilter || symFilter.has(cleanSymName(it.symbol || it.ticker || ''));
             if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 8000;
             if (brokerKey === 'paper' && window.PaperTrading) {
-                const pos = window.PaperTrading.getPositions().slice();
-                const ords = window.PaperTrading.getOrders().slice();
+                const pos = window.PaperTrading.getPositions().slice().filter(symMatch);
+                const ords = window.PaperTrading.getOrders().slice().filter(symMatch);
+                if (!pos.length && !ords.length) return;
                 const balBefore = Number(window.PaperTrading.state ? window.PaperTrading.state.balance : NaN);
                 const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                     ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
@@ -3903,8 +3984,8 @@
             const acc = this.getMt5Accounts().find((a) => String(a.id) === String(accountId)) || this.getTargetMt5Account();
             if (!acc) return;
 
-            const pos = Array.isArray(acc.positions) ? acc.positions : [];
-            const ords = Array.isArray(acc.orders) ? acc.orders : [];
+            const pos = (Array.isArray(acc.positions) ? acc.positions : []).filter(symMatch);
+            const ords = (Array.isArray(acc.orders) ? acc.orders : []).filter(symMatch);
             if (!pos.length && !ords.length) return;
             this.exitingAccountKeys.add(exitKey);
             this.renderOrPatch('mt5', true);
