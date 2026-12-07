@@ -15,6 +15,8 @@
     const STYLE_ID = 'tv-gh-api-inspector-styles';
     const BACKDROP_ID = 'tv-gh-api-backdrop';
     const MODAL_ID = 'tv-gh-api-modal';
+    const PAT_ACCOUNTS_KEY = 'tv_gh_pat_accounts_v1';
+    const PAT_ACCOUNT_TTL_MS = 24 * 3600 * 1000;
 
     function escapeHtml(str) {
         return String(str == null ? '' : str)
@@ -246,6 +248,7 @@
             this._isCheckingAll = false;
             this._checkingSinglePat = '';
             this._checkError = '';
+            this._autoCheckedTags = new Set();
             this._renderTimer = null;
             this._onEsc = (e) => {
                 if (e.key === 'Escape' && this.isOpen()) {
@@ -309,6 +312,45 @@
                     if (this.isOpen()) this.render();
                 } catch (_) {}
             }
+            // Auto-check unmapped PATs once so @account & shared pool appear immediately
+            this._autoResolveMissingAccounts();
+        }
+
+        _loadAccountMap() {
+            try {
+                const raw = localStorage.getItem(PAT_ACCOUNTS_KEY);
+                const parsed = raw ? JSON.parse(raw) : {};
+                return parsed && typeof parsed === 'object' ? parsed : {};
+            } catch (_) {
+                return {};
+            }
+        }
+
+        _saveAccountEntry(patTag, info) {
+            if (!patTag || patTag === 'none') return;
+            try {
+                const map = this._loadAccountMap();
+                map[patTag] = { ...(map[patTag] || {}), ...info, updatedAtMs: Date.now() };
+                localStorage.setItem(PAT_ACCOUNTS_KEY, JSON.stringify(map));
+            } catch (_) {}
+        }
+
+        async _autoResolveMissingAccounts() {
+            if (this._isCheckingAll) return;
+            const pats = this._discoverConfiguredPats();
+            const acctMap = this._loadAccountMap();
+            const now = Date.now();
+            const need = pats.filter((p) => {
+                if (this._autoCheckedTags.has(p.tag)) return false;
+                const cached = acctMap[p.tag];
+                return !cached || !cached.updatedAtMs || (now - cached.updatedAtMs) > PAT_ACCOUNT_TTL_MS;
+            });
+            if (!need.length) return;
+            for (const p of need) {
+                this._autoCheckedTags.add(p.tag);
+                await this.checkPatRateLimit(p, { resolveAccount: true });
+            }
+            if (this.isOpen()) this.render();
         }
 
         close() {
@@ -418,7 +460,7 @@
             }));
         }
 
-        async checkPatRateLimit(patEntry) {
+        async checkPatRateLimit(patEntry, opts = {}) {
             if (!patEntry) return;
             const headers = { Accept: 'application/vnd.github+json' };
             if (patEntry.raw) headers.Authorization = `Bearer ${patEntry.raw}`;
@@ -429,6 +471,36 @@
                 });
             } catch (e) {
                 this._checkError = e && e.message ? e.message : 'Network error checking /rate_limit';
+            }
+            // Resolve owning GitHub account (@login) via /user if requested, forced, or uncached/stale
+            if (patEntry.raw && patEntry.tag && patEntry.tag !== 'none') {
+                const acctMap = this._loadAccountMap();
+                const cached = acctMap[patEntry.tag];
+                const stale = !cached || !cached.updatedAtMs || (Date.now() - cached.updatedAtMs) > PAT_ACCOUNT_TTL_MS;
+                if (opts.forceAccount || (opts.resolveAccount !== false && (stale || !cached.login))) {
+                    try {
+                        const uRes = await fetch('https://api.github.com/user?t=' + Date.now(), {
+                            headers,
+                            cache: 'no-store'
+                        });
+                        if (uRes && uRes.ok) {
+                            const u = await uRes.json();
+                            if (u && u.login) {
+                                this._saveAccountEntry(patEntry.tag, {
+                                    login: String(u.login),
+                                    id: Number(u.id || 0),
+                                    type: String(u.type || 'User'),
+                                    status: 200
+                                });
+                            }
+                        } else if (uRes) {
+                            this._saveAccountEntry(patEntry.tag, {
+                                login: (cached && cached.login) || '',
+                                status: Number(uRes.status || 0)
+                            });
+                        }
+                    } catch (_) {}
+                }
             }
         }
 
@@ -444,7 +516,7 @@
                 }
                 const pats = this._discoverConfiguredPats();
                 for (const p of pats) {
-                    await this.checkPatRateLimit(p);
+                    await this.checkPatRateLimit(p, { forceAccount: true });
                 }
                 // Also query unauthenticated core quota (0 quota cost)
                 await this.checkPatRateLimit({ raw: '', tag: 'none' });
@@ -474,9 +546,11 @@
             events1h.forEach((e) => { if (e && e.pat) allPatTags.add(e.pat); });
             allPatTags.add('none');
 
+            const acctMap = this._loadAccountMap();
             const patRows = Array.from(allPatTags).map((tag) => {
                 const cfg = configuredByTag.get(tag) || null;
                 const quota = (detailed.byPat && detailed.byPat[tag]) || null;
+                const acctInfo = tag !== 'none' ? (acctMap[tag] || null) : null;
                 let calls1h = 0;
                 let dups1h = 0;
                 let errs1h = 0;
@@ -493,12 +567,31 @@
                     isAnon: tag === 'none',
                     cfg,
                     quota,
+                    acctInfo,
+                    login: acctInfo && acctInfo.login ? String(acctInfo.login) : '',
                     calls1h,
                     dups1h,
                     errs1h,
                     lastUsedTs
                 };
             }).filter((row) => row.isAnon || row.cfg || row.calls1h > 0 || row.quota);
+
+            // Group PATs by owning GitHub account login to make shared 5,000/hr pools explicit
+            const accountPools = new Map(); // login -> { login, patTags: [], quota }
+            for (const row of patRows) {
+                if (row.isAnon || !row.login) continue;
+                let pool = accountPools.get(row.login);
+                if (!pool) {
+                    pool = { login: row.login, patTags: [], quota: null };
+                    accountPools.set(row.login, pool);
+                }
+                pool.patTags.push(row.tag);
+                if (row.quota && row.quota.limit > 0) {
+                    if (!pool.quota || (row.quota.updatedAtMs || 0) >= (pool.quota.updatedAtMs || 0)) {
+                        pool.quota = row.quota;
+                    }
+                }
+            }
 
             patRows.sort((a, b) => {
                 if (a.isAnon !== b.isAnon) return a.isAnon ? 1 : -1;
@@ -570,6 +663,37 @@
                 return `<span class="gh-badge" style="color:${fg};background:${bg};border-color:${fg}33;">${escapeHtml(src)}</span>`;
             };
 
+            const poolSummaryHtml = (() => {
+                const pools = Array.from(accountPools.values());
+                if (!pools.length) return '';
+                const cards = pools.map((pool) => {
+                    const sharedCount = pool.patTags.length;
+                    const q = pool.quota;
+                    const remStr = (q && q.limit > 0)
+                        ? `${q.remaining.toLocaleString()} / ${q.limit.toLocaleString()} left (${formatResetCountdown(q.resetAtMs) || 'reset soon'})`
+                        : 'click Check All PAT Quotas';
+                    const col = (q && q.limit > 0 && q.remaining < 200) ? 'var(--gh-bad)' : 'var(--gh-ok)';
+                    return `
+                        <div style="padding:6px 9px;border:1px solid var(--gh-bdr);border-radius:6px;background:var(--gh-bg-sub);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <span class="gh-badge" style="color:var(--gh-acc);background:rgba(37,99,235,0.12);">@${escapeHtml(pool.login)}</span>
+                                <span style="font-weight:600;color:${col};">${escapeHtml(remStr)}</span>
+                                ${sharedCount > 1
+                                    ? `<span class="gh-badge" style="color:var(--gh-warn);background:rgba(217,119,6,0.12);" title="All PATs on the same GitHub account share one 5,000/hr quota pool">Shares 1 pool across ${sharedCount} PATs: ${pool.patTags.map((t) => escapeHtml(t)).join(', ')}</span>`
+                                    : `<span style="color:var(--gh-mut);">${escapeHtml(pool.patTags[0])}</span>`}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+                const anyShared = pools.some((p) => p.patTags.length > 1);
+                return `
+                    <div style="margin-bottom:10px;display:flex;flex-direction:column;gap:5px;">
+                        ${cards}
+                        ${anyShared ? `<div style="font-size:10.5px;color:var(--gh-mut);">Note: GitHub enforces the 5,000/hr limit per <b>account</b>, not per PAT — PATs owned by the same user draw from the same 5,000/hr bucket.</div>` : ''}
+                    </div>
+                `;
+            })();
+
             const patTableRows = patRows.map((row) => {
                 const q = row.quota;
                 let remHtml = '<span style="color:var(--gh-mut);">Not polled yet</span>';
@@ -590,6 +714,18 @@
                 const labelText = row.isAnon
                     ? 'Unauthenticated fallback (60/hr IP limit)'
                     : (row.cfg ? row.cfg.sources.join(' · ') : 'Historical / Unlisted PAT');
+                const pool = row.login ? accountPools.get(row.login) : null;
+                const sharedSiblings = pool && pool.patTags.length > 1;
+                let acctCellHtml = '<span style="color:var(--gh-mut);">—</span>';
+                if (row.isAnon) {
+                    acctCellHtml = '<span class="gh-badge" style="color:var(--gh-warn);background:rgba(217,119,6,0.12);">IP Pool (60/hr)</span>';
+                } else if (row.login) {
+                    acctCellHtml = `<span class="gh-badge" style="color:var(--gh-acc);background:rgba(37,99,235,0.12);">@${escapeHtml(row.login)}</span>${sharedSiblings ? ' <span style="font-size:10px;color:var(--gh-mut);" title="Shares account quota with another PAT">(shared)</span>' : ''}`;
+                } else if (row.acctInfo && row.acctInfo.status && row.acctInfo.status !== 200) {
+                    acctCellHtml = `<span style="color:var(--gh-mut);font-size:10.5px;" title="/user returned HTTP ${row.acctInfo.status}">HTTP ${row.acctInfo.status}</span>`;
+                } else if (this._checkingSinglePat === row.tag || this._isCheckingAll) {
+                    acctCellHtml = '<span style="color:var(--gh-mut);font-size:10.5px;">Checking…</span>';
+                }
                 const isSelectedPat = this.selectedPatFilter === row.tag;
                 return `
                     <tr data-pat-row="${escapeHtml(row.tag)}" style="${isSelectedPat ? 'background:rgba(37,99,235,0.10);' : ''}">
@@ -598,7 +734,8 @@
                                 ${row.isAnon ? 'No PAT' : escapeHtml(row.tag)}
                             </button>
                         </td>
-                        <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(labelText)}">
+                        <td style="white-space:nowrap;">${acctCellHtml}</td>
+                        <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(labelText)}">
                             ${escapeHtml(labelText)}
                         </td>
                         <td><b>${row.calls1h}</b>${row.dups1h > 0 ? ` <span style="color:var(--gh-warn);font-size:10.5px;">(${row.dups1h} dup)</span>` : ''}</td>
@@ -713,14 +850,16 @@
                     ${this._checkError ? `<div style="margin-bottom:10px;padding:7px 10px;border-radius:6px;background:rgba(220,38,38,0.12);color:var(--gh-bad);font-weight:600;">${escapeHtml(this._checkError)}</div>` : ''}
                     <div style="margin-bottom:14px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-                            <div style="font-weight:700;font-size:12px;">Configured &amp; Observed PATs (${configuredPats.length} configured${this.selectedPatFilter ? ` · Filtering: <span class="gh-mono">${escapeHtml(this.selectedPatFilter)}</span> <button type="button" id="tv-gh-clear-pat-filter" class="gh-chip" style="margin-left:4px;">Show All PATs</button>` : ''})</div>
-                            <span style="color:var(--gh-mut);font-size:10.5px;">Tokens masked locally · GET /rate_limit consumes 0 core quota · Click any PAT chip to filter its calls</span>
+                            <div style="font-weight:700;font-size:12px;">Configured &amp; Observed PATs (${configuredPats.length} configured${accountPools.size ? ` · ${accountPools.size} ${accountPools.size === 1 ? 'account' : 'accounts'}` : ''}${this.selectedPatFilter ? ` · Filtering: <span class="gh-mono">${escapeHtml(this.selectedPatFilter)}</span> <button type="button" id="tv-gh-clear-pat-filter" class="gh-chip" style="margin-left:4px;">Show All PATs</button>` : ''})</div>
+                            <span style="color:var(--gh-mut);font-size:10.5px;">Tokens masked locally · GET /rate_limit uses 0 quota · Click any PAT chip to filter its calls</span>
                         </div>
-                        <div style="border:1px solid var(--gh-bdr);border-radius:7px;overflow:auto;max-height:210px;">
+                        ${poolSummaryHtml}
+                        <div style="border:1px solid var(--gh-bdr);border-radius:7px;overflow:auto;max-height:220px;">
                             <table>
                                 <thead>
                                     <tr>
                                         <th>PAT (Masked)</th>
+                                        <th>Account</th>
                                         <th>Configured In</th>
                                         <th>Calls (1h)</th>
                                         <th>Errors</th>
@@ -824,7 +963,7 @@
                     this._checkError = '';
                     this.render();
                     try {
-                        await this.checkPatRateLimit(entry);
+                        await this.checkPatRateLimit(entry, { forceAccount: true });
                     } finally {
                         this._checkingSinglePat = '';
                         if (this.isOpen()) this.render();

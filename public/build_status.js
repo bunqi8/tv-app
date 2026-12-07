@@ -1229,7 +1229,7 @@
                     };
                     if (window.TVGitHubApiInspector) openMod();
                     else if (typeof window.TVLazyLoadFeature === 'function') {
-                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh1', { immediate: true }).then(openMod, openMod);
+                        window.TVLazyLoadFeature('features/github_api_inspector.js?v=20261207gh2', { immediate: true }).then(openMod, openMod);
                     }
                 };
             }
@@ -1344,11 +1344,21 @@
             if (!tracker || typeof tracker.getStats !== 'function') return '';
             const s = tracker.getStats();
             const h = s.header;
+            let acctMap = {};
+            try { acctMap = JSON.parse(localStorage.getItem('tv_gh_pat_accounts_v1') || '{}') || {}; } catch (_) {}
+            const activeLogin = h && h.auth && h.pat && acctMap[h.pat] && acctMap[h.pat].login ? `@${acctMap[h.pat].login}` : '';
+            const quotaLabel = h && h.auth ? (activeLogin ? `${activeLogin} · ${h.pat || 'PAT'}` : (h.pat || 'PAT')) : 'No PAT';
             const quotaLine = (h && h.limit)
-                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${h.auth ? (h.pat || 'PAT') : 'No PAT'})`
+                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${quotaLabel})`
                 : 'No headers yet';
             const srcParts = Object.entries(s.bySrc || {}).filter(([, cnt]) => cnt > 0).map(([k, cnt]) => `${k}:${cnt}`).join(' · ') || 'none';
-            const patCount = Object.keys(s.byPat || {}).length;
+            const patTags = Object.keys(s.byPat || {}).filter((t) => t && t !== 'none');
+            const distinctAccts = new Set(patTags.map((t) => acctMap[t] && acctMap[t].login).filter(Boolean));
+            const acctSummary = patTags.length > 1
+                ? (distinctAccts.size > 0
+                    ? ` · ${patTags.length} PATs (${distinctAccts.size} ${distinctAccts.size === 1 ? 'acct' : 'accts'})`
+                    : ` · ${patTags.length} PATs`)
+                : '';
             const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? 'var(--p-err)' : ((h && h.auth) ? 'var(--p-ok)' : 'var(--p-warn)');
 
             return `
@@ -1360,7 +1370,7 @@
                             <button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button>
                         </span>
                     </div>
-                    <div style="color:${quotaColor};font-weight:600;">${quotaLine} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)}${patCount > 1 ? ` · ${patCount} PATs` : ''})</span></div>
+                    <div style="color:${quotaColor};font-weight:600;">${escapeHtml(quotaLine)} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)}${escapeHtml(acctSummary)})</span></div>
                 </div>
             `;
         }
