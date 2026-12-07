@@ -300,6 +300,15 @@
             if (c.right > maxRight) maxRight = c.right;
         }
 
+        // Union entry hover pill bounds so unstaggering a stacked order never leaves the cursor outside the safe zone
+        const origRect = ui._hoveredOrderOrigRect;
+        if (origRect && String(origRect.ticket) === String(ticket)) {
+            if (Number.isFinite(origRect.left) && origRect.left < minLeft) minLeft = origRect.left;
+            if (Number.isFinite(origRect.right) && origRect.right > maxRight) maxRight = origRect.right;
+            if (Number.isFinite(origRect.top) && origRect.top < minTop) minTop = origRect.top;
+            if (Number.isFinite(origRect.bottom) && origRect.bottom > maxBottom) maxBottom = origRect.bottom;
+        }
+
         // Also include exact price->Y coordinates for all order targets so off-screen/unpainted TP/SL anchors still guard corridor
         const isExpanded = Boolean(ui._hoverScaleState && ui._hoverScaleState.isExpanded && !ui._hoverScaleState.restoring);
         if (isExpanded) {
@@ -321,8 +330,8 @@
         if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
         if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
 
-        const padX = isLeft ? (isExpanded ? 72 : 36) : (isExpanded ? 320 : 64);
-        const padY = isExpanded ? 52 : 36;
+        const padX = isLeft ? (isExpanded ? 72 : 56) : (isExpanded ? 320 : 140);
+        const padY = isExpanded ? 52 : 42;
         const corrLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
         const corrRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
         const corrTop = minTop - padY;
@@ -871,12 +880,21 @@
                 : allEntries;
             const primaryT = activeTicket ?? isolateTarget ?? ui._focusedOrderTicket ?? null;
             const specs = collectRailSpecs(ui, entries, primaryT);
-            if (!specs.length) {
+            const hoverTicketForZone = (ui._hoveredOrderTicket != null) ? ui._hoveredOrderTicket : isolateTarget;
+            const hoverPair = hoverTicketForZone != null
+                ? allEntries.find(([t, d]) => d && !d.destroyed && String(t) === String(hoverTicketForZone))
+                : null;
+            const hoverData = hoverPair && hoverPair[1];
+            const hoverEntryAd = hoverData ? (hoverData.posLine || hoverData.line) : null;
+            const hoverSampleM = hoverEntryAd && typeof ui._getLineCanvasHitMetrics === 'function'
+                ? ui._getLineCanvasHitMetrics(hoverEntryAd)
+                : null;
+            if (!specs.length && !hoverSampleM && !(hoverData && ui._hoveredOrderOrigRect)) {
                 if (rail) rail.style.display = 'none';
                 return;
             }
 
-            const sampleM = specs[0].sampleMetric;
+            const sampleM = (specs[0] && specs[0].sampleMetric) || hoverSampleM;
             const canvas = ui._getMainChartPaneCanvas(iframeDoc, sampleM);
             const cRect = canvas && typeof canvas.getBoundingClientRect === 'function'
                 ? canvas.getBoundingClientRect()
@@ -908,34 +926,35 @@
 
             const paneW = Math.max(0, Math.round(cRect.width));
             const paneH = Math.max(0, Math.round(cRect.height));
-            let safeZoneHtml = '';
             const hSt = ui._hoverScaleState;
-            if (hSt && hSt.isExpanded && !hSt.restoring && !hSt.userModifiedScale && isolateTarget != null) {
-                const zb = getOrderCorridorBounds(ui, isolateTarget);
+            let zoneCfg = null;
+            if (hoverTicketForZone != null && !(hSt && hSt.restoring) && !(hSt && hSt.userModifiedScale)) {
+                const zb = getOrderCorridorBounds(ui, hoverTicketForZone);
                 if (zb && paneW > 40 && paneH > 40) {
                     const bx = Math.max(2, Math.round(zb.corrLeft));
-                    const bRight = Math.min(paneW - 2, Math.round(Math.min(paneW - 2, zb.corrRight)));
+                    const bRight = Math.min(paneW - 2, Math.round(zb.corrRight));
                     const by = Math.max(2, Math.round(zb.corrTop));
                     const bBot = Math.min(paneH - 2, Math.round(zb.corrBottom));
                     const bw = bRight - bx;
                     const bh = bBot - by;
                     if (bw >= 24 && bh >= 24) {
                         const spec0 = specs[0];
-                        const baseCol = (spec0 && spec0.sideColor) ? spec0.sideColor : '#2962ff';
+                        const hPosLike = hoverData && (hoverData.pos || (hoverData.ord ? ui._asPositionLikeForOrd(hoverData.ord) : null));
+                        const hBuy = hPosLike ? String(hPosLike.type || 'BUY').toUpperCase().includes('BUY') : true;
+                        const baseCol = (spec0 && spec0.sideColor) ? spec0.sideColor : (hBuy ? '#2962ff' : '#f23645');
                         const isSellTint = String(baseCol).toLowerCase().includes('f23645');
                         const tintRgb = isSellTint ? '242,54,69' : (zb.isLeft ? '245,158,11' : '41,98,255');
-                        const brdCol = `rgba(${tintRgb},${isDark ? '0.44' : '0.36'})`;
-                        const tickCol = `rgba(${tintRgb},${isDark ? '0.75' : '0.68'})`;
-                        const bgCol = `rgba(${tintRgb},${isDark ? '0.028' : '0.020'})`;
-                        const chipBg = isDark ? 'rgba(19,23,34,0.82)' : 'rgba(255,255,255,0.88)';
-                        const chipPos = zb.isLeft ? 'bottom:5px;right:6px;' : 'bottom:5px;left:6px;';
-                        safeZoneHtml = `<div id="tv-hover-safe-zone" style="position:absolute;left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;border:1px dashed ${brdCol};background:${bgCol};border-radius:8px;box-sizing:border-box;pointer-events:none;">
-                            <span style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${tickCol};border-left:2px solid ${tickCol};border-top-left-radius:7px;"></span>
-                            <span style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${tickCol};border-right:2px solid ${tickCol};border-top-right-radius:7px;"></span>
-                            <span style="position:absolute;bottom:-1px;left:-1px;width:8px;height:8px;border-bottom:2px solid ${tickCol};border-left:2px solid ${tickCol};border-bottom-left-radius:7px;"></span>
-                            <span style="position:absolute;bottom:-1px;right:-1px;width:8px;height:8px;border-bottom:2px solid ${tickCol};border-right:2px solid ${tickCol};border-bottom-right-radius:7px;"></span>
-                            <span style="position:absolute;${chipPos}padding:1px 6px;border-radius:4px;background:${chipBg};border:1px solid ${brdCol};color:${tickCol};font-size:9.5px;font-weight:600;line-height:14px;white-space:nowrap;backdrop-filter:blur(3px);">Safe hover zone</span>
-                        </div>`;
+                        zoneCfg = {
+                            ticket: String(hoverTicketForZone),
+                            bx, by, bw, bh,
+                            isLeft: zb.isLeft,
+                            animatingScale: Boolean(hSt && hSt.animRaf != null),
+                            brdCol: `rgba(${tintRgb},${isDark ? '0.44' : '0.36'})`,
+                            tickCol: `rgba(${tintRgb},${isDark ? '0.75' : '0.68'})`,
+                            bgCol: `rgba(${tintRgb},${isDark ? '0.028' : '0.020'})`,
+                            chipBg: isDark ? 'rgba(19,23,34,0.82)' : 'rgba(255,255,255,0.88)',
+                            chipPos: zb.isLeft ? 'bottom:5px;right:6px;' : 'bottom:5px;left:6px;',
+                        };
                     }
                 }
             }
@@ -964,7 +983,60 @@
                 </div>`;
             }).join('');
 
-            rail.innerHTML = safeZoneHtml + renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
+            let zoneEl = rail.querySelector('#tv-hover-safe-zone');
+            let linesEl = rail.querySelector('#tv-order-rail-lines');
+            if (!linesEl) {
+                rail.innerHTML = '';
+                zoneEl = iframeDoc.createElement('div');
+                zoneEl.id = 'tv-hover-safe-zone';
+                zoneEl.style.opacity = '0';
+                zoneEl.style.display = 'none';
+                linesEl = iframeDoc.createElement('div');
+                linesEl.id = 'tv-order-rail-lines';
+                rail.appendChild(zoneEl);
+                rail.appendChild(linesEl);
+            }
+            if (zoneCfg && zoneEl) {
+                const isNewZone = zoneEl.style.display === 'none' || zoneEl.getAttribute('data-ticket') !== zoneCfg.ticket;
+                const geomTrans = zoneCfg.animatingScale
+                    ? 'opacity 0.18s cubic-bezier(.22,1,.36,1)'
+                    : 'opacity 0.18s cubic-bezier(.22,1,.36,1), left 0.2s cubic-bezier(.22,1,.36,1), top 0.2s cubic-bezier(.22,1,.36,1), width 0.2s cubic-bezier(.22,1,.36,1), height 0.2s cubic-bezier(.22,1,.36,1)';
+                if (isNewZone) {
+                    zoneEl.innerHTML = `
+                        <span data-c="tl" style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-top-left-radius:7px;"></span>
+                        <span data-c="tr" style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-top-right-radius:7px;"></span>
+                        <span data-c="bl" style="position:absolute;bottom:-1px;left:-1px;width:8px;height:8px;border-bottom:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-bottom-left-radius:7px;"></span>
+                        <span data-c="br" style="position:absolute;bottom:-1px;right:-1px;width:8px;height:8px;border-bottom:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-bottom-right-radius:7px;"></span>
+                        <span data-c="lbl" style="position:absolute;${zoneCfg.chipPos}padding:1px 6px;border-radius:4px;background:${zoneCfg.chipBg};border:1px solid ${zoneCfg.brdCol};color:${zoneCfg.tickCol};font-size:9.5px;font-weight:600;line-height:14px;white-space:nowrap;">Safe hover zone</span>`;
+                    zoneEl.setAttribute('data-ticket', zoneCfg.ticket);
+                    zoneEl.style.cssText = `position:absolute;left:${zoneCfg.bx}px;top:${zoneCfg.by}px;width:${zoneCfg.bw}px;height:${zoneCfg.bh}px;border:1px dashed ${zoneCfg.brdCol};background:${zoneCfg.bgCol};border-radius:8px;box-sizing:border-box;pointer-events:none;display:block;opacity:0;transition:${geomTrans};`;
+                    const raf = (iframeDoc.defaultView && iframeDoc.defaultView.requestAnimationFrame) || requestAnimationFrame;
+                    raf(() => {
+                        if (zoneEl && zoneEl.getAttribute('data-ticket') === zoneCfg.ticket) {
+                            zoneEl.style.opacity = '1';
+                        }
+                    });
+                } else {
+                    zoneEl.style.transition = geomTrans;
+                    zoneEl.style.display = 'block';
+                    zoneEl.style.left = `${zoneCfg.bx}px`;
+                    zoneEl.style.top = `${zoneCfg.by}px`;
+                    zoneEl.style.width = `${zoneCfg.bw}px`;
+                    zoneEl.style.height = `${zoneCfg.bh}px`;
+                    zoneEl.style.borderColor = zoneCfg.brdCol;
+                    zoneEl.style.background = zoneCfg.bgCol;
+                    zoneEl.style.opacity = '1';
+                }
+            } else if (zoneEl) {
+                zoneEl.removeAttribute('data-ticket');
+                zoneEl.style.display = 'none';
+                zoneEl.style.opacity = '0';
+            }
+            if (!specs.length && !zoneCfg) {
+                rail.style.display = 'none';
+                return;
+            }
+            linesEl.innerHTML = renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
         } catch (_) {}
     }
 
@@ -1933,6 +2005,381 @@
         return true;
     }
 
+    function onChartHoverForGroup(ui, e, iframeDoc) {
+        try {
+            if (!ui || !e || (ui._posDragSession && ui._posDragSession.activated) || ui._isDraggingTargetLine) {
+                if (ui) {
+                    ui._clearOrderHoverDwell();
+                    ui._hideLineHoverProjection();
+                }
+                return;
+            }
+            const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
+            if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
+                if (ui._pendingTargetConfirm || (e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-line-hover-projection'))) {
+                    return;
+                }
+                try {
+                    const ch0 = window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null;
+                    const paneW0 = ch0?._chartWidget?._paneWidgets?.[0];
+                    const cv0 = paneW0 && (typeof paneW0.canvas === 'function' ? paneW0.canvas() : paneW0._canvas);
+                    const r0 = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                    const rightAllow = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 90 : 0;
+                    if (ui._hoveredOrderTicket != null && r0 && e.clientX >= r0.left && e.clientX <= r0.right + rightAllow && e.clientY >= r0.top && e.clientY <= r0.bottom && isInOrderCorridor(ui, ui._hoveredOrderTicket, e.clientX - r0.left, e.clientY - r0.top)) {
+                        ui._clearOrderHoverExit();
+                        return;
+                    }
+                } catch (_) {}
+                ui._clearOrderHoverDwell();
+                ui._clearOrderHoverExit();
+                ui._hoveredLineTarget = null;
+                ui._hideLineHoverProjection();
+                ui._applyChartHoverState(null, null, iframeDoc);
+                return;
+            }
+            const rect = e.target.getBoundingClientRect();
+            const localX = e.clientX - rect.left;
+            const localY = e.clientY - rect.top;
+            let foundTicket = null;
+            let foundAdapter = null;
+            let hoverSource = null;
+            let hoveredQtyTarget = null;
+            let foundStealthTarget = null;
+
+            const activeHoverTicket = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null;
+            const hoverEntries = activeHoverTicket != null
+                ? ui._getAllChartGroupEntries().filter(([t, d]) => {
+                    const pl = d && (d.pos || (d.ord ? ui._asPositionLikeForOrd(d.ord) : null));
+                    const draft = Boolean(pl && (pl.isDraft || String(pl.ticket) === '__DRAFT__'));
+                    return String(t) === activeHoverTicket || draft;
+                })
+                : ui._getAllChartGroupEntries();
+
+            const pass1Entries = [...hoverEntries];
+            if (activeHoverTicket != null) {
+                pass1Entries.sort((a, b) => (String(a[0]) === activeHoverTicket ? -1 : (String(b[0]) === activeHoverTicket ? 1 : 0)));
+            }
+            for (const [ticket, data] of pass1Entries) {
+                if (!data || data.destroyed) continue;
+                const entryAdapter = data.posLine || data.line;
+                const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+                const hitBadge = (adapter) => {
+                    if (!adapter) return { inPill: false, inQty: false };
+                    if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false };
+                    const m = ui._getLineCanvasHitMetrics(adapter);
+                    if (!m || !m.cache) return { inPill: false, inQty: false };
+                    const c = m.cache;
+                    if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 2 || localY > c.bottom + 2) {
+                        return { inPill: false, inQty: false };
+                    }
+                    const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
+                    const inQty = Number.isFinite(c._uiQtyRight)
+                        ? (localX >= c.left && localX < c._uiQtyRight)
+                        : (Number.isFinite(c.bodyRight) && Number.isFinite(c.quantityRight) && localX >= c.bodyRight && localX < c.quantityRight);
+                    return { inPill, inQty };
+                };
+
+                const tpHit = hitBadge(data.tpLine);
+                const slHit = hitBadge(data.slLine);
+                const dynSlHit = hitBadge(data.dynSlLine);
+                const posHit = hitBadge(entryAdapter);
+                const tpArmHit = hitBadge(data.tpArmLine);
+                const slArmHit = hitBadge(data.slArmLine);
+
+                if (tpHit.inPill || slHit.inPill || dynSlHit.inPill || posHit.inPill || tpArmHit.inPill || slArmHit.inPill) {
+                    foundTicket = ticket;
+                    hoverSource = 'pill';
+                    foundAdapter = posHit.inPill ? entryAdapter : (tpHit.inPill ? data.tpLine : (slHit.inPill ? data.slLine : (dynSlHit.inPill ? data.dynSlLine : (tpArmHit.inPill ? data.tpArmLine : data.slArmLine))));
+                }
+                if (!foundStealthTarget && posLike) {
+                    if (tpHit.inPill || tpArmHit.inPill) {
+                        if (ui._resolveStealthTriggerLineInfo(posLike, 'tp')) foundStealthTarget = { ticket, field: 'tp' };
+                    } else if (slHit.inPill || dynSlHit.inPill || slArmHit.inPill) {
+                        if (ui._resolveStealthTriggerLineInfo(posLike, 'sl')) foundStealthTarget = { ticket, field: 'sl' };
+                    }
+                }
+                if (tpHit.inQty && posLike) {
+                    hoveredQtyTarget = { kind: 'tp', data, pos: posLike, lineObj: data.tpLine };
+                    break;
+                }
+                if (slHit.inQty && posLike) {
+                    hoveredQtyTarget = { kind: 'sl', data, pos: posLike, lineObj: data.slLine };
+                    break;
+                }
+                if (dynSlHit.inQty && posLike) {
+                    hoveredQtyTarget = { kind: 'dyn', data, pos: posLike, lineObj: data.dynSlLine };
+                    break;
+                }
+                if (posHit.inQty && data.pos) {
+                    hoveredQtyTarget = { kind: 'pos', data, pos: data.pos, lineObj: data.posLine };
+                    break;
+                }
+                if (foundTicket !== null) break;
+            }
+
+            const activeOrigRect = (ui._hoveredOrderOrigRect && String(ui._hoveredOrderOrigRect.ticket) === String(activeHoverTicket))
+                ? ui._hoveredOrderOrigRect
+                : (ui._hoverScaleState && ui._hoverScaleState.isExpanded && String(ui._hoverScaleState.ticket) === String(activeHoverTicket) ? ui._hoverScaleState.hoverOrigRect : null);
+            if (foundTicket == null && activeHoverTicket != null && activeOrigRect) {
+                const hr = activeOrigRect;
+                const pad = 10;
+                if (localX >= hr.left - pad && localX <= hr.right + pad && localY >= hr.top - pad && localY <= hr.bottom + pad) {
+                    const curM = hr.adapter ? ui._getLineCanvasHitMetrics(hr.adapter) : null;
+                    const curY = curM && Number.isFinite(curM.y) ? curM.y : NaN;
+                    const curCenterX = (curM && curM.cache && Number.isFinite(curM.cache.left) && Number.isFinite(curM.cache.right))
+                        ? (curM.cache.left + curM.cache.right) / 2
+                        : NaN;
+                    const origCenterX = Number.isFinite(hr.centerX) ? hr.centerX : ((hr.left + hr.right) / 2);
+                    if (!Number.isFinite(curY) || Math.abs(curY - hr.centerY) > 6 || !Number.isFinite(curCenterX) || Math.abs(curCenterX - origCenterX) > 6) {
+                        foundTicket = ui._hoveredOrderTicket;
+                        hoverSource = 'pill';
+                        foundAdapter = hr.adapter;
+                    }
+                }
+            }
+
+            if (foundTicket == null && activeHoverTicket != null && isInOrderCorridor(ui, ui._hoveredOrderTicket, localX, localY)) {
+                foundTicket = ui._hoveredOrderTicket;
+                hoverSource = 'corridor';
+            }
+
+            const prevHover = ui._hoveredLineTarget;
+            const sameQtyHover = Boolean(
+                hoveredQtyTarget &&
+                prevHover &&
+                prevHover.kind === hoveredQtyTarget.kind &&
+                String(prevHover.pos ? prevHover.pos.ticket : '') === String(hoveredQtyTarget.pos ? hoveredQtyTarget.pos.ticket : '')
+            );
+            if (!hoveredQtyTarget) {
+                ui._hideLineHoverProjection();
+                ui._hoveredLineTarget = null;
+            } else if (sameQtyHover) {
+                ui._hoveredLineTarget = hoveredQtyTarget;
+                const existingProjEl = document.getElementById('tv-line-hover-projection');
+                if (existingProjEl && existingProjEl.style.display !== 'none') {
+                    ui._renderLineHoverProjection(hoveredQtyTarget);
+                }
+            } else {
+                ui._hideLineHoverProjection();
+                ui._hoveredLineTarget = hoveredQtyTarget;
+                const snap = hoveredQtyTarget;
+                ui._hoverProjTimer = setTimeout(() => {
+                    ui._hoverProjTimer = null;
+                    if (ui._hoveredLineTarget && ui._hoveredLineTarget.kind === snap.kind && String(ui._hoveredLineTarget.pos ? ui._hoveredLineTarget.pos.ticket : '') === String(snap.pos ? snap.pos.ticket : '') && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
+                        ui._renderLineHoverProjection(ui._hoveredLineTarget);
+                    }
+                }, 220);
+            }
+
+            const nextTicketStr = foundTicket != null ? String(foundTicket) : '';
+            const curTicketStr = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '';
+            const nextStealthKey = foundStealthTarget ? `${foundStealthTarget.ticket}:${foundStealthTarget.field}` : '';
+            const curStealthKey = ui._hoveredStealthTarget ? `${ui._hoveredStealthTarget.ticket}:${ui._hoveredStealthTarget.field}` : '';
+
+            if (foundTicket == null && foundStealthTarget == null) {
+                ui._clearOrderHoverDwell();
+                if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) {
+                    ui._clearOrderHoverExit();
+                    return;
+                }
+                if (curTicketStr !== '' || curStealthKey !== '') {
+                    if (!ui._orderHoverExitTimer) {
+                        const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 380 : 260;
+                        ui._orderHoverExitTimer = setTimeout(() => {
+                            ui._orderHoverExitTimer = null;
+                            if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
+                            ui._applyChartHoverState(null, null, iframeDoc, null);
+                        }, exitGraceMs);
+                    }
+                }
+            } else if (curTicketStr === nextTicketStr && (curTicketStr !== '' || curStealthKey === nextStealthKey)) {
+                ui._clearOrderHoverDwell();
+                ui._clearOrderHoverExit();
+                ui._applyChartHoverState(foundTicket, foundStealthTarget, iframeDoc, foundAdapter);
+            } else {
+                ui._clearOrderHoverExit();
+                const effSource = hoverSource || 'pill';
+                const dwellMs = 150;
+                const maxJitter = 12;
+                const p = ui._orderHoverPending;
+                const movedDist = p ? Math.hypot(localX - p.anchorX, localY - p.anchorY) : Infinity;
+                const sameCandidate = Boolean(
+                    p &&
+                    p.ticketStr === nextTicketStr &&
+                    p.stealthKey === nextStealthKey &&
+                    p.hoverSource === effSource
+                );
+                if (!sameCandidate || movedDist > maxJitter) {
+                    ui._clearOrderHoverDwell();
+                    const snapTicket = foundTicket;
+                    const snapStealth = foundStealthTarget;
+                    const snapAdapter = foundAdapter;
+                    ui._orderHoverPending = {
+                        ticketStr: nextTicketStr,
+                        stealthKey: nextStealthKey,
+                        hoverSource: effSource,
+                        anchorX: localX,
+                        anchorY: localY,
+                    };
+                    ui._orderHoverDwellTimer = setTimeout(() => {
+                        ui._orderHoverDwellTimer = null;
+                        ui._orderHoverPending = null;
+                        if (!ui.isMouseOverChart || ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) {
+                            return;
+                        }
+                        ui._applyChartHoverState(snapTicket, snapStealth, iframeDoc, snapAdapter);
+                    }, dwellMs);
+                }
+            }
+        } catch (_) {}
+    }
+
+    function refreshOrderGroupHighlight(ui, iframeDocOverride = null) {
+        if (!ui) return;
+        const entries = ui._getAllChartGroupEntries();
+        const multi = ui._getChartGroupCount() > 1;
+        const dragActiveTicket = (ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket)
+            || ui._draggingTargetTicket
+            || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket)
+            || null;
+        const hoverTicket = ui._hoveredOrderTicket != null ? ui._hoveredOrderTicket : null;
+        const focusedTicket = multi ? ui._focusedOrderTicket : null;
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const isolateTarget = hoverTicket ?? dragActiveTicket ?? null;
+        const isolateExists = isolateTarget != null && entries.some(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget));
+
+        for (const [ticket, data] of entries) {
+            if (!data || data.destroyed) continue;
+            const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+            const isDraft = Boolean(posLike && (posLike.isDraft || String(posLike.ticket) === '__DRAFT__'));
+            let width = 1;
+            let opacity = 1;
+
+            const isHovered = hoverTicket != null && String(ticket) === String(hoverTicket);
+            const isDragActive = dragActiveTicket != null && String(ticket) === String(dragActiveTicket);
+            const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget));
+
+            if (hiddenByHover) {
+                width = 1;
+                opacity = 0;
+            } else if (multi && !isDraft) {
+                const primaryActive = dragActiveTicket ?? focusedTicket;
+                const isFocused = primaryActive != null && String(ticket) === String(primaryActive);
+                if (isHovered || isDragActive || isFocused) {
+                    width = 1;
+                    opacity = 1;
+                } else {
+                    width = 1;
+                    opacity = 0.68;
+                }
+            }
+            const isPend = Boolean(data.isPendingOrderData);
+            const tpNear = !hiddenByHover && !isPend && multi && data.tpLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingTpPrice != null ? data.pendingTpPrice : posLike.tp, 'tp');
+            const slNear = !hiddenByHover && !isPend && multi && data.slLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingSlPrice != null ? data.pendingSlPrice : posLike.sl, 'sl');
+            const dynNear = !hiddenByHover && !isPend && multi && data.dynSlLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingDynSlPrice != null ? data.pendingDynSlPrice : (ui._getDynamicSlRuleForPos(posLike)?.trigger_price || 0), 'dyn_sl');
+            const tpNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:tp`));
+            const slNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:sl`));
+            const dynNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:dyn_sl`));
+            if (!isDraft && (isHovered || isDragActive)) {
+                width = 1;
+                opacity = 1;
+            }
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}`;
+
+            if (data._groupVisKey !== visKey) {
+                data._groupVisKey = visKey;
+                const isBuy = String((posLike && posLike.type) || 'BUY').toUpperCase() === 'BUY';
+                try {
+                    if (data.posLine) {
+                        if (typeof data.posLine.setLineWidth === 'function') data.posLine.setLineWidth(width);
+                        ui._stylePositionLine(data.posLine, isBuy, opacity);
+                        ui._patchLineOrderIdCanvasRenderer(data.posLine, ticket, opacity, 'main');
+                        ui._forceLineRedraw(data.posLine);
+                    }
+                    if (data.line && !isDraft) {
+                        data.line._tvIsEntryLine = true;
+                        if (typeof data.line.setLineWidth === 'function') data.line.setLineWidth(width);
+                        ui._styleOrderTargetLine(data.line, isBuy ? '#2962ff' : '#f23645', opacity);
+                        const pendPillBg = opacity <= 0.01
+                            ? 'rgba(0, 0, 0, 0)'
+                            : (isDark
+                                ? (isBuy ? 'rgba(30, 58, 138, 0.42)' : 'rgba(127, 29, 29, 0.42)')
+                                : (isBuy ? 'rgba(239, 246, 255, 0.96)' : 'rgba(254, 242, 242, 0.96)'));
+                        if (typeof data.line.setBodyBackgroundColor === 'function') data.line.setBodyBackgroundColor(pendPillBg);
+                        ui._patchLineOrderIdCanvasRenderer(data.line, ticket, opacity, 'main');
+                        ui._forceLineRedraw(data.line);
+                    } else if (data.line && isDraft && (!data.line._tvOrderRendererPatched || String(data.line._tvGroupTicket || '') !== String(ticket))) {
+                        ui._patchLineOrderIdCanvasRenderer(data.line, ticket, 1, 'main');
+                        ui._forceLineRedraw(data.line);
+                    }
+                    const tpOp = hiddenByHover ? 0 : (tpNear ? 1 : (tpNext ? 0.95 : opacity));
+                    const slOp = hiddenByHover ? 0 : (slNear ? 1 : (slNext ? 0.95 : opacity));
+                    if (data.tpLine) {
+                        const tpW = tpNear ? 2 : width;
+                        if (typeof data.tpLine.setLineWidth === 'function') data.tpLine.setLineWidth(tpW);
+                        ui._styleOrderTargetLine(data.tpLine, '#089981', tpOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.tpLine, ticket, tpOp, 'tp');
+                        ui._forceLineRedraw(data.tpLine);
+                    }
+                    if (data.slLine) {
+                        const slW = slNear ? 2 : width;
+                        if (typeof data.slLine.setLineWidth === 'function') data.slLine.setLineWidth(slW);
+                        ui._styleOrderTargetLine(data.slLine, '#f97316', slOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.slLine, ticket, slOp, 'sl');
+                        ui._forceLineRedraw(data.slLine);
+                    }
+                    if (data.dynSlLine) {
+                        const dynW = dynNear ? 2 : width;
+                        const dynOp = hiddenByHover ? 0 : (dynNear ? 1 : (dynNext ? 0.95 : opacity));
+                        if (typeof data.dynSlLine.setLineWidth === 'function') data.dynSlLine.setLineWidth(dynW);
+                        ui._styleOrderTargetLine(data.dynSlLine, '#8b5cf6', dynOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.dynSlLine, ticket, dynOp, 'sl');
+                        ui._forceLineRedraw(data.dynSlLine);
+                    }
+                    if (data.projTpLine) {
+                        const projOp = hiddenByHover ? 0 : Math.min(0.82, Math.max(0.32, opacity * 0.85));
+                        if (typeof data.projTpLine.setLineWidth === 'function') data.projTpLine.setLineWidth(1);
+                        ui._styleOrderTargetLine(data.projTpLine, '#0d9488', projOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.projTpLine, ticket, projOp, 'tp');
+                        ui._forceLineRedraw(data.projTpLine);
+                    }
+                    if (data.tpArmLine) {
+                        const tpArmOp = (hiddenByHover || tpOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, tpOp * 0.85));
+                        const tpArmAccent = data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9';
+                        if (typeof data.tpArmLine.setLineWidth === 'function') data.tpArmLine.setLineWidth(1);
+                        ui._styleOrderTargetLine(data.tpArmLine, tpArmAccent, tpArmOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.tpArmLine, ticket, tpArmOp, 'tp');
+                        ui._forceLineRedraw(data.tpArmLine);
+                    }
+                    if (data.slArmLine) {
+                        const slArmOp = (hiddenByHover || slOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, slOp * 0.85));
+                        const slArmAccent = data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b';
+                        if (typeof data.slArmLine.setLineWidth === 'function') data.slArmLine.setLineWidth(1);
+                        ui._styleOrderTargetLine(data.slArmLine, slArmAccent, slArmOp);
+                        ui._patchLineOrderIdCanvasRenderer(data.slArmLine, ticket, slArmOp, 'sl');
+                        ui._forceLineRedraw(data.slArmLine);
+                    }
+                    for (const [decoyAd, decoyColor, decoyRole] of [[data.tpDecoyLine, '#089981', 'tp'], [data.slDecoyLine, '#f97316', 'sl'], [data.dynSlDecoyLine, '#8b5cf6', 'sl']]) {
+                        if (decoyAd && !decoyAd._tvOrderRendererPatched) {
+                            ui._styleOrderTargetLine(decoyAd, decoyColor, 0.58);
+                            ui._patchLineOrderIdCanvasRenderer(decoyAd, ticket, 0.58, decoyRole);
+                            ui._forceLineRedraw(decoyAd);
+                        }
+                    }
+                } catch (_) {}
+            }
+        }
+        const iframeDoc = ui._resolveIframeDoc(iframeDocOverride);
+        const oldTags = iframeDoc ? iframeDoc.getElementById('tv-order-group-tags') : null;
+        if (oldTags) oldTags.style.display = 'none';
+        const activePendingTicket = (dragActiveTicket != null && ui.nativeOrderLines && ui.nativeOrderLines.has(dragActiveTicket))
+            ? dragActiveTicket
+            : ((hoverTicket != null && ui.nativeOrderLines && ui.nativeOrderLines.has(hoverTicket)) ? hoverTicket : null);
+        const bracketTicket = activePendingTicket
+            ?? (dragActiveTicket ?? hoverTicket ?? (multi ? focusedTicket : null) ?? (ui._hoveredStealthTarget ? ui._hoveredStealthTarget.ticket : null));
+        ui._renderOrderGroupBracket(iframeDoc, bracketTicket);
+    }
+
     window.TVHoverPriceScale = {
         sync,
         cancel,
@@ -1954,5 +2401,7 @@
         handleTouchDragStart,
         handleTouchDragMove,
         handleTouchDragEnd,
+        onChartHoverForGroup,
+        refreshOrderGroupHighlight,
     };
 })();
