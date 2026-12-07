@@ -941,20 +941,28 @@
                 pillText = `⚠ ${remote.short_sha || compactSha}`;
             }
 
-            this.pill.style.borderColor = st.border;
+            const mm = (bridgeAllowed && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.getMismatchState === 'function')
+                ? window.TVBranchSwitcher.getMismatchState(this, curBranch, loaded, be)
+                : null;
+            const hasMm = Boolean(mm && mm.isMismatch);
+            const pillDot = (hasMm && st.kind !== 'reload_needed') ? '#f59e0b' : st.dot;
+
+            this.pill.style.borderColor = hasMm ? '#f59e0b' : st.border;
+            this.pill.style.background = hasMm ? 'rgba(217, 119, 6, 0.28)' : 'rgba(19, 23, 34, 0.9)';
+            this.pill.style.boxShadow = hasMm ? '0 0 10px rgba(245, 158, 11, 0.42)' : '0 2px 8px rgba(0,0,0,0.28)';
             this.pill.style.padding = '2px 8px';
             this.pill.style.height = '20px';
             this.pill.style.gap = '5px';
             this.pill.style.animation = st.kind === 'reload_needed'
                 ? 'tvCommitPulseBlue 1.6s infinite'
                 : (isProgressKind ? 'tvCommitPulseAmber 1.8s infinite' : 'none');
-            this.pill.title = `${st.headline}${beShort ? ` | Bridge: ${beShort}` : ''} (Click for details)`;
+            this.pill.title = `${hasMm ? `Branch mismatch: UI ${mm.feBranch} vs Bridge ${mm.beBranch} | ` : ''}${st.headline}${beShort ? ` | Bridge: ${beShort}` : ''} (Click for details)`;
             this.pill.innerHTML = `
-                <span style="width:7px;height:7px;border-radius:50%;background:${st.dot};box-shadow:0 0 6px ${st.dot};display:inline-block;flex-shrink:0;"></span>
+                <span style="width:7px;height:7px;border-radius:50%;background:${pillDot};box-shadow:0 0 6px ${pillDot};display:inline-block;flex-shrink:0;"></span>
                 <span style="font-size:10.5px;font-weight:700;color:#e5e7eb;white-space:nowrap;">${escapeHtml(pillText)}</span>
             `;
 
-            this.renderAlertBanner(st, loaded, live, remote, wf);
+            this.renderAlertBanner(st, loaded, live, remote, wf, mm);
             this.syncPosition();
             if (this.isPopoverOpen && this.popover) {
                 this.renderPopover(st);
@@ -969,18 +977,18 @@
             } catch (_) {}
         }
 
-        renderAlertBanner(st, loaded, live, remote, wf) {
+        renderAlertBanner(st, loaded, live, remote, wf, mm = null) {
             if (!this.alertBanner) return;
             const b = this.alertBanner;
             const alertKey = `${st.kind}:${live.short_sha || remote.short_sha || ''}`;
+            const suppressedPrimary = Boolean(st.kind === 'current' || st.kind === 'fallback' || (this._dismissedAlertKey && this._dismissedAlertKey === alertKey));
 
-            if (st.kind === 'current' || st.kind === 'fallback' || (this._dismissedAlertKey && this._dismissedAlertKey === alertKey && st.kind !== 'reload_needed')) {
-                b.style.display = 'none';
-                b.style.animation = 'none';
-                this._syncDockLayoutAfterBanner();
-                return;
-            }
-            if (st.kind === 'reload_needed' && this._dismissedAlertKey === alertKey) {
+            if (suppressedPrimary) {
+                if (mm && mm.isMismatch && !mm.dismissed && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderMismatchBanner === 'function') {
+                    window.TVBranchSwitcher.renderMismatchBanner(b, mm, this);
+                    this._syncDockLayoutAfterBanner();
+                    return;
+                }
                 b.style.display = 'none';
                 b.style.animation = 'none';
                 this._syncDockLayoutAfterBanner();
