@@ -602,6 +602,7 @@
                     minPrefix: Number(parsed.minPrefix) || 19,
                     newPrefix: Number(parsed.newPrefix) || 24,
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
+                    dismissedIp: '',
                 };
             } catch (_) {
                 return def;
@@ -803,8 +804,8 @@
                     this.state.lastObservedIps = res.observed;
                     this.state.lastProxyHint = res.proxyHint;
                     this.state.lastCheckedAt = Date.now();
-                    if (prev && prev !== ip) {
-                        // Clear dismissal only when IP actually changes
+                    if (manual || (prev && prev !== ip)) {
+                        // Re-show toast on manual check or actual IP change
                         this.state.dismissedIp = '';
                     }
                     this._saveState();
@@ -1050,7 +1051,8 @@
                     #tv-oci-ip-popover {
                         left: 10px;
                         right: 10px;
-                        bottom: calc(42px + env(safe-area-inset-bottom, 0px));
+                        bottom: 44px;
+                        bottom: calc(44px + env(safe-area-inset-bottom, 0px));
                         width: auto;
                         max-width: none;
                         transform: none;
@@ -1058,7 +1060,8 @@
                     #tv-oci-ip-alert-banner {
                         left: 10px;
                         right: 10px;
-                        bottom: calc(42px + env(safe-area-inset-bottom, 0px));
+                        bottom: 44px;
+                        bottom: calc(44px + env(safe-area-inset-bottom, 0px));
                         width: auto;
                         max-width: none;
                         transform: none;
@@ -1476,16 +1479,16 @@
             }
 
             const mCidr = q('#tv-oci-mode-cidr');
-            if (mCidr) mCidr.onclick = () => { this.state.mode = 'cidr'; this._saveState(); this.render(); };
+            if (mCidr) mCidr.onclick = () => { this.state.mode = 'cidr'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
             const mStrict = q('#tv-oci-mode-strict');
-            if (mStrict) mStrict.onclick = () => { this.state.mode = 'strict'; this._saveState(); this.render(); };
+            if (mStrict) mStrict.onclick = () => { this.state.mode = 'strict'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
 
             const intSel = q('#tv-oci-interval');
             if (intSel) intSel.onchange = () => { this.state.checkIntervalMin = Number(intSel.value); this._saveState(); };
             const mpSel = q('#tv-oci-minpref');
-            if (mpSel) mpSel.onchange = () => { this.state.minPrefix = Number(mpSel.value); this._saveState(); this.render(); };
+            if (mpSel) mpSel.onchange = () => { this.state.minPrefix = Number(mpSel.value); this.state.dismissedIp = ''; this._saveState(); this.render(); };
             const portsInp = q('#tv-oci-ports');
-            if (portsInp) portsInp.onchange = () => { this.state.targetPorts = portsInp.value.trim() || '22,3389'; this._saveState(); this.render(); };
+            if (portsInp) portsInp.onchange = () => { this.state.targetPorts = portsInp.value.trim() || '22,3389'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
 
             this.pop.querySelectorAll('.tv-oci-del-rule').forEach((btn) => {
                 btn.onclick = () => {
