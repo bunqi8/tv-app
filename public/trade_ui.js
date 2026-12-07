@@ -1467,14 +1467,8 @@
                 }
                 .tv-dom-wrap {
                     display: flex !important;
-                    align-items: stretch !important;
+                    align-items: center !important;
                     gap: 3px !important;
-                }
-                .tv-dom-btn-mkt {
-                    width: 34px !important;
-                    height: auto !important;
-                    align-self: stretch !important;
-                    font-weight: 800 !important;
                 }
                 .tv-dom-matrix {
                     display: flex !important;
@@ -1590,6 +1584,12 @@
                 }
                 .tv-dom-action-btn:active {
                     transform: scale(0.97) !important;
+                }
+                .tv-dom-btn-mkt {
+                    width: 34px !important;
+                    height: 26px !important;
+                    align-self: center !important;
+                    font-weight: 800 !important;
                 }
                 .tv-dom-btn-sell {
                     background: rgba(242, 54, 69, 0.10) !important;

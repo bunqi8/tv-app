@@ -866,7 +866,8 @@
             const buildPageUrl = wf.html_url || remote.html_url || live.html_url || `https://github.com/${getRepoSlug(this)}/actions`;
             const buildLinkLabel = wf.run_number ? `↗ Build #${escapeHtml(wf.run_number)}` : '↗ Build';
             const buildLinkHtml = `<a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" title="Open build page in new tab" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">${buildLinkLabel}</a>`;
-            const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">↓ Behind</button>`;
+            const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>`;
+            const closeBtnHtml = (t = 'Dismiss') => `<button id="tv-commit-banner-close" type="button" title="${t}" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>`;
             if (st.kind === 'reload_needed') {
                 b.style.background = '#1e3a8a';
                 b.style.borderTop = '1px solid #3b82f6';
@@ -882,7 +883,7 @@
                         ${buildLinkHtml}
                         <button id="tv-commit-banner-details" type="button" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Details</button>
                         ${behindBtnHtml}
-                        <button id="tv-commit-banner-close" type="button" title="Dismiss" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
+                        ${closeBtnHtml()}
                     </div>
                 `;
             } else if (st.kind === 'deploying_newer' || st.kind === 'pending_newer') {
@@ -900,7 +901,7 @@
                         <button id="tv-commit-banner-check" type="button" style="background:#fef3c7;color:#78350f;border:none;border-radius:4px;padding:3px 8px;font-weight:800;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
                         <button id="tv-commit-banner-reload" type="button" title="Reload intermediate build ${escapeHtml(live.short_sha || '')} now" style="background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.3);border-radius:4px;padding:2px 7px;font-weight:600;font-size:10.5px;cursor:pointer;white-space:nowrap;">Reload ${escapeHtml(live.short_sha || '')}</button>
                         ${behindBtnHtml}
-                        <button id="tv-commit-banner-close" type="button" title="Minimize alert" style="background:none;border:none;color:rgba(255,255,255,0.75);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
+                        ${closeBtnHtml('Minimize alert')}
                     </div>
                 `;
             } else if (st.kind === 'deploying' || st.kind === 'pending_pages') {
@@ -916,7 +917,7 @@
                         ${buildLinkHtml}
                         <button id="tv-commit-banner-check" type="button" style="background:rgba(255,255,255,0.14);color:#fef3c7;border:1px solid rgba(251,191,36,0.55);border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;cursor:pointer;white-space:nowrap;">↻ Check</button>
                         ${behindBtnHtml}
-                        <button id="tv-commit-banner-close" type="button" title="Minimize alert" style="background:none;border:none;color:rgba(255,255,255,0.75);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
+                        ${closeBtnHtml('Minimize alert')}
                     </div>
                 `;
             } else if (st.kind === 'deploy_failed') {
@@ -930,7 +931,7 @@
                     <div class="tv-cb-actions">
                         <a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" style="background:#ffffff;color:#991b1b;border-radius:4px;padding:2px 8px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">Logs</a>
                         ${behindBtnHtml}
-                        <button id="tv-commit-banner-close" type="button" title="Dismiss" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>
+                        ${closeBtnHtml()}
                     </div>
                 `;
             }

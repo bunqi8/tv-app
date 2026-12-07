@@ -2397,7 +2397,7 @@
                                 ${activeScriptTextMode ? `<button id="tv-oci-ban-copy-script" type="button" class="oci-btn-primary">${scriptLabel}</button>` : ''}
                                 <button id="tv-oci-ban-synced" type="button" class="oci-btn-flat">Mark Synced</button>
                                 <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
-                                <button id="tv-oci-ban-layer" type="button" class="oci-btn-flat" title="Send behind open windows after reading">↓ Behind</button>
+                                <button id="tv-oci-ban-layer" type="button" title="Send behind open windows after reading" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>
                                 <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
                             </div>
                         `;

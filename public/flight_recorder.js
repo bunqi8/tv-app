@@ -1489,83 +1489,7 @@
             if (!document.head || document.getElementById('tv-unified-notice-styles')) return;
             const st = document.createElement('style');
             st.id = 'tv-unified-notice-styles';
-            st.textContent = `
-                @keyframes tvNbShrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-                @keyframes tvNbEnter {
-                    0% { transform: translateY(8px) scale(0.985); opacity: 0; }
-                    100% { transform: translateY(0) scale(1); opacity: 1; }
-                }
-                @keyframes tvNbAttention {
-                    0% { box-shadow: 0 0 0 0 var(--tv-nb-ring, rgba(41,98,255,0.45)), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.16)); }
-                    55% { box-shadow: 0 0 0 4px var(--tv-nb-ring, rgba(41,98,255,0.22)), 0 6px 20px var(--tv-nb-glow, rgba(15,23,42,0.28)); }
-                    100% { box-shadow: 0 0 0 0 rgba(0,0,0,0), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.18)); }
-                }
-                #tv-top-notice-hub, #tv-back-notice-hub {
-                    position: fixed; bottom: 40px; left: 12px; right: 12px; width: auto;
-                    display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
-                    pointer-events: none; font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
-                }
-                #tv-top-notice-hub { z-index: 2147483647; }
-                #tv-back-notice-hub { z-index: 5; }
-                #tv-app-notice-stack {
-                    display: flex; flex-direction: column; gap: 6px; align-items: inherit;
-                    width: 100%; max-width: 100%; pointer-events: none;
-                }
-                #tv-top-notice-hub > *:not(#tv-app-notice-stack),
-                #tv-back-notice-hub > *:not(#tv-app-notice-stack),
-                .tv-nb-bar {
-                    pointer-events: auto !important; position: relative !important; top: auto !important; bottom: auto !important;
-                    left: auto !important; right: auto !important; margin: 0 !important;
-                    width: fit-content !important; max-width: 100% !important; border-radius: 8px !important; box-sizing: border-box !important;
-                }
-                #tv-back-notice-hub .tv-nb-bar, #tv-back-notice-hub #tv-commit-alert-banner, #tv-back-notice-hub #tv-oci-ip-alert-banner { opacity: 0.82 !important; }
-                .tv-nb-bar {
-                    display: flex; align-items: center; justify-content: space-between;
-                    gap: 10px; padding: 7px 12px; min-height: 34px; overflow: hidden;
-                    font-size: 12px; line-height: 1.3; opacity: 0;
-                    transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
-                    animation: tvNbEnter 0.22s ease-out forwards;
-                }
-                @media (max-width: 720px) {
-                    #tv-top-notice-hub, #tv-back-notice-hub { left: 8px; right: 8px; align-items: center; }
-                }
-                .tv-nb-bar.tv-nb-pulse {
-                    animation: tvNbEnter 0.22s ease-out forwards, tvNbAttention 0.9s ease-out 2;
-                }
-                .tv-nb-msg { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
-                .tv-nb-ico {
-                    display: inline-flex; align-items: center; justify-content: center;
-                    width: 22px; height: 22px; border-radius: 6px; font-size: 11.5px; font-weight: 800; flex-shrink: 0;
-                }
-                .tv-nb-badge {
-                    font-size: 9.5px; font-weight: 800; letter-spacing: 0.45px; text-transform: uppercase;
-                    padding: 2px 7px; border-radius: 4px; flex-shrink: 0;
-                }
-                .tv-nb-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-                .tv-nb-bar:hover .tv-nb-text { white-space: normal; word-break: break-word; }
-                .tv-nb-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
-                .tv-nb-btn {
-                    border: 1px solid transparent; border-radius: 5px; padding: 3px 9px;
-                    font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
-                    transition: transform 0.08s ease, filter 0.14s ease, box-shadow 0.14s ease;
-                }
-                .tv-nb-btn:hover { filter: brightness(1.08); box-shadow: 0 1px 4px rgba(0,0,0,0.2); transform: translateY(-0.5px); }
-                .tv-nb-btn:active { transform: translateY(1px) scale(0.95) !important; filter: brightness(0.9); box-shadow: none; }
-                .tv-nb-close {
-                    background: none; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px;
-                    line-height: 1; opacity: 0.72; border-radius: 4px; transition: transform 0.08s ease, background-color 0.14s ease, opacity 0.14s ease;
-                }
-                .tv-nb-close:hover { opacity: 1; background: rgba(128,128,128,0.18); }
-                .tv-nb-close:active { transform: scale(0.9); }
-                #tv-fr-hud-pill:hover { filter: brightness(0.96); }
-                #tv-fr-hud-pill:active { transform: translateY(1px) scale(0.95); }
-                .tv-nb-progress {
-                    position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px;
-                    transform-origin: left center; opacity: 0.72; pointer-events: none;
-                }
-                .tv-nb-bar:hover .tv-nb-progress { animation-play-state: paused !important; opacity: 1; }
-                @media (max-width: 720px) { .tv-nb-bar { padding: 6px 9px; margin: 4px 6px; width: calc(100% - 12px); gap: 6px; font-size: 11px; min-height: 34px; } }
-            `;
+            st.textContent = `@keyframes tvNbShrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}@keyframes tvNbEnter{0%{transform:translateY(8px) scale(0.985);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}@keyframes tvNbAttention{0%{box-shadow:0 0 0 0 var(--tv-nb-ring,rgba(41,98,255,0.45)),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.16))}55%{box-shadow:0 0 0 4px var(--tv-nb-ring,rgba(41,98,255,0.22)),0 6px 20px var(--tv-nb-glow,rgba(15,23,42,0.28))}100%{box-shadow:0 0 0 0 rgba(0,0,0,0),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.18))}}#tv-top-notice-hub,#tv-back-notice-hub{position:fixed;bottom:40px;left:12px;right:12px;width:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif}#tv-top-notice-hub{z-index:2147483647}#tv-back-notice-hub{z-index:5}#tv-app-notice-stack{display:flex;flex-direction:column;gap:6px;align-items:inherit;width:100%;max-width:100%;pointer-events:none}#tv-top-notice-hub>*:not(#tv-app-notice-stack),#tv-back-notice-hub>*:not(#tv-app-notice-stack),.tv-nb-bar{pointer-events:auto!important;position:relative!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;margin:0!important;width:fit-content!important;max-width:100%!important;border-radius:8px!important;box-sizing:border-box!important}#tv-back-notice-hub .tv-nb-bar,#tv-back-notice-hub #tv-commit-alert-banner,#tv-back-notice-hub #tv-oci-ip-alert-banner{opacity:0.82!important}.tv-nb-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;min-height:34px;overflow:hidden;font-size:12px;line-height:1.3;opacity:0;transition:opacity 0.18s ease,background-color 0.18s ease,transform 0.18s ease;animation:tvNbEnter 0.22s ease-out forwards}@media(max-width:720px){#tv-top-notice-hub,#tv-back-notice-hub{left:8px;right:8px;align-items:center}.tv-nb-bar{padding:6px 9px;margin:4px 6px;width:calc(100% - 12px);gap:6px;font-size:11px;min-height:34px}}.tv-nb-bar.tv-nb-pulse{animation:tvNbEnter 0.22s ease-out forwards,tvNbAttention 0.9s ease-out 2}.tv-nb-msg{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;overflow:hidden}.tv-nb-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;font-size:11.5px;font-weight:800;flex-shrink:0}.tv-nb-badge{font-size:9.5px;font-weight:800;letter-spacing:0.45px;text-transform:uppercase;padding:2px 7px;border-radius:4px;flex-shrink:0}.tv-nb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.tv-nb-bar:hover .tv-nb-text{white-space:normal;word-break:break-word}.tv-nb-actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}.tv-nb-btn{border:1px solid transparent;border-radius:5px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;transition:transform 0.08s ease,filter 0.14s ease,box-shadow 0.14s ease}.tv-nb-btn:hover{filter:brightness(1.08);box-shadow:0 1px 4px rgba(0,0,0,0.2);transform:translateY(-0.5px)}.tv-nb-btn:active{transform:translateY(1px) scale(0.95)!important;filter:brightness(0.9);box-shadow:none}.tv-nb-close,.tv-nb-icon{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;line-height:1;opacity:0.72;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;transition:transform 0.08s ease,background-color 0.14s ease,opacity 0.14s ease}.tv-nb-close:hover,.tv-nb-icon:hover{opacity:1;background:rgba(128,128,128,0.18)}.tv-nb-close:active,.tv-nb-icon:active{transform:scale(0.9)}.tv-nb-icon.active{opacity:1;background:rgba(128,128,128,0.22)}#tv-fr-hud-pill:hover{filter:brightness(0.96)}#tv-fr-hud-pill:active{transform:translateY(1px) scale(0.95)}.tv-nb-progress{position:absolute;left:0;right:0;bottom:0;height:2.5px;transform-origin:left center;opacity:0.72;pointer-events:none}.tv-nb-bar:hover .tv-nb-progress{animation-play-state:paused!important;opacity:1}`;
             document.head.appendChild(st);
         };
         const ensureHub = (behind = false) => {
@@ -1582,14 +1506,23 @@
             return hub;
         };
         const behindState = new Set();
+        const mkSvg = (d, fill = 'none', rot = 0) => `<svg width="12" height="12" viewBox="0 0 16 16" fill="${fill}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"${rot ? ` style="transform:rotate(${rot}deg)"` : ''}><path d="${d}"/></svg>`;
+        const ICO_BEHIND = mkSvg('M8 2v9M4.5 7.5 8 11l3.5-3.5M3 13.5h10');
+        const ICO_FRONT = mkSvg('M8 14V5M4.5 8.5 8 5l3.5 3.5M3 2.5h10');
+        const mkPinSvg = (pinned) => mkSvg('M5.5 2.5h5l-.8 3.8 2 2.2v1.2H4.3V8.5l2-2.2zM8 9.7v4.3', pinned ? 'currentColor' : 'none', pinned ? 0 : -28);
+        const applyLayerBtn = (btn, behind) => {
+            if (!btn) return;
+            const t = behind ? 'Bring back on top of windows' : 'Send behind open windows after reading';
+            btn.setAttribute('data-layer-btn', '1');
+            btn.innerHTML = behind ? ICO_FRONT : ICO_BEHIND;
+            btn.title = t;
+            btn.setAttribute('aria-label', t);
+        };
         const setElBehind = (el, behind, btn) => {
             if (!el) return;
             const hub = ensureHub(Boolean(behind));
             if (hub && el.parentElement !== hub) hub.appendChild(el);
-            if (btn) {
-                btn.textContent = behind ? '↑ Front' : '↓ Behind';
-                btn.title = behind ? 'Bring notification back on top of windows' : 'Send behind open windows after reading';
-            }
+            applyLayerBtn(btn, Boolean(behind));
         };
         const placeBanner = (el, alertKey, behindBtn) => {
             if (!el) return;
@@ -1628,7 +1561,7 @@
             if (!bar) return;
             const prev = bar.querySelector('.tv-nb-progress');
             if (prev) prev.remove();
-            if (!(Number(durationMs) > 0)) return;
+            if (bar.getAttribute('data-pinned') === '1' || !(Number(durationMs) > 0)) return;
             const prog = document.createElement('div');
             prog.className = 'tv-nb-progress';
             prog.style.background = accent;
@@ -1638,7 +1571,7 @@
         const scheduleBarDismiss = (key) => {
             clearBarTimer(key);
             const st = barStates.get(key);
-            if (!st || st.hovered || !(Number(st.durationMs) > 0)) return;
+            if (!st || st.hovered || st.pinned || !(Number(st.durationMs) > 0)) return;
             st.timerId = setTimeout(() => dismiss(key), Number(st.durationMs));
         };
         const dismiss = (id) => {
@@ -1691,7 +1624,7 @@
 
             if (!bar) {
                 if (!id) {
-                    const transients = Array.from(document.querySelectorAll('.tv-nb-bar[data-transient="1"]'));
+                    const transients = Array.from(document.querySelectorAll('.tv-nb-bar[data-transient="1"]:not([data-pinned="1"])'));
                     while (transients.length >= 2) {
                         const old = transients.shift();
                         const oid = old.getAttribute('data-notice-id');
@@ -1717,15 +1650,17 @@
                     const cur = barStates.get(key);
                     if (cur) {
                         cur.hovered = false;
-                        restartBarProgress(bar, cur.durationMs, cur.accent || pal.accent);
-                        scheduleBarDismiss(key);
+                        if (!cur.pinned) {
+                            restartBarProgress(bar, cur.durationMs, cur.accent || pal.accent);
+                            scheduleBarDismiss(key);
+                        }
                     }
                 };
                 stack.appendChild(bar);
-                st = { durationMs: requestedMs, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
+                st = { durationMs: requestedMs, hovered: false, pinned: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
                 barStates.set(key, st);
             } else if (!st) {
-                st = { durationMs: requestedMs, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
+                st = { durationMs: requestedMs, hovered: false, pinned: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
                 barStates.set(key, st);
             }
             st.accent = pal.accent;
@@ -1823,25 +1758,47 @@
                     actWrap.appendChild(b);
                 });
             }
+            const pinBtn = document.createElement('button');
+            pinBtn.type = 'button';
+            pinBtn.setAttribute('data-pin-btn', '1');
+            const updPin = (pinned) => {
+                pinBtn.className = `tv-nb-icon${pinned ? ' active' : ''}`;
+                pinBtn.style.color = pinned ? pal.accent : pal.text;
+                pinBtn.innerHTML = mkPinSvg(pinned);
+                const t = pinned ? 'Unpin notification (resume auto-dismiss)' : 'Pin notification (keep visible until closed)';
+                pinBtn.title = t;
+                pinBtn.setAttribute('aria-label', t);
+                bar.setAttribute('data-pinned', pinned ? '1' : '0');
+            };
+            updPin(Boolean(st.pinned));
+            pinBtn.onclick = (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                st.pinned = !st.pinned;
+                updPin(st.pinned);
+                if (st.pinned) {
+                    clearBarTimer(key);
+                    const p = bar.querySelector('.tv-nb-progress');
+                    if (p) p.remove();
+                } else {
+                    restartBarProgress(bar, st.durationMs, st.accent || pal.accent);
+                    scheduleBarDismiss(key);
+                }
+            };
+            actWrap.appendChild(pinBtn);
+
             const layerBtn = document.createElement('button');
             layerBtn.type = 'button';
-            layerBtn.className = 'tv-nb-btn';
-            layerBtn.style.background = pal.btnBg;
-            layerBtn.style.borderColor = pal.btnBorder;
-            layerBtn.style.color = pal.btnText;
-            const updLayer = (behind) => {
-                layerBtn.textContent = behind ? '↑ Front' : '↓ Behind';
-                layerBtn.title = behind ? 'Bring back on top of windows' : 'Send behind open windows after reading';
-            };
+            layerBtn.className = 'tv-nb-icon';
+            layerBtn.style.color = pal.text;
             const nbLayerKey = 'nb:' + key;
-            updLayer(behindState.has(nbLayerKey));
+            applyLayerBtn(layerBtn, behindState.has(nbLayerKey));
             layerBtn.onclick = (ev) => {
                 if (ev && ev.stopPropagation) ev.stopPropagation();
                 const next = !behindState.has(nbLayerKey);
                 if (next) behindState.add(nbLayerKey); else behindState.delete(nbLayerKey);
                 if (next) { const bHub = ensureHub(true); if (bHub) bHub.appendChild(bar); }
                 else { const s = getStack(); if (s) s.appendChild(bar); }
-                updLayer(next);
+                applyLayerBtn(layerBtn, next);
             };
             actWrap.appendChild(layerBtn);
 
