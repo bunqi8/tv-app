@@ -517,7 +517,7 @@
             const clean = [];
             let source = '';
             for (const ln of lines) {
-                if (ln === 'Error' || ln.includes('flight_recorder.js')) continue;
+                if (ln === 'Error' || ln.includes('flight_recorder.js') || ln.includes('_tvStaleSourceWarnGuard')) continue;
                 const pretty = ln
                     .replace(/https?:\/\/[^/\s]+\/tv-app\/previews\/[^/\s]+\//g, '')
                     .replace(/https?:\/\/[^/\s]+\/tv-app\//g, '')
@@ -614,7 +614,7 @@
             const norm = { ...errObj, level, time: now, count: Number(errObj.count || 1) };
             const last = this.errors.length ? this.errors[this.errors.length - 1] : null;
             let entryId = '';
-            if (last && last.type === norm.type && last.message === norm.message && (now - Number(last.time || 0)) < 60000) {
+            if (last && last.type === norm.type && last.message === norm.message && (now - Number(last.time || 0)) < 1500) {
                 last.count = Number(last.count || 1) + 1;
                 last.time = now;
                 entryId = last.id;
@@ -1154,7 +1154,7 @@
                 window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
                 return;
             }
-            const src = 'features/flight_recorder_modal.js?v=20261207frm4';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm5';
             const done = () => {
                 if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
                     window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
@@ -1410,7 +1410,7 @@
             }
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261207frm4';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm5';
             const done = () => {
                 this._loadingModal = false;
                 if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {

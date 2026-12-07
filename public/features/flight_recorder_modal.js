@@ -4,15 +4,53 @@
 (function (window) {
     'use strict';
 
+    const SOURCE_CACHE = new Map();
     const STATE = {
         filter: 'all', // 'all' | 'error' | 'warn'
         search: '',
         sizeMode: 'auto', // 'auto' | 'compact' | 'wide'
         expandedIds: new Set(),
         userCollapsedIds: new Set(),
+        sourceVisibleIds: new Set(),
         autoExpandedLatestId: '',
         consoleHint: ''
     };
+
+    function parseSourceLoc(srcStr) {
+        const m = String(srcStr || '').match(/([^\s(/]+\.m?js):(\d+)(?::(\d+))?/i);
+        if (!m) return null;
+        return { file: m[1], line: Number(m[2]), col: Number(m[3] || 0) };
+    }
+
+    async function fetchSourceSnippet(loc) {
+        if (!loc || !loc.file || !Number.isFinite(loc.line)) return null;
+        let text = SOURCE_CACHE.get(loc.file);
+        if (text === undefined) {
+            const base = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
+            const candidates = loc.file.startsWith('features/') ? [`${base}${loc.file}`] : [`${base}${loc.file}`, `${base}features/${loc.file}`];
+            text = null;
+            for (const u of candidates) {
+                try {
+                    const res = await fetch(u);
+                    if (res && res.ok) {
+                        text = await res.text();
+                        break;
+                    }
+                } catch (_) {}
+            }
+            SOURCE_CACHE.set(loc.file, text);
+        }
+        if (!text) return null;
+        const lines = text.split('\n');
+        const idx = Math.max(0, Math.min(lines.length - 1, loc.line - 1));
+        const start = Math.max(0, idx - 4);
+        const end = Math.min(lines.length, idx + 5);
+        return {
+            file: loc.file,
+            line: loc.line,
+            slice: lines.slice(start, end).map((txt, i) => ({ num: start + i + 1, txt, hit: (start + i + 1) === loc.line }))
+        };
+    }
 
     function escapeHtml(str) {
         return String(str == null ? '' : str)
@@ -257,7 +295,8 @@
                                     ${entry.source ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--fr-acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(entry.source)}</span>` : ''}
                                 </div>
                                 <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                                    <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Send log + objects to Browser DevTools Console" style="padding:2px 7px;font-size:10px;">&gt;_ Console</button>
+                                    ${parseSourceLoc(entry.source || entry.stack) ? `<button type="button" class="fr-btn-sm" data-code-id="${escapeHtml(id)}" title="Show the exact source code lines where this logged">${STATE.sourceVisibleIds.has(id) ? 'Hide Code' : '{ } Code'}</button>` : ''}
+                                    <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Print log + objects into Browser DevTools Console (press Cmd+Opt+J / F12)" style="padding:2px 7px;font-size:10px;">Print to DevTools</button>
                                     <button type="button" class="fr-btn-sm" data-copy-id="${escapeHtml(id)}" style="padding:2px 7px;font-size:10px;">Copy</button>
                                     <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;margin-left:2px;">${formatClock(entry.time)}</span>
                                 </div>
@@ -267,6 +306,8 @@
                         ${isExpanded ? `
                             <div class="fr-log-detail">
                                 <pre class="fr-pre">${escapeHtml(msgFormatted)}</pre>
+                                ${cnt > 1 ? `<div style="font-size:10px;color:var(--fr-mut);">Repeated <b>${cnt}</b> times within 1.5s (grouped to reduce noise).</div>` : ''}
+                                ${STATE.sourceVisibleIds.has(id) ? `<div class="fr-code-slot" data-code-slot="${escapeHtml(id)}" style="font-size:10.5px;color:var(--fr-mut);">Loading source…</div>` : ''}
                                 ${entry.stack ? `<div><div style="font-size:10px;font-weight:600;color:var(--fr-mut);margin-bottom:3px;">Stack Trace</div><pre class="fr-pre" style="max-height:130px;font-size:10.5px;color:var(--fr-mut);">${escapeHtml(entry.stack)}</pre></div>` : ''}
                             </div>
                         ` : ''}
@@ -295,7 +336,7 @@
 
                 <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${allLogs.length})</button>
+                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${counts.errCount + counts.warnCount})</button>
                         <button type="button" class="fr-chip ${STATE.filter === 'error' ? 'active' : ''}" data-fr-filter="error">Errors (${counts.errCount})</button>
                         <button type="button" class="fr-chip ${STATE.filter === 'warn' ? 'active' : ''}" data-fr-filter="warn">Warnings (${counts.warnCount})</button>
                     </div>
@@ -421,13 +462,44 @@
             };
         });
 
+        modal.querySelectorAll('[data-code-id]').forEach((btn) => {
+            btn.onclick = (ev) => {
+                ev.stopPropagation();
+                const id = btn.getAttribute('data-code-id');
+                if (STATE.sourceVisibleIds.has(id)) {
+                    STATE.sourceVisibleIds.delete(id);
+                } else {
+                    STATE.sourceVisibleIds.add(id);
+                    STATE.expandedIds.add(id);
+                    STATE.userCollapsedIds.delete(id);
+                }
+                renderInspectorContents(fr, modal);
+            };
+        });
+
+        modal.querySelectorAll('[data-code-slot]').forEach(async (slot) => {
+            const id = slot.getAttribute('data-code-slot');
+            const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
+            const loc = entry && parseSourceLoc(entry.source || entry.stack);
+            const snip = await fetchSourceSnippet(loc);
+            if (!document.body.contains(slot)) return;
+            if (!snip) {
+                slot.textContent = `Source snippet unavailable for ${loc ? loc.file : 'script'}.`;
+                return;
+            }
+            const linesHtml = snip.slice.map((row) =>
+                `<div style="padding:1px 6px;${row.hit ? 'background:rgba(245,158,11,0.22);font-weight:700;' : ''}">${row.hit ? '▶ ' : '  '}<span style="color:var(--fr-mut);user-select:none;">${String(row.num).padStart(4, ' ')} | </span>${escapeHtml(row.txt)}</div>`
+            ).join('');
+            slot.innerHTML = `<div style="font-size:10px;font-weight:600;color:var(--fr-mut);margin-bottom:3px;">Source: ${escapeHtml(snip.file)}:${snip.line}</div><pre class="fr-pre" style="max-height:150px;padding:4px 2px;">${linesHtml}</pre>`;
+        });
+
         modal.querySelectorAll('[data-replay-id]').forEach((btn) => {
             btn.onclick = (ev) => {
                 ev.stopPropagation();
                 const id = btn.getAttribute('data-replay-id');
                 const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
                 if (replayEntryToConsole(fr, entry)) {
-                    STATE.consoleHint = 'Sent to Browser Console — press ⌥⌘J (Mac) / Ctrl+Shift+J / F12 to inspect in DevTools.';
+                    STATE.consoleHint = 'Printed to Browser Console (web pages cannot force DevTools open — press ⌥⌘J / Ctrl+Shift+J / F12 to view, or click { } Code to view the line here).';
                     renderInspectorContents(fr, modal);
                 }
             };

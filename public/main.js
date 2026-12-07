@@ -562,7 +562,7 @@ function bootWidget() {
         if (!window._warnGuardedForStaleSource) {
             window._warnGuardedForStaleSource = true;
             const origWarn = console.warn;
-            console.warn = function(...args) {
+            console.warn = function _tvStaleSourceWarnGuard(...args) {
                 if (typeof args[0] === 'string' && args[0].indexOf("Can't find a source with id:") !== -1) {
                     return;
                 }
