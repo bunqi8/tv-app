@@ -1017,18 +1017,19 @@
         mountTab(id) {
             const target = this.tabs.get(id);
             if (!target) return;
+            const targetSlot = this.slots.get(id);
             for (const [tid, slot] of this.slots.entries()) {
+                if (tid === id) continue;
+                slot.classList.remove('active');
                 const t = this.tabs.get(tid);
-                if (tid === id) {
-                    slot.classList.add('active');
-                    if (t && typeof t.mount === 'function') {
-                        try { t.mount(slot, this); } catch (err) { console.error(`[TVBottomDock] mount ${tid}:`, err); }
-                    }
-                } else {
-                    slot.classList.remove('active');
-                    if (t && typeof t.unmount === 'function') {
-                        try { t.unmount(slot, this); } catch (_) {}
-                    }
+                if (t && typeof t.unmount === 'function') {
+                    try { t.unmount(slot, this); } catch (_) {}
+                }
+            }
+            if (targetSlot) {
+                targetSlot.classList.add('active');
+                if (typeof target.mount === 'function') {
+                    try { target.mount(targetSlot, this); } catch (err) { console.error(`[TVBottomDock] mount ${id}:`, err); }
                 }
             }
         }
@@ -1042,7 +1043,9 @@
                 this.userSelectedTabId = targetId;
                 this._inspectingUnavailableTabId = this.isTabAvailable(targetId) ? null : targetId;
             }
-            const wasSame = this.isOpen && this.activeTabId === targetId;
+            const targetSlot = this.slots.get(targetId);
+            const slotIsActive = Boolean(targetSlot && targetSlot.classList.contains('active'));
+            const wasSame = this.isOpen && this.activeTabId === targetId && slotIsActive;
             this.activeTabId = targetId;
             this.isOpen = true;
             if (!wasSame) {
