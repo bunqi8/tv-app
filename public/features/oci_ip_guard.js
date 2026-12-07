@@ -567,7 +567,123 @@
             lastProxyHint: false,
             lastCheckedAt: 0,
             dismissedIp: '',
+            securityListOcid: '',
+            scriptUse24: false,
         };
+    }
+
+    /**
+     * Generates an append-only Oracle Cloud Shell script that preserves 100% of existing
+     * ingress-security-rules and appends only missing TCP rules for the given CIDR(s) and ports.
+     */
+    function generateCloudShellAppendScript({ cidrs = [], targetPorts = '22,3389', securityListOcid = '' } = {}) {
+        const cleanCidrs = [];
+        for (const c of cidrs) {
+            const p = parseCidr(c);
+            if (p && !cleanCidrs.includes(p.cidr)) cleanCidrs.push(p.cidr);
+        }
+        if (cleanCidrs.length === 0) return '';
+
+        const pSpec = parsePortSpec(targetPorts);
+        const portRanges = pSpec.all
+            ? [[null, null]]
+            : (pSpec.ranges.length > 0 ? pSpec.ranges : [[22, 22], [3389, 3389]]);
+
+        const targetsPy = cleanCidrs.flatMap((c) =>
+            portRanges.map(([lo, hi]) => `(${JSON.stringify(c)}, ${lo === null ? 'None' : lo}, ${hi === null ? 'None' : hi})`)
+        ).join(', ');
+
+        const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(securityListOcid || '').trim())
+            ? String(securityListOcid).trim()
+            : '';
+
+        return [
+            'bash <<\'OCI_APPEND_EOF\'',
+            'set -euo pipefail',
+            `SL_OCID=${JSON.stringify(cleanOcid)}`,
+            'python3 - "$SL_OCID" <<\'PYEOF\'',
+            'import ipaddress, json, os, subprocess, sys, tempfile',
+            `TARGETS = [${targetsPy}]`,
+            'def run_oci(args):',
+            '    out = subprocess.check_output(["oci"] + args + ["--output", "json"], text=True)',
+            '    return json.loads(out) if out.strip() else {}',
+            'sl_id = sys.argv[1].strip()',
+            'if not sl_id:',
+            '    tenancy = os.environ.get("OCI_TENANCY", "").strip()',
+            '    comps = [tenancy] if tenancy else []',
+            '    if tenancy:',
+            '        try:',
+            '            sub = run_oci(["iam", "compartment", "list", "--compartment-id", tenancy, "--compartment-id-in-subtree", "true", "--access-level", "ACCESSIBLE", "--all"]).get("data", [])',
+            '            comps += [c["id"] for c in sub if c.get("lifecycle-state") == "ACTIVE" and c.get("id")]',
+            '        except Exception:',
+            '            pass',
+            '    sls = []',
+            '    seen = set()',
+            '    for cid in comps:',
+            '        try:',
+            '            for s in run_oci(["network", "security-list", "list", "--compartment-id", cid, "--all"]).get("data", []):',
+            '                if s.get("lifecycle-state") == "AVAILABLE" and s["id"] not in seen:',
+            '                    seen.add(s["id"]); sls.append(s)',
+            '        except Exception:',
+            '            pass',
+            '    if not sls:',
+            '        raise SystemExit("No Security Lists found. Pass Security List OCID.")',
+            '    if len(sls) == 1:',
+            '        sl_id = sls[0]["id"]',
+            '        print(f"Selected: {sls[0].get(\'display-name\')} ({sl_id})")',
+            '    else:',
+            '        for idx, s in enumerate(sls, 1):',
+            '            print(f"[{idx}] {s.get(\'display-name\')} ({s[\'id\']})")',
+            '        pick = int(input("Pick Security List number: ").strip()) - 1',
+            '        sl_id = sls[pick]["id"]',
+            'cur = run_oci(["network", "security-list", "get", "--security-list-id", sl_id]).get("data", {})',
+            'existing = list(cur.get("ingress-security-rules") or [])',
+            'def covers(rule, net, lo, hi):',
+            '    if rule.get("source-type") not in (None, "CIDR_BLOCK") or not rule.get("source"):',
+            '        return False',
+            '    proto = str(rule.get("protocol", "")).lower()',
+            '    if proto not in ("6", "all"):',
+            '        return False',
+            '    try:',
+            '        rnet = ipaddress.ip_network(rule["source"], strict=False)',
+            '    except Exception:',
+            '        return False',
+            '    if not net.subnet_of(rnet):',
+            '        return False',
+            '    if proto == "all":',
+            '        return True',
+            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
+            '    if not dpr:',
+            '        return True',
+            '    if lo is None:',
+            '        return False',
+            '    return int(dpr.get("min", 0)) <= lo and hi <= int(dpr.get("max", 0))',
+            'added = []',
+            'for cidr, lo, hi in TARGETS:',
+            '    net = ipaddress.ip_network(cidr, strict=False)',
+            '    if any(covers(r, net, lo, hi) for r in existing):',
+            '        continue',
+            '    rule = {"description": "Added via TV OCI Guard", "is-stateless": False, "protocol": "6", "source": cidr, "source-type": "CIDR_BLOCK"}',
+            '    if lo is not None:',
+            '        rule["tcp-options"] = {"destination-port-range": {"min": int(lo), "max": int(hi)}}',
+            '    existing.append(rule)',
+            '    added.append(f"{cidr} port {lo}-{hi}" if lo is not None else f"{cidr} all TCP")',
+            'if not added:',
+            '    print("All target rules already covered in OCI; 0 changes made.")',
+            '    sys.exit(0)',
+            'print(f"Preserving {len(existing)-len(added)} existing rule(s); appending {len(added)}: {added}")',
+            'with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:',
+            '    json.dump(existing, tf)',
+            '    tmp_path = tf.name',
+            'try:',
+            '    subprocess.check_call(["oci", "network", "security-list", "update", "--security-list-id", sl_id, "--ingress-security-rules", f"file://{tmp_path}", "--force"])',
+            '    print("OCI Security List updated (existing rules preserved).")',
+            'finally:',
+            '    if os.path.exists(tmp_path):',
+            '        os.remove(tmp_path)',
+            'PYEOF',
+            'OCI_APPEND_EOF',
+        ].join('\n');
     }
 
     class OciIpGuard {
@@ -575,6 +691,7 @@
             this.state = this._loadState();
             this.isPopoverOpen = false;
             this.isEditingRules = false;
+            this.isScriptOpen = false;
             this.isChecking = false;
             this.lastStatusMsg = '';
             this._lastNetworkTriggerAt = 0;
@@ -1268,7 +1385,9 @@
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(txt);
                 }
-                this.lastStatusMsg = `Copied ${label}: ${txt}`;
+                this.lastStatusMsg = (txt && (txt.includes('\n') || txt.length > 64))
+                    ? `Copied ${label}. Paste in OCI Console → Cloud Shell.`
+                    : `Copied ${label}: ${txt}`;
                 this.render();
             } catch (_) {}
         }
@@ -1407,6 +1526,17 @@
                     `;
                 }
 
+                const appendScriptTarget = (evalRes.mode === 'strict' || !this.state.scriptUse24)
+                    ? (this.state.lastIp ? `${this.state.lastIp}/32` : '')
+                    : (this.state.lastIp ? parseCidr(`${this.state.lastIp}/24`).cidr : '');
+                const appendScriptText = appendScriptTarget
+                    ? generateCloudShellAppendScript({
+                        cidrs: [appendScriptTarget],
+                        targetPorts: this.state.targetPorts || '22,3389',
+                        securityListOcid: this.state.securityListOcid || '',
+                    })
+                    : '';
+
                 let suggestHtml = '';
                 if (evalRes.hasIp && evalRes.allowed === false) {
                     if (evalRes.mode === 'strict') {
@@ -1417,6 +1547,7 @@
                                     <button id="tv-oci-add-exact" type="button" class="oci-btn-primary">+ Add ${this._esc(evalRes.currentIp)}/32</button>
                                     ${evalRes.replacedList ? `<button id="tv-oci-replace-exact" type="button" class="oci-btn-flat">Replace ${this._esc(evalRes.replacedTarget.cidr)}</button>` : ''}
                                     <button id="tv-oci-copy-exact" type="button" class="oci-btn-flat">Copy /32</button>
+                                    ${appendScriptText ? `<button id="tv-oci-copy-script-top" type="button" class="oci-btn-flat">Copy OCI Script</button>` : ''}
                                 </div>
                             </div>
                         `;
@@ -1431,6 +1562,7 @@
                                     ` : ''}
                                     <button id="tv-oci-apply-new" type="button" class="oci-btn-flat">+ Add ${this._esc(evalRes.newRule.cidr)}</button>
                                     <button id="tv-oci-copy-new" type="button" class="oci-btn-flat">Copy New</button>
+                                    ${appendScriptText ? `<button id="tv-oci-copy-script-top" type="button" class="oci-btn-flat">Copy OCI Script</button>` : ''}
                                 </div>
                             </div>
                         `;
@@ -1508,6 +1640,32 @@
                         </div>
                     ` : ''}
 
+                    ${appendScriptText ? `
+                        <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
+                            <summary style="width:100%;justify-content:space-between;font-weight:600;">
+                                <span>OCI Cloud Shell Script (Append-Only)</span>
+                                <span><code>${this._esc(appendScriptTarget)}</code> ▾</span>
+                            </summary>
+                            <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-muted);">
+                                    <span>Adds missing rule without deleting existing rules.</span>
+                                    ${evalRes.mode !== 'strict' ? `
+                                        <div class="oci-seg">
+                                            <button id="tv-oci-sc-32" type="button" class="${!this.state.scriptUse24 ? 'active' : ''}">/32</button>
+                                            <button id="tv-oci-sc-24" type="button" class="${this.state.scriptUse24 ? 'active' : ''}">/24</button>
+                                        </div>
+                                    ` : ''}
+                                </div>
+                                <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (auto-detects in Cloud Shell)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
+                                <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(appendScriptText)}</textarea>
+                                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                                    <span style="font-size:10px;color:var(--oci-muted);">Paste into OCI Console → Cloud Shell (&gt;_).</span>
+                                    <button id="tv-oci-copy-script" type="button" class="oci-btn-primary">Copy Script</button>
+                                </div>
+                            </div>
+                        </details>
+                    ` : ''}
+
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);font-size:10.5px;color:var(--oci-muted);">
                         <label style="display:inline-flex;align-items:center;gap:4px;">Auto
                             <select id="tv-oci-interval" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
@@ -1534,11 +1692,11 @@
                     ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
                 `;
 
-                this._bindPopoverEvents(evalRes);
+                this._bindPopoverEvents(evalRes, appendScriptText);
             }
         }
 
-        _bindPopoverEvents(evalRes) {
+        _bindPopoverEvents(evalRes, appendScriptText = '') {
             const q = (sel) => this.pop.querySelector(sel);
             const closeBtn = q('#tv-oci-pop-close');
             if (closeBtn) closeBtn.onclick = () => this.togglePopover(false);
@@ -1583,6 +1741,23 @@
             });
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
+            if (appendScriptText) {
+                const copySc = () => this._copyText(appendScriptText, 'OCI Cloud Shell Script');
+                bind('#tv-oci-copy-script-top', copySc);
+                bind('#tv-oci-copy-script', copySc);
+            }
+            const scDet = q('#tv-oci-script-det');
+            if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
+            bind('#tv-oci-sc-32', () => { this.state.scriptUse24 = false; this._saveState(); this.render(); });
+            bind('#tv-oci-sc-24', () => { this.state.scriptUse24 = true; this._saveState(); this.render(); });
+            const slInp = q('#tv-oci-sl-ocid');
+            if (slInp) {
+                slInp.onchange = () => {
+                    this.state.securityListOcid = slInp.value.trim();
+                    this._saveState();
+                    this.render();
+                };
+            }
             if (evalRes.bestMerge) {
                 bind('#tv-oci-apply-merge', () => this._applyRuleList(evalRes.bestMerge.resulting, `Expanded to ${evalRes.bestMerge.merged.cidr}`));
                 bind('#tv-oci-copy-merge', () => this._copyText(evalRes.bestMerge.merged.cidr, 'CIDR'));
@@ -1652,6 +1827,7 @@
         consolidateRules,
         parseOciOrPlainInput,
         evaluateGuardState,
+        generateCloudShellAppendScript,
     };
 
     if (typeof document !== 'undefined' && typeof window !== 'undefined') {
