@@ -936,7 +936,7 @@ const _tvAppBootOnLoad = function() {
                 .catch(() => { window.__tvBottomDockFailed = true; });
             if (!window.__tvOciGuardStarted) {
                 window.__tvOciGuardStarted = true;
-                window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21', { immediate: true }).catch(() => {})
+                window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
                     .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci24', { immediate: true }))
                     .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
                     .catch(() => {});

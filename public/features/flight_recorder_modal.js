@@ -16,29 +16,72 @@
         consoleHint: ''
     };
 
-    function parseSourceLoc(srcStr) {
-        const m = String(srcStr || '').match(/([^\s(/]+\.m?js):(\d+)(?::(\d+))?/i);
-        if (!m) return null;
-        return { file: m[1], line: Number(m[2]), col: Number(m[3] || 0) };
+    function parseSourceLoc(srcStr, stackStr) {
+        const stackMatch = String(stackStr || '').match(/((?:features\/)?[^\s(/]+\.m?js):(\d+)(?::(\d+))?/i);
+        const srcMatch = String(srcStr || '').match(/((?:features\/)?[^\s(/]+\.m?js):(\d+)(?::(\d+))?/i);
+        if (!srcMatch && !stackMatch) return null;
+        const picked = (stackMatch && (!srcMatch || (!srcMatch[1].includes('/') && stackMatch[1].includes('/')))) ? stackMatch : (srcMatch || stackMatch);
+        return { file: picked[1], line: Number(picked[2]), col: Number(picked[3] || 0) };
+    }
+
+    function resolveManifestRelPath(filePath, base) {
+        const clean = String(filePath || '').replace(/^\/+/, '');
+        if (!clean || clean.includes('/')) return clean;
+        try {
+            const snap = JSON.parse(localStorage.getItem('tv_asset_manifest_snap_v1::' + base) || 'null');
+            const files = snap && snap.files;
+            if (files && typeof files === 'object') {
+                if (files[clean]) return clean;
+                if (files[`features/${clean}`]) return `features/${clean}`;
+            }
+        } catch (_) {}
+        return clean;
+    }
+
+    async function readScriptFromIdbCache(relPath, base) {
+        if (typeof indexedDB === 'undefined') return null;
+        try {
+            const snap = JSON.parse(localStorage.getItem('tv_asset_manifest_snap_v1::' + base) || 'null');
+            const sha = snap && snap.files && snap.files[relPath];
+            if (!sha) return null;
+            const db = await new Promise((resolve) => {
+                const req = indexedDB.open('tv_asset_cache_v1', 1);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = req.onblocked = () => resolve(null);
+            });
+            if (!db || !db.objectStoreNames.contains('scripts')) return null;
+            const hit = await new Promise((resolve) => {
+                const tx = db.transaction('scripts', 'readonly');
+                const getReq = tx.objectStore('scripts').get(`${relPath}@${sha}`);
+                getReq.onsuccess = () => resolve(getReq.result || null);
+                getReq.onerror = () => resolve(null);
+            });
+            return (hit && typeof hit.code === 'string' && hit.code.length > 0) ? hit.code : null;
+        } catch (_) {
+            return null;
+        }
     }
 
     async function fetchSourceSnippet(loc) {
         if (!loc || !loc.file || !Number.isFinite(loc.line)) return null;
-        let text = SOURCE_CACHE.get(loc.file);
+        const base = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
+        const relFile = resolveManifestRelPath(loc.file, base);
+        let text = SOURCE_CACHE.get(relFile);
         if (text === undefined) {
-            const base = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
-            const candidates = loc.file.startsWith('features/') ? [`${base}${loc.file}`] : [`${base}${loc.file}`, `${base}features/${loc.file}`];
-            text = null;
-            for (const u of candidates) {
-                try {
-                    const res = await fetch(u, { _tvFrSilent: true });
-                    if (res && res.ok) {
-                        text = await res.text();
-                        break;
-                    }
-                } catch (_) {}
+            text = await readScriptFromIdbCache(relFile, base);
+            if (text === null) {
+                const candidates = relFile.includes('/') ? [`${base}${relFile}`] : [`${base}${relFile}`, `${base}features/${relFile}`];
+                for (const u of candidates) {
+                    try {
+                        const res = await fetch(u, { _tvFrSilent: true });
+                        if (res && res.ok) {
+                            text = await res.text();
+                            break;
+                        }
+                    } catch (_) {}
+                }
             }
-            SOURCE_CACHE.set(loc.file, text);
+            SOURCE_CACHE.set(relFile, text);
         }
         if (!text) return null;
         const lines = text.split('\n');
@@ -46,7 +89,7 @@
         const start = Math.max(0, idx - 4);
         const end = Math.min(lines.length, idx + 5);
         return {
-            file: loc.file,
+            file: relFile,
             line: loc.line,
             slice: lines.slice(start, end).map((txt, i) => ({ num: start + i + 1, txt, hit: (start + i + 1) === loc.line }))
         };
@@ -295,7 +338,7 @@
                                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                                     <span style="font-size:10px;color:var(--fr-mut);">${cnt > 1 ? `Grouped <b>×${cnt}</b> (${timeSpan})` : `Logged at ${timeSpan}`}${entry.source ? ` · <code>${escapeHtml(entry.source)}</code>` : ''}</span>
                                     <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-                                        ${parseSourceLoc(entry.source || entry.stack) ? `<button type="button" class="fr-btn-sm" data-code-id="${escapeHtml(id)}" title="Show exact source code lines">${STATE.sourceVisibleIds.has(id) ? 'Hide Code' : '{ } Code'}</button>` : ''}
+                                        ${parseSourceLoc(entry.source, entry.stack) ? `<button type="button" class="fr-btn-sm" data-code-id="${escapeHtml(id)}" title="Show exact source code lines">${STATE.sourceVisibleIds.has(id) ? 'Hide Code' : '{ } Code'}</button>` : ''}
                                         <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Print log into Browser DevTools Console" style="padding:2px 7px;font-size:10px;">Print to DevTools</button>
                                         <button type="button" class="fr-btn-sm" data-copy-id="${escapeHtml(id)}" style="padding:2px 7px;font-size:10px;">Copy</button>
                                     </div>
@@ -474,7 +517,7 @@
         modal.querySelectorAll('[data-code-slot]').forEach(async (slot) => {
             const id = slot.getAttribute('data-code-slot');
             const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
-            const loc = entry && parseSourceLoc(entry.source || entry.stack);
+            const loc = entry && parseSourceLoc(entry.source, entry.stack);
             const snip = await fetchSourceSnippet(loc);
             if (!document.body.contains(slot)) return;
             if (!snip) {

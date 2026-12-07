@@ -599,10 +599,6 @@
                 }
                 if ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher) {
                     await window.TVBranchSwitcher.fetchPreviews(Boolean(force));
-                    if (this.isPopoverOpen && this.bridgeBuild && Date.now() >= this.rateLimitedUntil) {
-                        const beTokens = resolvedGhTokens || await this._resolveGitHubTokens();
-                        await window.TVBranchSwitcher.fetchBackendRemoteCommit(this.bridgeBuild, beTokens, Boolean(force));
-                    }
                 }
             } finally {
                 this.lastCheckedAt = Date.now();

@@ -389,6 +389,13 @@
         return { ips, cidrs };
     }
 
+    async function withGistWriteLock(cleanId, fn) {
+        if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+            return navigator.locks.request(`tv_oci_vault_gist_${cleanId}`, fn);
+        }
+        return fn();
+    }
+
     async function gistRequest(url, { method = 'GET', token = '', body = null } = {}) {
         const headers = { 'Accept': 'application/vnd.github+json' };
         if (token && String(token).trim()) {
@@ -405,7 +412,9 @@
         });
         if (!res.ok) {
             const errTxt = await res.text().catch(() => '');
-            throw new Error(`GitHub Gist HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 120)}` : ''}`);
+            const err = new Error(`GitHub Gist HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 120)}` : ''}`);
+            err.status = res.status;
+            throw err;
         }
         return res.json();
     }
@@ -500,32 +509,44 @@
             return { skipped: true, pushedIps: [], pushedCidrs: [], pendingCount: 0, pubJwk: cachedPubJwk };
         }
 
-        const doc = await fetchVaultHeader({ gistId: cleanId, token: tok });
-        const pubJwk = doc.pubJwk || cachedPubJwk;
-        const sealed = await sealPayload(pubJwk, safePayload, liveIp);
+        return withGistWriteLock(cleanId, async () => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const doc = await fetchVaultHeader({ gistId: cleanId, token: tok });
+                const pubJwk = doc.pubJwk || cachedPubJwk;
+                const sealed = await sealPayload(pubJwk, safePayload, liveIp);
 
-        const nextChunks = [...(doc.sealedChunks || []), sealed];
-        if (nextChunks.length > MAX_SEALED_CHUNKS) {
-            nextChunks.splice(0, nextChunks.length - MAX_SEALED_CHUNKS);
-        }
-        const nextDoc = {
-            ...doc,
-            pubJwk,
-            sealedChunks: nextChunks,
-            updatedAt: Date.now(),
-        };
-        await gistRequest(`https://api.github.com/gists/${encodeURIComponent(cleanId)}`, {
-            method: 'PATCH',
-            token: tok,
-            body: { files: { [VAULT_FILENAME]: { content: JSON.stringify(nextDoc, null, 2) } } },
+                const nextChunks = [...(doc.sealedChunks || []), sealed];
+                if (nextChunks.length > MAX_SEALED_CHUNKS) {
+                    nextChunks.splice(0, nextChunks.length - MAX_SEALED_CHUNKS);
+                }
+                const nextDoc = {
+                    ...doc,
+                    pubJwk,
+                    sealedChunks: nextChunks,
+                    updatedAt: Date.now(),
+                };
+                try {
+                    await gistRequest(`https://api.github.com/gists/${encodeURIComponent(cleanId)}`, {
+                        method: 'PATCH',
+                        token: tok,
+                        body: { files: { [VAULT_FILENAME]: { content: JSON.stringify(nextDoc, null, 2) } } },
+                    });
+                    return {
+                        skipped: false,
+                        pushedIps: safePayload.ips.map((x) => x.ip),
+                        pushedCidrs: safePayload.cidrs.map((x) => x.cidr),
+                        pendingCount: nextChunks.length,
+                        pubJwk,
+                    };
+                } catch (err) {
+                    if (err && err.status === 409 && attempt < 2) {
+                        await new Promise((r) => setTimeout(r, 350 + Math.floor(Math.random() * 350)));
+                        continue;
+                    }
+                    throw err;
+                }
+            }
         });
-        return {
-            skipped: false,
-            pushedIps: safePayload.ips.map((x) => x.ip),
-            pushedCidrs: safePayload.cidrs.map((x) => x.cidr),
-            pendingCount: nextChunks.length,
-            pubJwk,
-        };
     }
 
     /**
@@ -535,54 +556,66 @@
     async function unlockAndCompactGistVault({ gistId, token = '', password = '', cachedPrivKey = null, liveIp = '', extraRecords = [] }) {
         const cleanId = String(gistId || '').trim();
         if (!cleanId) throw new Error('Vault Gist ID missing.');
-        const doc = await fetchVaultHeader({ gistId: cleanId, token });
-        const privKey = cachedPrivKey || await unwrapPrivateKey(doc.encPriv, password);
+        return withGistWriteLock(cleanId, async () => {
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const doc = await fetchVaultHeader({ gistId: cleanId, token });
+                const privKey = cachedPrivKey || await unwrapPrivateKey(doc.encPriv, password);
 
-        const records = [];
-        if (doc.baseBlob) {
-            const b = await openPayload(privKey, doc.baseBlob);
-            if (b) records.push(b);
-        }
-        for (const chunk of (doc.sealedChunks || [])) {
-            const c = await openPayload(privKey, chunk);
-            if (c) records.push(c);
-        }
-        for (const ex of (extraRecords || [])) {
-            if (ex) records.push(ex);
-        }
+                const records = [];
+                if (doc.baseBlob) {
+                    const b = await openPayload(privKey, doc.baseBlob);
+                    if (b) records.push(b);
+                }
+                for (const chunk of (doc.sealedChunks || [])) {
+                    const c = await openPayload(privKey, chunk);
+                    if (c) records.push(c);
+                }
+                for (const ex of (extraRecords || [])) {
+                    if (ex) records.push(ex);
+                }
 
-        const fullHistory = mergeVaultRecords(records, '');
-        const compactForCloud = mergeVaultRecords([fullHistory], liveIp);
-        let compacted = false;
-        const needsCompact = (doc.sealedChunks || []).length > 0 || (extraRecords || []).length > 0 ||
-            (liveIp && fullHistory.ips.some((x) => x.ip === String(liveIp).trim()));
-        if (needsCompact && token && String(token).trim()) {
-            const newBase = (compactForCloud.ips.length > 0 || compactForCloud.cidrs.length > 0)
-                ? await sealPayload(doc.pubJwk, compactForCloud, liveIp)
-                : null;
-            const nextDoc = {
-                ...doc,
-                baseBlob: newBase,
-                sealedChunks: [],
-                updatedAt: Date.now(),
-            };
-            await gistRequest(`https://api.github.com/gists/${encodeURIComponent(cleanId)}`, {
-                method: 'PATCH',
-                token: String(token).trim(),
-                body: { files: { [VAULT_FILENAME]: { content: JSON.stringify(nextDoc, null, 2) } } },
-            });
-            compacted = true;
-        }
+                const fullHistory = mergeVaultRecords(records, '');
+                const compactForCloud = mergeVaultRecords([fullHistory], liveIp);
+                let compacted = false;
+                const needsCompact = (doc.sealedChunks || []).length > 0 || (extraRecords || []).length > 0 ||
+                    (liveIp && fullHistory.ips.some((x) => x.ip === String(liveIp).trim()));
+                if (needsCompact && token && String(token).trim()) {
+                    const newBase = (compactForCloud.ips.length > 0 || compactForCloud.cidrs.length > 0)
+                        ? await sealPayload(doc.pubJwk, compactForCloud, liveIp)
+                        : null;
+                    const nextDoc = {
+                        ...doc,
+                        baseBlob: newBase,
+                        sealedChunks: [],
+                        updatedAt: Date.now(),
+                    };
+                    try {
+                        await gistRequest(`https://api.github.com/gists/${encodeURIComponent(cleanId)}`, {
+                            method: 'PATCH',
+                            token: String(token).trim(),
+                            body: { files: { [VAULT_FILENAME]: { content: JSON.stringify(nextDoc, null, 2) } } },
+                        });
+                        compacted = true;
+                    } catch (err) {
+                        if (err && err.status === 409 && attempt < 2) {
+                            await new Promise((r) => setTimeout(r, 350 + Math.floor(Math.random() * 350)));
+                            continue;
+                        }
+                        throw err;
+                    }
+                }
 
-        return {
-            privKey,
-            pubJwk: doc.pubJwk,
-            hint: doc.hint || '',
-            ips: fullHistory.ips,
-            cidrs: fullHistory.cidrs,
-            rawChunkCount: (doc.sealedChunks || []).length,
-            compacted,
-        };
+                return {
+                    privKey,
+                    pubJwk: doc.pubJwk,
+                    hint: doc.hint || '',
+                    ips: fullHistory.ips,
+                    cidrs: fullHistory.cidrs,
+                    rawChunkCount: (doc.sealedChunks || []).length,
+                    compacted,
+                };
+            }
+        });
     }
 
     async function findVaultGistsByPat(token) {
