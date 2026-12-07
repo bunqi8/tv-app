@@ -1465,6 +1465,17 @@
                     margin: 0 2px !important;
                     height: 34px !important;
                 }
+                .tv-dom-wrap {
+                    display: flex !important;
+                    align-items: stretch !important;
+                    gap: 3px !important;
+                }
+                .tv-dom-btn-mkt {
+                    width: 34px !important;
+                    height: auto !important;
+                    align-self: stretch !important;
+                    font-weight: 800 !important;
+                }
                 .tv-dom-matrix {
                     display: flex !important;
                     flex-direction: column !important;
@@ -2218,39 +2229,32 @@
                     <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
                 `;
             } else {
+                const domBtn = (id, cls, side, q, label, aria, mkt = false) =>
+                    `<button id="${id}" type="button" class="tv-dom-action-btn ${cls}" data-side="${side}" data-quote="${q}"${mkt ? ' data-mode="market"' : ''} aria-label="${aria}"><span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">${label}</span></button>`;
                 widget.innerHTML = `
                     <div class="tv-dock-card ${darkCls}">
-                        <!-- 2-ROW MINI DOM EXACT-LIMIT MATRIX (ASK top / BID bottom · SELL left / BUY right) -->
-                        <div class="tv-dom-matrix">
-                            <div class="tv-dom-row">
-                                <button id="tv-native-btn-ask-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-limit" data-side="SELL" data-quote="ask" aria-label="Sell Limit at Ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">LIMIT</span>
-                                </button>
-                                <div class="tv-dom-quote-cell" title="Current Ask Quote">
-                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
-                                    <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
+                        <div class="tv-dom-wrap">
+                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MKT', 'Sell Market', true)}
+                            <div class="tv-dom-matrix">
+                                <div class="tv-dom-row">
+                                    ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'LIMIT', 'Sell Limit at Ask')}
+                                    <div class="tv-dom-quote-cell" title="Current Ask Quote">
+                                        <span class="tv-dom-quote-tag tv-dom-quote-tag-ask">ASK</span>
+                                        <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
+                                    </div>
+                                    ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'NOW', 'Buy Instant at Ask')}
                                 </div>
-                                <button id="tv-native-btn-ask-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-instant" data-side="BUY" data-quote="ask" aria-label="Buy Instant at Ask">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">NOW</span>
-                                </button>
-                            </div>
-
-                            <div class="tv-dom-spread-divider">
-                                <span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span>
-                            </div>
-
-                            <div class="tv-dom-row">
-                                <button id="tv-native-btn-bid-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-instant" data-side="SELL" data-quote="bid" aria-label="Sell Instant at Bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">NOW</span>
-                                </button>
-                                <div class="tv-dom-quote-cell" title="Current Bid Quote">
-                                    <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
-                                    <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
+                                <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
+                                <div class="tv-dom-row">
+                                    ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'NOW', 'Sell Instant at Bid')}
+                                    <div class="tv-dom-quote-cell" title="Current Bid Quote">
+                                        <span class="tv-dom-quote-tag tv-dom-quote-tag-bid">BID</span>
+                                        <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
+                                    </div>
+                                    ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'LIMIT', 'Buy Limit at Bid')}
                                 </div>
-                                <button id="tv-native-btn-bid-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-limit" data-side="BUY" data-quote="bid" aria-label="Buy Limit at Bid">
-                                    <span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">LIMIT</span>
-                                </button>
                             </div>
+                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MKT', 'Buy Market', true)}
                         </div>
 
                         <div class="tv-dock-divider"></div>
@@ -2415,6 +2419,8 @@
             domButtons.forEach(btn => {
                 const side = btn.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
                 const quoteSource = btn.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
+                const isMkt = btn.getAttribute('data-mode') === 'market';
+                const execDomOrder = (fp) => (isMkt ? this.executeInstantOrder(side) : this.executeExactLimitOrder(side, quoteSource, btn, fp));
                 const fillEl = btn.querySelector('.tv-dom-hold-fill');
                 let holdTimer = null;
                 let holdStartMs = 0;
@@ -2437,13 +2443,13 @@
                 btn.onmouseenter = () => {
                     const livePx = quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
                     const pxLabel = livePx > 0 ? ` (${this.formatPrice(livePx)})` : '';
-                    const isInstantSide = (side === 'BUY' && quoteSource === 'ask') || (side === 'SELL' && quoteSource === 'bid');
-                    const modeWord = isInstantSide ? 'Instant' : 'Limit';
-                    const condLabel = side === 'BUY' ? 'fill <=' : 'fill >=';
+                    const isInstantSide = isMkt || (side === 'BUY' && quoteSource === 'ask') || (side === 'SELL' && quoteSource === 'bid');
+                    const modeWord = isMkt ? 'Market' : (isInstantSide ? 'Instant' : 'Limit');
+                    const condLabel = isMkt ? 'instant market fill' : (side === 'BUY' ? 'fill <=' : 'fill >=');
                     const quoteName = quoteSource === 'ask' ? 'Ask' : 'Bid';
                     const guardHint = isGuardOn ? `Hold 0.3s · ${getDraftHint()}` : `1-Tap · ${getDraftHint()}`;
                     showTooltip(btn, `${modeWord} ${side === 'BUY' ? 'Buy' : 'Sell'} ${this.lots} @ ${quoteName}${pxLabel} (${condLabel})`, guardHint);
-                    this._showOrderHoverPreview({ side, orderType: 'exact_limit', quoteSource });
+                    this._showOrderHoverPreview({ side, orderType: isMkt ? 'market' : 'exact_limit', quoteSource });
                 };
                 btn.addEventListener('touchstart', (e) => {
                     this._lastTouchInteractAt = Date.now();
@@ -2496,8 +2502,8 @@
                     }
                     if (!(frozenPx > 0)) return;
                     btn.classList.add('tv-dom-holding');
-                    this._showOrderHoverPreview({ side, orderType: 'exact_limit', quoteSource, frozenPrice: frozenPx });
-                    showTooltip(btn, `Locking ${side} @ ${this.formatPrice(frozenPx)}...`, 'Keep holding');
+                    this._showOrderHoverPreview({ side, orderType: isMkt ? 'market' : 'exact_limit', quoteSource, frozenPrice: frozenPx });
+                    showTooltip(btn, isMkt ? `Executing ${side} Market...` : `Locking ${side} @ ${this.formatPrice(frozenPx)}...`, 'Keep holding');
                     if (fillEl) {
                         fillEl.style.transition = 'none';
                         fillEl.style.width = '0%';
@@ -2512,7 +2518,7 @@
                         resetHoldVisual();
                         hideTooltip();
                         this._hideOrderHoverPreview();
-                        this.executeExactLimitOrder(side, quoteSource, btn, frozenPx);
+                        execDomOrder(frozenPx);
                     }, 300);
                 };
                 btn.onpointerup = (e) => {
@@ -2531,7 +2537,7 @@
                             this.openDraftOrderLine(side, qPx > 0 ? qPx : null);
                         } else {
                             lastShortTapAt = nowTap;
-                            this._showOrderHoverPreview({ side, orderType: 'exact_limit', quoteSource });
+                            this._showOrderHoverPreview({ side, orderType: isMkt ? 'market' : 'exact_limit', quoteSource });
                             showTooltip(btn, 'Hold 0.3s: Trade · 2×Tap: Draft', 'Double-Tap = Draft');
                         }
                     }
@@ -2547,7 +2553,7 @@
                     hideTooltip();
                     this._hideOrderHoverPreview();
                     if (!this._ensureLiveBrokerReady()) return;
-                    this.executeExactLimitOrder(side, quoteSource, btn);
+                    execDomOrder();
                 };
             });
 
