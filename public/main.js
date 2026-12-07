@@ -987,7 +987,7 @@ const _tvAppBootOnLoad = function() {
         setTimeout(() => {
             window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21')
                 .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci21'))
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci22'))
                 .then(() => {
                     if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
                         window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());

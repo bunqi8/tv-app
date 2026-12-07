@@ -662,6 +662,7 @@
             scriptUse24: false,
             strictPruneCidrs: true,
             cloudSyncedSig: '',
+            localRulesDirty: false,
             retiredPendingIps: [],
             archivedCidrs: [],
             syncedRetiredIps: [],
@@ -674,6 +675,21 @@
             vaultLastSyncAt: 0,
             vaultChunkCount: 0,
         };
+    }
+
+    function parseCloudSyncedSig(sig) {
+        const raw = String(sig || '').trim();
+        if (!raw) return null;
+        const parts = raw.split('|');
+        if (parts.length < 4) return null;
+        const mode = parts[0] === 'cidr' ? 'cidr' : (parts[0] === 'strict' ? 'strict' : '');
+        if (!mode) return null;
+        const targetPorts = String(parts[1] || '').trim();
+        const minPrefix = Number(parts[2]) || 32;
+        const cidrs = parts.slice(3).join('|').split(',').map((s) => s.trim()).filter(Boolean);
+        const cidrSet = new Set(cidrs);
+        const cidrObjs = cidrs.map((c) => parseCidr(c)).filter(Boolean);
+        return { mode, targetPorts, minPrefix, cidrs, cidrSet, cidrObjs };
     }
 
     /**
@@ -956,6 +972,7 @@
                     dismissedIp: '',
                     strictPruneCidrs: true,
                     cloudSyncedSig: String(parsed.cloudSyncedSig || ''),
+                    localRulesDirty: Boolean(parsed.localRulesDirty),
                     retiredPendingIps: Array.isArray(parsed.retiredPendingIps) ? parsed.retiredPendingIps : [],
                     archivedCidrs: parsedArchived,
                     syncedRetiredIps: Array.isArray(parsed.syncedRetiredIps) ? parsed.syncedRetiredIps : [],
@@ -1505,6 +1522,7 @@
                     await root.TVOciIpVault.clearTrustedDevicePrivKey(this.state.vaultGistId);
                 }
                 this._unlockedHistory = { ips: res.ips, cidrs: res.cidrs, trustedPersisted: this.state.vaultRememberDevice };
+                this.state.localRulesDirty = false;
                 this._vaultUnlockTick++;
                 this._saveState();
                 this.lastStatusMsg = `Unlocked Vault: ${res.ips.length} past IP(s), ${res.cidrs.length} CIDR(s)${res.compacted ? ' · compacted' : ''}.`;
@@ -1651,7 +1669,35 @@
 
             const targetCidrs = targetRules.map((r) => r.cidr);
             const targetSig = `${mode}|${targetPorts}|${mode === 'cidr' ? minPrefix : 32}|${targetCidrs.join(',')}`;
-            const needsSync = targetCidrs.length > 0 && targetSig !== (this.state.cloudSyncedSig || '');
+            const prevSyncedSig = String(this.state.cloudSyncedSig || '');
+            let needsSync = targetCidrs.length > 0 && targetSig !== prevSyncedSig;
+            let vaultLockedAssumedSynced = false;
+            if (needsSync && prevSyncedSig && !this._unlockedHistory && this.state.vaultGistId && !this.state.localRulesDirty) {
+                const parsedSynced = parseCloudSyncedSig(prevSyncedSig);
+                const expectedPrefix = mode === 'cidr' ? minPrefix : 32;
+                if (
+                    parsedSynced &&
+                    parsedSynced.mode === mode &&
+                    parsedSynced.targetPorts === targetPorts &&
+                    parsedSynced.minPrefix === expectedPrefix &&
+                    parsedSynced.cidrs.length >= targetCidrs.length
+                ) {
+                    const liveIp = isPublicIpv4(this.state.lastIp) ? String(this.state.lastIp).trim() : '';
+                    const liveUint = liveIp ? ipToUint32(liveIp) : null;
+                    const liveCovered = !liveIp || (
+                        mode === 'strict'
+                            ? parsedSynced.cidrSet.has(`${liveIp}/32`)
+                            : parsedSynced.cidrObjs.some((s) => cidrContainsIp(s, liveUint))
+                    );
+                    const allLocalCovered = mode === 'strict'
+                        ? targetCidrs.every((c) => parsedSynced.cidrSet.has(c))
+                        : targetRules.every((r) => parsedSynced.cidrObjs.some((s) => cidrContainsCidr(s, r)));
+                    if (liveCovered && allLocalCovered) {
+                        needsSync = false;
+                        vaultLockedAssumedSynced = true;
+                    }
+                }
+            }
             return {
                 mode,
                 targetPorts,
@@ -1661,6 +1707,7 @@
                 targetCidrs,
                 targetSig,
                 needsSync,
+                vaultLockedAssumedSynced,
             };
         }
 
@@ -1675,6 +1722,7 @@
                 }
             }
             this.state.cloudSyncedSig = info.targetSig;
+            this.state.localRulesDirty = false;
             this.state.dismissedIp = '';
             this._saveState();
             this.lastStatusMsg = `Marked ${info.mode === 'strict' ? 'Strict IPs' : 'Dynamic CIDRs'} (${info.targetCidrs.length}) synced with OCI.`;
@@ -1687,6 +1735,9 @@
             const cidr32 = `${ip}/32`;
             this.state.rules = (this.state.rules || []).filter((r) => r && r.cidr !== cidr32);
             this.state.retiredPendingIps = (this.state.retiredPendingIps || []).filter((x) => x && x.ip !== ip);
+            if (!this._unlockedHistory && this.state.vaultGistId) {
+                this.state.localRulesDirty = true;
+            }
             this._saveState();
             this.lastStatusMsg = `Removed ${cidr32} from local saved IPs.`;
             this.render();
@@ -2161,7 +2212,11 @@
             this.render();
             // Respect TTL on boot: if disabled, bridge unconfigured, or fresh cache -> 0 HTTP requests
             if (this.isGuardActive() && ((this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId) || Boolean(this.state.lastIp))) {
-                this.checkCurrentIp({ manual: false });
+                Promise.resolve(this.checkCurrentIp({ manual: false })).finally(() => {
+                    if (this.isGuardActive() && !this._unlockedHistory && this.state.vaultGistId && this.state.vaultRememberDevice) {
+                        this.tryAutoUnlockFromTrustedDevice();
+                    }
+                });
             }
         }
 
@@ -2195,6 +2250,9 @@
             const rawNext = consolidateRules(newRules, { preserveStrict32: isStrict });
             const nextRules = isStrict ? rawNext.filter((r) => r.prefix === 32) : rawNext;
             this.state.rules = nextRules;
+            if (!this._unlockedHistory && this.state.vaultGistId) {
+                this.state.localRulesDirty = true;
+            }
             this.state.dismissedIp = '';
             this._saveState();
             this._syncVaultBackground();
@@ -2310,14 +2368,18 @@
                     this._lastBannerSig = '';
                 } else {
                     const scriptLabel = targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script';
-                    const bSig = `${themeAttr}|${this.state.lastIp}|${targetsInfo.targetSig}|${scriptLabel}`;
+                    const isIpChanged = evalRes.allowed === false;
+                    const bSig = `${themeAttr}|${this.state.lastIp}|${targetsInfo.targetSig}|${scriptLabel}|${isIpChanged ? 'ipchg' : 'rulesync'}`;
                     this.banner.style.display = 'flex';
                     if (bSig !== this._lastBannerSig) {
                         this._lastBannerSig = bSig;
+                        const bannerLeadHtml = isIpChanged
+                            ? `IP <code style="font-weight:600;">${this._esc(this.state.lastIp)}</code> changed`
+                            : `OCI sync needed`;
                         this.banner.innerHTML = `
                             <div class="oci-ban-msg">
                                 <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
-                                <span>IP <code style="font-weight:600;">${this._esc(this.state.lastIp)}</code> changed · <span style="color:var(--oci-muted);">${targetsInfo.targetCidrs.length} ${targetsInfo.mode === 'strict' ? 'exact IP(s)' : 'CIDR(s)'} ready for OCI</span></span>
+                                <span>${bannerLeadHtml} · <span style="color:var(--oci-muted);">${targetsInfo.targetCidrs.length} ${targetsInfo.mode === 'strict' ? 'exact IP(s)' : 'CIDR(s)'} ready for OCI</span></span>
                             </div>
                             <div class="oci-ban-actions">
                                 ${activeScriptTextMode ? `<button id="tv-oci-ban-copy-script" type="button" class="oci-btn-primary">${scriptLabel}</button>` : ''}
