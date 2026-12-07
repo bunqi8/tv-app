@@ -1513,7 +1513,14 @@
                     background: rgba(255, 255, 255, 0.04) !important;
                 }
                 .tv-dom-price { font-size: 13px !important; font-weight: 800 !important; font-feature-settings: 'tnum' !important; line-height: 16px !important; color: #131722 !important; white-space: nowrap !important; }
-                .tv-dock-dark .tv-dom-price { color: #d1d4dc !important; }
+                .tv-dom-quote-ask { background: rgba(41, 98, 255, 0.05) !important; }
+                .tv-dom-quote-bid { background: rgba(242, 54, 69, 0.05) !important; }
+                .tv-dom-price-ask { color: #2962ff !important; }
+                .tv-dom-price-bid { color: #f23645 !important; }
+                .tv-dock-dark .tv-dom-quote-ask { background: rgba(41, 98, 255, 0.11) !important; }
+                .tv-dock-dark .tv-dom-quote-bid { background: rgba(242, 54, 69, 0.11) !important; }
+                .tv-dock-dark .tv-dom-price-ask { color: #6b9bff !important; }
+                .tv-dock-dark .tv-dom-price-bid { color: #ff5c6c !important; }
                 .tv-dom-action-btn { position: relative !important; overflow: visible !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 9px !important; font-weight: 800 !important; letter-spacing: 0.25px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important; }
                 .tv-dom-action-btn::after { content: '' !important; position: absolute !important; inset: -2px 0 !important; }
                 .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.72 !important; opacity: 0.76 !important; }
@@ -2039,12 +2046,12 @@
                             ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'SELL BID', 'Sell Instant at Bid')}
                         </div>
                         <div class="tv-dom-quotes-col">
-                            <div class="tv-dom-quote-cell" title="Current Ask Quote (Buy price)">
-                                <span id="tv-native-ask-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentAsk)}</span>
+                            <div class="tv-dom-quote-cell tv-dom-quote-ask" title="Current Ask Quote (Buy price)">
+                                <span id="tv-native-ask-disp" class="tv-dom-price tv-dom-price-ask">${this.formatPipPriceHtml(this.currentAsk)}</span>
                             </div>
                             <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
-                            <div class="tv-dom-quote-cell" title="Current Bid Quote (Sell price)">
-                                <span id="tv-native-bid-disp" class="tv-dom-price">${this.formatPipPriceHtml(this.currentBid)}</span>
+                            <div class="tv-dom-quote-cell tv-dom-quote-bid" title="Current Bid Quote (Sell price)">
+                                <span id="tv-native-bid-disp" class="tv-dom-price tv-dom-price-bid">${this.formatPipPriceHtml(this.currentBid)}</span>
                             </div>
                         </div>
                         <div class="tv-dom-side-col tv-dom-col-buy">
