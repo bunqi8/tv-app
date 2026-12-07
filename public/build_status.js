@@ -1027,7 +1027,7 @@
         }
 
         renderPopover(st) {
-            if (this.popover && typeof document !== 'undefined' && document.activeElement && this.popover.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
+            if (this.popover && typeof document !== 'undefined' && document.activeElement && this.popover.contains(document.activeElement) && (document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'INPUT')) {
                 return;
             }
             const loaded = this.loadedBuild || {};
@@ -1180,6 +1180,7 @@
                         </div>
                         ${window.TVOciIpGuard && window.TVOciIpGuard.renderBuildStatusToggleHtml ? window.TVOciIpGuard.renderBuildStatusToggleHtml() : ''}
                         <div id="tv-gh-usage-card-slot">${this._renderGitHubQuotaCard()}</div>
+                        ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderHfControlHtml === 'function' ? window.TVBranchSwitcher.renderHfControlHtml(this, escapeHtml) : ''}
                     </div>
                 </details>
             `;

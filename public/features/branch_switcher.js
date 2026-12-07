@@ -380,30 +380,6 @@
             `;
         }
 
-        bindEvents() {
-            if (typeof document === 'undefined') return;
-            const btn = document.getElementById('tv-commit-branch-apply');
-            if (btn) {
-                btn.onclick = () => {
-                    const sel = document.getElementById('tv-commit-branch-sel');
-                    this.switchToSlug(sel ? sel.value : '');
-                };
-            }
-            const cdnBtn = document.getElementById('tv-commit-cdn-apply');
-            if (cdnBtn) {
-                cdnBtn.onclick = () => {
-                    const sel = document.getElementById('tv-commit-cdn-sel');
-                    this.switchCdn(sel ? sel.value : 'gh');
-                };
-            }
-            document.querySelectorAll('.tv-bs-match-ui-btn').forEach((mBtn) => {
-                mBtn.onclick = (ev) => {
-                    if (ev && ev.stopPropagation) ev.stopPropagation();
-                    this.switchToBranch(mBtn.getAttribute('data-branch') || '');
-                };
-            });
-        }
-
         compareSemver(a, b) {
             const pa = String(a || '').split('.').map(n => parseInt(n, 10) || 0);
             const pb = String(b || '').split('.').map(n => parseInt(n, 10) || 0);
@@ -461,10 +437,53 @@
             return false;
         }
 
+        async _getDecryptedHfToken() {
+            try {
+                const enc = (localStorage.getItem('tv_hf_space_token_enc_v1') || '').trim();
+                if (!enc) return '';
+                if (window.MT5API && typeof window.MT5API.decryptVaultSecret === 'function') {
+                    return String(await window.MT5API.decryptVaultSecret(enc) || '').trim();
+                }
+                if (enc.startsWith('b64:v1:')) return decodeURIComponent(escape(atob(enc.slice(7))));
+                return enc;
+            } catch (_) {
+                return '';
+            }
+        }
+
+        hasSavedHfToken() {
+            try { return Boolean((localStorage.getItem('tv_hf_space_token_enc_v1') || '').trim()); } catch (_) { return false; }
+        }
+
+        async saveHfToken(rawToken) {
+            const clean = String(rawToken || '').trim();
+            if (!clean) return false;
+            let payload = clean;
+            try {
+                if (window.MT5API && typeof window.MT5API.encryptVaultSecret === 'function') {
+                    payload = await window.MT5API.encryptVaultSecret(clean);
+                } else {
+                    payload = 'b64:v1:' + btoa(unescape(encodeURIComponent(clean)));
+                }
+                localStorage.setItem('tv_hf_space_token_enc_v1', payload);
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
+        clearHfToken() {
+            try { localStorage.removeItem('tv_hf_space_token_enc_v1'); } catch (_) {}
+            this._hfVisMsg = 'Stored HF token cleared.';
+            this._hfVisMsgOk = true;
+        }
+
         async fetchHfSpaceCommit(repoSlug = 'bunqi8/tv-app') {
             const ts = Date.now();
             try {
-                const res = await fetch(`https://huggingface.co/api/spaces/${repoSlug}/commits/main?limit=1&_=${ts}`, { cache: 'no-store' }).catch(() => null);
+                const tok = await this._getDecryptedHfToken();
+                const hdrs = tok ? { Authorization: `Bearer ${tok}` } : undefined;
+                const res = await fetch(`https://huggingface.co/api/spaces/${repoSlug}/commits/main?limit=1&_=${ts}`, { cache: 'no-store', headers: hdrs }).catch(() => null);
                 if (!res || !res.ok) return { ok: false, status: res ? res.status : 0 };
                 const arr = await res.json().catch(() => null);
                 const top = Array.isArray(arr) ? arr[0] : null;
@@ -484,6 +503,216 @@
             } catch (_) {
                 return { ok: false, status: 0 };
             }
+        }
+
+        async refreshHfSpacesVisibility(force = false) {
+            const now = Date.now();
+            if (!force && this._hfVisAt && (now - this._hfVisAt) < 20000) return this._hfVisMap;
+            const tok = await this._getDecryptedHfToken();
+            const hdrs = tok ? { Authorization: `Bearer ${tok}` } : undefined;
+            const map = { ...(this._hfVisMap || {}) };
+            await Promise.all(['bunqi8/tv-app', 'bunqi8/tv-frontend'].map(async (sp) => {
+                try {
+                    const r = await fetch(`https://huggingface.co/api/spaces/${sp}?_=${now}`, { cache: 'no-store', headers: hdrs }).catch(() => null);
+                    if (r && r.ok) {
+                        const j = await r.json().catch(() => null);
+                        if (j && typeof j.private === 'boolean') map[sp] = j.private ? 'private' : 'public';
+                    } else if (r && (r.status === 401 || r.status === 403 || r.status === 404)) {
+                        map[sp] = tok ? `err:${r.status}` : 'private_or_auth';
+                    }
+                } catch (_) {}
+            }));
+            this._hfVisMap = map;
+            this._hfVisAt = Date.now();
+            return map;
+        }
+
+        async setHfSpacesVisibility(makePrivate, scope = 'both', inputToken = '') {
+            const typed = String(inputToken || '').trim();
+            if (typed) {
+                await this.saveHfToken(typed);
+            }
+            const tok = typed || await this._getDecryptedHfToken();
+            if (!tok) {
+                this._hfVisMsg = 'Enter & save an HF write token first.';
+                this._hfVisMsgOk = false;
+                return false;
+            }
+            const spaces = scope === 'tv-app' ? ['bunqi8/tv-app'] : (scope === 'tv-frontend' ? ['bunqi8/tv-frontend'] : ['bunqi8/tv-app', 'bunqi8/tv-frontend']);
+            this._hfVisBusy = true;
+            this._hfVisMsg = makePrivate ? 'Setting Spaces Private…' : 'Setting Spaces Public…';
+            this._hfVisMsgOk = true;
+            const map = { ...(this._hfVisMap || {}) };
+            const errs = [];
+            for (const sp of spaces) {
+                try {
+                    const r = await fetch(`https://huggingface.co/api/spaces/${sp}/settings`, {
+                        method: 'PUT',
+                        headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ private: Boolean(makePrivate) })
+                    });
+                    if (r && r.ok) {
+                        map[sp] = makePrivate ? 'private' : 'public';
+                    } else {
+                        let detail = r ? `HTTP ${r.status}` : 'network error';
+                        try {
+                            const j = await r.json();
+                            if (j && j.error) detail = String(j.error);
+                        } catch (_) {}
+                        errs.push(`${sp}: ${detail}`);
+                    }
+                } catch (e) {
+                    errs.push(`${sp}: ${(e && e.message) || 'failed'}`);
+                }
+            }
+            this._hfVisBusy = false;
+            this._hfVisMap = map;
+            this._hfVisAt = Date.now();
+            if (errs.length === 0) {
+                let savedCdn = '';
+                try { savedCdn = (localStorage.getItem('tv_app_cdn_origin') || '').toLowerCase(); } catch (_) {}
+                if (makePrivate && map['bunqi8/tv-app'] === 'private' && (this.getActiveCdn() === 'hf' || savedCdn === 'hf')) {
+                    this.clearManifestSnapshots();
+                    try { localStorage.setItem('tv_app_cdn_origin', 'gh'); } catch (_) {}
+                    this._hfVisMsg = 'Set Private ✓ · Switched default CDN back to GitHub Pages cleanly.';
+                } else {
+                    this._hfVisMsg = makePrivate
+                        ? 'Spaces set to Private ✓ (hidden from public web; CLI pushes still sync).'
+                        : 'Spaces set to Public ✓ (HF Mirror CDN active).';
+                }
+                this._hfVisMsgOk = true;
+                return true;
+            }
+            this._hfVisMsg = errs.join(' · ');
+            this._hfVisMsgOk = false;
+            return false;
+        }
+
+        renderHfControlHtml(monitor, escapeHtml) {
+            const esc = escapeHtml || ((s) => String(s || ''));
+            const hasTok = this.hasSavedHfToken();
+            const map = this._hfVisMap || {};
+            const badge = (sp) => {
+                const v = map[sp] || 'unknown';
+                if (v === 'public') return '<span style="color:var(--p-ok);font-weight:700;">Public</span>';
+                if (v === 'private') return '<span style="color:var(--p-warn);font-weight:700;">Private</span>';
+                if (v === 'private_or_auth') return '<span style="color:var(--p-warn);font-weight:600;">Private (locked)</span>';
+                if (v.startsWith('err:')) return `<span style="color:var(--p-err);font-weight:600;">${esc(v)}</span>`;
+                return '<span style="color:var(--p-mut);">—</span>';
+            };
+            const scope = this._hfVisScope || 'both';
+            const msgHtml = this._hfVisMsg
+                ? `<div style="margin-top:4px;font-size:10px;line-height:1.35;color:${this._hfVisMsgOk ? 'var(--p-ok)' : 'var(--p-err)'};">${esc(this._hfVisMsg)}${(!this._hfVisBusy && map['bunqi8/tv-app'] === 'public' && this.getActiveCdn() !== 'hf') ? ` <button id="tv-hf-use-mirror-now" type="button" class="cbs-btn" style="padding:1px 6px;font-size:9.5px;margin-left:4px;">Use HF Mirror ↗</button>` : ''}</div>`
+                : '';
+
+            return `
+                <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--p-bd);font-size:10.5px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+                        <span style="font-weight:700;color:var(--p-fg);">HF Space Visibility</span>
+                        <span style="display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--p-mut);">
+                            <span>app:${badge('bunqi8/tv-app')}</span>
+                            <span>shell:${badge('bunqi8/tv-frontend')}</span>
+                            <button id="tv-hf-vis-refresh" type="button" class="cbs-btn" style="padding:1px 5px;font-size:9.5px;" title="Check HF visibility">↻</button>
+                        </span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:5px;margin-bottom:5px;">
+                        <input id="tv-hf-tok-input" type="password" autocomplete="new-password" value="" placeholder="${hasTok ? 'Token saved (AES-GCM · hidden) · enter to replace' : 'Paste HF write token (hf_...)'}" style="flex:1 1 auto;min-width:0;background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:3px 6px;font-size:10.5px;">
+                        <button id="tv-hf-tok-save" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Save</button>
+                        ${hasTok ? '<button id="tv-hf-tok-clear" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Clear</button>' : ''}
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;">
+                        <select id="tv-hf-vis-scope" class="cbs-sel" style="font-size:10px;padding:2px 5px;">
+                            <option value="both" ${scope === 'both' ? 'selected' : ''}>Both Spaces</option>
+                            <option value="tv-app" ${scope === 'tv-app' ? 'selected' : ''}>tv-app only</option>
+                            <option value="tv-frontend" ${scope === 'tv-frontend' ? 'selected' : ''}>tv-frontend only</option>
+                        </select>
+                        <div style="display:inline-flex;gap:5px;">
+                            <button id="tv-hf-set-public" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-ok);border-color:var(--p-ok);" ${this._hfVisBusy ? 'disabled' : ''}>Make Public</button>
+                            <button id="tv-hf-set-private" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-warn);border-color:var(--p-warn);" ${this._hfVisBusy ? 'disabled' : ''}>Make Private</button>
+                        </div>
+                    </div>
+                    ${msgHtml}
+                </div>
+            `;
+            void monitor;
+        }
+
+        bindEvents() {
+            if (typeof document === 'undefined') return;
+            const mon = window.TVCommitStatus || window.TVBuildStatus;
+            const rerender = () => {
+                if (mon && typeof mon.render === 'function') {
+                    mon._lastPopoverSig = '';
+                    mon.render();
+                }
+            };
+            const btn = document.getElementById('tv-commit-branch-apply');
+            if (btn) {
+                btn.onclick = () => {
+                    const sel = document.getElementById('tv-commit-branch-sel');
+                    this.switchToSlug(sel ? sel.value : '');
+                };
+            }
+            const cdnBtn = document.getElementById('tv-commit-cdn-apply');
+            if (cdnBtn) {
+                cdnBtn.onclick = () => {
+                    const sel = document.getElementById('tv-commit-cdn-sel');
+                    this.switchCdn(sel ? sel.value : 'gh');
+                };
+            }
+            const hfScope = document.getElementById('tv-hf-vis-scope');
+            if (hfScope) hfScope.onchange = () => { this._hfVisScope = hfScope.value || 'both'; };
+            const hfRef = document.getElementById('tv-hf-vis-refresh');
+            if (hfRef) hfRef.onclick = async () => { await this.refreshHfSpacesVisibility(true); rerender(); };
+            const hfSave = document.getElementById('tv-hf-tok-save');
+            if (hfSave) {
+                hfSave.onclick = async () => {
+                    const inp = document.getElementById('tv-hf-tok-input');
+                    const raw = inp ? inp.value : '';
+                    if (!String(raw || '').trim()) {
+                        this._hfVisMsg = 'Paste an HF token before clicking Save.';
+                        this._hfVisMsgOk = false;
+                        rerender();
+                        return;
+                    }
+                    const ok = await this.saveHfToken(raw);
+                    if (inp) inp.value = '';
+                    this._hfVisMsg = ok ? 'HF token saved encrypted (AES-GCM · hidden).' : 'Failed to save HF token.';
+                    this._hfVisMsgOk = ok;
+                    if (ok) await this.refreshHfSpacesVisibility(true);
+                    rerender();
+                };
+            }
+            const hfClr = document.getElementById('tv-hf-tok-clear');
+            if (hfClr) hfClr.onclick = () => { this.clearHfToken(); rerender(); };
+            const hfPub = document.getElementById('tv-hf-set-public');
+            if (hfPub) {
+                hfPub.onclick = async () => {
+                    const inp = document.getElementById('tv-hf-tok-input');
+                    const typed = inp ? inp.value : '';
+                    if (inp) inp.value = '';
+                    await this.setHfSpacesVisibility(false, this._hfVisScope || 'both', typed);
+                    rerender();
+                };
+            }
+            const hfPriv = document.getElementById('tv-hf-set-private');
+            if (hfPriv) {
+                hfPriv.onclick = async () => {
+                    const inp = document.getElementById('tv-hf-tok-input');
+                    const typed = inp ? inp.value : '';
+                    if (inp) inp.value = '';
+                    await this.setHfSpacesVisibility(true, this._hfVisScope || 'both', typed);
+                    rerender();
+                };
+            }
+            const hfUseNow = document.getElementById('tv-hf-use-mirror-now');
+            if (hfUseNow) hfUseNow.onclick = () => this.switchCdn('hf');
+            document.querySelectorAll('.tv-bs-match-ui-btn').forEach((mBtn) => {
+                mBtn.onclick = (ev) => {
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
+                    this.switchToBranch(mBtn.getAttribute('data-branch') || '');
+                };
+            });
         }
 
         async refreshRemoteStatus(monitor, opts = {}) {
