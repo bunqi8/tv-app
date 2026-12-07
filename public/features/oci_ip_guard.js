@@ -939,20 +939,33 @@
                 if (!raw) return def;
                 const parsed = JSON.parse(raw);
                 if (!parsed || typeof parsed !== 'object') return def;
-                const resolvedMode = parsed.mode === 'cidr' ? 'cidr' : 'strict';
+                const rawMode = parsed.mode === 'cidr' ? 'cidr' : 'strict';
+                const parsedArchived = Array.isArray(parsed.archivedCidrs) ? [...parsed.archivedCidrs] : [];
+                let loadedRules = consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: rawMode === 'strict' });
+                if (rawMode === 'strict') {
+                    const wide = loadedRules.filter((r) => r.prefix > 0 && r.prefix < 32);
+                    if (wide.length > 0) {
+                        for (const w of wide) {
+                            if (!parsedArchived.some((a) => a && a.cidr === w.cidr)) {
+                                parsedArchived.unshift({ cidr: w.cidr, ports: w.ports || def.targetPorts, desc: w.desc || 'Archived CIDR', archivedAt: Date.now() });
+                            }
+                        }
+                        loadedRules = loadedRules.filter((r) => r.prefix === 32);
+                    }
+                }
                 return {
                     ...def,
                     ...parsed,
                     enabled: Boolean(parsed.enabled),
-                    mode: resolvedMode,
-                    rules: consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: resolvedMode === 'strict' }),
+                    mode: rawMode,
+                    rules: loadedRules,
                     minPrefix: Number(parsed.minPrefix) || 19,
                     newPrefix: Number(parsed.newPrefix) || 24,
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
                     dismissedIp: '',
-                    strictPruneCidrs: parsed.strictPruneCidrs !== false,
+                    strictPruneCidrs: true,
                     retiredPendingIps: Array.isArray(parsed.retiredPendingIps) ? parsed.retiredPendingIps : [],
-                    archivedCidrs: Array.isArray(parsed.archivedCidrs) ? parsed.archivedCidrs : [],
+                    archivedCidrs: parsedArchived,
                     syncedRetiredIps: Array.isArray(parsed.syncedRetiredIps) ? parsed.syncedRetiredIps : [],
                     syncedArchivedCidrs: Array.isArray(parsed.syncedArchivedCidrs) ? parsed.syncedArchivedCidrs : [],
                     vaultGistId: String(parsed.vaultGistId || '').trim(),
@@ -2077,17 +2090,69 @@
         }
 
         _applyRuleList(newRules, statusMsg) {
-            const oldRules = consolidateRules(this.state.rules || [], { preserveStrict32: this.state.mode === 'strict' });
-            const nextRules = consolidateRules(newRules, { preserveStrict32: this.state.mode === 'strict' });
-            const archivedChanged = this._archiveRemovedCidrs(oldRules, nextRules);
+            const isStrict = this.state.mode === 'strict';
+            const oldRules = consolidateRules(this.state.rules || [], { preserveStrict32: true });
+            const rawNext = consolidateRules(newRules, { preserveStrict32: isStrict });
+            const nextRules = isStrict ? rawNext.filter((r) => r.prefix === 32) : rawNext;
+            const droppedWide = isStrict ? rawNext.filter((r) => r.prefix > 0 && r.prefix < 32) : [];
+            const archivedFromOld = this._archiveRemovedCidrs(oldRules, nextRules);
+            const archivedFromNew = this._archiveRemovedCidrs(rawNext, nextRules);
+            const archivedChanged = archivedFromOld || archivedFromNew;
             this.state.rules = nextRules;
             this.state.dismissedIp = '';
             this._saveState();
             if (archivedChanged) {
                 this._syncVaultBackground();
             }
-            this.lastStatusMsg = statusMsg || `Saved ${this.state.rules.length} consolidated rule(s).`;
+            if (isStrict && droppedWide.length > 0 && !statusMsg) {
+                this.lastStatusMsg = `Archived ${droppedWide.length} CIDR(s); keeping ${nextRules.length} strict /32 IP(s).`;
+            } else if (isStrict && droppedWide.length > 0) {
+                this.lastStatusMsg = `${statusMsg} (archived ${droppedWide.length} CIDR(s) to History)`;
+            } else {
+                this.lastStatusMsg = statusMsg || `Saved ${this.state.rules.length} consolidated rule(s).`;
+            }
             this.render();
+        }
+
+        setMode(nextMode) {
+            const target = nextMode === 'cidr' ? 'cidr' : 'strict';
+            if (this.state.mode === target) return;
+            this.state.mode = target;
+            this.state.dismissedIp = '';
+            if (target === 'strict') {
+                this.state.strictPruneCidrs = true;
+                this.scriptMode = 'append';
+                const current = consolidateRules(this.state.rules || [], { preserveStrict32: true });
+                const strictOnly = current.filter((r) => r.prefix === 32);
+                const wideCount = current.filter((r) => r.prefix > 0 && r.prefix < 32).length;
+                if (this._unlockedHistory && Array.isArray(this._unlockedHistory.ips)) {
+                    for (const item of this._unlockedHistory.ips) {
+                        if (item && isPublicIpv4(item.ip) && !strictOnly.some((r) => r.cidr === `${item.ip}/32`)) {
+                            strictOnly.push({ cidr: `${item.ip}/32`, proto: 'TCP', ports: item.ports || this.state.targetPorts || '22,3389', desc: item.desc || 'Vault IP' });
+                        }
+                    }
+                }
+                const archivedChanged = this._archiveRemovedCidrs(current, strictOnly);
+                this.state.rules = consolidateRules(strictOnly, { preserveStrict32: true });
+                this._saveState();
+                if (archivedChanged) this._syncVaultBackground();
+                this.lastStatusMsg = wideCount > 0
+                    ? `Strict IP mode: archived ${wideCount} CIDR(s). Copy Strict Script to delete Cloud CIDRs & keep /32 IPs only.`
+                    : `Strict IP mode (${this.state.rules.length} /32 IPs).`;
+                this.render();
+            } else {
+                const pool = (this._unlockedHistory && Array.isArray(this._unlockedHistory.cidrs) && this._unlockedHistory.cidrs.length > 0)
+                    ? this._unlockedHistory.cidrs
+                    : (this.state.archivedCidrs || []);
+                if (pool.length > 0) {
+                    this.restoreArchivedCidrsToRules();
+                } else {
+                    this.state.rules = consolidateRules(this.state.rules || [], { preserveStrict32: false });
+                    this._saveState();
+                    this.lastStatusMsg = 'CIDR mode active.';
+                    this.render();
+                }
+            }
         }
 
         _copyText(txt, label) {
@@ -2309,7 +2374,7 @@
                         targetPorts: this.state.targetPorts || '22,3389',
                         securityListOcid: this.state.securityListOcid || '',
                         strictExactOnly: evalRes.mode === 'strict',
-                        pruneWideCidrs: evalRes.mode === 'strict' && Boolean(this.state.strictPruneCidrs),
+                        pruneWideCidrs: evalRes.mode === 'strict',
                     })
                     : '';
                 const exportScriptText = generateCloudShellExportScript();
@@ -2493,7 +2558,7 @@
                         ${this.state.lastIp && (!evalRes.configured || evalRes.allowed === false) ? `
                             <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">
                                 <button id="tv-oci-quick-32" type="button" class="oci-btn-flat">+ Add ${this._esc(this.state.lastIp)}/32</button>
-                                <button id="tv-oci-quick-24" type="button" class="oci-btn-flat">+ Add /24 Block</button>
+                                ${evalRes.mode !== 'strict' ? `<button id="tv-oci-quick-24" type="button" class="oci-btn-flat">+ Add /24 Block</button>` : ''}
                             </div>
                         ` : ''}
                     </div>
@@ -2501,11 +2566,18 @@
                     ${suggestHtml}
 
                     <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px 5px;font-size:10.5px;color:var(--oci-muted);font-weight:600;letter-spacing:0.03em;text-transform:uppercase;">
-                        <span>Allowed Rules (${rulesList.length})</span>
+                        <span>${evalRes.mode === 'strict' ? 'Allowed /32 IPs' : 'Allowed Rules'} (${rulesList.length})</span>
                         ${rulesList.length > 0 ? `<button id="tv-oci-toggle-edit" type="button" class="oci-btn-link" style="text-transform:none;">${showEditor ? 'Done' : '+ Paste / Edit'}</button>` : ''}
                     </div>
 
                     ${rulesPreviewHtml ? `<div style="max-height:132px;overflow-y:auto;">${rulesPreviewHtml}</div>` : ''}
+
+                    ${evalRes.mode === 'strict' && appendScriptText ? `
+                        <div style="padding:6px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <span style="font-size:10.5px;color:var(--oci-muted);">Cloud Sync: add ${scriptCidrs.length} /32 IP${scriptCidrs.length > 1 ? 's' : ''} &amp; delete all CIDRs</span>
+                            <button id="tv-oci-copy-script-strict" type="button" class="oci-btn-flat">Copy Strict Script</button>
+                        </div>
+                    ` : ''}
 
                     ${showEditor ? `
                         <div style="padding:8px 12px 10px;background:var(--oci-subtle);border-top:1px solid var(--oci-border);">
@@ -2549,14 +2621,8 @@
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (blank = pick by Instance)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
-                                ${evalRes.mode === 'strict' ? `
-                                    <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
-                                        <input id="tv-oci-sc-prune" type="checkbox" ${this.state.strictPruneCidrs ? 'checked' : ''}>
-                                        <span>Strict /32 only in OCI (prune wide &lt;/32 CIDRs after adding /32s)</span>
-                                    </label>
-                                ` : ''}
                                 <div style="font-size:10.5px;color:var(--oci-muted);">${evalRes.mode === 'strict'
-                                    ? `Adds exact /32 (${scriptCidrs.length} IP${scriptCidrs.length > 1 ? 's' : ''})${this.state.strictPruneCidrs ? ', removes wider </32 target CIDRs,' : ''} & outputs final list.`
+                                    ? `Adds exact /32 (${scriptCidrs.length} IP${scriptCidrs.length > 1 ? 's' : ''}), deletes ALL wide &lt;/32 CIDRs on Cloud, &amp; outputs final /32 list.`
                                     : `Preserves existing cloud rules, appends ${this._esc(appendScriptTarget)}, and prints/copies the final updated rules list to paste above.`}</div>
                             ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → exports only active VNIC TCP CIDRs (tries OSC52 / pbcopy; select lines to copy if browser Cloud Shell blocks OSC52).</div>`}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
@@ -2625,9 +2691,9 @@
             }
 
             const mCidr = q('#tv-oci-mode-cidr');
-            if (mCidr) mCidr.onclick = () => { this.state.mode = 'cidr'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
+            if (mCidr) mCidr.onclick = () => this.setMode('cidr');
             const mStrict = q('#tv-oci-mode-strict');
-            if (mStrict) mStrict.onclick = () => { this.state.mode = 'strict'; this.state.dismissedIp = ''; this._saveState(); this.render(); };
+            if (mStrict) mStrict.onclick = () => this.setMode('strict');
 
             const intSel = q('#tv-oci-interval');
             if (intSel) intSel.onchange = () => { this.state.checkIntervalMin = Number(intSel.value); this._saveState(); };
@@ -2646,7 +2712,8 @@
 
             const bind = (id, fn) => { const el = q(id); if (el) el.onclick = fn; };
             if (appendScriptText) {
-                bind('#tv-oci-copy-script-top', () => this._copyText(appendScriptText, 'OCI Append Script'));
+                bind('#tv-oci-copy-script-top', () => this._copyText(appendScriptText, 'OCI Strict Script'));
+                bind('#tv-oci-copy-script-strict', () => this._copyText(appendScriptText, 'OCI Strict Script'));
             }
             if (activeScriptText) {
                 bind('#tv-oci-copy-script', () => this._copyText(activeScriptText, this.scriptMode === 'export' ? 'OCI Export Script' : 'OCI Append Script'));
