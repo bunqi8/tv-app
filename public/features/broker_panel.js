@@ -3816,23 +3816,30 @@
 
         async executeExitAccountTrades(brokerKey, accountId) {
             const ui = window.TradeUIInstance;
+            if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 8000;
             if (brokerKey === 'paper' && window.PaperTrading) {
                 const pos = window.PaperTrading.getPositions().slice();
                 const ords = window.PaperTrading.getOrders().slice();
+                const balBefore = Number(window.PaperTrading.state ? window.PaperTrading.state.balance : NaN);
                 const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                 ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
                 : [];
                 const closeResponses = pos.map(p => window.PaperTrading.closePosition(p.ticket));
                 for (const o of ords) window.PaperTrading.cancelOrder(o.ticket || o.id);
+                const balAfter = Number(window.PaperTrading.state ? window.PaperTrading.state.balance : NaN);
                 const slip = (pos.length > 0 && ui && typeof ui._summarizeExitAllSlippage === 'function')
-                    ? ui._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: '$' })
+                    ? ui._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: '$', balanceBefore: balBefore, balanceAfter: balAfter })
                     : null;
                 if (ui) {
                     ui.logActivity('Paper Exit All', `Exited ${pos.length} pos, ${ords.length} ord${slip ? ` · ${slip.toastClause}` : ''}`);
                     ui.syncNativeChartLines();
-                    if (slip && typeof ui._showPersistentExitSlippageNotice === 'function') {
-                        ui._exitAllReceipt = { closed: pos.length, failed: 0, cancelled: ords.length, accBadgeLabel: 'Paper Trading', currencySym: '$', slippage: slip };
-                        ui._showPersistentExitSlippageNotice(`Exited ${pos.length} paper trade${pos.length === 1 ? '' : 's'} · ${slip.toastClause}`, slip);
+                    if (slip) {
+                        const receipt = { closed: pos.length, failed: 0, cancelled: ords.length, accBadgeLabel: 'Paper Trading', currencySym: '$', slippage: slip };
+                        ui._exitAllReceipt = receipt;
+                        if (typeof ui._renderExitAllReceiptModal === 'function') ui._renderExitAllReceiptModal(receipt);
+                        if (typeof ui._showPersistentExitSlippageNotice === 'function') {
+                            ui._showPersistentExitSlippageNotice(`Exited ${pos.length} paper trade${pos.length === 1 ? '' : 's'} · ${slip.toastClause}`, slip);
+                        }
                     }
                 }
                 this.renderOrPatch('paper', true);
@@ -3847,6 +3854,7 @@
             const pos = Array.isArray(acc.positions) ? acc.positions : [];
             const ords = Array.isArray(acc.orders) ? acc.orders : [];
             if (!pos.length && !ords.length) return;
+            const balBefore = Number(acc.balance);
             const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                 ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
                 : [];
@@ -3857,21 +3865,25 @@
                 await Promise.allSettled(ords.map((o) => window.MT5API.cancelPendingOrder({ ticket: o.ticket || o.id, accountId: String(acc.id) })));
             }
             const closeResponses = closeSettled.map(r => (r.status === 'fulfilled' && r.value) ? r.value : { success: false });
-            const curSym = String(acc.currency || 'USD').toUpperCase() === 'INR' ? '₹' : '$';
-            const slip = (pos.length > 0 && ui && typeof ui._summarizeExitAllSlippage === 'function')
-                ? ui._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: curSym })
-                : null;
             await Promise.allSettled([
                 window.MT5API.fetchPositions(String(acc.id)),
-                window.MT5API.fetchOrders(String(acc.id))
+                window.MT5API.fetchOrders(String(acc.id)),
+                typeof window.MT5API.syncAccounts === 'function' ? window.MT5API.syncAccounts(true) : Promise.resolve()
             ]);
+            const accAfter = this.getMt5Accounts().find((a) => String(a.id) === String(acc.id));
+            const balFromResp = closeResponses.reduce((accB, r) => (r && r.balance_after != null && Number.isFinite(Number(r.balance_after)) ? Number(r.balance_after) : accB), NaN);
+            const balAfter = (accAfter && Number.isFinite(Number(accAfter.balance))) ? Number(accAfter.balance) : balFromResp;
+            const curSym = String(acc.currency || 'USD').toUpperCase() === 'INR' ? '₹' : '$';
+            const slip = (pos.length > 0 && ui && typeof ui._summarizeExitAllSlippage === 'function')
+                ? ui._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: curSym, balanceBefore: balBefore, balanceAfter: balAfter })
+                : null;
             const closedOk = closeResponses.filter(r => r && r.success !== false).length;
             const failedCnt = closeResponses.length - closedOk;
             if (ui) {
                 ui.logActivity('MT5 Exit All', `Exited ${pos.length} pos, ${ords.length} ord on ${acc.nickname || acc.id}${slip ? ` · ${slip.toastClause}` : ''}`);
                 ui.syncNativeChartLines();
-                if (slip && typeof ui._showPersistentExitSlippageNotice === 'function') {
-                    ui._exitAllReceipt = {
+                if (closedOk > 0 && slip) {
+                    const receipt = {
                         closed: closedOk,
                         failed: failedCnt,
                         cancelled: ords.length,
@@ -3879,7 +3891,11 @@
                         currencySym: curSym,
                         slippage: slip
                     };
-                    ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} · ${slip.toastClause}`, slip);
+                    ui._exitAllReceipt = receipt;
+                    if (typeof ui._renderExitAllReceiptModal === 'function') ui._renderExitAllReceiptModal(receipt);
+                    if (typeof ui._showPersistentExitSlippageNotice === 'function') {
+                        ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} · ${slip.toastClause}`, slip);
+                    }
                 }
             }
             this.renderOrPatch('mt5', true);

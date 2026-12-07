@@ -3817,25 +3817,66 @@
                 const price = notif.price || 0;
                 const profit = notif.profit;
                 const accountName = notif.accountName ? ` · ${notif.accountName}` : '';
+                const tktTag = notif.ticket ? ` (#${notif.ticket})` : '';
+                const uiInst = window.TradeUIInstance;
+                if (type === 'closed' && uiInst && Number(uiInst._suppressMt5CloseNotifUntil || 0) > Date.now()) {
+                    return;
+                }
+
+                const ticketGroup = notif.ticket ? `trade:${notif.ticket}` : '';
+                if (type === 'opened' && ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)) {
+                    // Merge into the execution bar for this same ticket instead of showing a duplicate "Position Opened" row
+                    const accLabel = notif.accountName || 'MetaTrader 5';
+                    window.TVNotify.show({
+                        groupKey: ticketGroup,
+                        replaceMessage: true,
+                        type: 'success',
+                        icon: '✓',
+                        durationMs: 5500,
+                        message: `✓ [${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}`
+                    });
+                    return;
+                }
+
                 let icon = '🔔';
                 let noticeType = 'info';
                 let summary = `${action} ${symbol}`.trim();
+                let batchTitle = '';
+                let mergeItem = '';
                 if (type === 'opened') {
                     const isBuy = String(side).toUpperCase() === 'BUY';
                     icon = isBuy ? '🟢' : '🔴';
                     noticeType = 'info';
-                    summary = `${action}: ${side} ${lots} ${symbol} @ ${price}${accountName}`;
+                    summary = `${action}: ${side} ${lots} ${symbol} @ ${price}${tktTag}${accountName}`;
+                    batchTitle = 'Positions Opened';
+                    mergeItem = `${side} ${lots} ${symbol} @ ${price}${tktTag}`;
                 } else if (type === 'closed') {
                     const profitNum = Number(profit || 0);
                     icon = profitNum >= 0 ? '✓' : '⚠️';
                     noticeType = profitNum >= 0 ? 'success' : 'error';
-                    summary = `${action}: ${side} ${lots} ${symbol} (${profitNum >= 0 ? '+' : ''}$${profitNum.toFixed(2)})${accountName}`;
+                    const pTxt = `${profitNum >= 0 ? '+' : '-'}$${Math.abs(profitNum).toFixed(2)}`;
+                    summary = `${action}: ${side} ${lots} ${symbol} (${pTxt})${tktTag}${accountName}`;
+                    batchTitle = 'Positions Closed';
+                    mergeItem = `${side} ${symbol} ${pTxt}${tktTag}`;
                 } else if (type === 'modified') {
                     icon = '⚙️';
                     noticeType = 'warning';
                     summary = `${action}: ${symbol} · SL ${notif.newSl || 'None'} | TP ${notif.newTp || 'None'}${accountName}`;
+                    batchTitle = 'Orders Modified';
+                    mergeItem = `${symbol} SL:${notif.newSl || 'None'} TP:${notif.newTp || 'None'}`;
                 }
-                window.TVNotify.show({ type: noticeType, icon, durationMs: 5000, message: summary });
+                const groupKey = ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)
+                    ? ticketGroup
+                    : `mt5_batch:${type}`;
+                window.TVNotify.show({
+                    type: noticeType,
+                    icon,
+                    durationMs: 5500,
+                    message: summary,
+                    groupKey,
+                    batchTitle,
+                    mergeItem
+                });
                 return;
             }
 

@@ -1642,7 +1642,7 @@
 
     (function installUnifiedNoticeBar() {
         if (typeof window === 'undefined' || window.TVNotify) return;
-        const timers = new Map();
+        const barStates = new Map();
         const PALETTES = {
             success: { bg: '#064e3b', border: '#10b981', text: '#ecfdf5', icon: '✓' },
             error: { bg: '#450a0a', border: '#ef4444', text: '#fee2e2', icon: '⚠️' },
@@ -1673,6 +1673,7 @@
                 }
                 .tv-nb-msg { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
                 .tv-nb-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+                .tv-nb-bar:hover .tv-nb-text { white-space: normal; word-break: break-word; }
                 .tv-nb-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
                 .tv-nb-btn {
                     border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.14); color: #fff;
@@ -1696,31 +1697,69 @@
             }
             return stack;
         };
+        const clearBarTimer = (key) => {
+            const st = barStates.get(key);
+            if (st && st.timerId) {
+                clearTimeout(st.timerId);
+                st.timerId = null;
+            }
+        };
+        const scheduleBarDismiss = (key) => {
+            clearBarTimer(key);
+            const st = barStates.get(key);
+            if (!st || st.hovered || !(Number(st.durationMs) > 0)) return;
+            st.timerId = setTimeout(() => dismiss(key), Number(st.durationMs));
+        };
         const dismiss = (id) => {
             if (!id) return;
-            if (timers.has(id)) { clearTimeout(timers.get(id)); timers.delete(id); }
+            clearBarTimer(id);
+            barStates.delete(id);
             const el = document.querySelector(`#tv-app-notice-stack [data-notice-id="${id}"]`);
             if (el) {
                 el.style.opacity = '0';
                 setTimeout(() => { if (el.parentNode) el.remove(); syncDock(); }, 180);
             }
         };
-        const show = ({ id, message, type = 'info', durationMs = 4500, icon, actions } = {}) => {
+        const hasGroup = (groupKey) => {
+            if (!groupKey) return false;
+            const stack = document.getElementById('tv-app-notice-stack');
+            return Boolean(stack && stack.querySelector(`[data-group-key="${CSS && CSS.escape ? CSS.escape(groupKey) : groupKey}"]`));
+        };
+        const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', durationMs = 4500, icon, actions } = {}) => {
             if (typeof document === 'undefined' || !document.body) return null;
             const stack = getStack();
             if (!stack) return null;
-            const pal = PALETTES[type] || PALETTES.info;
-            const key = id || `nt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-            if (timers.has(key)) { clearTimeout(timers.get(key)); timers.delete(key); }
+            const cleanMsg = String(message || '').replace(/<[^>]+>/g, '');
+            let autoGroupKey = groupKey || '';
+            if (!autoGroupKey && !id) {
+                const tktMatch = cleanMsg.match(/#(\d{6,})/);
+                if (tktMatch) autoGroupKey = `ticket:${tktMatch[1]}`;
+            }
 
-            let bar = stack.querySelector(`[data-notice-id="${key}"]`);
+            let bar = null;
+            let key = id || '';
+            if (id) {
+                bar = stack.querySelector(`[data-notice-id="${id}"]`);
+            } else if (autoGroupKey) {
+                const escapedGk = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+                    ? CSS.escape(autoGroupKey)
+                    : autoGroupKey.replace(/"/g, '\\"');
+                bar = stack.querySelector(`[data-group-key="${escapedGk}"]`);
+                if (bar) key = bar.getAttribute('data-notice-id') || '';
+            }
+            if (!key) key = id || `nt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+            const pal = PALETTES[type] || PALETTES.info;
+            let st = bar ? (barStates.get(key) || null) : null;
+
             if (!bar) {
                 if (!id) {
                     const transients = Array.from(stack.querySelectorAll('.tv-nb-bar[data-transient="1"]'));
                     while (transients.length >= 2) {
                         const old = transients.shift();
                         const oid = old.getAttribute('data-notice-id');
-                        if (timers.has(oid)) { clearTimeout(timers.get(oid)); timers.delete(oid); }
+                        clearBarTimer(oid);
+                        barStates.delete(oid);
                         old.remove();
                     }
                 }
@@ -1728,8 +1767,54 @@
                 bar.className = 'tv-nb-bar';
                 bar.setAttribute('data-notice-id', key);
                 if (!id) bar.setAttribute('data-transient', '1');
+                if (autoGroupKey) bar.setAttribute('data-group-key', autoGroupKey);
+                bar.onmouseenter = () => {
+                    const cur = barStates.get(key);
+                    if (cur) {
+                        cur.hovered = true;
+                        clearBarTimer(key);
+                    }
+                };
+                bar.onmouseleave = () => {
+                    const cur = barStates.get(key);
+                    if (cur) {
+                        cur.hovered = false;
+                        scheduleBarDismiss(key);
+                    }
+                };
                 stack.appendChild(bar);
+                st = { durationMs: Number(durationMs) || 0, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '' };
+                barStates.set(key, st);
+            } else if (!st) {
+                st = { durationMs: Number(durationMs) || 0, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '' };
+                barStates.set(key, st);
             }
+
+            let displayMsg = cleanMsg;
+            if (replaceMessage) {
+                st.items = [cleanMsg];
+                st.durationMs = Number(durationMs) || st.durationMs;
+            } else if (autoGroupKey && (st.items.length > 0 || bar._rawMsg)) {
+                const entry = String(mergeItem || cleanMsg).replace(/<[^>]+>/g, '').trim();
+                if (!st.items.length && bar._rawMsg) st.items.push(bar._rawMsg);
+                if (entry && !st.items.includes(entry)) st.items.push(entry);
+                if (st.items.length > 1) {
+                    const prefix = batchTitle || st.batchTitle;
+                    displayMsg = prefix
+                        ? `(${st.items.length}) ${prefix}: ${st.items.join(' · ')}`
+                        : st.items.join(' · ');
+                } else {
+                    displayMsg = st.items[0] || cleanMsg;
+                }
+                st.durationMs = Math.max(Number(durationMs) || 0, Number(st.durationMs) || 0);
+            } else {
+                const entry = String(mergeItem || cleanMsg).replace(/<[^>]+>/g, '').trim();
+                st.items = entry ? [entry] : [];
+                st.durationMs = Number(durationMs) || 0;
+            }
+            if (batchTitle) st.batchTitle = batchTitle;
+            bar._rawMsg = displayMsg;
+
             bar.style.background = pal.bg;
             bar.style.borderTop = `1px solid ${pal.border}`;
             bar.style.color = pal.text;
@@ -1742,8 +1827,8 @@
             icoSpan.textContent = icon || pal.icon;
             const txtSpan = document.createElement('span');
             txtSpan.className = 'tv-nb-text';
-            txtSpan.textContent = String(message || '').replace(/<[^>]+>/g, '');
-            txtSpan.title = txtSpan.textContent;
+            txtSpan.textContent = displayMsg;
+            txtSpan.title = displayMsg;
             msgWrap.append(icoSpan, txtSpan);
 
             const actWrap = document.createElement('div');
@@ -1770,12 +1855,10 @@
             bar.append(msgWrap, actWrap);
             requestAnimationFrame(() => { bar.style.opacity = '1'; syncDock(); });
 
-            if (Number(durationMs) > 0) {
-                timers.set(key, setTimeout(() => dismiss(key), Number(durationMs)));
-            }
+            scheduleBarDismiss(key);
             return key;
         };
-        window.TVNotify = { show, dismiss };
+        window.TVNotify = { show, dismiss, hasGroup };
     })();
 
     // Instantiate and expose globally

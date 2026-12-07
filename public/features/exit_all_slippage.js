@@ -32,9 +32,11 @@
         });
     }
 
-    function summarizeSlippage(ui, { preSnapshots = [], closeResponses = [], currencySym = '$' } = {}) {
+    function summarizeSlippage(ui, { preSnapshots = [], closeResponses = [], currencySym = '$', balanceBefore = null, balanceAfter = null } = {}) {
+        let closedCount = 0;
         let measuredCount = 0;
         let totalExpectedGross = 0;
+        let totalExpectedAllClosed = 0;
         let totalActualGross = 0;
         let totalSlippageMoney = 0;
         let totalSlippagePts = 0;
@@ -49,9 +51,17 @@
             }
         });
 
+        let carryClosed = 0;
         (preSnapshots || []).forEach((pre, idx) => {
             const res = byTicket.get(pre.ticket) || closeResponses[idx];
             if (!res || res.success === false) return;
+            closedCount++;
+            if (Number.isFinite(pre.expectedGrossPnl)) {
+                totalExpectedAllClosed += pre.expectedGrossPnl;
+            }
+            if (pre.pos) {
+                carryClosed += Number(pre.pos.swap || 0);
+            }
 
             const fillPx = Number(res.fill_price || res.fillPrice || 0);
             let actualGross = null;
@@ -76,36 +86,64 @@
                 ptsCount++;
             }
 
+            const expGross = Number.isFinite(pre.expectedGrossPnl) ? pre.expectedGrossPnl : 0;
+            const slip = actualGross != null ? (actualGross - expGross) : null;
             if (actualGross != null && Number.isFinite(pre.expectedGrossPnl)) {
-                const slip = actualGross - pre.expectedGrossPnl;
                 measuredCount++;
-                totalExpectedGross += pre.expectedGrossPnl;
+                totalExpectedGross += expGross;
                 totalActualGross += actualGross;
                 totalSlippageMoney += slip;
-                const pxPart = (pre.expectedExitPx > 0 && fillPx > 0)
-                    ? `${pre.expectedExitPx.toFixed(pre.dec)}→${fillPx.toFixed(pre.dec)}`
-                    : '';
-                const ptsPart = clickToFillPts != null ? ` (${clickToFillPts >= 0 ? '+' : ''}${Math.round(clickToFillPts)} pts)` : '';
-                const slipTxt = `${slip >= 0 ? '+' : '-'}${currencySym}${Math.abs(slip).toFixed(2)}`;
-                breakdown.push(`#${pre.ticket} ${pre.isBuy ? 'BUY' : 'SELL'} ${pre.symbol}${pxPart ? ' ' + pxPart : ''}: ${slipTxt}${ptsPart}`);
-                items.push({
-                    ticket: pre.ticket,
-                    symbol: pre.symbol,
-                    isBuy: pre.isBuy,
-                    lots: pre.lots,
-                    dec: pre.dec,
-                    expectedExitPx: pre.expectedExitPx,
-                    fillPx,
-                    expectedGross: pre.expectedGrossPnl,
-                    actualGross,
-                    slipMoney: slip,
-                    slipPts: clickToFillPts
-                });
             }
+            const pxPart = (pre.expectedExitPx > 0 && fillPx > 0)
+                ? `${pre.expectedExitPx.toFixed(pre.dec)}→${fillPx.toFixed(pre.dec)}`
+                : '';
+            const ptsPart = clickToFillPts != null ? ` (${clickToFillPts >= 0 ? '+' : ''}${Math.round(clickToFillPts)} pts)` : '';
+            const slipTxt = slip != null ? `${slip >= 0 ? '+' : '-'}${currencySym}${Math.abs(slip).toFixed(2)}` : 'Closed';
+            breakdown.push(`#${pre.ticket} ${pre.isBuy ? 'BUY' : 'SELL'} ${pre.symbol}${pxPart ? ' ' + pxPart : ''}: ${slipTxt}${ptsPart}`);
+            items.push({
+                ticket: pre.ticket,
+                symbol: pre.symbol,
+                isBuy: pre.isBuy,
+                lots: pre.lots,
+                dec: pre.dec,
+                expectedExitPx: pre.expectedExitPx,
+                fillPx,
+                expectedGross: expGross,
+                actualGross,
+                slipMoney: slip,
+                slipPts: clickToFillPts
+            });
         });
 
-        if (measuredCount === 0) return null;
+        if (closedCount === 0) return null;
+
+        // If per-ticket realized_profit wasn't available, fall back to net balance delta across closed trades
+        if (measuredCount === 0 && Number.isFinite(Number(balanceBefore)) && Number.isFinite(Number(balanceAfter))) {
+            totalExpectedGross = totalExpectedAllClosed;
+            totalActualGross = (Number(balanceAfter) - Number(balanceBefore)) - carryClosed;
+            totalSlippageMoney = totalActualGross - totalExpectedGross;
+            measuredCount = closedCount;
+        }
+
         const fmtSigned = (v) => `${v >= 0 ? '+' : '-'}${currencySym}${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        if (measuredCount === 0) {
+            return {
+                measuredCount: 0,
+                hasEstimate: false,
+                currencySym,
+                totalExpectedGross: totalExpectedAllClosed,
+                totalActualGross: null,
+                totalSlippageMoney: 0,
+                totalSlippagePts: null,
+                kind: 'flat',
+                summaryLabel: 'Exited at Market',
+                pnlNote: `Exp ${fmtSigned(totalExpectedAllClosed)}`,
+                toastClause: `Exp ${fmtSigned(totalExpectedAllClosed)} · Market closed`,
+                breakdownText: breakdown.join(' | '),
+                items
+            };
+        }
+
         const kind = totalSlippageMoney < -0.005 ? 'cost' : (totalSlippageMoney > 0.005 ? 'gain' : 'flat');
         const summaryLabel = kind === 'cost'
             ? `Slippage Cost: ${fmtSigned(totalSlippageMoney)}`
@@ -116,6 +154,7 @@
         const pnlNote = `Exp ${fmtSigned(totalExpectedGross)} → Actual ${fmtSigned(totalActualGross)}`;
         return {
             measuredCount,
+            hasEstimate: true,
             currencySym,
             totalExpectedGross,
             totalActualGross,
@@ -198,9 +237,10 @@
 
         const esc = (v) => ui._escHtml(v);
         const rowsHtml = (s && Array.isArray(s.items) ? s.items : []).map((it) => {
-            const itColor = it.slipMoney < -0.005 ? '#f23645' : (it.slipMoney > 0.005 ? '#089981' : muted);
+            const hasSlip = it.slipMoney != null && Number.isFinite(it.slipMoney);
+            const itColor = !hasSlip ? muted : (it.slipMoney < -0.005 ? '#f23645' : (it.slipMoney > 0.005 ? '#089981' : muted));
             const expStr = it.expectedExitPx > 0 ? it.expectedExitPx.toFixed(it.dec) : '—';
-            const fillStr = it.fillPx > 0 ? it.fillPx.toFixed(it.dec) : '—';
+            const fillStr = it.fillPx > 0 ? it.fillPx.toFixed(it.dec) : 'Market';
             const itPts = it.slipPts != null ? `${it.slipPts >= 0 ? '+' : ''}${Math.round(it.slipPts)} pts` : '';
             return `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;margin-bottom:6px;border-radius:8px;border:1px solid ${border};background:${rowBg};">
@@ -211,12 +251,12 @@
                             <span style="font-size:11px;color:${muted};">${it.lots} lot · #${esc(it.ticket)}</span>
                         </div>
                         <div style="font-size:11px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;">
-                            Expected <strong style="color:${fg};">${esc(expStr)}</strong> → Filled <strong style="color:${fg};">${esc(fillStr)}</strong>${itPts ? ` (${esc(itPts)})` : ''}
+                            Expected <strong style="color:${fg};">${esc(expStr)}</strong> → Filled <strong style="color:${fg};">${esc(fillStr)}</strong>${itPts ? ` (${this._escHtml ? esc(itPts) : esc(itPts)})` : ''}
                         </div>
                     </div>
                     <div style="text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums;">
-                        <div style="font-size:12.5px;font-weight:800;color:${itColor};">${esc(fmtSigned(it.slipMoney))}</div>
-                        <div style="font-size:10px;color:${muted};">${esc(fmtSigned(it.actualGross))}</div>
+                        <div style="font-size:12.5px;font-weight:800;color:${itColor};">${hasSlip ? esc(fmtSigned(it.slipMoney)) : '—'}</div>
+                        <div style="font-size:10px;color:${muted};">${it.actualGross != null ? esc(fmtSigned(it.actualGross)) : esc(fmtSigned(it.expectedGross))}</div>
                     </div>
                 </div>
             `;
@@ -240,11 +280,11 @@
                         </div>
                         <div>
                             <div style="font-size:10px;color:${muted};text-transform:uppercase;font-weight:700;">Actual Realized</div>
-                            <div style="font-size:14px;font-weight:800;margin-top:2px;color:${s.totalActualGross >= 0 ? '#089981' : '#f23645'};">${esc(fmtSigned(s.totalActualGross))}</div>
+                            <div style="font-size:14px;font-weight:800;margin-top:2px;color:${s.totalActualGross != null ? (s.totalActualGross >= 0 ? '#089981' : '#f23645') : muted};">${s.totalActualGross != null ? esc(fmtSigned(s.totalActualGross)) : '—'}</div>
                         </div>
                         <div>
                             <div style="font-size:10px;color:${muted};text-transform:uppercase;font-weight:700;">Slippage Cost</div>
-                            <div style="font-size:14px;font-weight:800;margin-top:2px;color:${slipColor};">${esc(fmtSigned(s.totalSlippageMoney))}${ptsStr ? ` <span style="font-size:10.5px;font-weight:700;">(${esc(ptsStr)})</span>` : ''}</div>
+                            <div style="font-size:14px;font-weight:800;margin-top:2px;color:${s.hasEstimate !== false ? slipColor : muted};">${s.hasEstimate !== false ? esc(fmtSigned(s.totalSlippageMoney)) : '—'}${ptsStr ? ` <span style="font-size:10.5px;font-weight:700;">(${esc(ptsStr)})</span>` : ''}</div>
                         </div>
                     </div>
                 ` : ''}

@@ -538,7 +538,11 @@
                     ]);
                     if (evAgeMs <= 25000 && toastEvents.has(evName) && window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                         const kind = isErr ? 'error' : 'success';
-                        window.FyersAPI.showToast(`🥷 #${ev.ticket || ''} ${ev.message}`, kind);
+                        window.FyersAPI.showToast(`🥷 #${ev.ticket || ''} ${ev.message}`, kind, 5500, {
+                            groupKey: `stealth_batch:${evName}`,
+                            batchTitle: title,
+                            mergeItem: `#${ev.ticket || ''} ${ev.message}`
+                        });
                     }
                     this._renderStealthGapBanner();
                 });
@@ -5241,7 +5245,7 @@
         _ensureExitAllSlippageFeature() {
             if (window.TVExitAllSlippage) return Promise.resolve(window.TVExitAllSlippage);
             if (typeof window.TVLazyLoadFeature === 'function') {
-                return window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip1')
+                return window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip2')
                     .then(() => window.TVExitAllSlippage || null)
                     .catch(() => null);
             }
@@ -5287,7 +5291,9 @@
             }
 
             await this._ensureExitAllSlippageFeature();
+            const preBalance = accDisp.closedBalance != null ? Number(accDisp.closedBalance) : NaN;
             const preSnapshots = this._snapshotPositionsForExit(openPositions);
+            this._suppressMt5CloseNotifUntil = Date.now() + 8000;
             this._isExitingAll = true;
             this._syncLiveAccountBalanceElements();
             let closed = 0;
@@ -5328,15 +5334,18 @@
                         typeof window.MT5API.syncAccounts === 'function' ? window.MT5API.syncAccounts(true) : Promise.resolve()
                     ]);
                 }
+                const accAfterDisp = this._getLiveAccountStatusDisplay();
+                const balFromResp = closeResponses.reduce((accB, r) => (r && r.balance_after != null && Number.isFinite(Number(r.balance_after)) ? Number(r.balance_after) : accB), NaN);
+                const postBalance = (accAfterDisp && accAfterDisp.closedBalance != null) ? Number(accAfterDisp.closedBalance) : balFromResp;
                 const slippageInfo = closed > 0
                     ? this._summarizeExitAllSlippage({
                         preSnapshots,
                         closeResponses,
-                        currencySym: accDisp.currencySym || '$'
+                        currencySym: accDisp.currencySym || '$',
+                        balanceBefore: preBalance,
+                        balanceAfter: postBalance
                     })
                     : null;
-                const modalEl = typeof document !== 'undefined' ? document.getElementById('tv-exit-all-confirm-modal') : null;
-                const wasConfirmOpen = Boolean(modalEl && modalEl.style.display !== 'none');
                 const receipt = (closed > 0 && slippageInfo)
                     ? {
                         closed,
@@ -5352,7 +5361,7 @@
                 this.renderOnChartWidget();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
                 this.updateBottomLauncherBadge();
-                if (wasConfirmOpen && receipt) {
+                if (receipt) {
                     this._renderExitAllReceiptModal(receipt);
                 } else {
                     this.closeExitAllConfirmModal();
@@ -17479,7 +17488,9 @@
                 }
                 this.logActivity(isExactLimit ? 'Exact Limit' : '1-Click Fill', msg, brokerName);
                 if (window.FyersAPI && window.FyersAPI.showToast) {
-                    window.FyersAPI.showToast(msg, 'success');
+                    window.FyersAPI.showToast(msg, 'success', 5500, {
+                        groupKey: res.ticket ? `trade:${res.ticket}` : undefined
+                    });
                 }
                 this.syncNativeChartLines();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
@@ -17626,7 +17637,9 @@
                 }
                 this.logActivity(res.pending ? 'Pending Order Placed' : 'Order Submitted', msg, brokerName);
                 if (window.FyersAPI && window.FyersAPI.showToast) {
-                    window.FyersAPI.showToast(msg, 'success');
+                    window.FyersAPI.showToast(msg, 'success', 5500, {
+                        groupKey: res.ticket ? `trade:${res.ticket}` : undefined
+                    });
                 }
                 this.syncNativeChartLines();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
