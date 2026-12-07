@@ -22,7 +22,75 @@
         constructor() {
             this.selectedEndpointId = null;
             this._lastFyersConnected = null;
+            this._toolbarBtnId = 'btn-alerts-hub-toolbar';
+            this._toolbarWrapId = 'header-toolbar-alerts-hub';
             this.bindListeners();
+            this.startHeaderButtonSync();
+        }
+
+        startHeaderButtonSync() {
+            if (typeof document === 'undefined') return;
+            this.injectHeaderButton();
+            if (!this._headerSyncTimer) {
+                this._headerSyncTimer = setInterval(() => this.injectHeaderButton(), 1500);
+            }
+        }
+
+        injectHeaderButton() {
+            try {
+                const iframe = document.querySelector('#tv_chart_container iframe')
+                    || document.querySelector('iframe[id^="tradingview_"]')
+                    || document.querySelector('iframe');
+                const iframeDoc = iframe && (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document));
+                if (!iframeDoc || !iframeDoc.head || !iframeDoc.body) return;
+
+                if (!iframeDoc.getElementById('tv-alerts-toolbar-css')) {
+                    const st = iframeDoc.createElement('style');
+                    st.id = 'tv-alerts-toolbar-css';
+                    st.textContent = `
+                        #${this._toolbarWrapId} { display: inline-flex; align-items: center; }
+                        #${this._toolbarBtnId} { gap: 2px; padding: 0 8px 0 4px; }
+                        #${this._toolbarBtnId} .tv-alerts-btn-text { display: inline-block; }
+                        @media (max-width: 767px) {
+                            #${this._toolbarBtnId} { padding: 0 4px !important; gap: 0 !important; }
+                            #${this._toolbarBtnId} .tv-alerts-btn-text { display: none !important; }
+                        }
+                    `;
+                    iframeDoc.head.appendChild(st);
+                }
+
+                if (iframeDoc.getElementById(this._toolbarBtnId)) return;
+
+                const indWrap = iframeDoc.getElementById('header-toolbar-indicators');
+                const anchor = (indWrap && (indWrap.closest('.group-MBOVGQRI') || indWrap))
+                    || iframeDoc.querySelector('.group-MBOVGQRI')
+                    || iframeDoc.querySelector('.group-wWM3zP_M');
+                if (!anchor || !anchor.parentNode) return;
+
+                const svgIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><path fill="currentColor" d="M19.215 15.2a.304.304 0 0 1 .57 0l.6 1.617c.308.833.965 1.49 1.798 1.798l1.618.6a.304.304 0 0 1 0 .57l-1.618.6-.155.061c-.76.33-1.354.956-1.643 1.737l-.51 1.373-.09.245a.304.304 0 0 1-.549.047l-.021-.047-.091-.245-.509-1.373a3.04 3.04 0 0 0-1.643-1.737l-.155-.061-1.618-.6a.304.304 0 0 1 0-.57l1.618-.6a3.04 3.04 0 0 0 1.798-1.798zM14.463 5.011A9 9 0 0 1 23 14h-1a8 8 0 1 0-8 8v1l-.463-.012A9 9 0 0 1 14 5zM19.5 17.298a4.04 4.04 0 0 1-2.202 2.202 4.04 4.04 0 0 1 2.202 2.201 4.04 4.04 0 0 1 2.201-2.201 4.04 4.04 0 0 1-2.201-2.202M15 15.002h-4v-1h3v-5h1zM8.643 3.68 3.734 8.997l-.367-.339L3 8.32l4.91-5.317zm16.355 4.64-.368.338-.367.34L19.36 3.68l.735-.678z"></path></svg>';
+                const html = `
+                    <div class="separatorWrap-MBOVGQRI" id="${this._toolbarWrapId}-sep"><div class="separator-xVhBjD5m separator-MBOVGQRI"></div></div>
+                    <div class="group-MBOVGQRI" id="${this._toolbarWrapId}">
+                        <div class="wrap-n5bmFxyX">
+                            <button aria-label="Alert Hub (Telegram &amp; Urgent Calls)" data-role="button" data-tv-tooltip="Alert Hub (Telegram &amp; Urgent Calls)" tabindex="-1" type="button"
+                                class="button-OhqNVIYA button-ptpAHg8E withText-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S"
+                                id="${this._toolbarBtnId}">
+                                <span role="img" class="icon-GwQQdU8S" aria-hidden="true">${svgIcon}</span>
+                                <div class="js-button-text text-GwQQdU8S tv-alerts-btn-text">Alert</div>
+                            </button>
+                        </div>
+                    </div>
+                `;
+                anchor.insertAdjacentHTML('afterend', html);
+                const btn = iframeDoc.getElementById(this._toolbarBtnId);
+                if (btn) {
+                    btn.addEventListener('click', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.openModal();
+                    });
+                }
+            } catch (_) {}
         }
 
         getAvailableEndpoints() {

@@ -903,7 +903,7 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         Promise.all([
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207branch3'),
-            window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts1'),
+            window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts2'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts1'),
