@@ -9710,11 +9710,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const actW = (actRect && actRect.width > 0) ? actRect.width : 48;
                     const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
                     const minLeft = coords.minLeft || 6;
-                    const viewRight = coords.viewRight || (window.innerWidth || 1200);
-                    const fitsLeft = hasBadge ? (coords.badgeLeft - actW - 5 >= minLeft) : (coords.dockSide !== 'right');
+                    const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
+                    // Dock directly next to the card's right-side × button unless off-viewport on the right
+                    const fitsRightOfCross = hasBadge && ((coords.badgeRight + 5 + actW) <= winRight);
+                    const fitsLeft = hasBadge && !fitsRightOfCross && ((coords.badgeLeft - actW - 5) >= minLeft);
                     const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
                     const actLeft = hasBadge
-                        ? (fitsLeft ? Math.round(coords.badgeLeft - actW - 5) : Math.round(Math.min(viewRight - actW - 6, coords.badgeRight + 5)))
+                        ? (fitsRightOfCross
+                            ? Math.round(coords.badgeRight + 5)
+                            : (fitsLeft
+                                ? Math.round(coords.badgeLeft - actW - 5)
+                                : Math.round(Math.max(minLeft, winRight - actW))))
                         : coords.left;
                     setIf(actionsEl, 'top', `${actTop}px`);
                     setIf(actionsEl, 'left', `${actLeft}px`);
@@ -9724,7 +9730,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'borderRadius', '8px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
                     setIf(actionsEl, 'borderLeft', `1px solid ${actBorderC}`);
-                    setIf(actionsEl, 'flexDirection', fitsLeft ? 'row-reverse' : 'row');
+                    setIf(actionsEl, 'flexDirection', fitsRightOfCross ? 'row-reverse' : 'row');
                     return;
                 }
 

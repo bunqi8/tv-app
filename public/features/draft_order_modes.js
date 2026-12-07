@@ -447,7 +447,7 @@
         const title = info.isFavored
             ? `Favored Market (${info.exitRef.toFixed(dec)} vs Last Close ${pxStr}): click to close instantly at discount/favored Market`
             : `Exit via Limit TP at Last Close (${pxStr})`;
-        return `<button id="tv-target-confirm-close-last-close" type="button" title="${title}" style="cursor:pointer;border:none;border-right:1px solid ${dividerColor};height:100%;padding:0 8px;background:${bg};color:#fff;font-size:10px;font-weight:800;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
+        return `<button id="tv-target-confirm-close-last-close" type="button" title="${title}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 8px;background:${bg};color:#fff;font-size:10px;font-weight:800;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
     }
 
     function syncDraftEntryLine(ui, data, line, fallbackOrd, commitMove = false) {
