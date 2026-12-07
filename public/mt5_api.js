@@ -5467,6 +5467,10 @@
                                     }
                                     window.dispatchEvent(new CustomEvent('mt5_hf_status_update', { detail: { status: st, author: auth } }));
                                 }
+                            } else if (msg.type === 'alert_event') {
+                                if (typeof window !== 'undefined') {
+                                    window.dispatchEvent(new CustomEvent('mt5_alert_event', { detail: msg }));
+                                }
                             } else if (msg.type === 'tunnel_migration' && msg.new_url) {
                                 console.log(`[MT5API] 🚀 In-band tunnel migration event received for ${ep.name}.`);
                                 ep.url = String(msg.new_url).trim().replace(/\/+$/, '');

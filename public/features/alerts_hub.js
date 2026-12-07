@@ -1,0 +1,419 @@
+/**
+ * Phase 1 Trading Hub Alerts & Telegram Setup Module (Lazy-Loaded Post-Chart-Ready)
+ *
+ * Responsibilities:
+ *  - Receives live backend WebSocket `alert_event` notifications -> displays in TVNotify with matching severity/priority
+ *  - Hybrid Relay (`sendAlert`): forwards frontend-only events (Fyers expiry/failures, Exit All summary, Test) to `/api/alerts/notify`
+ *  - Runtime E2E-encrypted Configuration UI (`openModal`): Telegram Bot Token, Chat IDs, Forum Topics, Urgent Call/Webhook, API Caller snippet
+ */
+(function (window) {
+    'use strict';
+
+    if (window.TVAlertsHub) return;
+
+    const SEV_TO_NOTIFY = {
+        CRITICAL: { type: 'error', priority: 'critical', icon: '🚨' },
+        HIGH: { type: 'warning', priority: 'high', icon: '⚠️' },
+        NORMAL: { type: 'success', priority: 'normal', icon: '✓' },
+        LOW: { type: 'info', priority: 'low', icon: 'i' }
+    };
+
+    class TradingAlertsHub {
+        constructor() {
+            this.selectedEndpointId = null;
+            this._lastFyersConnected = null;
+            this.bindListeners();
+        }
+
+        getAvailableEndpoints() {
+            const api = window.MT5API;
+            if (!api || !Array.isArray(api.endpoints)) return [];
+            return api.endpoints.filter((e) => e && e.url && e.enabled !== false);
+        }
+
+        resolveEndpoint(preferredId = null) {
+            const api = window.MT5API;
+            const list = this.getAvailableEndpoints();
+            const pickId = preferredId || this.selectedEndpointId;
+            if (pickId) {
+                const hit = list.find((e) => e.id === pickId);
+                if (hit) return hit;
+            }
+            if (api && typeof api.getActiveEndpoint === 'function') {
+                const act = api.getActiveEndpoint();
+                if (act) return act;
+            }
+            return list.find((e) => e.status === 'online') || list[0] || null;
+        }
+
+        _buildHeaders(ep, manualApiKey = '') {
+            const api = window.MT5API;
+            if (manualApiKey && (!ep || manualApiKey !== (ep.apiKey || ''))) {
+                return {
+                    'Content-Type': 'application/json',
+                    'X-Bridge-Key': manualApiKey.trim()
+                };
+            }
+            if (ep && api && typeof api.getReqHeaders === 'function') {
+                return { 'Content-Type': 'application/json', ...api.getReqHeaders(ep) };
+            }
+            return { 'Content-Type': 'application/json' };
+        }
+
+        async sendAlert({ category = 'frontend', severity = 'NORMAL', title = 'Notification', message = '', topicKey = '', dedupKey = null, dedupWindowSec = 0, payload = null } = {}) {
+            const ep = this.resolveEndpoint();
+            if (!ep || !ep.url) return { success: false, error: 'No bridge endpoint connected' };
+            try {
+                const res = await fetch(`${ep.url.replace(/\/+$/, '')}/api/alerts/notify`, {
+                    method: 'POST',
+                    headers: this._buildHeaders(ep),
+                    body: JSON.stringify({
+                        category,
+                        severity: String(severity || 'NORMAL').toUpperCase(),
+                        title,
+                        message,
+                        topic_key: topicKey || category,
+                        dedup_key: dedupKey,
+                        dedup_window_sec: Number(dedupWindowSec || 0),
+                        payload: payload || null
+                    }),
+                    signal: AbortSignal.timeout(5000)
+                });
+                return await res.json();
+            } catch (e) {
+                return { success: false, error: e.message || String(e) };
+            }
+        }
+
+        bindListeners() {
+            window.addEventListener('mt5_alert_event', (e) => {
+                const ev = e && e.detail;
+                if (!ev || !window.TVNotify || typeof window.TVNotify.show !== 'function') return;
+                const sev = String(ev.severity || 'NORMAL').toUpperCase();
+                const cfg = SEV_TO_NOTIFY[sev] || SEV_TO_NOTIFY.NORMAL;
+                const txt = ev.title ? `${ev.title}: ${ev.message || ''}` : (ev.message || '');
+                window.TVNotify.show({
+                    type: cfg.type,
+                    priority: cfg.priority,
+                    icon: cfg.icon,
+                    message: txt,
+                    groupKey: ev.category ? `hub_${ev.category}` : undefined
+                });
+            });
+
+            window.addEventListener('fyers_connection_status', (e) => {
+                const d = (e && e.detail) || {};
+                const isConn = Boolean(d.connected);
+                if (this._lastFyersConnected === true && !isConn) {
+                    this.sendAlert({
+                        category: 'fyers',
+                        severity: 'HIGH',
+                        title: 'Fyers Session Offline',
+                        message: 'Fyers token expired or disconnected — refresh session to keep Indian market alerts active.',
+                        topicKey: 'fyers',
+                        dedupKey: 'fyers_offline_relay',
+                        dedupWindowSec: 120
+                    });
+                }
+                this._lastFyersConnected = isConn;
+            });
+
+            window.addEventListener('fyers_token_refreshed', (e) => {
+                const d = (e && e.detail) || {};
+                const acc = d.account || {};
+                this.sendAlert({
+                    category: 'fyers',
+                    severity: 'LOW',
+                    title: 'Fyers Token Refreshed',
+                    message: `Session refreshed for ${acc.displayName || acc.fyId || acc.fy_id || 'Fyers account'}.`,
+                    topicKey: 'fyers',
+                    dedupKey: 'fyers_token_ok',
+                    dedupWindowSec: 60
+                });
+            });
+        }
+
+        _getTheme() {
+            const ui = window.TradeUIInstance;
+            if (ui && typeof ui.getTheme === 'function') return ui.getTheme();
+            return { isDark: false, panelBg: '#ffffff', cardBg: '#f8fafc', border: '#e2e8f0', text: '#131722', textMuted: '#64748b' };
+        }
+
+        _esc(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        async _fetchConfigAndRecent(ep, manualKey) {
+            const base = ep.url.replace(/\/+$/, '');
+            const headers = this._buildHeaders(ep, manualKey);
+            const [cfgRes, recRes] = await Promise.allSettled([
+                fetch(`${base}/api/alerts/config`, { headers, signal: AbortSignal.timeout(5000) }).then((r) => r.json()),
+                fetch(`${base}/api/alerts/recent?limit=12`, { headers, signal: AbortSignal.timeout(5000) }).then((r) => r.json())
+            ]);
+            return {
+                cfg: cfgRes.status === 'fulfilled' ? cfgRes.value : null,
+                recent: recRes.status === 'fulfilled' ? recRes.value : null
+            };
+        }
+
+        async openModal() {
+            if (typeof document === 'undefined' || !document.body) return;
+            let modal = document.getElementById('tv-alerts-hub-modal');
+            if (!modal) {
+                modal = document.createElement('div');
+                modal.id = 'tv-alerts-hub-modal';
+                modal.onclick = (e) => { if (e.target === modal) modal.style.display = 'none'; };
+                document.body.appendChild(modal);
+            }
+
+            const t = this._getTheme();
+            const bg = t.isDark ? '#131722' : '#ffffff';
+            const subBg = t.isDark ? '#1b202e' : '#f8fafc';
+            const border = t.isDark ? '#2a2e39' : '#e2e8f0';
+            const fg = t.text || (t.isDark ? '#e5e7eb' : '#131722');
+            const muted = t.textMuted || (t.isDark ? '#8b93a7' : '#64748b');
+            const inpBg = t.isDark ? '#111520' : '#ffffff';
+
+            modal.style.cssText = 'position:fixed;inset:0;z-index:100065;background:rgba(15,23,42,0.58);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+
+            const eps = this.getAvailableEndpoints();
+            const ep = this.resolveEndpoint();
+            const epOptions = eps.map((e) => `<option value="${this._esc(e.id)}" ${ep && ep.id === e.id ? 'selected' : ''}>${this._esc(e.name || e.url)} (${this._esc(e.status || 'unknown')})</option>`).join('');
+
+            modal.innerHTML = `
+                <div id="tv-alerts-hub-card" style="width:620px;max-width:100%;max-height:90vh;display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,0.45);overflow:hidden;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${border};background:${subBg};">
+                        <div style="display:flex;align-items:center;gap:8px;">
+                            <span style="font-size:15px;">🔔</span>
+                            <span style="font-size:14px;font-weight:800;">Telegram, Urgent Calls &amp; Alert Hub</span>
+                            <span id="tv-ah-status-pill" style="padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(41,98,255,0.14);color:#2962ff;">Loading…</span>
+                        </div>
+                        <button id="tv-ah-close" type="button" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>
+                    </div>
+                    <div style="padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;font-size:12px;">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;border:1px solid ${border};border-radius:8px;background:${subBg};">
+                            <div>
+                                <div style="font-size:10.5px;font-weight:700;color:${muted};margin-bottom:4px;">Bridge Gateway Endpoint</div>
+                                ${eps.length ? `<select id="tv-ah-ep" style="width:100%;height:30px;padding:0 8px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;">${epOptions}</select>`
+                                    : `<input id="tv-ah-custom-url" placeholder="https://your-domain.com:8000" style="width:100%;height:30px;padding:0 8px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">`}
+                            </div>
+                            <div>
+                                <div style="font-size:10.5px;font-weight:700;color:${muted};margin-bottom:4px;">API Key Override (uses bridge key if blank)</div>
+                                <input id="tv-ah-apikey" type="password" placeholder="${ep && ep.apiKey ? 'Using configured endpoint key' : 'Enter X-Bridge-Key'}" style="width:100%;height:30px;padding:0 8px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            </div>
+                        </div>
+
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                            <div>
+                                <label style="display:block;font-size:11px;font-weight:700;margin-bottom:4px;">Telegram Bot Token <span style="color:${muted};font-weight:500;">(DPAPI Encrypted)</span></label>
+                                <input id="tv-ah-token" type="password" placeholder="Leave blank to keep existing" style="width:100%;height:32px;padding:0 9px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:12px;box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:11px;font-weight:700;margin-bottom:4px;">Allowed Chat ID(s) <span style="color:${muted};font-weight:500;">(comma-separated)</span></label>
+                                <input id="tv-ah-chats" type="text" placeholder="e.g. 123456789, -100987654321" style="width:100%;height:32px;padding:0 9px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:12px;box-sizing:border-box;">
+                            </div>
+                        </div>
+
+                        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+                            <div>
+                                <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:3px;">MT5 Topic ID</label>
+                                <input id="tv-ah-t-mt5" type="number" placeholder="Optional" style="width:100%;height:28px;padding:0 7px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:3px;">Fyers Topic ID</label>
+                                <input id="tv-ah-t-fyers" type="number" placeholder="Optional" style="width:100%;height:28px;padding:0 7px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:3px;">Strategy Topic ID</label>
+                                <input id="tv-ah-t-strat" type="number" placeholder="Optional" style="width:100%;height:28px;padding:0 7px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            </div>
+                            <div>
+                                <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:3px;">System Topic ID</label>
+                                <input id="tv-ah-t-sys" type="number" placeholder="Optional" style="width:100%;height:28px;padding:0 7px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            </div>
+                        </div>
+
+                        <div style="padding:10px;border:1px solid ${border};border-radius:8px;background:${subBg};display:flex;flex-direction:column;gap:8px;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;">
+                                <span style="font-weight:800;font-size:12px;">📞 Urgent Call / Voice Alert Trigger</span>
+                                <select id="tv-ah-call-sev" style="height:26px;padding:0 6px;border-radius:5px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11px;">
+                                    <option value="CRITICAL">CRITICAL only (Recommended)</option>
+                                    <option value="HIGH">HIGH + CRITICAL</option>
+                                </select>
+                            </div>
+                            <input id="tv-ah-call-url" type="password" placeholder="CallMeBot Telegram call URL or custom call webhook (leave blank to keep existing)" style="width:100%;height:30px;padding:0 8px;border-radius:6px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11.5px;box-sizing:border-box;">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                                <div style="font-size:10.5px;color:${muted};">Example: <code>https://api.callmebot.com/start.php?user=@handle</code></div>
+                                <select id="tv-ah-min-sev" style="height:26px;padding:0 6px;border-radius:5px;border:1px solid ${border};background:${inpBg};color:${fg};font-size:11px;">
+                                    <option value="LOW">Telegram Min: LOW (All)</option>
+                                    <option value="NORMAL">Telegram Min: NORMAL+</option>
+                                    <option value="HIGH">Telegram Min: HIGH+</option>
+                                    <option value="CRITICAL">Telegram Min: CRITICAL</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div style="padding:9px 10px;border:1px dashed ${border};border-radius:8px;font-size:11px;color:${muted};">
+                            <div style="font-weight:700;color:${fg};margin-bottom:3px;">External / Webhook Notification Call Endpoint:</div>
+                            <code id="tv-ah-webhook-hint" style="word-break:break-all;font-size:10.5px;">POST ${this._esc(ep ? ep.url : 'https://your-bridge:8000')}/api/alerts/notify (Header: X-Bridge-Key)</code>
+                        </div>
+
+                        <div id="tv-ah-recent" style="max-height:130px;overflow-y:auto;border:1px solid ${border};border-radius:8px;padding:8px;background:${subBg};font-size:11px;color:${muted};">Loading alert history…</div>
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid ${border};background:${subBg};flex-wrap:wrap;">
+                        <div style="display:flex;gap:6px;">
+                            <button id="tv-ah-test-msg" type="button" style="height:30px;padding:0 11px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:11.5px;font-weight:700;cursor:pointer;">🔔 Test Telegram</button>
+                            <button id="tv-ah-test-call" type="button" style="height:30px;padding:0 11px;border-radius:6px;border:1px solid rgba(242,54,69,0.45);background:rgba(242,54,69,0.12);color:#f23645;font-size:11.5px;font-weight:700;cursor:pointer;">📞 Test Urgent Call</button>
+                        </div>
+                        <div style="display:flex;gap:8px;">
+                            <button id="tv-ah-cancel" type="button" style="height:30px;padding:0 12px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:11.5px;font-weight:700;cursor:pointer;">Close</button>
+                            <button id="tv-ah-save" type="button" style="height:30px;padding:0 15px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;">Save Encrypted Config</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const card = modal.querySelector('#tv-alerts-hub-card');
+            if (card) card.onclick = (e) => e.stopPropagation();
+            const hideFn = () => { modal.style.display = 'none'; };
+            modal.querySelector('#tv-ah-close').onclick = hideFn;
+            modal.querySelector('#tv-ah-cancel').onclick = hideFn;
+
+            const resolveCurrentTarget = () => {
+                const sel = modal.querySelector('#tv-ah-ep');
+                if (sel && sel.value) {
+                    this.selectedEndpointId = sel.value;
+                    return this.resolveEndpoint(sel.value);
+                }
+                const customIn = modal.querySelector('#tv-ah-custom-url');
+                const customUrl = customIn ? customIn.value.trim() : '';
+                return customUrl ? { url: customUrl, apiKey: '' } : this.resolveEndpoint();
+            };
+
+            const loadState = async () => {
+                const target = resolveCurrentTarget();
+                const pill = modal.querySelector('#tv-ah-status-pill');
+                const recentBox = modal.querySelector('#tv-ah-recent');
+                const manualKey = (modal.querySelector('#tv-ah-apikey')?.value || '').trim();
+                const hint = modal.querySelector('#tv-ah-webhook-hint');
+                if (hint) hint.textContent = `POST ${target ? target.url : 'https://your-bridge:8000'}/api/alerts/notify (Header: X-Bridge-Key)`;
+                if (!target || !target.url) {
+                    if (pill) { pill.textContent = 'No Bridge Connected'; pill.style.color = '#f23645'; }
+                    if (recentBox) recentBox.textContent = 'Connect an MT5 bridge endpoint to configure Telegram & view alert history.';
+                    return;
+                }
+                const { cfg, recent } = await this._fetchConfigAndRecent(target, manualKey);
+                if (cfg && cfg.success) {
+                    if (pill) {
+                        pill.textContent = cfg.configured ? `Active (${cfg.bot_token_masked})` : 'Not Configured';
+                        pill.style.color = cfg.configured ? '#089981' : '#d97706';
+                        pill.style.background = cfg.configured ? 'rgba(8,153,129,0.14)' : 'rgba(245,158,11,0.16)';
+                    }
+                    const tokIn = modal.querySelector('#tv-ah-token');
+                    if (tokIn && cfg.bot_token_masked) tokIn.placeholder = `Saved: ${cfg.bot_token_masked} (leave blank to keep)`;
+                    const callIn = modal.querySelector('#tv-ah-call-url');
+                    if (callIn && cfg.urgent_call_configured) callIn.placeholder = `Saved: ${cfg.urgent_call_masked} (leave blank to keep)`;
+                    const t = cfg.topics || {};
+                    if (t.mt5) modal.querySelector('#tv-ah-t-mt5').value = t.mt5;
+                    if (t.fyers) modal.querySelector('#tv-ah-t-fyers').value = t.fyers;
+                    if (t.strategy) modal.querySelector('#tv-ah-t-strat').value = t.strategy;
+                    if (t.system) modal.querySelector('#tv-ah-t-sys').value = t.system;
+                    const p = cfg.alert_prefs || {};
+                    if (p.min_severity) modal.querySelector('#tv-ah-min-sev').value = p.min_severity;
+                    if (p.urgent_call_min_severity) modal.querySelector('#tv-ah-call-sev').value = p.urgent_call_min_severity;
+                } else if (pill) {
+                    pill.textContent = 'Unauthorized / Offline';
+                    pill.style.color = '#f23645';
+                }
+                if (recent && Array.isArray(recent.alerts) && recentBox) {
+                    recentBox.innerHTML = recent.alerts.length
+                        ? recent.alerts.map((a) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid ${border};"><span><b>[${this._esc(a.severity)}]</b> ${this._esc(a.title)} — ${this._esc(a.message)}</span><span style="flex-shrink:0;opacity:0.75;">${this._esc(a.status)}</span></div>`).join('')
+                        : 'No alerts recorded yet.';
+                }
+            };
+
+            const epSel = modal.querySelector('#tv-ah-ep');
+            if (epSel) epSel.onchange = loadState;
+
+            modal.querySelector('#tv-ah-save').onclick = async () => {
+                const target = resolveCurrentTarget();
+                if (!target || !target.url) return;
+                const manualKey = (modal.querySelector('#tv-ah-apikey')?.value || '').trim();
+                const effKey = manualKey || target.apiKey || (window.MT5API && window.MT5API.apiKey) || '';
+                const encryptVal = async (val) => {
+                    if (!val) return undefined;
+                    if (effKey && window.MT5API && typeof window.MT5API.encryptE2EPayload === 'function') {
+                        return await window.MT5API.encryptE2EPayload(val, effKey);
+                    }
+                    return val;
+                };
+                const rawTok = modal.querySelector('#tv-ah-token').value.trim();
+                const rawChats = modal.querySelector('#tv-ah-chats').value.trim();
+                const rawCall = modal.querySelector('#tv-ah-call-url').value.trim();
+                const topics = {};
+                const addTop = (k, id) => {
+                    const v = parseInt(modal.querySelector(id).value, 10);
+                    if (v > 0) topics[k] = v;
+                };
+                addTop('mt5', '#tv-ah-t-mt5');
+                addTop('fyers', '#tv-ah-t-fyers');
+                addTop('strategy', '#tv-ah-t-strat');
+                addTop('system', '#tv-ah-t-sys');
+
+                const body = {
+                    telegram_topics: topics,
+                    alert_prefs: {
+                        min_severity: modal.querySelector('#tv-ah-min-sev').value,
+                        urgent_call_min_severity: modal.querySelector('#tv-ah-call-sev').value,
+                        urgent_call_enabled: true
+                    }
+                };
+                if (rawTok) body.telegram_bot_token = await encryptVal(rawTok);
+                if (rawChats) body.telegram_chat_ids = rawChats.split(',').map((s) => s.trim()).filter(Boolean);
+                if (rawCall) body.urgent_call_url = await encryptVal(rawCall);
+
+                const res = await fetch(`${target.url.replace(/\/+$/, '')}/api/alerts/config`, {
+                    method: 'POST',
+                    headers: this._buildHeaders(target, manualKey),
+                    body: JSON.stringify(body)
+                }).then((r) => r.json()).catch((err) => ({ success: false, message: err.message }));
+
+                if (window.TVNotify) {
+                    window.TVNotify.show({
+                        type: res.success ? 'success' : 'error',
+                        message: res.success ? 'Telegram & Urgent Call config saved cleanly (DPAPI encrypted)' : (res.detail || res.message || 'Save failed')
+                    });
+                }
+                if (res.success) loadState();
+            };
+
+            const triggerTest = async (triggerCall) => {
+                const target = resolveCurrentTarget();
+                if (!target || !target.url) return;
+                const manualKey = (modal.querySelector('#tv-ah-apikey')?.value || '').trim();
+                const res = await fetch(`${target.url.replace(/\/+$/, '')}/api/alerts/test`, {
+                    method: 'POST',
+                    headers: this._buildHeaders(target, manualKey),
+                    body: JSON.stringify({ trigger_call: triggerCall })
+                }).then((r) => r.json()).catch((err) => ({ success: false, message: err.message }));
+                if (window.TVNotify) {
+                    window.TVNotify.show({
+                        type: res.success ? 'info' : 'error',
+                        message: res.success ? (triggerCall ? 'Test alert + urgent call dispatched' : 'Test Telegram notification queued') : (res.detail || res.message || 'Test failed')
+                    });
+                }
+                setTimeout(loadState, 900);
+            };
+            modal.querySelector('#tv-ah-test-msg').onclick = () => triggerTest(false);
+            modal.querySelector('#tv-ah-test-call').onclick = () => triggerTest(true);
+
+            loadState();
+        }
+    }
+
+    window.TVAlertsHub = new TradingAlertsHub();
+})(window);

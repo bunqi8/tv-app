@@ -193,6 +193,17 @@
             return;
         }
         const isCost = Boolean(slippageInfo && slippageInfo.totalSlippageMoney < -0.005);
+        if (window.TVAlertsHub && typeof window.TVAlertsHub.sendAlert === 'function') {
+            window.TVAlertsHub.sendAlert({
+                category: 'mt5',
+                severity: isCost ? 'HIGH' : 'NORMAL',
+                title: 'Exit All Completed',
+                message: summaryText,
+                topicKey: 'mt5',
+                dedupKey: `exit_all_${Math.floor(Date.now() / 3000)}`,
+                dedupWindowSec: 3
+            });
+        }
         window.TVNotify.show({
             id: 'tv-exit-all-slippage-bar',
             type: isCost ? 'warning' : 'success',
