@@ -12,7 +12,7 @@
   try { hasInd = (localStorage.getItem('tv_remote_indicators') || '').length > 20; } catch (_) {}
 
   const WAVE1_SCRIPTS = [
-    { src: 'flight_recorder.js?v=20261207ui4' },
+    { src: 'flight_recorder.js?v=20261207ui5' },
     { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
     { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
     { src: 'datafeed.js?v=20261207fastboot2' },
@@ -21,7 +21,7 @@
     { src: 'custom_indicators.js?v=20261021b' },
     { src: 'fyers_api.js?v=20261207notif3' },
     { src: 'mt5_api.js?v=20261207fastboot2' },
-    { src: 'main.js?v=20261207shacache1' }
+    { src: 'main.js?v=20261207shacache2' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
@@ -34,7 +34,7 @@
     { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261021zb' },
     { src: 'mt5_ui.js?v=20261207notif3' },
-    { src: 'build_status.js?v=20261207fastboot3' },
+    { src: 'build_status.js?v=20261207fastboot4' },
     { src: 'paper_trading.js?v=20261207slip1' },
     { src: 'trade_manager.js?v=20261207stealth1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
@@ -47,8 +47,9 @@
   }
 
   const DB='tv_asset_cache_v1',ST='scripts',SNAP='tv_asset_manifest_snap_v1::'+base,st=window.__tvAssetCacheStats={enabled:!1,mode:'direct',manifestSha:'',hits:0,misses:0,hitBytes:0,missBytes:0,errors:[],files:{}};
-  let blobBlk=0,dbP=null;
+  let blobBlk=0,dbP=null,netAct=0,netQ=[];
   const stripQ=(p)=>String(p||'').split('?')[0].replace(/^\/+/,''),H=()=>document.head||document.documentElement;
+  const runNet=(fn)=>new Promise((r,j)=>{const go=()=>{netAct++;Promise.resolve().then(fn).then(r,j).finally(()=>{netAct--;if(netQ.length&&netAct<5)netQ.shift()();});};if(netAct<5)go();else netQ.push(go);});
   const wait=(ms,fn)=>new Promise((r)=>{let ok=0;const f=(v)=>{if(!ok){ok=1;clearTimeout(t);r(v);}},t=setTimeout(()=>f(null),ms);try{fn(f);}catch(_){f(null);}});
   const direct=(it,wl,rej)=>{const sc=document.createElement('script'),cl=it.external?it.src:stripQ(it.src);sc.src=it.external?it.src:(base+it.src);sc.dataset.tvSrc=cl;sc.dataset.tvCache='direct';if(it.type)sc.type=it.type;else sc.async=!!it.external;if(!it.external)st.files[cl]='direct';const p=wl?new Promise((r,j)=>{sc.onload=()=>r(it.src);sc.onerror=()=>rej?j(new Error(cl)):r(it.src);}):Promise.resolve(it.src);H().appendChild(sc);return p;};
   const canCache=(()=>{try{const q=new URLSearchParams(location.search||'');if(q.get('tv_nocache')==='1'||localStorage.getItem('tv_disable_sha_cache')==='1')return 0;if(q.get('tv_sha_cache')==='1')return 1;}catch(_){}const h=(location?.hostname||'').toLowerCase();return !!(h&&h!=='localhost'&&h!=='127.0.0.1'&&typeof indexedDB!=='undefined'&&typeof Blob!=='undefined'&&URL?.createObjectURL);})();
@@ -56,7 +57,7 @@
   const idb=(db,m,fn)=>db?wait(400,(f)=>{const tx=db.transaction(ST,m),rq=fn(tx.objectStore(ST));if(rq){rq.onsuccess=()=>f(rq.result??null);rq.onerror=()=>f(null);}else{tx.oncomplete=()=>f(1);tx.onerror=()=>f(0);}}):Promise.resolve(null);
   const sha16=async(b)=>crypto?.subtle?.digest?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)).slice(0,8),(x)=>x.toString(16).padStart(2,'0')).join(''):'';
   const getMan=async()=>{const c=typeof AbortController!=='undefined'?new AbortController():null,t=c?setTimeout(()=>c.abort(),1800):0;try{const r=await fetch(`${base}asset_manifest.json?_=${Date.now()}`,{cache:'no-store',signal:c?.signal});if(r?.status===404)return{missing:1};const j=r?.ok?await r.json():null;if(j?.schema!=='tv_asset_manifest_v1'||!j.files)throw 0;try{localStorage.setItem(SNAP,JSON.stringify(j));if(j.short_sha)localStorage.setItem('tv_app_ver',String(j.short_sha).slice(0,12));}catch(_){}return j;}catch(_){try{const s=JSON.parse(localStorage.getItem(SNAP)||'null');if(s?.schema==='tv_asset_manifest_v1'&&s.files){st.fromSnap=1;return s;}}catch(_){}return null;}finally{if(t)clearTimeout(t);}};
-  const prep=async(it,man,db)=>{if(it.external||blobBlk||!man?.files)return{it};const cl=stripQ(it.src),sha=String(man.files[cl]||'');if(!sha)return{it};const key=`${cl}@${sha}`,hit=await idb(db,'readonly',(s)=>s.get(key));if(hit?.code&&!/^\s*</.test(hit.code)){st.hits++;st.hitBytes+=hit.size||hit.code.length;st.files[cl]='idb';return{it,cl,code:hit.code,blob:1,hit:1};}const net=async(b)=>{const r=await fetch(`${base}${cl}${b?`?_=${Date.now()}`:`?sha=${sha}`}`,{cache:b?'no-store':'default'});if(!r?.ok)throw new Error(r?.status);const buf=await r.arrayBuffer(),code=new TextDecoder().decode(buf);if(!code||/^\s*</.test(code))throw new Error('html');const got=await sha16(buf),exp=man.sizes?.[cl];return{code,size:buf.byteLength,ok:got?got===sha:(!exp||buf.byteLength===exp)};};try{let r=await net(0);if(!r.ok)r=await net(1);st.misses++;st.missBytes+=r.size;st.files[cl]='net';if(r.ok&&db)idb(db,'readwrite',(s)=>{s.put({key,sha,code:r.code,size:r.size,at:Date.now()});});return{it,cl,code:r.code,blob:1};}catch(e){st.errors.push(`${cl}:${e?.message||'err'}`);return{it};}};
+  const prep=async(it,man,db)=>{if(it.external||blobBlk||!man?.files)return{it};const cl=stripQ(it.src),sha=String(man.files[cl]||'');if(!sha)return{it};const key=`${cl}@${sha}`,hit=await idb(db,'readonly',(s)=>s.get(key));if(hit?.code&&!/^\s*</.test(hit.code)){st.hits++;st.hitBytes+=hit.size||hit.code.length;st.files[cl]='idb';return{it,cl,code:hit.code,blob:1,hit:1};}const net=async(b)=>{for(let a=0;a<2;a++){const r=await runNet(()=>fetch(`${base}${cl}${b?`?_=${Date.now()}`:''}`,{cache:b?'no-store':'no-cache'}));if(r?.ok){const buf=await r.arrayBuffer(),code=new TextDecoder().decode(buf);if(!code||/^\s*</.test(code))throw new Error('html');const got=await sha16(buf),exp=man.sizes?.[cl];return{code,size:buf.byteLength,ok:got?got===sha:(!exp||buf.byteLength===exp)};}if(a===0&&(r?.status===503||r?.status===429||r?.status>=500)){await new Promise((z)=>setTimeout(z,180));continue;}throw new Error(r?.status);}};try{let r=await net(0);if(!r.ok)r=await net(1);st.misses++;st.missBytes+=r.size;st.files[cl]='net';if(r.ok&&db)idb(db,'readwrite',(s)=>{s.put({key,sha,code:r.code,size:r.size,at:Date.now()});});return{it,cl,code:r.code,blob:1};}catch(e){st.errors.push(`${cl}:${e?.message||'err'}`);return{it};}};
   const inject=(p,wl,rej)=>{if(!p?.blob||blobBlk)return direct(p?p.it:{},wl,rej);const u=URL.createObjectURL(new Blob([`${p.code}\n//# sourceURL=${base}${p.cl}`],{type:'text/javascript'})),sc=document.createElement('script');sc.src=u;sc.dataset.tvSrc=p.cl;sc.dataset.tvCache=p.hit?'idb-sha':'net-sha';if(p.it.type)sc.type=p.it.type;else sc.async=!1;return new Promise((r,j)=>{sc.onload=()=>{try{URL.revokeObjectURL(u);}catch(_){}r(p.it.src);};sc.onerror=()=>{try{URL.revokeObjectURL(u);sc.remove();}catch(_){}blobBlk=1;st.errors.push(`${p.cl}:fb`);direct(p.it,!0,rej).then(r,j);};H().appendChild(sc);});};
   const doneW2=()=>{window.__tvWave2Loaded=!0;try{window.dispatchEvent(new CustomEvent('tv:wave2Ready'));}catch(_){}return!0;};
   if(!canCache){st.mode='direct-host';WAVE1_SCRIPTS.forEach((it)=>direct(it,!1));window.__tvLoadWave2=()=>window.__tvWave2Promise||(window.__tvWave2Promise=Promise.all(WAVE2_SCRIPTS.map((it)=>direct(it,!it.external&&it.type!=='module'))).then(doneW2));}else{st.enabled=!0;st.mode='idb-sha';const ctxP=Promise.all([getMan(),openDb()]).then(([man,db])=>{if(!man||man.missing||!man.files){st.enabled=!1;st.mode='direct-no-manifest';return{man:null,db};}st.manifestSha=String(man.short_sha||man.sha||'');return{man,db};});window.__tvLoadCachedScript=async(rel,o)=>{const c=await ctxP;return inject(await prep({src:String(rel||'').replace(/^\/+/,''),type:o?.type},c.man,c.db),!0,!0);};const w1P=ctxP.then(async({man,db})=>{if(!man){WAVE1_SCRIPTS.forEach((it)=>direct(it,!1));return 1;}const ps=await Promise.all(WAVE1_SCRIPTS.map((it)=>prep(it,man,db)));for(let i=0;i<ps.length;i++)await inject(ps[i],!0);return 1;});window.__tvLoadWave2=()=>window.__tvWave2Promise||(window.__tvWave2Promise=Promise.all([ctxP,w1P]).then(async([c])=>{const ps=c.man?await Promise.all(WAVE2_SCRIPTS.map((it)=>prep(it,c.man,c.db))):WAVE2_SCRIPTS.map((it)=>({it}));await Promise.all(ps.map((p)=>inject(p,!p.it.external&&p.it.type!=='module')));return doneW2();}));}

@@ -352,6 +352,9 @@
                     left: auto !important;
                     transform: none !important;
                 }
+                #tv-commit-pill { order: 1; }
+                #tv-fr-hud-pill { order: 2; }
+                #tv-oci-ip-pill { order: 3; }
                 .tv-dock-win-btn {
                     display: inline-flex;
                     align-items: center;
@@ -832,6 +835,9 @@
             if (this.isOpen) {
                 this.mountTab(this.activeTabId);
             }
+            this.applyTheme();
+            this.renderTabs(false);
+            this.syncLayout();
         }
 
         getVisibleTabs() {

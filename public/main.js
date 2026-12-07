@@ -856,7 +856,7 @@ const _tvAppBootOnLoad = function() {
         }, { once: true });
     };
 
-    window.TVLazyLoadFeature = window.TVLazyLoadFeature || function(relPath) {
+    window.TVLazyLoadFeature = window.TVLazyLoadFeature || function(relPath, opts) {
         const clean = String(relPath || '').replace(/^\/+/, '');
         if (!clean) return Promise.reject(new Error('Invalid feature script path'));
         window.__tvLazyLoadedScripts = window.__tvLazyLoadedScripts || new Map();
@@ -875,7 +875,9 @@ const _tvAppBootOnLoad = function() {
                 sc.onerror = () => reject(new Error(`Failed to load lazy feature: ${clean}`));
                 document.head.appendChild(sc);
             };
-            if (typeof window.requestIdleCallback === 'function') {
+            if (opts && opts.immediate) {
+                run();
+            } else if (typeof window.requestIdleCallback === 'function') {
                 window.requestIdleCallback(() => run(), { timeout: 1500 });
             } else {
                 setTimeout(run, 0);
@@ -972,6 +974,19 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
+        const bottomDockPromise = window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207dock2', { immediate: true })
+            .catch((err) => console.error('[BottomDock] Lazy load failed:', err));
+
+        window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21', { immediate: true })
+            .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
+            .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci23', { immediate: true }))
+            .then(() => {
+                if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
+                    window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
+                }
+            })
+            .catch((err) => console.error('[OciIpGuard] Lazy load failed:', err));
+
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui1'),
@@ -979,7 +994,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts2'),
-            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1')
+            bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();
@@ -988,18 +1003,6 @@ const _tvAppBootOnLoad = function() {
                 window.TVBottomDock.applyInitialExistingPanels();
             }
         }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
-
-        setTimeout(() => {
-            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21')
-                .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci22'))
-                .then(() => {
-                    if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
-                        window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
-                    }
-                })
-                .catch((err) => console.error('[OciIpGuard] Lazy load failed:', err));
-        }, 150);
     });
 
     bootWhenReady();
