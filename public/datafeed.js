@@ -279,12 +279,30 @@ window.getMarketStatus = function(symbol) {
     const serverStr = (acc && acc.server) ? acc.server : '';
     const cleanBroker = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function') ? window.MT5API.getCleanBrokerExchange(acc) : '';
     const is5ers = cleanBroker === 'THE 5%ERS' || serverStr.toLowerCase().includes('fivepercent');
+    const isMetaQuotes = serverStr.toLowerCase().includes('metaquotes');
+    const nyOffsetMin = (() => {
+        try {
+            const nyStr = now.toLocaleString('en-US', { timeZone: 'America/New_York' });
+            const utcStr = now.toLocaleString('en-US', { timeZone: 'UTC' });
+            return Math.round((new Date(nyStr) - new Date(utcStr)) / 60000);
+        } catch (e) {
+            return -300;
+        }
+    })();
+    const isUsDstNow = nyOffsetMin > -270; // -240 (EDT) vs -300 (EST)
     const symInfo = (window.MT5API && typeof window.MT5API.getSymbolInfo === 'function') ? window.MT5API.getSymbolInfo(clean) : null;
     const liveQ = (window.MT5API && window.MT5API._liveQuotesBySymbol) ? window.MT5API._liveQuotesBySymbol.get(clean) : null;
     const mktCat = isMetal ? 'METALS' : (isIndex ? 'INDICES' : 'FOREX');
-    const fallbackSess = is5ers && isMetal
-        ? '2205-0000:1|0000-2050,2205-0000:2345|0000-2050:6'
-        : '2200-0000:1|0000-2100,2200-0000:2345|0000-2100:6';
+    let fallbackSess;
+    if (isMetal) {
+        if (is5ers) fallbackSess = isUsDstNow ? '2205-2050:23456' : '2305-2150:23456';
+        else if (isMetaQuotes) fallbackSess = isUsDstNow ? '2200-2000:23456' : '2300-2100:23456';
+        else fallbackSess = isUsDstNow ? '2205-2100:2345|2205-2045:6' : '2305-2200:2345|2305-2145:6';
+    } else if (isIndex) {
+        fallbackSess = isUsDstNow ? '2200-2100:23456' : '2300-2200:23456';
+    } else {
+        fallbackSess = isUsDstNow ? '2100-2100:23456' : '2200-2200:23456';
+    }
     const defaultSession = (symInfo && symInfo.session) ? symInfo.session : fallbackSess;
 
     if (window.MT5API && window.MT5API.isConnected) {
@@ -362,11 +380,13 @@ window.getMarketStatus = function(symbol) {
                 };
             }
         } else {
-            // MetaQuotes-Demo, FundedNext, FTMO, and standard brokers: 17:00 to 18:00 NY (5:00 PM to 6:00 PM NY)
-            const brokerLabel = serverStr.toLowerCase().includes('metaquotes') ? 'MetaQuotes-Demo' : (cleanBroker || 'Broker');
-            if (curMinsNy >= 17 * 60 && curMinsNy < 18 * 60) {
-                const startIst = nyTimeToIst(17, 0);
-                const endIst = nyTimeToIst(18, 0);
+            // MetaQuotes-Demo breaks 16:00-18:00 NY (21:00-23:00 UTC EST); Deriv/NY CFDs break 17:00-18:05 NY
+            const brokerLabel = isMetaQuotes ? 'MetaQuotes-Demo' : (cleanBroker || 'Broker');
+            const brStart = isMetaQuotes ? 16 * 60 : 17 * 60;
+            const brEnd = isMetaQuotes ? 18 * 60 : 18 * 60 + 5;
+            if (curMinsNy >= brStart && curMinsNy < brEnd) {
+                const startIst = nyTimeToIst(Math.floor(brStart / 60), brStart % 60);
+                const endIst = nyTimeToIst(Math.floor(brEnd / 60), brEnd % 60);
                 return {
                     isOpen: false,
                     session: defaultSession,
