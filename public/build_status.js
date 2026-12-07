@@ -650,9 +650,11 @@
                     }
                 }
 
+                let resolvedGhTokens = null;
                 // 2. Refresh upstream GitHub commit & workflow status using configured runtime PATs if not rate-limited
                 if (checkRemote && Date.now() >= this.rateLimitedUntil) {
                     const tokens = await this._resolveGitHubTokens();
+                    resolvedGhTokens = tokens;
                     if (tokens.length > 0 || force) {
                         this.lastRemoteCheckedAt = Date.now();
                         const { cRes, rRes } = await this._fetchGitHubStatusPair(tokens);
@@ -720,6 +722,10 @@
                 }
                 if ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher) {
                     await window.TVBranchSwitcher.fetchPreviews(Boolean(force));
+                    if (this.isPopoverOpen && this.bridgeBuild && Date.now() >= this.rateLimitedUntil) {
+                        const beTokens = resolvedGhTokens || await this._resolveGitHubTokens();
+                        await window.TVBranchSwitcher.fetchBackendRemoteCommit(this.bridgeBuild, beTokens, Boolean(force));
+                    }
                 }
             } finally {
                 this.lastCheckedAt = Date.now();
@@ -1218,6 +1224,7 @@
                             </div>
                             <span style="color:#8b949e;">Process Up:</span>
                             <span style="color:#9ca3af;min-width:0;overflow-wrap:anywhere;">Started ${escapeHtml(formatAge(be.started_at))} (${escapeHtml(formatLocalTime(be.started_at))})</span>
+                            ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBackendExtrasHtml === 'function' ? window.TVBranchSwitcher.renderBackendExtrasHtml(be, getActiveBranchName(this), { esc: escapeHtml, formatAge, formatLocalTime }) : ''}
                            </div>`
                         : `<div style="color:#9ca3af;font-size:11px;line-height:1.35;">Protected — requires valid Bridge token &amp; Gist connection.</div>`}
                 </div>
