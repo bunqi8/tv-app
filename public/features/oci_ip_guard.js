@@ -569,6 +569,16 @@
             dismissedIp: '',
             securityListOcid: '',
             scriptUse24: false,
+            strictPruneCidrs: true,
+            retiredPendingIps: [],
+            archivedCidrs: [],
+            syncedRetiredIps: [],
+            syncedArchivedCidrs: [],
+            vaultGistId: '',
+            vaultToken: '',
+            vaultPubJwk: null,
+            vaultLastSyncAt: 0,
+            vaultChunkCount: 0,
         };
     }
 
@@ -712,10 +722,16 @@
     /**
      * Generates an append-only Oracle Cloud Shell script that resolves the target Security List by
      * picking a Compute instance (matching Fetch Instance IPs) or direct SL OCID, preserves 100% of
-     * existing ingress-security-rules, appends missing TCP rules, and outputs/copies the full updated
-     * final rules list so a fresh browser can sync immediately without running Fetch separately.
+     * existing ingress-security-rules (or in strict+prune mode adds /32s first then prunes wide
+     * < /32 target-port CIDRs atomically), and outputs/copies the full updated final rules list.
      */
-    function generateCloudShellAppendScript({ cidrs = [], targetPorts = '22,3389', securityListOcid = '' } = {}) {
+    function generateCloudShellAppendScript({
+        cidrs = [],
+        targetPorts = '22,3389',
+        securityListOcid = '',
+        strictExactOnly = false,
+        pruneWideCidrs = false,
+    } = {}) {
         const cleanCidrs = [];
         for (const c of cidrs) {
             const p = parseCidr(c);
@@ -731,6 +747,7 @@
         const targetsPy = cleanCidrs.flatMap((c) =>
             portRanges.map(([lo, hi]) => `(${JSON.stringify(c)}, ${lo === null ? 'None' : lo}, ${hi === null ? 'None' : hi})`)
         ).join(', ');
+        const targetRangesPy = portRanges.map(([lo, hi]) => `(${lo === null ? 'None' : lo}, ${hi === null ? 'None' : hi})`).join(', ');
 
         const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(securityListOcid || '').trim())
             ? String(securityListOcid).trim()
@@ -743,6 +760,9 @@
             'OUT=$(python3 - "$SL_OCID" <<\'PYEOF\'',
             'import ipaddress, json, os, subprocess, sys, tempfile',
             `TARGETS = [${targetsPy}]`,
+            `TARGET_RANGES = [${targetRangesPy}]`,
+            `STRICT_EXACT = ${strictExactOnly ? 'True' : 'False'}`,
+            `PRUNE_WIDE = ${pruneWideCidrs ? 'True' : 'False'}`,
             ...buildOciInstanceResolverPyLines(),
             ...buildOciRuleExportPyLines(),
             'sl_id = sys.argv[1].strip()',
@@ -763,6 +783,15 @@
             'cur = run_oci(["network", "security-list", "get", "--security-list-id", sl_id]).get("data", {})',
             'print(f"Target SL: {cur.get(\'display-name\')} ({sl_id})", file=sys.stderr)',
             'existing = list(cur.get("ingress-security-rules") or [])',
+            'def ports_overlap_target(rule, proto):',
+            '    if proto == "all": return True',
+            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
+            '    if not dpr: return True',
+            '    rlo, rhi = int(dpr.get("min", 0)), int(dpr.get("max", 0))',
+            '    for tlo, thi in TARGET_RANGES:',
+            '        if tlo is None: return True',
+            '        if max(rlo, int(tlo)) <= min(rhi, int(thi)): return True',
+            '    return False',
             'def covers(rule, net, lo, hi):',
             '    if rule.get("source-type") not in (None, "CIDR_BLOCK") or not rule.get("source"):',
             '        return False',
@@ -773,8 +802,10 @@
             '        rnet = ipaddress.ip_network(rule["source"], strict=False)',
             '    except Exception:',
             '        return False',
-            '    if not net.subnet_of(rnet):',
-            '        return False',
+            '    if STRICT_EXACT:',
+            '        if net != rnet: return False',
+            '    else:',
+            '        if not net.subnet_of(rnet): return False',
             '    if proto == "all":',
             '        return True',
             '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
@@ -793,16 +824,36 @@
             '        rule["tcp-options"] = {"destination-port-range": {"min": int(lo), "max": int(hi)}}',
             '    existing.append(rule)',
             '    added.append(f"{cidr} port {lo}-{hi}" if lo is not None else f"{cidr} all TCP")',
-            'if not added:',
+            'pruned = []',
+            'if PRUNE_WIDE:',
+            '    kept = []',
+            '    for r in existing:',
+            '        st = r.get("source-type")',
+            '        proto = str(r.get("protocol", "")).lower()',
+            '        src = str(r.get("source") or "").strip()',
+            '        remove_wide = False',
+            '        if st in (None, "CIDR_BLOCK") and src and proto in ("6", "all") and ports_overlap_target(r, proto):',
+            '            try:',
+            '                rnet = ipaddress.ip_network(src, strict=False)',
+            '                if rnet.version == 4 and 0 < rnet.prefixlen < 32:',
+            '                    remove_wide = True',
+            '            except Exception:',
+            '                pass',
+            '        if remove_wide:',
+            '            pruned.append(src)',
+            '        else:',
+            '            kept.append(r)',
+            '    existing = kept',
+            'if not added and not pruned:',
             '    print("All target rules already covered in OCI; 0 changes made.", file=sys.stderr)',
             'else:',
-            '    print(f"Preserving {len(existing)-len(added)} existing rule(s); appending {len(added)}: {added}", file=sys.stderr)',
+            '    print(f"Updating OCI SL: +{len(added)} added {added}, -{len(pruned)} wide CIDR(s) pruned {pruned}", file=sys.stderr)',
             '    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:',
             '        json.dump(existing, tf)',
             '        tmp_path = tf.name',
             '    try:',
             '        subprocess.check_call(["oci", "network", "security-list", "update", "--security-list-id", sl_id, "--ingress-security-rules", f"file://{tmp_path}", "--force"], stdout=subprocess.DEVNULL)',
-            '        print("OCI Security List updated (existing rules preserved).", file=sys.stderr)',
+            '        print("OCI Security List updated atomically.", file=sys.stderr)',
             '    finally:',
             '        if os.path.exists(tmp_path):',
             '            os.remove(tmp_path)',
@@ -850,10 +901,16 @@
             this.state = this._loadState();
             this.isPopoverOpen = false;
             this.isEditingRules = false;
+            this.isVaultOpen = false;
+            this.isVaultBusy = false;
+            this.vaultIncludeInScript = true;
             this.isScriptOpen = false;
             this.scriptMode = 'append'; // 'append' | 'export'
             this.isChecking = false;
             this.lastStatusMsg = '';
+            this._unlockedHistory = null; // In RAM only while unlocked; never written to localStorage/cloud
+            this._vaultUnlockTick = 0;
+            this._vaultSyncInFlight = false;
             this._lastNetworkTriggerAt = 0;
             this._lastManualClickAt = 0;
             this._lastBridgeReady = null;
@@ -883,6 +940,16 @@
                     newPrefix: Number(parsed.newPrefix) || 24,
                     checkIntervalMin: parsed.checkIntervalMin !== undefined ? Number(parsed.checkIntervalMin) : 30,
                     dismissedIp: '',
+                    strictPruneCidrs: parsed.strictPruneCidrs !== false,
+                    retiredPendingIps: Array.isArray(parsed.retiredPendingIps) ? parsed.retiredPendingIps : [],
+                    archivedCidrs: Array.isArray(parsed.archivedCidrs) ? parsed.archivedCidrs : [],
+                    syncedRetiredIps: Array.isArray(parsed.syncedRetiredIps) ? parsed.syncedRetiredIps : [],
+                    syncedArchivedCidrs: Array.isArray(parsed.syncedArchivedCidrs) ? parsed.syncedArchivedCidrs : [],
+                    vaultGistId: String(parsed.vaultGistId || '').trim(),
+                    vaultToken: String(parsed.vaultToken || '').trim(),
+                    vaultPubJwk: (parsed.vaultPubJwk && typeof parsed.vaultPubJwk === 'object') ? parsed.vaultPubJwk : null,
+                    vaultLastSyncAt: Number(parsed.vaultLastSyncAt) || 0,
+                    vaultChunkCount: Number(parsed.vaultChunkCount) || 0,
                 };
             } catch (_) {
                 return def;
@@ -1054,13 +1121,14 @@
             return d.ip;
         }
 
-        async checkCurrentIp({ manual = false } = {}) {
+        async checkCurrentIp({ manual = false, allowEmptyRules = false } = {}) {
             const now = Date.now();
             if (manual) {
                 if (now - this._lastManualClickAt < MANUAL_CLICK_COOLDOWN_MS) return this.state.lastIp;
                 this._lastManualClickAt = now;
             } else {
-                if (!this._isBridgeConfigured() || (this.state.rules || []).length === 0) return null;
+                const hasRulesOrVault = (this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId);
+                if (!this._isBridgeConfigured() || (!allowEmptyRules && !hasRulesOrVault)) return null;
                 const ttlMs = (Number(this.state.checkIntervalMin) || 0) * 60 * 1000;
                 if (ttlMs <= 0) return this.state.lastIp || null;
                 if (this.state.lastIp && (now - (this.state.lastCheckedAt || 0)) < ttlMs) {
@@ -1077,6 +1145,7 @@
                 const ip = res.ip;
                 if (ip) {
                     const prev = this.state.lastIp;
+                    const prevCheckedAt = this.state.lastCheckedAt || now;
                     this.state.lastIp = ip;
                     this.state.lastIpSource = res.source;
                     this.state.lastDirectIp = res.directIp;
@@ -1084,11 +1153,17 @@
                     this.state.lastObservedIps = res.observed;
                     this.state.lastProxyHint = res.proxyHint;
                     this.state.lastCheckedAt = Date.now();
+                    if (prev && prev !== ip) {
+                        this._archiveRetiredIp(prev, prevCheckedAt);
+                    }
                     if (manual || (prev && prev !== ip)) {
                         // Re-show toast on manual check or actual IP change
                         this.state.dismissedIp = '';
                     }
                     this._saveState();
+                    if (prev && prev !== ip) {
+                        this._syncVaultBackground();
+                    }
                     if (manual) {
                         this.lastStatusMsg = (res.directIp && res.httpIp && res.directIp !== res.httpIp)
                             ? `Direct STUN: ${res.directIp} (HTTPS proxy/path saw ${res.httpIp})`
@@ -1102,6 +1177,269 @@
                 this.isChecking = false;
                 this.render();
             }
+        }
+
+        _hasMasterPatSync() {
+            try {
+                return Boolean(window.MT5API && typeof window.MT5API.hasMasterGistToken === 'function' && window.MT5API.hasMasterGistToken());
+            } catch (_) {
+                return false;
+            }
+        }
+
+        async _resolveGitHubToken() {
+            try {
+                if (typeof window !== 'undefined' && window.MT5API) {
+                    if (typeof window.MT5API.ensureSecretsDecrypted === 'function') {
+                        await window.MT5API.ensureSecretsDecrypted();
+                    }
+                    if (typeof window.MT5API.getMasterGistToken === 'function') {
+                        const tok = String(window.MT5API.getMasterGistToken() || '').trim();
+                        if (tok) return tok;
+                    }
+                }
+            } catch (_) {}
+            return String(this.state.vaultToken || '').trim();
+        }
+
+        _archiveRetiredIp(prevIp, seenAt) {
+            const clean = String(prevIp || '').trim();
+            if (!isPublicIpv4(clean) || clean === this.state.lastIp) return;
+            const synced = new Set(this.state.syncedRetiredIps || []);
+            if (synced.has(clean)) return;
+            const queue = Array.isArray(this.state.retiredPendingIps) ? [...this.state.retiredPendingIps] : [];
+            const now = Date.now();
+            if (!queue.some((x) => x && x.ip === clean)) {
+                queue.push({
+                    ip: clean,
+                    ports: this.state.targetPorts || '22,3389',
+                    desc: 'Retired IP',
+                    seenAt: Number(seenAt) || now,
+                    retiredAt: now,
+                });
+                this.state.retiredPendingIps = queue;
+            }
+            if (this._unlockedHistory && !this._unlockedHistory.ips.some((x) => x.ip === clean)) {
+                this._unlockedHistory.ips = [
+                    { ip: clean, ports: this.state.targetPorts || '22,3389', desc: 'Retired IP', seenAt: Number(seenAt) || now, retiredAt: now },
+                    ...this._unlockedHistory.ips,
+                ];
+                this._vaultUnlockTick++;
+            }
+        }
+
+        _archiveRemovedCidrs(oldRules, nextRules) {
+            const nextCidrs = new Set((nextRules || []).map((r) => r && r.cidr).filter(Boolean));
+            const archived = Array.isArray(this.state.archivedCidrs) ? [...this.state.archivedCidrs] : [];
+            let changed = false;
+            for (const r of (oldRules || [])) {
+                if (!r || !r.cidr || r.prefix <= 0 || r.prefix >= 32) continue;
+                if (nextCidrs.has(r.cidr)) continue;
+                if (!archived.some((a) => a && a.cidr === r.cidr)) {
+                    archived.unshift({
+                        cidr: r.cidr,
+                        ports: r.ports || this.state.targetPorts || '22,3389',
+                        desc: r.desc || 'Archived CIDR',
+                        archivedAt: Date.now(),
+                    });
+                    changed = true;
+                }
+                if (this._unlockedHistory && !this._unlockedHistory.cidrs.some((c) => c.cidr === r.cidr)) {
+                    this._unlockedHistory.cidrs = [
+                        { cidr: r.cidr, ports: r.ports || this.state.targetPorts || '22,3389', desc: r.desc || 'Archived CIDR', archivedAt: Date.now() },
+                        ...this._unlockedHistory.cidrs,
+                    ];
+                    this._vaultUnlockTick++;
+                }
+            }
+            if (changed) {
+                this.state.archivedCidrs = archived;
+            }
+            return changed;
+        }
+
+        async _syncVaultBackground() {
+            if (this._vaultSyncInFlight) {
+                this._vaultSyncQueued = true;
+                return this._vaultSyncPromise || null;
+            }
+            if (!this.state.vaultGistId || !this.state.vaultPubJwk || !root.TVOciIpVault) return null;
+            const collectPending = () => {
+                const liveIp = String(this.state.lastIp || '').trim();
+                const syncedIpSet = new Set(this.state.syncedRetiredIps || []);
+                const syncedCidrSet = new Set(this.state.syncedArchivedCidrs || []);
+                return {
+                    liveIp,
+                    ipsToAdd: (this.state.retiredPendingIps || []).filter((x) => x && x.ip && x.ip !== liveIp && !syncedIpSet.has(x.ip)),
+                    cidrsToAdd: (this.state.archivedCidrs || []).filter((x) => x && x.cidr && !syncedCidrSet.has(x.cidr)),
+                };
+            };
+            if (collectPending().ipsToAdd.length === 0 && collectPending().cidrsToAdd.length === 0) return null;
+
+            this._vaultSyncInFlight = true;
+            this._vaultSyncQueued = false;
+            const run = async () => {
+                let lastRes = null;
+                try {
+                    const token = await this._resolveGitHubToken();
+                    if (!token) return null;
+                    do {
+                        this._vaultSyncQueued = false;
+                        const { liveIp, ipsToAdd, cidrsToAdd } = collectPending();
+                        if (ipsToAdd.length === 0 && cidrsToAdd.length === 0) break;
+                        const res = await root.TVOciIpVault.appendRetiredToGistVault({
+                            gistId: this.state.vaultGistId,
+                            token,
+                            cachedPubJwk: this.state.vaultPubJwk,
+                            ipsToAdd,
+                            cidrsToAdd,
+                            liveIp,
+                        });
+                        lastRes = res;
+                        if (!res.skipped) {
+                            const pushedIps = new Set(res.pushedIps || []);
+                            const pushedCidrs = new Set(res.pushedCidrs || []);
+                            this.state.syncedRetiredIps = Array.from(new Set([...(this.state.syncedRetiredIps || []), ...pushedIps]));
+                            this.state.syncedArchivedCidrs = Array.from(new Set([...(this.state.syncedArchivedCidrs || []), ...pushedCidrs]));
+                            this.state.retiredPendingIps = (this.state.retiredPendingIps || []).filter((x) => x && x.ip !== liveIp && !pushedIps.has(x.ip));
+                            if (res.pubJwk) this.state.vaultPubJwk = res.pubJwk;
+                            this.state.vaultChunkCount = Number(res.pendingCount) || 0;
+                            this.state.vaultLastSyncAt = Date.now();
+                            this._saveState();
+                            this.render();
+                        }
+                    } while (this._vaultSyncQueued);
+                    return lastRes;
+                } catch (_) {
+                    return null;
+                } finally {
+                    this._vaultSyncInFlight = false;
+                    this._vaultSyncPromise = null;
+                }
+            };
+            this._vaultSyncPromise = run();
+            return this._vaultSyncPromise;
+        }
+
+        async createVault(password, existingGistId = '', customToken = '') {
+            if (!root.TVOciIpVault) throw new Error('Encrypted Vault module still loading.');
+            if (this.isVaultBusy) return;
+            this.isVaultBusy = true;
+            this.render();
+            try {
+                if (customToken && String(customToken).trim()) {
+                    this.state.vaultToken = String(customToken).trim();
+                }
+                const token = await this._resolveGitHubToken();
+                const liveIp = String(this.state.lastIp || '').trim();
+                const localRules = consolidateRules(this.state.rules || [], { preserveStrict32: true });
+                const seedIps = [
+                    ...(this.state.retiredPendingIps || []),
+                    ...localRules.filter((r) => r.prefix === 32).map((r) => ({
+                        ip: r.cidr.split('/')[0],
+                        ports: r.ports || this.state.targetPorts || '22,3389',
+                        desc: r.desc || 'Strict IP',
+                    })),
+                ].filter((x) => x && x.ip && x.ip !== liveIp);
+                const seedCidrs = [
+                    ...(this.state.archivedCidrs || []),
+                    ...localRules.filter((r) => r.prefix > 0 && r.prefix < 32).map((r) => ({
+                        cidr: r.cidr,
+                        ports: r.ports || this.state.targetPorts || '22,3389',
+                        desc: r.desc || 'CIDR Rule',
+                    })),
+                ];
+                const created = await root.TVOciIpVault.createGistVault({
+                    password,
+                    token,
+                    existingGistId,
+                    initialPayload: { ips: seedIps, cidrs: seedCidrs },
+                    liveIp,
+                });
+                this.state.vaultGistId = created.gistId;
+                this.state.vaultPubJwk = created.pubJwk;
+                this.state.vaultChunkCount = 0;
+                this.state.vaultLastSyncAt = Date.now();
+                this.state.syncedRetiredIps = Array.from(new Set([...(this.state.syncedRetiredIps || []), ...created.ips.map((x) => x.ip)]));
+                this.state.syncedArchivedCidrs = Array.from(new Set([...(this.state.syncedArchivedCidrs || []), ...created.cidrs.map((x) => x.cidr)]));
+                this.state.retiredPendingIps = (this.state.retiredPendingIps || []).filter((x) => !created.ips.some((c) => c.ip === x.ip));
+                this._unlockedHistory = { ips: created.ips, cidrs: created.cidrs };
+                this._vaultUnlockTick++;
+                this._saveState();
+                this.lastStatusMsg = `Vault ready (${created.gistId.slice(0, 8)}…) · current IP excluded.`;
+            } catch (err) {
+                this.lastStatusMsg = (err && err.message) ? err.message : 'Vault creation failed.';
+            } finally {
+                this.isVaultBusy = false;
+                this.render();
+            }
+        }
+
+        async unlockVault(password, customGistId = '', customToken = '') {
+            if (!root.TVOciIpVault) throw new Error('Encrypted Vault module still loading.');
+            if (this.isVaultBusy) return;
+            this.isVaultBusy = true;
+            this.render();
+            try {
+                if (customGistId && String(customGistId).trim()) {
+                    this.state.vaultGistId = String(customGistId).trim();
+                }
+                if (customToken && String(customToken).trim()) {
+                    this.state.vaultToken = String(customToken).trim();
+                }
+                const token = await this._resolveGitHubToken();
+                const liveIp = String(this.state.lastIp || '').trim();
+                const extraIps = (this.state.retiredPendingIps || []).filter((x) => x && x.ip && x.ip !== liveIp);
+                const extraCidrs = this.state.archivedCidrs || [];
+                const extraRecords = (extraIps.length > 0 || extraCidrs.length > 0) ? [{ ips: extraIps, cidrs: extraCidrs }] : [];
+
+                const res = await root.TVOciIpVault.unlockAndCompactGistVault({
+                    gistId: this.state.vaultGistId,
+                    token,
+                    password,
+                    liveIp,
+                    extraRecords,
+                });
+                this.state.vaultPubJwk = res.pubJwk;
+                this.state.vaultLastSyncAt = Date.now();
+                this.state.vaultChunkCount = res.compacted ? 0 : res.rawChunkCount;
+                this.state.syncedRetiredIps = res.ips.filter((x) => x.ip !== liveIp).map((x) => x.ip);
+                this.state.syncedArchivedCidrs = res.cidrs.map((x) => x.cidr);
+                this.state.retiredPendingIps = [];
+                this.state.archivedCidrs = res.cidrs;
+                this._unlockedHistory = { ips: res.ips, cidrs: res.cidrs };
+                this._vaultUnlockTick++;
+                this._saveState();
+                this.lastStatusMsg = `Unlocked Vault: ${res.ips.length} past IP(s), ${res.cidrs.length} CIDR(s)${res.compacted ? ' · compacted' : ''}.`;
+            } catch (err) {
+                this.lastStatusMsg = (err && err.message) ? err.message : 'Could not unlock Vault.';
+            } finally {
+                this.isVaultBusy = false;
+                this.render();
+            }
+        }
+
+        lockVault() {
+            this._unlockedHistory = null;
+            this._vaultUnlockTick++;
+            this.lastStatusMsg = 'Vault locked (RAM history cleared).';
+            this.render();
+        }
+
+        restoreArchivedCidrsToRules() {
+            const pool = (this._unlockedHistory && Array.isArray(this._unlockedHistory.cidrs) && this._unlockedHistory.cidrs.length > 0)
+                ? this._unlockedHistory.cidrs
+                : (this.state.archivedCidrs || []);
+            if (pool.length === 0) {
+                this.lastStatusMsg = 'No archived CIDRs to restore.';
+                this.render();
+                return;
+            }
+            this.state.mode = 'cidr';
+            this._applyRuleList([
+                ...(this.state.rules || []),
+                ...pool.map((c) => ({ cidr: c.cidr, proto: 'TCP', ports: c.ports || this.state.targetPorts || '22,3389', desc: c.desc || 'Restored CIDR' })),
+            ], `Restored ${pool.length} archived CIDR(s) to CIDR mode.`);
         }
 
         _isBridgeConfigured() {
@@ -1539,16 +1877,22 @@
                     window.__tvEnsureIframePopupOutsideClose();
                 }
                 if (!this.state.lastIp && !this.isChecking && this._isBridgeConfigured()) {
-                    this.checkCurrentIp({ manual: false });
+                    this.checkCurrentIp({ manual: false, allowEmptyRules: true });
                 }
             }
             this.render();
         }
 
         _applyRuleList(newRules, statusMsg) {
-            this.state.rules = consolidateRules(newRules, { preserveStrict32: this.state.mode === 'strict' });
+            const oldRules = consolidateRules(this.state.rules || [], { preserveStrict32: this.state.mode === 'strict' });
+            const nextRules = consolidateRules(newRules, { preserveStrict32: this.state.mode === 'strict' });
+            const archivedChanged = this._archiveRemovedCidrs(oldRules, nextRules);
+            this.state.rules = nextRules;
             this.state.dismissedIp = '';
             this._saveState();
+            if (archivedChanged) {
+                this._syncVaultBackground();
+            }
             this.lastStatusMsg = statusMsg || `Saved ${this.state.rules.length} consolidated rule(s).`;
             this.render();
         }
@@ -1669,9 +2013,16 @@
                 }
                 this.pop.style.display = 'block';
                 const rulesList = evalRes.consolidated || [];
+                const unlocked = this._unlockedHistory;
+                const pendingRetiredCount = (this.state.retiredPendingIps || []).length;
+                const localArchivedCount = (this.state.archivedCidrs || []).length;
+                const hasTokenReady = this._hasMasterPatSync() || Boolean(this.state.vaultToken);
                 const popSig = JSON.stringify({
                     themeAttr,
                     isEditingRules: this.isEditingRules,
+                    isVaultOpen: this.isVaultOpen,
+                    isVaultBusy: this.isVaultBusy,
+                    vaultIncludeInScript: this.vaultIncludeInScript,
                     isScriptOpen: this.isScriptOpen,
                     scriptMode: this.scriptMode,
                     isChecking: this.isChecking,
@@ -1687,6 +2038,14 @@
                     lastObservedIps: this.state.lastObservedIps,
                     securityListOcid: this.state.securityListOcid,
                     scriptUse24: this.state.scriptUse24,
+                    strictPruneCidrs: Boolean(this.state.strictPruneCidrs),
+                    vaultGistId: this.state.vaultGistId,
+                    vaultChunkCount: this.state.vaultChunkCount,
+                    vaultLastSyncAt: this.state.vaultLastSyncAt,
+                    pendingRetiredCount,
+                    localArchivedCount,
+                    unlockedTick: this._vaultUnlockTick,
+                    hasTokenReady,
                     rules: rulesList.map((r) => [r.cidr, r.ports, r.desc]),
                 });
                 if (popSig === this._lastPopSig) return;
@@ -1734,16 +2093,100 @@
                 const appendScriptTarget = (evalRes.mode === 'strict' || !this.state.scriptUse24)
                     ? (this.state.lastIp ? `${this.state.lastIp}/32` : '')
                     : (this.state.lastIp ? parseCidr(`${this.state.lastIp}/24`).cidr : '');
-                const appendScriptText = appendScriptTarget
+                const scriptCidrs = [];
+                if (appendScriptTarget) scriptCidrs.push(appendScriptTarget);
+                if (evalRes.mode === 'strict') {
+                    for (const r of rulesList) {
+                        if (r.prefix === 32 && !scriptCidrs.includes(r.cidr)) scriptCidrs.push(r.cidr);
+                    }
+                    if (unlocked && this.vaultIncludeInScript) {
+                        for (const item of (unlocked.ips || [])) {
+                            const c = `${item.ip}/32`;
+                            if (isPublicIpv4(item.ip) && !scriptCidrs.includes(c)) scriptCidrs.push(c);
+                        }
+                    }
+                }
+                const appendScriptText = scriptCidrs.length > 0
                     ? generateCloudShellAppendScript({
-                        cidrs: [appendScriptTarget],
+                        cidrs: scriptCidrs,
                         targetPorts: this.state.targetPorts || '22,3389',
                         securityListOcid: this.state.securityListOcid || '',
+                        strictExactOnly: evalRes.mode === 'strict',
+                        pruneWideCidrs: evalRes.mode === 'strict' && Boolean(this.state.strictPruneCidrs),
                     })
                     : '';
                 const exportScriptText = generateCloudShellExportScript();
                 const activeScriptMode = (this.scriptMode === 'export' || !appendScriptText) ? 'export' : 'append';
                 const activeScriptText = activeScriptMode === 'export' ? exportScriptText : appendScriptText;
+
+                const vaultBadgeText = !this.state.vaultGistId
+                    ? 'Off'
+                    : (unlocked
+                        ? `Unlocked · ${(unlocked.ips || []).length} IPs / ${(unlocked.cidrs || []).length} CIDRs`
+                        : `Locked${pendingRetiredCount > 0 ? ` · ${pendingRetiredCount} pending` : ''}`);
+                let vaultBodyHtml = '';
+                if (!this.state.vaultGistId) {
+                    vaultBodyHtml = `
+                        <div style="font-size:10.5px;color:var(--oci-muted);line-height:1.4;">Hybrid RSA+AES Secret Gist. Openly seals retired IPs (never live IP) without password; password required to decrypt.</div>
+                        <input id="tv-oci-vault-pass" type="password" autocomplete="new-password" placeholder="Vault password (min 6 chars, never saved)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
+                        <input id="tv-oci-vault-gist" type="text" placeholder="Optional existing Vault Gist ID (blank = create Secret Gist)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">
+                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (gist scope, stored locally)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : `<div style="font-size:10px;color:var(--oci-ok);">✓ Reusing saved GitHub PAT</div>`}
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button id="tv-oci-vault-create" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? 'Working…' : 'Create Vault'}</button>
+                            <button id="tv-oci-vault-connect" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Unlock Existing Gist</button>
+                        </div>
+                    `;
+                } else if (!unlocked) {
+                    vaultBodyHtml = `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-muted);">
+                            <span>Gist: <code style="color:var(--oci-text);">${this._esc(this.state.vaultGistId.slice(0, 12))}…</code> · ${this.state.vaultChunkCount || 0} chunk(s)</span>
+                            <button id="tv-oci-vault-copy-id" type="button" class="oci-btn-link">Copy ID</button>
+                        </div>
+                        <div style="font-size:10.5px;color:var(--oci-muted);">Auto-sealing retired IPs with public key (${pendingRetiredCount} pending local${localArchivedCount > 0 ? `, ${localArchivedCount} CIDR` : ''}). Current IP never stored.</div>
+                        <div style="display:flex;gap:6px;align-items:center;">
+                            <input id="tv-oci-vault-pass" type="password" autocomplete="current-password" placeholder="Enter password to unlock history" style="flex:1;min-width:0;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-size:11px;">
+                            <button id="tv-oci-vault-unlock" type="button" class="oci-btn-primary" ${this.isVaultBusy ? 'disabled' : ''}>${this.isVaultBusy ? '…' : 'Unlock'}</button>
+                        </div>
+                        ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (optional for read/compact)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : ''}
+                        <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
+                            ${(pendingRetiredCount > 0 || localArchivedCount > 0) ? `<button id="tv-oci-vault-seal-now" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Seal Retired Now</button>` : '<span></span>'}
+                            <button id="tv-oci-vault-disconnect" type="button" class="oci-btn-link" style="color:var(--oci-err);">Disconnect</button>
+                        </div>
+                    `;
+                } else {
+                    const histIps = unlocked.ips || [];
+                    const histCidrs = unlocked.cidrs || [];
+                    vaultBodyHtml = `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--oci-ok);">
+                            <span>✓ Unlocked in RAM · <code style="color:var(--oci-text);">${this._esc(this.state.vaultGistId.slice(0, 12))}…</code></span>
+                            <div style="display:flex;gap:6px;">
+                                <button id="tv-oci-vault-copy-id" type="button" class="oci-btn-link">Copy ID</button>
+                                <button id="tv-oci-vault-lock" type="button" class="oci-btn-flat">Lock</button>
+                            </div>
+                        </div>
+                        ${histCidrs.length > 0 ? `
+                            <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;">
+                                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">
+                                    <span style="font-weight:600;color:var(--oci-text);">Archived CIDRs (${histCidrs.length})</span>
+                                    <button id="tv-oci-vault-restore-cidrs" type="button" class="oci-btn-link">Restore All → CIDR</button>
+                                </div>
+                                <div style="font-family:monospace;color:var(--oci-muted);white-space:normal;word-break:break-all;">${this._esc(histCidrs.map((c) => c.cidr).slice(0, 6).join(', '))}${histCidrs.length > 6 ? ` +${histCidrs.length - 6}` : ''}</div>
+                            </div>
+                        ` : ''}
+                        ${histIps.length > 0 ? `
+                            <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;">
+                                <div style="font-weight:600;color:var(--oci-text);margin-bottom:3px;">Historical Retired /32 IPs (${histIps.length})</div>
+                                <div style="font-family:monospace;color:var(--oci-muted);white-space:normal;word-break:break-all;">${this._esc(histIps.map((x) => x.ip).slice(0, 8).join(', '))}${histIps.length > 8 ? ` +${histIps.length - 8}` : ''}</div>
+                                ${evalRes.mode === 'strict' ? `
+                                    <label style="display:flex;align-items:center;gap:5px;margin-top:4px;color:var(--oci-text);cursor:pointer;">
+                                        <input id="tv-oci-vault-use-strict" type="checkbox" ${this.vaultIncludeInScript ? 'checked' : ''}>
+                                        <span>Include in Strict Append Script</span>
+                                    </label>
+                                ` : ''}
+                            </div>
+                        ` : `<div style="font-size:10.5px;color:var(--oci-muted);">No retired IPs or archived CIDRs recorded yet.</div>`}
+                    `;
+                }
 
                 let suggestHtml = '';
                 if (evalRes.hasIp && evalRes.allowed === false) {
@@ -1849,10 +2292,20 @@
                         </div>
                     ` : ''}
 
+                    <details id="tv-oci-vault-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isVaultOpen ? ' open' : ''}>
+                        <summary style="width:100%;justify-content:space-between;font-weight:600;">
+                            <span>Encrypted History Vault</span>
+                            <span style="color:${unlocked ? 'var(--oci-ok)' : 'var(--oci-muted)'};font-weight:500;">${this._esc(vaultBadgeText)} ▾</span>
+                        </summary>
+                        <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
+                            ${vaultBodyHtml}
+                        </div>
+                    </details>
+
                     <details id="tv-oci-script-det" class="oci-details" style="border-top:1px solid var(--oci-border);padding:6px 12px;"${this.isScriptOpen ? ' open' : ''}>
                         <summary style="width:100%;justify-content:space-between;font-weight:600;">
                             <span>OCI Cloud Shell Scripts</span>
-                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : this._esc(appendScriptTarget || 'Append')} ▾</span>
+                            <span>${activeScriptMode === 'export' ? 'Fetch Instance IPs' : this._esc(scriptCidrs.length > 1 ? `${scriptCidrs.length} IPs (Strict)` : (appendScriptTarget || 'Append'))} ▾</span>
                         </summary>
                         <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;">
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -1869,7 +2322,15 @@
                             </div>
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (blank = pick by Instance)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
-                                <div style="font-size:10.5px;color:var(--oci-muted);">Preserves existing cloud rules, appends ${this._esc(appendScriptTarget)}, and prints/copies the final updated rules list to paste above.</div>
+                                ${evalRes.mode === 'strict' ? `
+                                    <label style="display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--oci-text);cursor:pointer;">
+                                        <input id="tv-oci-sc-prune" type="checkbox" ${this.state.strictPruneCidrs ? 'checked' : ''}>
+                                        <span>Strict /32 only in OCI (prune wide &lt;/32 CIDRs after adding /32s)</span>
+                                    </label>
+                                ` : ''}
+                                <div style="font-size:10.5px;color:var(--oci-muted);">${evalRes.mode === 'strict'
+                                    ? `Adds exact /32 (${scriptCidrs.length} IP${scriptCidrs.length > 1 ? 's' : ''})${this.state.strictPruneCidrs ? ', removes wider </32 target CIDRs,' : ''} & outputs final list.`
+                                    : `Preserves existing cloud rules, appends ${this._esc(appendScriptTarget)}, and prints/copies the final updated rules list to paste above.`}</div>
                             ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Pick an instance in Cloud Shell → exports only active VNIC TCP CIDRs (tries OSC52 / pbcopy; select lines to copy if browser Cloud Shell blocks OSC52).</div>`}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
@@ -1962,6 +2423,70 @@
             }
             const scDet = q('#tv-oci-script-det');
             if (scDet) scDet.addEventListener('toggle', () => { this.isScriptOpen = Boolean(scDet.open); });
+            const vDet = q('#tv-oci-vault-det');
+            if (vDet) vDet.addEventListener('toggle', () => { this.isVaultOpen = Boolean(vDet.open); });
+
+            bind('#tv-oci-vault-create', () => {
+                const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
+                const gid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value : '';
+                const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
+                this.createVault(pass, gid, pat);
+            });
+            bind('#tv-oci-vault-connect', () => {
+                const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
+                const gid = q('#tv-oci-vault-gist') ? q('#tv-oci-vault-gist').value : '';
+                const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
+                this.unlockVault(pass, gid, pat);
+            });
+            bind('#tv-oci-vault-unlock', () => {
+                const pass = q('#tv-oci-vault-pass') ? q('#tv-oci-vault-pass').value : '';
+                const pat = q('#tv-oci-vault-pat') ? q('#tv-oci-vault-pat').value : '';
+                this.unlockVault(pass, '', pat);
+            });
+            bind('#tv-oci-vault-seal-now', async () => {
+                this.isVaultBusy = true;
+                this.render();
+                try {
+                    const res = await this._syncVaultBackground();
+                    this.lastStatusMsg = (res && !res.skipped)
+                        ? `Sealed ${(res.pushedIps || []).length} IP(s), ${(res.pushedCidrs || []).length} CIDR(s) to Vault.`
+                        : 'Nothing new to seal (current IP stays local-only).';
+                } finally {
+                    this.isVaultBusy = false;
+                    this.render();
+                }
+            });
+            bind('#tv-oci-vault-lock', () => this.lockVault());
+            bind('#tv-oci-vault-copy-id', () => this._copyText(this.state.vaultGistId, 'Vault Gist ID'));
+            bind('#tv-oci-vault-restore-cidrs', () => this.restoreArchivedCidrsToRules());
+            bind('#tv-oci-vault-disconnect', () => {
+                this.state.vaultGistId = '';
+                this.state.vaultPubJwk = null;
+                this.state.vaultChunkCount = 0;
+                this.state.vaultLastSyncAt = 0;
+                this.state.syncedRetiredIps = [];
+                this.state.syncedArchivedCidrs = [];
+                this._unlockedHistory = null;
+                this._vaultUnlockTick++;
+                this._saveState();
+                this.lastStatusMsg = 'Disconnected Vault from this browser.';
+                this.render();
+            });
+            const vUseStrict = q('#tv-oci-vault-use-strict');
+            if (vUseStrict) {
+                vUseStrict.onchange = () => {
+                    this.vaultIncludeInScript = Boolean(vUseStrict.checked);
+                    this.render();
+                };
+            }
+            const scPrune = q('#tv-oci-sc-prune');
+            if (scPrune) {
+                scPrune.onchange = () => {
+                    this.state.strictPruneCidrs = Boolean(scPrune.checked);
+                    this._saveState();
+                    this.render();
+                };
+            }
             bind('#tv-oci-sc-tab-append', () => { this.scriptMode = 'append'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-sc-tab-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
             bind('#tv-oci-open-export', () => { this.scriptMode = 'export'; this.isScriptOpen = true; this.render(); });
@@ -2023,11 +2548,7 @@
             bind('#tv-oci-import', () => parseBox(true));
             bind('#tv-oci-append', () => parseBox(false));
             bind('#tv-oci-clear', () => {
-                this.state.rules = [];
-                this.state.dismissedIp = '';
-                this._saveState();
-                this.lastStatusMsg = 'Cleared all saved rules.';
-                this.render();
+                this._applyRuleList([], 'Cleared saved rules (CIDRs archived locally).');
             });
         }
     }

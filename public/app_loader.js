@@ -45,7 +45,7 @@
         { src: 'fleet_mirror.js?v=20261205dock32' },
         { src: 'trade_ui.js?v=20261207notif3' },
         { src: 'watchlist_ui.js?v=20261125exec1' },
-        { src: 'main.js?v=20261207oci10' }
+        { src: 'main.js?v=20261207oci11' }
     ];
 
     const parent = document.head || document.documentElement;
