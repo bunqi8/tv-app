@@ -1609,94 +1609,17 @@
                     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
                     will-change: transform;
                 }
-                .tv-dom-mode-tag {
-                    font-size: 7px !important;
-                    font-weight: 800 !important;
-                    letter-spacing: 0.2px !important;
-                    line-height: 1 !important;
-                    padding: 1.5px 2.5px !important;
-                    border-radius: 2px !important;
-                    background: rgba(19, 23, 34, 0.08) !important;
-                    opacity: 0.92 !important;
-                }
-                .tv-dock-dark .tv-dom-mode-tag {
-                    background: rgba(255, 255, 255, 0.14) !important;
-                }
-                .tv-dom-btn-limit .tv-dom-mode-tag {
-                    background: transparent !important;
-                    opacity: 0.72 !important;
-                    padding: 0 !important;
-                }
-                .tv-dom-action-btn:hover .tv-dom-mode-tag,
-                .tv-dom-action-btn.tv-dom-holding .tv-dom-mode-tag {
-                    background: rgba(255, 255, 255, 0.22) !important;
-                    opacity: 1 !important;
-                }
-                .tv-dock-divider {
-                    width: 1px !important;
-                    background: rgba(19, 23, 34, 0.1) !important;
-                    margin: 2px 1px !important;
-                    flex-shrink: 0 !important;
-                }
-                .tv-dock-dark .tv-dock-divider {
-                    background: rgba(255, 255, 255, 0.12) !important;
-                }
-                .tv-dock-controls {
-                    display: flex !important;
-                    flex-direction: column !important;
-                    justify-content: space-between !important;
-                    gap: 6px !important;
-                    height: 58px !important;
-                    width: 136px !important;
-                    min-width: 128px !important;
-                }
-                .tv-dock-ctrl-row {
-                    display: flex !important;
-                    align-items: center !important;
-                    gap: 4px !important;
-                    width: 100% !important;
-                    height: 26px !important;
-                }
-                .tv-dock-ctrl-row .tv-dock-mini-btn {
-                    flex: 1 1 0 !important;
-                    min-width: 0 !important;
-                    height: 26px !important;
-                    padding: 0 !important;
-                }
-                .tv-dock-controls .tv-legend-lot-wrap {
-                    height: 26px !important;
-                    border-radius: 5px !important;
-                    border-color: rgba(19, 23, 34, 0.10) !important;
-                    background: rgba(248, 249, 253, 0.28) !important;
-                    flex-shrink: 0 !important;
-                }
-                .tv-dock-dark .tv-dock-controls .tv-legend-lot-wrap {
-                    background: rgba(255, 255, 255, 0.04) !important;
-                    border-color: rgba(255, 255, 255, 0.10) !important;
-                }
-                .tv-dock-controls .tv-legend-lot-step {
-                    width: 16px !important;
-                    font-size: 11.5px !important;
-                }
-                .tv-dock-controls .tv-legend-lot-input {
-                    width: 31px !important;
-                    font-size: 10.5px !important;
-                }
-                .tv-dock-dark .tv-dock-controls .tv-legend-lot-input {
-                    color: #d1d4dc !important;
-                }
-                .tv-dock-controls .tv-legend-acc-pill {
-                    height: 26px !important;
-                    padding: 0 5px !important;
-                    border-radius: 5px !important;
-                    font-size: 10px !important;
-                    background: rgba(248, 249, 253, 0.28) !important;
-                    border-color: rgba(19, 23, 34, 0.10) !important;
-                    flex: 1 1 0 !important;
-                    min-width: 0 !important;
-                    overflow: hidden !important;
-                    justify-content: center !important;
-                }
+                .tv-dock-divider { width: 1px !important; background: rgba(19, 23, 34, 0.1) !important; margin: 2px 1px !important; flex-shrink: 0 !important; }
+                .tv-dock-dark .tv-dock-divider { background: rgba(255, 255, 255, 0.12) !important; }
+                .tv-dock-controls { display: flex !important; flex-direction: column !important; justify-content: space-between !important; gap: 6px !important; height: 58px !important; width: 158px !important; min-width: 150px !important; }
+                .tv-dock-ctrl-row { display: flex !important; align-items: center !important; gap: 4px !important; width: 100% !important; height: 26px !important; }
+                .tv-dock-ctrl-row .tv-dock-mini-btn { flex: 1 1 0 !important; min-width: 0 !important; height: 26px !important; padding: 0 !important; }
+                .tv-dock-controls .tv-legend-lot-wrap { height: 26px !important; border-radius: 5px !important; border-color: rgba(19, 23, 34, 0.10) !important; background: rgba(248, 249, 253, 0.28) !important; flex-shrink: 0 !important; }
+                .tv-dock-dark .tv-dock-controls .tv-legend-lot-wrap { background: rgba(255, 255, 255, 0.04) !important; border-color: rgba(255, 255, 255, 0.10) !important; }
+                .tv-dock-controls .tv-legend-lot-step { width: 16px !important; font-size: 11.5px !important; }
+                .tv-dock-controls .tv-legend-lot-input { width: 31px !important; font-size: 10.5px !important; }
+                .tv-dock-dark .tv-dock-controls .tv-legend-lot-input { color: #d1d4dc !important; }
+                .tv-dock-controls .tv-legend-acc-pill { height: 26px !important; width: 100% !important; padding: 0 7px !important; border-radius: 5px !important; font-size: 10.5px !important; background: rgba(248, 249, 253, 0.28) !important; border-color: rgba(19, 23, 34, 0.10) !important; flex: 1 1 100% !important; min-width: 0 !important; overflow: hidden !important; justify-content: center !important; }
                 .tv-dock-dark .tv-dock-controls .tv-legend-acc-pill {
                     background: rgba(255, 255, 255, 0.04) !important;
                     border-color: rgba(255, 255, 255, 0.10) !important;
@@ -2136,18 +2059,18 @@
                     <!-- COMPACT 2-ROW ICON CONTROL RAIL -->
                     <div class="tv-dock-controls">
                         <div class="tv-dock-ctrl-row">
+                            <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
+                                <span style="width: 6.5px; height: 6.5px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
+                                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${this._escHtml(accBadgeLabel)}</span>
+                                <span style="opacity:0.65;font-size:8.5px;flex-shrink:0;">▾</span>
+                            </button>
+                        </div>
+                        <div class="tv-dock-ctrl-row">
                             <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
                                 <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" title="Decrease by ${volSpec.lot_step}">−</button>
                                 <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" value="${this.lots}" aria-label="Order Lots">
                                 <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
                             </div>
-                            <button id="tv-native-acc-pill" type="button" class="tv-legend-acc-pill" title="${this._escHtml(accDisp.liveTitle)}">
-                                <span style="width: 6px; height: 6px; border-radius: 50%; background: ${isBrokerConnected ? '#089981' : '#f23645'}; flex-shrink: 0;"></span>
-                                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">${this._escHtml(accBadgeLabel)}</span>
-                                <span style="opacity:0.65;font-size:8px;flex-shrink:0;">▾</span>
-                            </button>
-                        </div>
-                        <div class="tv-dock-ctrl-row">
                             <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" aria-label="${isOrderGuard ? 'Hold Guard ON' : '1-Tap Mode'}" title="${isOrderGuard ? 'Hold 0.3s · Tap again on touch to execute' : '1-Tap Immediate Execution'}">
                                 ${lockSvg}
                             </button>
@@ -4863,6 +4786,8 @@
                 return;
             }
             this._exitAllReceipt = null;
+            this._exitAllSelectedTickers = null;
+            this._exitAllKnownTickers = null;
             this._exitAllIncludePending = Boolean(includePending || (accDisp.openPosCount === 0 && pendingOrders.length > 0));
             let modal = document.getElementById('tv-exit-all-confirm-modal');
             if (!modal) {
@@ -4988,8 +4913,22 @@
                 };
             });
 
-            const totalPosPnl = posRows.reduce((s, r) => s + r.pnl, 0);
-            const structKey = `${accId}|${posRows.map(r => r.ticket).join(',')}|${ordRows.map(r => r.ticket).join(',')}|${includePending ? 1 : 0}|${isDark ? 1 : 0}|${this._isExitingAll ? 1 : 0}`;
+            const allTickers = Array.from(new Set([...posRows.map(r => r.symbol), ...ordRows.map(r => r.symbol)]));
+            if (!this._exitAllSelectedTickers) {
+                this._exitAllSelectedTickers = new Set(allTickers);
+                this._exitAllKnownTickers = new Set(allTickers);
+            } else {
+                const known = this._exitAllKnownTickers || new Set();
+                const allWereSelected = known.size > 0 && Array.from(known).every(s => this._exitAllSelectedTickers.has(s));
+                allTickers.forEach(s => { if (!known.has(s) && allWereSelected) this._exitAllSelectedTickers.add(s); });
+                for (const s of Array.from(this._exitAllSelectedTickers)) { if (!allTickers.includes(s)) this._exitAllSelectedTickers.delete(s); }
+                this._exitAllKnownTickers = new Set(allTickers);
+            }
+            const selSet = this._exitAllSelectedTickers;
+            const selPosRows = posRows.filter(r => selSet.has(r.symbol));
+            const totalPosPnl = selPosRows.reduce((s, r) => s + r.pnl, 0);
+            const tickerSig = allTickers.map(s => `${s}:${selSet.has(s) ? 1 : 0}`).join(',');
+            const structKey = `${accId}|${posRows.map(r => r.ticket).join(',')}|${ordRows.map(r => r.ticket).join(',')}|${tickerSig}|${includePending ? 1 : 0}|${isDark ? 1 : 0}|${this._isExitingAll ? 1 : 0}`;
 
             if (modal._structKey !== structKey) {
                 modal._structKey = structKey;
@@ -5006,53 +4945,18 @@
                     'font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif'
                 ].join(';');
 
-                const renderPosRow = (r) => `
-                    <div class="tv-exit-pos-row" data-ticket="${this._escHtml(r.ticket)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;margin-bottom:6px;border-radius:8px;border:1px solid ${border};background:${rowBg};">
-                        <div style="min-width:0;">
-                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                                <span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${r.isBuy ? 'rgba(41,98,255,0.14)' : 'rgba(242,54,69,0.14)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${r.isBuy ? 'BUY' : 'SELL'}</span>
-                                <span style="font-weight:800;font-size:12px;color:${fg};">${this._escHtml(r.symbol)}</span>
-                                <span style="font-size:11px;font-weight:700;color:${muted};">${r.lots} lot</span>
-                                <span style="font-size:10.5px;color:${muted};">#${this._escHtml(r.ticket)}</span>
-                                ${r.stealthArmed ? `<span style="padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:700;background:rgba(139,92,246,0.14);color:#8b5cf6;">Arming</span>` : ''}
-                            </div>
-                            <div style="font-size:11px;color:${muted};margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                                <span>Entry ${this._escHtml(r.openStr)} → Exit @ <strong data-exit-px style="color:${fg};font-variant-numeric:tabular-nums;">${this._escHtml(r.exitStr)}</strong></span>
-                                ${r.tpTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(8,153,129,0.12);color:#089981;font-size:10px;font-weight:700;">${this._escHtml(r.tpTag)}</span>` : ''}
-                                ${r.slTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.12);color:#f23645;font-size:10px;font-weight:700;">${this._escHtml(r.slTag)}</span>` : ''}
-                                ${r.dynTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(139,92,246,0.12);color:#8b5cf6;font-size:10px;font-weight:700;">${this._escHtml(r.dynTag)}</span>` : ''}
-                            </div>
-                        </div>
-                        <div style="text-align:right;flex-shrink:0;">
-                            <div data-row-pnl style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:${r.pnl >= 0 ? '#089981' : '#f23645'};">${this._escHtml(r.pnlStr)}</div>
-                            <div data-row-status style="font-size:10px;font-weight:700;color:${r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted)};">${this._escHtml(r.statusText)}</div>
-                        </div>
-                    </div>
-                `;
-
-                const renderOrdRow = (r) => `
-                    <div class="tv-exit-ord-row" data-ticket="${this._escHtml(r.ticket)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;margin-bottom:5px;border-radius:7px;border:1px solid ${border};background:${rowBg};opacity:${includePending ? '1' : '0.68'};">
-                        <div style="min-width:0;">
-                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                                <span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${r.isBuy ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${this._escHtml(r.kind)}</span>
-                                <span style="font-weight:800;font-size:11.5px;color:${fg};">${this._escHtml(r.symbol)}</span>
-                                <span style="font-size:10.5px;color:${muted};">${r.lots} lot · @ ${this._escHtml(r.entryStr)}</span>
-                                <span style="font-size:10px;color:${muted};">#${this._escHtml(r.ticket)}</span>
-                            </div>
-                            ${(r.tpTag || r.slTag || r.dynTag) ? `
-                                <div style="margin-top:3px;display:flex;gap:5px;flex-wrap:wrap;">
-                                    ${r.tpTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(8,153,129,0.12);color:#089981;font-size:9.5px;font-weight:700;">${this._escHtml(r.tpTag)}</span>` : ''}
-                                    ${r.slTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.12);color:#f23645;font-size:9.5px;font-weight:700;">${this._escHtml(r.slTag)}</span>` : ''}
-                                    ${r.dynTag ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(139,92,246,0.12);color:#8b5cf6;font-size:9.5px;font-weight:700;">${this._escHtml(r.dynTag)}</span>` : ''}
-                                </div>
-                            ` : ''}
-                        </div>
-                        <div style="text-align:right;flex-shrink:0;">
-                            <div style="font-size:10.5px;font-weight:800;color:${includePending ? '#f23645' : muted};">${includePending ? 'Will Cancel' : 'Keep Resting'}</div>
-                            <div data-pend-dist style="font-size:10px;color:${muted};font-variant-numeric:tabular-nums;">${this._escHtml(r.distStr)}</div>
-                        </div>
-                    </div>
-                `;
+                const pill = (bgC, col, txt, fs = 10) => txt ? `<span style="padding:1px 5px;border-radius:4px;background:${bgC};color:${col};font-size:${fs}px;font-weight:700;">${this._escHtml(txt)}</span>` : '';
+                const chipCss = (on, col) => `height:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)') : cardBg};color:${on ? col : fg};font-size:10.5px;font-weight:700;cursor:pointer;`;
+                const renderTags = (r, fs) => pill('rgba(8,153,129,0.12)', '#089981', r.tpTag, fs) + pill('rgba(242,54,69,0.12)', '#f23645', r.slTag, fs) + pill('rgba(139,92,246,0.12)', '#8b5cf6', r.dynTag, fs);
+                const renderPosRow = (r) => {
+                    const checked = selSet.has(r.symbol);
+                    return `<div class="tv-exit-pos-row" data-ticket="${this._escHtml(r.ticket)}" data-symbol="${this._escHtml(r.symbol)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;margin-bottom:6px;border-radius:8px;border:1px solid ${border};background:${rowBg};opacity:${checked ? '1' : '0.42'};transition:opacity 0.14s ease;"><div style="min-width:0;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${r.isBuy ? 'rgba(41,98,255,0.14)' : 'rgba(242,54,69,0.14)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${r.isBuy ? 'BUY' : 'SELL'}</span><span style="font-weight:800;font-size:12px;color:${fg};">${this._escHtml(r.symbol)}</span><span style="font-size:11px;font-weight:700;color:${muted};">${r.lots} lot</span><span style="font-size:10.5px;color:${muted};">#${this._escHtml(r.ticket)}</span>${r.stealthArmed ? pill('rgba(139,92,246,0.14)', '#8b5cf6', 'Arming', 9.5) : ''}</div><div style="font-size:11px;color:${muted};margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span>Entry ${this._escHtml(r.openStr)} → Exit @ <strong data-exit-px style="color:${fg};font-variant-numeric:tabular-nums;">${this._escHtml(r.exitStr)}</strong></span>${renderTags(r, 10)}</div></div><div style="text-align:right;flex-shrink:0;"><div data-row-pnl style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:${r.pnl >= 0 ? '#089981' : '#f23645'};">${this._escHtml(r.pnlStr)}</div><div data-row-status style="font-size:10px;font-weight:700;color:${checked ? (r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted)) : muted};">${checked ? this._escHtml(r.statusText) : 'Skipped'}</div></div></div>`;
+                };
+                const renderOrdRow = (r) => {
+                    const checked = includePending && selSet.has(r.symbol);
+                    return `<div class="tv-exit-ord-row" data-ticket="${this._escHtml(r.ticket)}" data-symbol="${this._escHtml(r.symbol)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;margin-bottom:5px;border-radius:7px;border:1px solid ${border};background:${rowBg};opacity:${checked ? '1' : '0.48'};"><div style="min-width:0;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${r.isBuy ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${this._escHtml(r.kind)}</span><span style="font-weight:800;font-size:11.5px;color:${fg};">${this._escHtml(r.symbol)}</span><span style="font-size:10.5px;color:${muted};">${r.lots} lot · @ ${this._escHtml(r.entryStr)}</span><span style="font-size:10px;color:${muted};">#${this._escHtml(r.ticket)}</span></div>${(r.tpTag || r.slTag || r.dynTag) ? `<div style="margin-top:3px;display:flex;gap:5px;flex-wrap:wrap;">${renderTags(r, 9.5)}</div>` : ''}</div><div style="text-align:right;flex-shrink:0;"><div style="font-size:10.5px;font-weight:800;color:${checked ? '#f23645' : muted};">${checked ? 'Will Cancel' : (includePending ? 'Skipped' : 'Keep Resting')}</div><div data-pend-dist style="font-size:10px;color:${muted};font-variant-numeric:tabular-nums;">${this._escHtml(r.distStr)}</div></div></div>`;
+                };
+                const tickerBarHtml = allTickers.length > 1 ? `<div id="tv-exit-all-ticker-bar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:8px 15px;border-bottom:1px solid ${border};background:${rowBg};"><span style="font-size:10.5px;font-weight:800;color:${muted};margin-right:2px;">Tickers (${selSet.size}/${allTickers.length}):</span><button id="tv-exit-tick-all" type="button" style="${chipCss(selSet.size === allTickers.length, '#2962ff')}">All</button><button id="tv-exit-tick-none" type="button" style="${chipCss(selSet.size === 0, '#f23645')}">None</button>${allTickers.map(sym => { const on = selSet.has(sym); const cnt = posRows.filter(r => r.symbol === sym).length + (includePending ? ordRows.filter(r => r.symbol === sym).length : 0); return `<button type="button" class="tv-exit-tick-chip" data-ticker="${this._escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${this._escHtml(sym)} (${cnt})</button>`; }).join('')}</div>` : '';
 
                 modal.innerHTML = `
                     <div id="tv-exit-all-card" style="width:580px;max-width:100%;max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;box-shadow:0 24px 56px rgba(0,0,0,0.45);overflow:hidden;">
@@ -5067,9 +4971,11 @@
                             <button id="tv-exit-all-x" type="button" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>
                         </div>
 
+                        ${tickerBarHtml}
+
                         <div style="padding:12px 15px;overflow-y:auto;flex:1 1 auto;">
                             ${posRows.length > 0 ? `
-                                <div style="font-size:10.5px;font-weight:800;color:${muted};letter-spacing:0.4px;text-transform:uppercase;margin-bottom:6px;">Running Open Trades to Close (${posRows.length})</div>
+                                <div style="font-size:10.5px;font-weight:800;color:${muted};letter-spacing:0.4px;text-transform:uppercase;margin-bottom:6px;">Running Open Trades to Close (${selPosRows.length}${allTickers.length > 1 ? `/${posRows.length}` : ''})</div>
                                 ${posRows.map(renderPosRow).join('')}
                             ` : `<div style="padding:10px 12px;border-radius:8px;border:1px solid ${border};background:${cardBg};font-size:11.5px;color:${muted};margin-bottom:10px;">No open running trades on ${this._escHtml(accDisp.accBadgeLabel)}.</div>`}
 
@@ -5112,6 +5018,19 @@
                 if (closeX) closeX.onclick = () => { if (!this._isExitingAll) this.closeExitAllConfirmModal(); };
                 const cancelBtn = modal.querySelector('#tv-exit-all-cancel');
                 if (cancelBtn) cancelBtn.onclick = () => { if (!this._isExitingAll) this.closeExitAllConfirmModal(); };
+                const tickAllBtn = modal.querySelector('#tv-exit-tick-all');
+                if (tickAllBtn) tickAllBtn.onclick = () => { this._exitAllSelectedTickers = new Set(allTickers); this._refreshExitAllConfirmModal(); };
+                const tickNoneBtn = modal.querySelector('#tv-exit-tick-none');
+                if (tickNoneBtn) tickNoneBtn.onclick = () => { this._exitAllSelectedTickers = new Set(); this._refreshExitAllConfirmModal(); };
+                modal.querySelectorAll('.tv-exit-tick-chip').forEach((ch) => {
+                    ch.onclick = () => {
+                        const sym = ch.getAttribute('data-ticker');
+                        if (!sym) return;
+                        if (this._exitAllSelectedTickers.has(sym)) this._exitAllSelectedTickers.delete(sym);
+                        else this._exitAllSelectedTickers.add(sym);
+                        this._refreshExitAllConfirmModal();
+                    };
+                });
                 const incPendCb = modal.querySelector('#tv-exit-all-inc-pend');
                 if (incPendCb) {
                     incPendCb.onchange = () => {
@@ -5124,7 +5043,8 @@
                     confirmBtn.onclick = async () => {
                         await this.exitAllActivePositions({
                             includePending: Boolean(this._exitAllIncludePending),
-                            skipConfirm: true
+                            skipConfirm: true,
+                            selectedSymbols: Array.from(this._exitAllSelectedTickers || [])
                         });
                     };
                 }
@@ -5134,6 +5054,7 @@
             for (const r of posRows) {
                 const rowEl = modal.querySelector(`.tv-exit-pos-row[data-ticket="${r.ticket}"]`);
                 if (!rowEl) continue;
+                const checked = selSet.has(r.symbol);
                 const pxEl = rowEl.querySelector('[data-exit-px]');
                 if (pxEl && pxEl.textContent !== r.exitStr) pxEl.textContent = r.exitStr;
                 const pnlEl = rowEl.querySelector('[data-row-pnl]');
@@ -5143,8 +5064,9 @@
                 }
                 const stEl = rowEl.querySelector('[data-row-status]');
                 if (stEl) {
-                    if (stEl.textContent !== r.statusText) stEl.textContent = r.statusText;
-                    stEl.style.color = r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted);
+                    const nextSt = checked ? r.statusText : 'Skipped';
+                    if (stEl.textContent !== nextSt) stEl.textContent = nextSt;
+                    stEl.style.color = checked ? (r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted)) : muted;
                 }
             }
             for (const r of ordRows) {
@@ -5153,11 +5075,12 @@
                 const distEl = rowEl.querySelector('[data-pend-dist]');
                 if (distEl && distEl.textContent !== r.distStr) distEl.textContent = r.distStr;
             }
+            const selOrdCount = includePending ? ordRows.filter(r => selSet.has(r.symbol)).length : 0;
             const netEl = modal.querySelector('#tv-exit-modal-net-pnl');
             if (netEl) {
-                const netTxt = posRows.length > 0 ? fmtSignedMoney(totalPosPnl) : '—';
+                const netTxt = selPosRows.length > 0 ? fmtSignedMoney(totalPosPnl) : '—';
                 if (netEl.textContent !== netTxt) netEl.textContent = netTxt;
-                netEl.style.color = posRows.length > 0 ? (totalPosPnl >= 0 ? '#089981' : '#f23645') : muted;
+                netEl.style.color = selPosRows.length > 0 ? (totalPosPnl >= 0 ? '#089981' : '#f23645') : muted;
             }
             const projEl = modal.querySelector('#tv-exit-modal-proj-bal');
             if (projEl) {
@@ -5167,15 +5090,16 @@
             }
             const confirmBtn = modal.querySelector('#tv-exit-all-confirm');
             if (confirmBtn) {
-                const cancelN = includePending ? ordRows.length : 0;
+                const cancelN = selOrdCount;
                 const nextLabel = this._isExitingAll
                     ? 'Closing Trades…'
-                    : (posRows.length > 0
-                        ? `Confirm Exit (${posRows.length}) · ${fmtSignedMoney(totalPosPnl)}${cancelN > 0 ? ` + ${cancelN} Pend` : ''}`
-                        : `Confirm Cancel (${cancelN} Pending)`);
+                    : (selPosRows.length > 0
+                        ? `Confirm Exit (${selPosRows.length}) · ${fmtSignedMoney(totalPosPnl)}${cancelN > 0 ? ` + ${cancelN} Pend` : ''}`
+                        : (cancelN > 0 ? `Confirm Cancel (${cancelN} Pending)` : 'Select Ticker(s) to Exit'));
                 if (confirmBtn.textContent !== nextLabel) confirmBtn.textContent = nextLabel;
-                confirmBtn.disabled = Boolean(this._isExitingAll || (posRows.length === 0 && cancelN === 0));
+                confirmBtn.disabled = Boolean(this._isExitingAll || (selPosRows.length === 0 && cancelN === 0));
                 confirmBtn.style.opacity = confirmBtn.disabled ? '0.6' : '1';
+                confirmBtn.style.cursor = this._isExitingAll ? 'wait' : (confirmBtn.disabled ? 'not-allowed' : 'pointer');
             }
         }
 
@@ -5209,16 +5133,21 @@
             }
         }
 
-        async exitAllActivePositions({ includePending = false, skipConfirm = false } = {}) {
+        async exitAllActivePositions({ includePending = false, skipConfirm = false, selectedSymbols = null } = {}) {
             if (!skipConfirm) {
                 this.openExitAllConfirmModal({ includePending });
                 return { openedConfirm: true };
             }
             if (this._isExitingAll || !window.TradingEngine) return { success: false, closed: 0, cancelled: 0 };
             const accDisp = this._getLiveAccountStatusDisplay();
-            const openPositions = accDisp.openPositions || [];
+            const symFilter = Array.isArray(selectedSymbols)
+                ? new Set(selectedSymbols.map(s => this._normalizeCleanSymbol(s)))
+                : null;
+            const openPositions = (accDisp.openPositions || []).filter(p => !symFilter || symFilter.has(this._normalizeCleanSymbol(p.symbol || this.currentSymbol)));
             const accId = accDisp.activeMt5Acc ? accDisp.activeMt5Acc.id : null;
-            const rawOrders = includePending ? this._getActivePendingOrdersForExitModal(accDisp) : [];
+            const rawOrders = includePending
+                ? this._getActivePendingOrdersForExitModal(accDisp).filter(o => !symFilter || symFilter.has(this._normalizeCleanSymbol(o.symbol || this.currentSymbol)))
+                : [];
             if (openPositions.length === 0 && rawOrders.length === 0) {
                 this.closeExitAllConfirmModal();
                 if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
