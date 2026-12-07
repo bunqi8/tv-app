@@ -1482,7 +1482,7 @@
 
         const findTipOwner = (node) => {
             if (!node || !node.closest) return null;
-            if (node.closest('#tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
+            if (node.closest('#tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
                 return null;
             }
             const owner = node.closest('[title], [data-tv-orig-title], [data-tooltip], [data-tv-tooltip]');

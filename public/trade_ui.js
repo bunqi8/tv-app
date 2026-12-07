@@ -1464,12 +1464,14 @@
                 }
                 .tv-dom-spread-divider {
                     position: relative !important;
+                    z-index: 4 !important;
                     height: 1px !important;
                     background: rgba(19, 23, 34, 0.09) !important;
                     margin: 0 !important;
                     display: flex !important;
                     align-items: center !important;
                     justify-content: center !important;
+                    pointer-events: none !important;
                 }
                 .tv-dock-dark .tv-dom-spread-divider {
                     background: rgba(255, 255, 255, 0.1) !important;
@@ -1499,86 +1501,43 @@
                     align-items: center !important;
                     justify-content: center !important;
                     gap: 4px !important;
-                    height: 26px !important;
+                    flex: 1 1 0 !important;
+                    min-height: 0 !important;
+                    height: auto !important;
                     padding: 0 7px !important;
                     border-radius: 4px !important;
-                    background: rgba(248, 249, 253, 0.30) !important;
-                    pointer-events: none !important;
                     box-sizing: border-box !important;
                 }
-                .tv-dock-card:hover .tv-dom-quote-cell {
-                    background: rgba(248, 249, 253, 0.78) !important;
-                }
-                .tv-dock-dark .tv-dom-quote-cell {
-                    background: rgba(255, 255, 255, 0.04) !important;
-                }
                 .tv-dom-price { font-size: 13px !important; font-weight: 800 !important; font-feature-settings: 'tnum' !important; line-height: 16px !important; color: #131722 !important; white-space: nowrap !important; }
-                .tv-dom-quote-ask { background: rgba(41, 98, 255, 0.05) !important; }
-                .tv-dom-quote-bid { background: rgba(242, 54, 69, 0.05) !important; }
+                .tv-dock-card .tv-dom-quote-ask { background: rgba(41, 98, 255, 0.08) !important; border: 1px solid rgba(41, 98, 255, 0.28) !important; }
+                .tv-dock-card .tv-dom-quote-bid { background: rgba(242, 54, 69, 0.08) !important; border: 1px solid rgba(242, 54, 69, 0.28) !important; }
                 .tv-dom-price-ask { color: #2962ff !important; }
-                .tv-dom-price-bid { color: #f23645 !important; }
-                .tv-dock-dark .tv-dom-quote-ask { background: rgba(41, 98, 255, 0.11) !important; }
-                .tv-dock-dark .tv-dom-quote-bid { background: rgba(242, 54, 69, 0.11) !important; }
-                .tv-dock-dark .tv-dom-price-ask { color: #6b9bff !important; }
-                .tv-dock-dark .tv-dom-price-bid { color: #ff5c6c !important; }
-                .tv-dom-action-btn { position: relative !important; overflow: visible !important; box-sizing: border-box !important; flex: 1 1 0 !important; min-height: 0 !important; height: auto !important; width: 100% !important; border-radius: 4px !important; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important; font-size: 9px !important; font-weight: 800 !important; letter-spacing: 0.25px !important; line-height: 1 !important; text-transform: uppercase !important; cursor: pointer !important; display: inline-flex !important; align-items: center !important; justify-content: center !important; padding: 0 !important; margin: 0 !important; white-space: nowrap !important; outline: none !important; user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none !important; -webkit-user-drag: none !important; touch-action: manipulation !important; transition: flex-grow 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease !important; }
-                .tv-dom-action-btn::after { content: '' !important; position: absolute !important; inset: -2px 0 !important; }
-                .tv-dom-side-col:hover .tv-dom-action-btn, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn { flex-grow: 0.72 !important; opacity: 0.76 !important; }
-                .tv-dom-side-col:hover .tv-dom-action-btn .tv-dom-btn-label, .tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn .tv-dom-btn-label { transform: scale(0.9) !important; }
-                .tv-dom-side-col .tv-dom-action-btn:hover, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus { flex-grow: 1.56 !important; opacity: 1 !important; z-index: 2 !important; transform: scale(1.03) !important; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16) !important; }
-                .tv-dom-side-col .tv-dom-action-btn:hover .tv-dom-btn-label, .tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label { transform: scale(1.18) !important; }
-                .tv-dom-side-col .tv-dom-action-btn:active, .tv-dom-action-btn:active { transform: scale(0.97) !important; }
-                .tv-dom-btn-mkt { font-weight: 800 !important; }
-                .tv-dom-btn-sell {
-                    background: rgba(242, 54, 69, 0.10) !important;
-                    border: 1px solid rgba(242, 54, 69, 0.28) !important;
-                    color: #f23645 !important;
-                }
-                .tv-dom-btn-buy {
-                    background: rgba(41, 98, 255, 0.10) !important;
-                    border: 1px solid rgba(41, 98, 255, 0.28) !important;
-                    color: #2962ff !important;
-                }
-                .tv-dom-btn-sell.tv-dom-btn-instant {
-                    background: rgba(242, 54, 69, 0.15) !important;
-                    border: 1px solid rgba(242, 54, 69, 0.44) !important;
-                }
-                .tv-dom-btn-sell.tv-dom-btn-limit {
-                    background: rgba(242, 54, 69, 0.05) !important;
-                    border: 1px dashed rgba(242, 54, 69, 0.34) !important;
-                }
-                .tv-dom-btn-buy.tv-dom-btn-instant {
-                    background: rgba(41, 98, 255, 0.15) !important;
-                    border: 1px solid rgba(41, 98, 255, 0.44) !important;
-                }
-                .tv-dom-btn-buy.tv-dom-btn-limit {
-                    background: rgba(41, 98, 255, 0.05) !important;
-                    border: 1px dashed rgba(41, 98, 255, 0.34) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-sell {
-                    background: rgba(242, 54, 69, 0.15) !important;
-                    border-color: rgba(242, 54, 69, 0.38) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-instant {
-                    background: rgba(242, 54, 69, 0.22) !important;
-                    border-color: rgba(242, 54, 69, 0.56) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-limit {
-                    background: rgba(242, 54, 69, 0.07) !important;
-                    border-color: rgba(242, 54, 69, 0.36) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-buy {
-                    background: rgba(41, 98, 255, 0.16) !important;
-                    border-color: rgba(41, 98, 255, 0.38) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-instant {
-                    background: rgba(41, 98, 255, 0.22) !important;
-                    border-color: rgba(41, 98, 255, 0.56) !important;
-                }
-                .tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-limit {
-                    background: rgba(41, 98, 255, 0.07) !important;
-                    border-color: rgba(41, 98, 255, 0.36) !important;
-                }
+.tv-dom-price-bid{color:#f23645!important}
+.tv-dock-dark .tv-dom-quote-ask{background:rgba(41,98,255,0.14)!important;border-color:rgba(41,98,255,0.38)!important}
+.tv-dock-dark .tv-dom-quote-bid{background:rgba(242,54,69,0.14)!important;border-color:rgba(242,54,69,0.38)!important}
+.tv-dock-dark .tv-dom-price-ask{color:#6b9bff!important}
+.tv-dock-dark .tv-dom-price-bid{color:#ff5c6c!important}
+.tv-dock-card .tv-dom-quote-cell:hover .tv-dom-price,.tv-dock-card .tv-dom-quote-cell.tv-dom-touch-focus .tv-dom-price,.tv-dock-card .tv-dom-quote-cell.tv-dom-holding .tv-dom-price{color:#fff!important}
+.tv-dom-action-btn{position:relative!important;overflow:visible!important;box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;height:auto!important;width:100%!important;border-radius:4px!important;font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif!important;font-size:9px!important;font-weight:800!important;letter-spacing:.25px!important;line-height:1!important;text-transform:uppercase!important;cursor:pointer!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;padding:0!important;margin:0!important;white-space:nowrap!important;outline:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;-webkit-user-drag:none!important;touch-action:manipulation!important;transition:flex-grow .24s cubic-bezier(.22,1,.36,1),opacity .2s ease,background .16s ease,border-color .16s ease,color .16s ease,transform .22s cubic-bezier(.22,1,.36,1),box-shadow .2s ease!important}
+.tv-dom-action-btn::after{content:''!important;position:absolute!important;inset:-2px 0!important}
+.tv-dom-side-col:hover .tv-dom-action-btn,.tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn,.tv-dom-quotes-col:hover .tv-dom-action-btn,.tv-dom-quotes-col.tv-dom-touch-col .tv-dom-action-btn{flex-grow:.78!important;opacity:.8!important}
+.tv-dom-side-col:hover .tv-dom-action-btn .tv-dom-btn-label,.tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn .tv-dom-btn-label{transform:scale(.92)!important}
+.tv-dom-side-col .tv-dom-action-btn:hover,.tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus,.tv-dom-quotes-col .tv-dom-action-btn:hover,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus{flex-grow:1.48!important;opacity:1!important;z-index:2!important;transform:scale(1.03)!important;box-shadow:0 2px 6px rgba(0,0,0,.16)!important}
+.tv-dom-side-col .tv-dom-action-btn:hover .tv-dom-btn-label,.tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label{transform:scale(1.16)!important}
+.tv-dom-quotes-col .tv-dom-action-btn:hover .tv-dom-btn-label,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label{transform:scale(1.06)!important}
+.tv-dom-action-btn:active{transform:scale(.97)!important}
+.tv-dom-btn-sell{background:rgba(242,54,69,.1)!important;border:1px solid rgba(242,54,69,.28)!important;color:#f23645!important}
+.tv-dom-btn-buy{background:rgba(41,98,255,.1)!important;border:1px solid rgba(41,98,255,.28)!important;color:#2962ff!important}
+.tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.15)!important;border:1px solid rgba(242,54,69,.44)!important}
+.tv-dom-btn-sell.tv-dom-btn-limit{background:rgba(242,54,69,.05)!important;border:1px dashed rgba(242,54,69,.34)!important}
+.tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.15)!important;border:1px solid rgba(41,98,255,.44)!important}
+.tv-dom-btn-buy.tv-dom-btn-limit{background:rgba(41,98,255,.05)!important;border:1px dashed rgba(41,98,255,.34)!important}
+.tv-dock-dark .tv-dom-btn-sell{background:rgba(242,54,69,.15)!important;border-color:rgba(242,54,69,.38)!important}
+.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.22)!important;border-color:rgba(242,54,69,.56)!important}
+.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-limit{background:rgba(242,54,69,.07)!important;border-color:rgba(242,54,69,.36)!important}
+.tv-dock-dark .tv-dom-btn-buy{background:rgba(41,98,255,.16)!important;border-color:rgba(41,98,255,.38)!important}
+.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.22)!important;border-color:rgba(41,98,255,.56)!important}
+.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-limit{background:rgba(41,98,255,.07)!important;border-color:rgba(41,98,255,.36)!important}
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell:hover,
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-touch-focus,
                 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-holding {
@@ -2042,21 +2001,21 @@
                     <div class="tv-dom-matrix">
                         <div class="tv-dom-side-col tv-dom-col-sell">
                             ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'ASK LMT', 'Sell Limit at Ask')}
-                            ${domBtn('tv-native-btn-mkt-sell', 'tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt', 'SELL', 'bid', 'MARKET', 'Sell Market', true)}
                             ${domBtn('tv-native-btn-bid-sell', 'tv-dom-btn-sell tv-dom-btn-instant', 'SELL', 'bid', 'SELL BID', 'Sell Instant at Bid')}
                         </div>
                         <div class="tv-dom-quotes-col">
-                            <div class="tv-dom-quote-cell tv-dom-quote-ask" title="Current Ask Quote (Buy price)">
-                                <span id="tv-native-ask-disp" class="tv-dom-price tv-dom-price-ask">${this.formatPipPriceHtml(this.currentAsk)}</span>
-                            </div>
+                            <button id="tv-native-btn-mkt-buy" type="button" class="tv-dom-action-btn tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt tv-dom-quote-cell tv-dom-quote-ask" data-side="BUY" data-quote="ask" data-mode="market" aria-label="Buy Market at Ask">
+                                <span class="tv-dom-hold-fill"></span>
+                                <span class="tv-dom-btn-label tv-dom-quote-lbl"><span id="tv-native-ask-disp" class="tv-dom-price tv-dom-price-ask">${this.formatPipPriceHtml(this.currentAsk)}</span></span>
+                            </button>
                             <div class="tv-dom-spread-divider"><span id="tv-native-spread-disp" class="tv-dom-spread-badge">${spreadPoints}</span></div>
-                            <div class="tv-dom-quote-cell tv-dom-quote-bid" title="Current Bid Quote (Sell price)">
-                                <span id="tv-native-bid-disp" class="tv-dom-price tv-dom-price-bid">${this.formatPipPriceHtml(this.currentBid)}</span>
-                            </div>
+                            <button id="tv-native-btn-mkt-sell" type="button" class="tv-dom-action-btn tv-dom-btn-sell tv-dom-btn-instant tv-dom-btn-mkt tv-dom-quote-cell tv-dom-quote-bid" data-side="SELL" data-quote="bid" data-mode="market" aria-label="Sell Market at Bid">
+                                <span class="tv-dom-hold-fill"></span>
+                                <span class="tv-dom-btn-label tv-dom-quote-lbl"><span id="tv-native-bid-disp" class="tv-dom-price tv-dom-price-bid">${this.formatPipPriceHtml(this.currentBid)}</span></span>
+                            </button>
                         </div>
                         <div class="tv-dom-side-col tv-dom-col-buy">
                             ${domBtn('tv-native-btn-ask-buy', 'tv-dom-btn-buy tv-dom-btn-instant', 'BUY', 'ask', 'BUY ASK', 'Buy Instant at Ask')}
-                            ${domBtn('tv-native-btn-mkt-buy', 'tv-dom-btn-buy tv-dom-btn-instant tv-dom-btn-mkt', 'BUY', 'ask', 'MARKET', 'Buy Market', true)}
                             ${domBtn('tv-native-btn-bid-buy', 'tv-dom-btn-buy tv-dom-btn-limit', 'BUY', 'bid', 'BID LMT', 'Buy Limit at Bid')}
                         </div>
                     </div>
@@ -2171,12 +2130,12 @@
                 const q = b.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
                 const m = b.getAttribute('data-mode') === 'market';
                 const px = q === 'ask' ? Number(this.currentAsk) : Number(this.currentBid);
-                const lbl = b.querySelector('.tv-dom-btn-label')?.textContent || (m ? 'MKT' : q.toUpperCase());
+                const lbl = m ? 'MARKET' : (b.querySelector('.tv-dom-btn-label')?.textContent || q.toUpperCase());
                 this._showOrderHoverPreview({ side: s, orderType: m ? 'market' : 'exact_limit', quoteSource: q });
                 showTooltip(b, `${s} ${lbl}${px > 0 ? ` (${this.formatPrice(px)})` : ''}`, 'Slide ↑↓ · Tap again');
                 touchFocusTmr = setTimeout(() => { clearTouchFocus(); hideTooltip(); this._hideOrderHoverPreview(); }, 4500);
             };
-            widget.querySelectorAll('.tv-dom-side-col').forEach((col) => {
+            widget.querySelectorAll('.tv-dom-side-col, .tv-dom-quotes-col').forEach((col) => {
                 col.addEventListener('wheel', (ev) => {
                     const colBtns = Array.from(col.querySelectorAll('.tv-dom-action-btn'));
                     if (!colBtns.length) return;
@@ -2191,7 +2150,7 @@
             if (!iframeDoc._tvDomOutsideTapClear) {
                 iframeDoc._tvDomOutsideTapClear = true;
                 iframeDoc.addEventListener('pointerdown', (ev) => {
-                    if (ev.target && ev.target.closest && ev.target.closest('.tv-dom-side-col')) return;
+                    if (ev.target && ev.target.closest && ev.target.closest('.tv-dom-side-col, .tv-dom-quotes-col')) return;
                     widget.querySelectorAll('.tv-dom-touch-col').forEach(c => c.classList.remove('tv-dom-touch-col'));
                     widget.querySelectorAll('.tv-dom-touch-focus').forEach(b => b.classList.remove('tv-dom-touch-focus'));
                 }, true);
@@ -2201,7 +2160,7 @@
                 const side = btn.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
                 const quoteSource = btn.getAttribute('data-quote') === 'ask' ? 'ask' : 'bid';
                 const isMkt = btn.getAttribute('data-mode') === 'market';
-                const col = btn.closest('.tv-dom-side-col');
+                const col = btn.closest('.tv-dom-side-col, .tv-dom-quotes-col');
                 const execDomOrder = (fp) => (isMkt ? this.executeInstantOrder(side) : this.executeExactLimitOrder(side, quoteSource, btn, fp));
                 const execBtn = (targetB, fp) => {
                     const ts = targetB.getAttribute('data-side') === 'SELL' ? 'SELL' : 'BUY';
