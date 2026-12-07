@@ -1696,6 +1696,15 @@
             st.id = 'tv-unified-notice-styles';
             st.textContent = `
                 @keyframes tvNbShrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+                @keyframes tvNbEnter {
+                    0% { transform: translateY(8px) scale(0.985); opacity: 0; }
+                    100% { transform: translateY(0) scale(1); opacity: 1; }
+                }
+                @keyframes tvNbAttention {
+                    0% { box-shadow: 0 0 0 0 var(--tv-nb-ring, rgba(41,98,255,0.45)), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.16)); }
+                    55% { box-shadow: 0 0 0 4px var(--tv-nb-ring, rgba(41,98,255,0.22)), 0 6px 20px var(--tv-nb-glow, rgba(15,23,42,0.28)); }
+                    100% { box-shadow: 0 0 0 0 rgba(0,0,0,0), 0 4px 14px var(--tv-nb-glow, rgba(15,23,42,0.18)); }
+                }
                 #tv-app-notice-stack {
                     position: fixed; bottom: 0; left: 0; right: 0; z-index: 100010;
                     display: flex; flex-direction: column; width: 100%; pointer-events: none;
@@ -1703,17 +1712,23 @@
                 }
                 .tv-nb-bar {
                     position: relative; pointer-events: auto; display: flex; align-items: center; justify-content: space-between;
-                    gap: 10px; padding: 6px 12px; min-height: 34px; width: 100%; box-sizing: border-box;
-                    font-size: 12px; line-height: 1.3; opacity: 0; transition: opacity 0.18s ease, background-color 0.18s ease;
+                    gap: 10px; padding: 7px 12px; min-height: 36px; margin: 5px 10px; width: calc(100% - 20px); box-sizing: border-box;
+                    border-radius: 8px; overflow: hidden;
+                    font-size: 12px; line-height: 1.3; opacity: 0;
+                    transition: opacity 0.18s ease, background-color 0.18s ease, transform 0.18s ease;
+                    animation: tvNbEnter 0.22s ease-out forwards;
+                }
+                .tv-nb-bar.tv-nb-pulse {
+                    animation: tvNbEnter 0.22s ease-out forwards, tvNbAttention 0.9s ease-out 2;
                 }
                 .tv-nb-msg { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
                 .tv-nb-ico {
                     display: inline-flex; align-items: center; justify-content: center;
-                    width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 800; flex-shrink: 0;
+                    width: 22px; height: 22px; border-radius: 6px; font-size: 11.5px; font-weight: 800; flex-shrink: 0;
                 }
                 .tv-nb-badge {
-                    font-size: 9.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase;
-                    padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+                    font-size: 9.5px; font-weight: 800; letter-spacing: 0.45px; text-transform: uppercase;
+                    padding: 2px 7px; border-radius: 4px; flex-shrink: 0;
                 }
                 .tv-nb-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
                 .tv-nb-bar:hover .tv-nb-text { white-space: normal; word-break: break-word; }
@@ -1725,15 +1740,15 @@
                 .tv-nb-btn:hover { filter: brightness(0.95); }
                 .tv-nb-close {
                     background: none; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px;
-                    line-height: 1; opacity: 0.7; border-radius: 4px;
+                    line-height: 1; opacity: 0.72; border-radius: 4px;
                 }
                 .tv-nb-close:hover { opacity: 1; }
                 .tv-nb-progress {
-                    position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-                    transform-origin: left center; opacity: 0.55; pointer-events: none;
+                    position: absolute; left: 0; right: 0; bottom: 0; height: 2.5px;
+                    transform-origin: left center; opacity: 0.72; pointer-events: none;
                 }
-                .tv-nb-bar:hover .tv-nb-progress { animation-play-state: paused !important; opacity: 0.9; }
-                @media (max-width: 720px) { .tv-nb-bar { padding: 5px 8px; gap: 6px; font-size: 11px; min-height: 32px; } }
+                .tv-nb-bar:hover .tv-nb-progress { animation-play-state: paused !important; opacity: 1; }
+                @media (max-width: 720px) { .tv-nb-bar { padding: 6px 9px; margin: 4px 6px; width: calc(100% - 12px); gap: 6px; font-size: 11px; min-height: 34px; } }
             `;
             document.head.appendChild(st);
         };
@@ -1890,12 +1905,27 @@
             bar._rawMsg = displayMsg;
 
             const activePrio = st.priority || prio;
-            const leftBarWidth = (activePrio === 'critical' || activePrio === 'high') ? '4px' : '3px';
+            const borderWidth = activePrio === 'critical' ? '2.5px' : ((activePrio === 'high' || activePrio === 'normal') ? '2px' : '1.5px');
+            const leftBarWidth = (activePrio === 'critical') ? '7px' : (activePrio === 'high' ? '6px' : '5px');
+            const glowMap = {
+                info: ['rgba(41,98,255,0.22)', 'rgba(41,98,255,0.34)'],
+                success: ['rgba(8,153,129,0.24)', 'rgba(8,153,129,0.38)'],
+                warning: ['rgba(245,158,11,0.34)', 'rgba(245,158,11,0.48)'],
+                error: ['rgba(242,54,69,0.42)', 'rgba(242,54,69,0.58)']
+            };
+            const [glowCol, ringCol] = glowMap[type] || glowMap.info;
             bar.style.background = pal.bg;
-            bar.style.borderTop = `1px solid ${pal.border}`;
+            bar.style.border = `${borderWidth} solid ${pal.accent}`;
             bar.style.borderLeft = `${leftBarWidth} solid ${pal.accent}`;
-            bar.style.boxShadow = isDark ? '0 -2px 12px rgba(0,0,0,0.35)' : '0 -2px 10px rgba(15,23,42,0.08)';
+            if (bar.style.setProperty) {
+                bar.style.setProperty('--tv-nb-glow', glowCol);
+                bar.style.setProperty('--tv-nb-ring', ringCol);
+            }
+            bar.style.boxShadow = `0 4px 14px ${glowCol}`;
             bar.style.color = pal.text;
+            if (bar.classList && typeof bar.classList.toggle === 'function') {
+                bar.classList.toggle('tv-nb-pulse', activePrio === 'high' || activePrio === 'critical' || activePrio === 'normal');
+            }
 
             bar.innerHTML = '';
             const msgWrap = document.createElement('div');

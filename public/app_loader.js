@@ -20,7 +20,7 @@
     window.TV_APP_BASE = base;
 
     const SCRIPTS = [
-        { src: 'flight_recorder.js?v=20261207notif3' },
+        { src: 'flight_recorder.js?v=20261207notif4' },
         { src: 'duckdb-init.js?v=20261007a', type: 'module' },
         { src: 'dataset_timing.js?v=20261207mob15' },
         { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
