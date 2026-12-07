@@ -907,7 +907,8 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/broker_panel.js?v=20261207alerts2'),
-            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1')
+            window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207smart1'),
+            window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci1')
         ]).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
                 window.TVBottomDock.syncTradingControls();
