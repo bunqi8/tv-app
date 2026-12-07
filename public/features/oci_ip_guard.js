@@ -1149,12 +1149,13 @@
             this._mounted = true;
             this._injectStyles();
 
-            let dock = document.getElementById('tv-bottom-status-dock');
+            let dock = document.getElementById('tv-dock-status-slot') || document.getElementById('tv-bottom-status-dock');
             if (!dock) {
                 dock = document.createElement('div');
                 dock.id = 'tv-bottom-status-dock';
-                dock.style.cssText = 'position:fixed;bottom:5px;left:50%;transform:translateX(-50%);z-index:99998;display:inline-flex;align-items:center;gap:6px;pointer-events:none;';
+                dock.style.cssText = 'position:fixed;bottom:5px;right:12px;z-index:99998;display:inline-flex;align-items:center;gap:6px;pointer-events:none;opacity:0;transition:opacity 0.15s ease;';
                 document.body.appendChild(dock);
+                setTimeout(() => { if (!window.__tvBottomDockActive && dock.children.length > 0 && dock.style.display !== 'none') dock.style.opacity = '1'; }, 2200);
             }
 
             const pill = document.createElement('button');
