@@ -1264,9 +1264,9 @@
             if (!dock) {
                 dock = document.createElement('div');
                 dock.id = 'tv-bottom-status-dock';
-                dock.style.cssText = 'position:fixed;bottom:34px;right:12px;z-index:99998;display:inline-flex;align-items:center;gap:6px;pointer-events:none;opacity:0;transition:opacity 0.15s ease;';
+                dock.style.cssText = 'position:fixed;bottom:38px;right:12px;z-index:99998;display:inline-flex;align-items:center;gap:6px;pointer-events:none;opacity:0;transition:opacity 0.15s ease;';
                 document.body.appendChild(dock);
-                setTimeout(() => { if (!window.__tvBottomDockActive && dock.children.length > 0 && dock.style.display !== 'none') dock.style.opacity = '1'; }, 15000);
+                setTimeout(() => { if (!window.__tvBottomDockActive && window.__tvBottomDockFailed && dock.children.length > 0 && dock.style.display !== 'none') dock.style.opacity = '1'; }, 5000);
             }
             dock.appendChild(this.hudPill);
             syncHudExpanded();

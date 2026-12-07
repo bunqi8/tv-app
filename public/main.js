@@ -931,6 +931,17 @@ const _tvAppBootOnLoad = function() {
         }
         
         bootWidget();
+        setTimeout(() => {
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207dock2', { immediate: true })
+                .catch(() => { window.__tvBottomDockFailed = true; });
+            if (!window.__tvOciGuardStarted) {
+                window.__tvOciGuardStarted = true;
+                window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21', { immediate: true }).catch(() => {})
+                    .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci24', { immediate: true }))
+                    .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
+                    .catch(() => {});
+            }
+        }, 0);
     };
     
     window.TVOnChartReady(() => {
@@ -975,18 +986,8 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        const bottomDockPromise = window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207dock2', { immediate: true })
-            .catch((err) => console.error('[BottomDock] Lazy load failed:', err));
-
-        window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci21', { immediate: true })
-            .catch((err) => console.error('[OciIpVault] Lazy load failed:', err))
-            .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci23', { immediate: true }))
-            .then(() => {
-                if (window.TVCommitBuildStatus && window.TVCommitBuildStatus.isPopoverOpen) {
-                    window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState());
-                }
-            })
-            .catch((err) => console.error('[OciIpGuard] Lazy load failed:', err));
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207dock2', { immediate: true })
+            .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
