@@ -1,5 +1,5 @@
 /**
- * Lazy-Loaded FlightRecorder Inspector & Crash Autopsy Modals (features/flight_recorder_modal.js)
+ * Lazy-Loaded Auto-Expanding Diagnostics & Console Logs Viewer (features/flight_recorder_modal.js)
  */
 (function (window) {
     'use strict';
@@ -7,8 +7,10 @@
     const STATE = {
         filter: 'all', // 'all' | 'error' | 'warn'
         search: '',
-        wide: false,
+        sizeMode: 'auto', // 'auto' | 'compact' | 'wide'
         expandedIds: new Set(),
+        userCollapsedIds: new Set(),
+        autoExpandedLatestId: '',
         consoleHint: ''
     };
 
@@ -32,7 +34,6 @@
 
     function formatReadableMessage(msg) {
         const raw = String(msg || '');
-        // Try formatting trailing or inline JSON blobs cleanly if compact JSON appears inside a string
         return raw.replace(/(\{[^{}\n]{12,}\}|\[[^\[\]\n]{12,}\])/g, (m) => {
             try {
                 const parsed = JSON.parse(m);
@@ -70,45 +71,101 @@
         }
     }
 
+    function computeAutoSizeClass(logs) {
+        if (STATE.sizeMode === 'compact') return 'fr-size-compact';
+        if (STATE.sizeMode === 'wide') return 'fr-size-wide';
+        if (!logs.length) return 'fr-size-empty';
+        const hasRichDetail = logs.some((l) => {
+            const msg = String(l.message || '');
+            return msg.length > 140 || msg.includes('\n') || Boolean(l.stack);
+        });
+        if (logs.length >= 4 || STATE.expandedIds.size >= 2 || (logs.length >= 2 && hasRichDetail)) {
+            return 'fr-size-wide';
+        }
+        return 'fr-size-medium';
+    }
+
     function injectStyles() {
         if (document.getElementById('tv-fr-ui-style') || !document.head) return;
         const s = document.createElement('style');
         s.id = 'tv-fr-ui-style';
         s.textContent = `
-            #tv-fr-inspector-modal { --fr-bg:#ffffff; --fr-sub:#f8fafd; --fr-bd:#e0e3eb; --fr-bds:#d1d4dc; --fr-fg:#131722; --fr-mut:#6a6d78; --fr-acc:#2962ff; --fr-ok:#089981; --fr-warn:#d97706; --fr-err:#f23645; --fr-hov:rgba(148,163,184,0.10);
-                position:fixed; bottom:38px; right:12px; width:440px; max-width:calc(100vw - 20px); max-height:calc(100vh - 64px); display:flex; flex-direction:column; z-index:100025;
-                background:var(--fr-bg); border:1px solid var(--fr-bd); border-radius:9px; box-shadow:0 10px 30px rgba(19,23,34,0.16); color:var(--fr-fg);
-                font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light; overflow:hidden; transition:width 0.14s ease; }
-            #tv-fr-inspector-modal.fr-wide { width:min(760px, calc(100vw - 24px)); }
-            #tv-fr-inspector-modal[data-theme="dark"] { --fr-bg:#1e222d; --fr-sub:#181c27; --fr-bd:#2a2e39; --fr-bds:#363c4e; --fr-fg:#d1d4dc; --fr-mut:#868993; --fr-hov:rgba(148,163,184,0.09); color-scheme:dark; }
-            .fr-row { display:flex; justify-content:space-between; align-items:center; padding:5px 12px; border-bottom:1px solid var(--fr-bd); font-size:11px; flex-shrink:0; }
+            #tv-fr-inspector-modal {
+                --fr-bg:#ffffff; --fr-sub:#f8fafc; --fr-card:#f1f5f9; --fr-bd:#e2e8f0; --fr-bds:#cbd5e1;
+                --fr-fg:#0f172a; --fr-mut:#64748b; --fr-acc:#2563eb; --fr-ok:#059669; --fr-warn:#d97706; --fr-err:#dc2626;
+                --fr-hov:rgba(148,163,184,0.10);
+                position:fixed; bottom:38px; right:12px;
+                width:370px; max-width:calc(100vw - 20px); max-height:calc(100vh - 58px);
+                display:flex; flex-direction:column; z-index:100025;
+                background:var(--fr-bg); border:1px solid var(--fr-bd); border-radius:10px;
+                box-shadow:0 14px 36px rgba(15,23,42,0.20); color:var(--fr-fg);
+                font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light;
+                overflow:hidden; transition:width 0.16s ease, max-height 0.16s ease;
+            }
+            #tv-fr-inspector-modal.fr-size-empty { width:370px; }
+            #tv-fr-inspector-modal.fr-size-compact { width:440px; }
+            #tv-fr-inspector-modal.fr-size-medium { width:clamp(500px, 58vw, 720px); }
+            #tv-fr-inspector-modal.fr-size-wide { width:clamp(680px, 78vw, 980px); }
+            #tv-fr-inspector-modal[data-theme="dark"] {
+                --fr-bg:#131722; --fr-sub:#1e222d; --fr-card:#242937; --fr-bd:#2a2e39; --fr-bds:#363c4e;
+                --fr-fg:#e2e8f0; --fr-mut:#94a3b8; --fr-acc:#60a5fa; --fr-ok:#34d399; --fr-warn:#fbbf24; --fr-err:#f87171;
+                --fr-hov:rgba(148,163,184,0.09); color-scheme:dark;
+            }
+            .fr-row { display:flex; justify-content:space-between; align-items:center; padding:6px 12px; border-bottom:1px solid var(--fr-bd); font-size:11px; flex-shrink:0; }
+            .fr-vitals-ribbon { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 12px; border-bottom:1px solid var(--fr-bd); background:var(--fr-sub); font-size:11px; flex-wrap:wrap; flex-shrink:0; }
             .fr-det summary { cursor:pointer; color:var(--fr-mut); font-size:10.5px; list-style:none; user-select:none; }
             .fr-det summary::-webkit-details-marker { display:none; }
-            #tv-fr-inspector-modal button { transition:transform 0.08s ease, filter 0.12s ease, opacity 0.12s ease, border-color 0.12s ease; }
+            #tv-fr-inspector-modal button { transition:transform 0.08s ease, filter 0.12s ease, opacity 0.12s ease, border-color 0.12s ease, background-color 0.12s ease; }
             #tv-fr-inspector-modal button:hover:not(:disabled) { filter:brightness(0.95); }
             #tv-fr-inspector-modal button:active:not(:disabled) { transform:translateY(1px) scale(0.96); }
-            .fr-chip { padding:2px 8px; border-radius:999px; border:1px solid var(--fr-bds); background:transparent; color:var(--fr-mut); font-size:10.5px; font-weight:600; cursor:pointer; }
+            .fr-btn-sm { background:var(--fr-bg); color:var(--fr-fg); border:1px solid var(--fr-bds); border-radius:5px; padding:3px 8px; font-size:10.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
+            .fr-btn-pri { background:var(--fr-acc); color:#fff; border:none; border-radius:5px; padding:3px 9px; font-size:10.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
+            .fr-chip { padding:3px 9px; border-radius:999px; border:1px solid var(--fr-bds); background:transparent; color:var(--fr-mut); font-size:10.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
             .fr-chip.active { background:var(--fr-acc); border-color:var(--fr-acc); color:#fff; }
-            .fr-log-list { overflow-y:auto; max-height:290px; border-top:1px solid var(--fr-bd); border-bottom:1px solid var(--fr-bd); background:var(--fr-bg); }
-            .fr-log-item { border-bottom:1px solid var(--fr-bd); }
+            .fr-log-list { flex:1 1 auto; min-height:110px; max-height:56vh; overflow-y:auto; background:var(--fr-bg); }
+            #tv-fr-inspector-modal.fr-size-wide .fr-log-list { max-height:64vh; }
+            .fr-log-item { border-bottom:1px solid var(--fr-bd); border-left:3px solid transparent; }
+            .fr-log-item.is-err { border-left-color:var(--fr-err); }
+            .fr-log-item.is-warn { border-left-color:var(--fr-warn); }
             .fr-log-item:last-child { border-bottom:none; }
-            .fr-log-head { padding:7px 10px; cursor:pointer; display:flex; flex-direction:column; gap:3px; transition:background-color 0.12s ease; }
+            .fr-log-head { padding:8px 11px; cursor:pointer; display:flex; flex-direction:column; gap:4px; transition:background-color 0.12s ease; }
             .fr-log-head:hover { background:var(--fr-hov); }
-            .fr-log-msg-prev { font-size:11px; line-height:1.35; color:var(--fr-fg); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; }
-            .fr-log-detail { padding:8px 10px 9px; background:var(--fr-sub); border-top:1px dashed var(--fr-bd); display:flex; flex-direction:column; gap:7px; }
-            .fr-pre { margin:0; padding:7px 9px; border-radius:5px; border:1px solid var(--fr-bd); background:var(--fr-bg); color:var(--fr-fg); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:10.5px; line-height:1.45; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow:auto; }
-            @media (max-width:640px) { #tv-fr-inspector-modal, #tv-fr-inspector-modal.fr-wide { left:10px; right:10px; bottom:44px; width:auto; max-width:none; } }
+            .fr-log-msg-prev { font-size:11.5px; line-height:1.4; color:var(--fr-fg); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; word-break:break-word; white-space:pre-wrap; }
+            .fr-log-detail { padding:8px 11px 10px; background:var(--fr-sub); border-top:1px dashed var(--fr-bd); display:flex; flex-direction:column; gap:8px; }
+            .fr-pre { margin:0; padding:8px 10px; border-radius:6px; border:1px solid var(--fr-bd); background:var(--fr-bg); color:var(--fr-fg); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:11px; line-height:1.45; white-space:pre-wrap; word-break:break-word; max-height:220px; overflow:auto; }
+            @media (max-width:680px) {
+                #tv-fr-inspector-modal, #tv-fr-inspector-modal.fr-size-empty, #tv-fr-inspector-modal.fr-size-compact,
+                #tv-fr-inspector-modal.fr-size-medium, #tv-fr-inspector-modal.fr-size-wide {
+                    left:10px; right:10px; bottom:44px; width:auto; max-width:none;
+                }
+            }
         `;
         document.head.appendChild(s);
+    }
+
+    function syncDefaultExpanded(allLogs) {
+        if (!allLogs.length) return;
+        // Auto-expand latest log (or all if <=2) unless user explicitly collapsed it
+        const targets = allLogs.length <= 2 ? allLogs : [allLogs[0]];
+        for (const entry of targets) {
+            const id = entry && entry.id;
+            if (id && !STATE.userCollapsedIds.has(id) && STATE.autoExpandedLatestId !== id) {
+                STATE.expandedIds.add(id);
+            }
+        }
+        if (allLogs[0] && allLogs[0].id) STATE.autoExpandedLatestId = allLogs[0].id;
     }
 
     function renderInspectorContents(fr, modal) {
         const current = fr.takeSnapshot();
         const uptimeMinutes = Math.floor((Date.now() - fr.startTime) / 60000);
-        const counts = typeof fr.getConsoleCounts === 'function' ? fr.getConsoleCounts() : { errCount: (fr.errors || []).length, warnCount: 0 };
+        const counts = typeof fr.getConsoleCounts === 'function'
+            ? fr.getConsoleCounts()
+            : { errCount: (fr.errors || []).length, warnCount: 0 };
         const allLogs = Array.isArray(fr.errors) ? fr.errors.slice().reverse() : [];
-        const q = STATE.search.trim().toLowerCase();
+        syncDefaultExpanded(allLogs);
 
+        const q = STATE.search.trim().toLowerCase();
         const filteredLogs = allLogs.filter((entry) => {
             if (!entry) return false;
             const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
@@ -121,112 +178,160 @@
             return true;
         });
 
+        const sizeCls = computeAutoSizeClass(allLogs);
+        modal.classList.remove('fr-size-empty', 'fr-size-compact', 'fr-size-medium', 'fr-size-wide');
+        modal.classList.add(sizeCls);
+
         const crash = fr._pendingCrashAutopsy;
         const crashHtml = crash ? `
             <div style="padding:7px 12px;background:rgba(217,119,6,0.08);border-bottom:1px solid var(--fr-bd);font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">
                 <span style="font-weight:600;color:#b45309;">Unclean exit (${crash.uptimeMinutes || 0}m)</span>
                 <div style="display:flex;gap:5px;">
-                    <button id="tv-fr-btn-view-crash" type="button" style="background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:2px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Report</button>
-                    <button id="tv-fr-btn-dismiss-crash" type="button" style="background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:2px 8px;font-size:10.5px;cursor:pointer;">Dismiss</button>
+                    <button id="tv-fr-btn-view-crash" type="button" class="fr-btn-pri">Report</button>
+                    <button id="tv-fr-btn-dismiss-crash" type="button" class="fr-btn-sm">Dismiss</button>
                 </div>
             </div>
         ` : '';
 
         const typeBadge = (entry) => {
             const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
-            const lbl = entry.type === 'uncaught_exception' ? 'EXC' : (entry.type === 'unhandled_rejection' ? 'PROMISE' : (isWarn ? 'WARN' : 'ERROR'));
+            const lbl = entry.type === 'uncaught_exception' ? 'EXCEPTION' : (entry.type === 'unhandled_rejection' ? 'PROMISE' : (isWarn ? 'WARN' : 'ERROR'));
             const col = isWarn ? 'var(--fr-warn)' : 'var(--fr-err)';
-            const bg = isWarn ? 'rgba(217,119,6,0.13)' : 'rgba(242,54,69,0.13)';
-            return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:700;color:${col};background:${bg};border:1px solid ${col}33;">${lbl}</span>`;
+            const bg = isWarn ? 'rgba(217,119,6,0.13)' : 'rgba(220,38,38,0.13)';
+            return `<span style="display:inline-block;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:700;color:${col};background:${bg};border:1px solid ${col}33;">${lbl}</span>`;
         };
 
-        const logsHtml = filteredLogs.length ? filteredLogs.map((entry, idx) => {
-            const id = entry.id || ('idx_' + idx);
-            const isExpanded = STATE.expandedIds.has(id);
-            const cnt = Number(entry.count || 1);
-            const msgFormatted = formatReadableMessage(entry.message || '');
-            return `
-                <div class="fr-log-item" data-log-id="${escapeHtml(id)}">
-                    <div class="fr-log-head" data-toggle-id="${escapeHtml(id)}" title="Click to ${isExpanded ? 'collapse' : 'expand'} details">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                            <div style="display:flex;align-items:center;gap:5px;min-width:0;">
-                                <span style="font-size:10px;color:var(--fr-mut);">${isExpanded ? '▾' : '▸'}</span>
-                                ${typeBadge(entry)}
-                                ${cnt > 1 ? `<span style="font-size:10px;font-weight:700;color:var(--fr-mut);">×${cnt}</span>` : ''}
-                                ${entry.source ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;color:var(--fr-acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(entry.source)}</span>` : ''}
-                            </div>
-                            <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;flex-shrink:0;">${formatClock(entry.time)}</span>
-                        </div>
-                        ${!isExpanded ? `<div class="fr-log-msg-prev">${escapeHtml(entry.message || '')}</div>` : ''}
-                    </div>
-                    ${isExpanded ? `
-                        <div class="fr-log-detail">
-                            <pre class="fr-pre">${escapeHtml(msgFormatted)}</pre>
-                            ${entry.stack ? `<div><div style="font-size:10px;font-weight:600;color:var(--fr-mut);margin-bottom:3px;">Stack Trace</div><pre class="fr-pre" style="max-height:110px;font-size:10px;color:var(--fr-mut);">${escapeHtml(entry.stack)}</pre></div>` : ''}
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-                                <span style="font-size:10px;color:var(--fr-mut);">${entry.source ? `At ${escapeHtml(entry.source)}` : 'Captured via Console'}</span>
-                                <div style="display:flex;gap:5px;">
-                                    <button type="button" class="fr-btn-console" data-replay-id="${escapeHtml(id)}" title="Replay this log + objects into Browser DevTools Console (press Cmd+Opt+J / F12 to view)" style="background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">&gt;_ Open in Console</button>
-                                    <button type="button" class="fr-btn-copy" data-copy-id="${escapeHtml(id)}" style="background:var(--fr-bg);color:var(--fr-fg);border:1px solid var(--fr-bds);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Copy</button>
-                                </div>
-                            </div>
-                        </div>
-                    ` : ''}
-                </div>
-            `;
-        }).join('') : `<div style="padding:14px 12px;text-align:center;color:var(--fr-mut);font-size:11px;">${allLogs.length ? 'No matching console warnings or errors.' : 'No console warnings or errors captured yet.'}</div>`;
+        const sizeBtnLabel = STATE.sizeMode === 'auto'
+            ? 'Size: Auto'
+            : (STATE.sizeMode === 'wide' ? 'Size: Wide' : 'Size: Compact');
 
-        modal.classList.toggle('fr-wide', Boolean(STATE.wide));
-        modal.innerHTML = `
-            <div style="padding:8px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
-                <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
-                    <span>Diagnostics &amp; Console Logs</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px;">
-                    <button id="tv-fr-btn-wide" type="button" title="${STATE.wide ? 'Compact width' : 'Wide view'}" style="background:var(--fr-sub);border:1px solid var(--fr-bds);border-radius:4px;color:var(--fr-fg);font-size:10.5px;font-weight:600;cursor:pointer;padding:2px 6px;">${STATE.wide ? '⤡' : '⤢'}</button>
+        // When zero logs exist, show sleek compact Diagnostics card without empty toolbar clutter
+        if (allLogs.length === 0) {
+            modal.innerHTML = `
+                <div style="padding:9px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
+                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
+                        <span>Diagnostics</span>
+                    </div>
                     <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 3px;">✕</button>
                 </div>
-            </div>
-            ${crashHtml}
-
-            <div class="fr-row"><span style="color:var(--fr-mut);">Uptime · DOM · Cache</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m · ${current.dom.total} DOM · ${current.cache.keys} keys</b></div>
-            <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
-            <div class="fr-row"><span style="color:var(--fr-mut);">Console Errors &amp; Warnings</span><span><b style="color:${counts.errCount ? 'var(--fr-err)' : 'var(--fr-ok)'};">${counts.errCount} err</b> · <b style="color:${counts.warnCount ? 'var(--fr-warn)' : 'var(--fr-ok)'};">${counts.warnCount} warn</b></span></div>
-
-            <div style="padding:6px 10px;background:var(--fr-sub);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;flex-shrink:0;">
-                <div style="display:flex;align-items:center;gap:4px;">
-                    <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${allLogs.length})</button>
-                    <button type="button" class="fr-chip ${STATE.filter === 'error' ? 'active' : ''}" data-fr-filter="error">Errors (${counts.errCount})</button>
-                    <button type="button" class="fr-chip ${STATE.filter === 'warn' ? 'active' : ''}" data-fr-filter="warn">Warnings (${counts.warnCount})</button>
+                ${crashHtml}
+                <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
+                <div class="fr-row"><span style="color:var(--fr-mut);">DOM · Cache</span><b>${current.dom.total} nodes · ${current.cache.keys} keys</b></div>
+                <div class="fr-row" style="background:rgba(5,150,105,0.06);">
+                    <span style="color:var(--fr-mut);">Console Status</span>
+                    <b style="color:var(--fr-ok);">Clean · 0 errors, 0 warnings</b>
                 </div>
-                <div style="display:flex;align-items:center;gap:5px;">
-                    ${allLogs.length > 0 ? `<input id="tv-fr-log-search" type="search" value="${escapeHtml(STATE.search)}" placeholder="Filter…" style="padding:2px 6px;border-radius:4px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:10.5px;width:96px;">` : ''}
-                    ${allLogs.length > 0 ? `<button id="tv-fr-btn-clear-logs" type="button" style="background:var(--fr-bg);color:var(--fr-err);border:1px solid var(--fr-bds);border-radius:4px;padding:2px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">Clear</button>` : ''}
+                <div style="padding:9px 12px;background:var(--fr-sub);display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
+                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:11px;color:var(--fr-mut);user-select:none;">
+                        <input type="checkbox" id="tv-fr-cb-auto-dl" ${fr.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
+                        <span>Auto-download hourly log (.json)</span>
+                    </label>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button id="tv-fr-btn-dl-now" type="button" class="fr-btn-pri" style="flex:1;padding:5px 10px;font-size:11px;">Export Flight Log</button>
+                        ${fr._bootState && fr._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" class="fr-btn-sm" style="padding:5px 8px;font-size:11px;">Slow-Boot Log</button>` : ''}
+                    </div>
+                    <details class="fr-det">
+                        <summary>Tools ▾</summary>
+                        <button id="tv-fr-btn-test-crash" type="button" class="fr-btn-sm" style="margin-top:6px;width:100%;">Preview Crash Autopsy Modal</button>
+                    </details>
                 </div>
-            </div>
-            ${STATE.consoleHint ? `<div style="padding:5px 10px;background:rgba(41,98,255,0.10);color:var(--fr-acc);font-size:10.5px;font-weight:600;border-top:1px solid var(--fr-bd);flex-shrink:0;">${escapeHtml(STATE.consoleHint)}</div>` : ''}
-            <div class="fr-log-list">${logsHtml}</div>
+            `;
+        } else {
+            const anyCollapsed = filteredLogs.some((e, i) => !STATE.expandedIds.has(e.id || 'idx_' + i));
+            const logsHtml = filteredLogs.length ? filteredLogs.map((entry, idx) => {
+                const id = entry.id || ('idx_' + idx);
+                const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
+                const isExpanded = STATE.expandedIds.has(id);
+                const cnt = Number(entry.count || 1);
+                const msgFormatted = formatReadableMessage(entry.message || '');
+                return `
+                    <div class="fr-log-item ${isWarn ? 'is-warn' : 'is-err'}" data-log-id="${escapeHtml(id)}">
+                        <div class="fr-log-head" data-toggle-id="${escapeHtml(id)}" title="Click to ${isExpanded ? 'collapse' : 'expand'} details">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                                <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;">
+                                    <span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;">${isExpanded ? '▾' : '▸'}</span>
+                                    ${typeBadge(entry)}
+                                    ${cnt > 1 ? `<span style="font-size:10px;font-weight:700;color:var(--fr-mut);background:var(--fr-card);padding:1px 5px;border-radius:4px;">×${cnt}</span>` : ''}
+                                    ${entry.source ? `<span style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--fr-acc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(entry.source)}</span>` : ''}
+                                </div>
+                                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                                    <button type="button" class="fr-btn-pri" data-replay-id="${escapeHtml(id)}" title="Send log + objects to Browser DevTools Console" style="padding:2px 7px;font-size:10px;">&gt;_ Console</button>
+                                    <button type="button" class="fr-btn-sm" data-copy-id="${escapeHtml(id)}" style="padding:2px 7px;font-size:10px;">Copy</button>
+                                    <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;margin-left:2px;">${formatClock(entry.time)}</span>
+                                </div>
+                            </div>
+                            ${!isExpanded ? `<div class="fr-log-msg-prev">${escapeHtml(entry.message || '')}</div>` : ''}
+                        </div>
+                        ${isExpanded ? `
+                            <div class="fr-log-detail">
+                                <pre class="fr-pre">${escapeHtml(msgFormatted)}</pre>
+                                ${entry.stack ? `<div><div style="font-size:10px;font-weight:600;color:var(--fr-mut);margin-bottom:3px;">Stack Trace</div><pre class="fr-pre" style="max-height:130px;font-size:10.5px;color:var(--fr-mut);">${escapeHtml(entry.stack)}</pre></div>` : ''}
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No logs match current filter/search.</div>`;
 
-            <div style="padding:8px 12px;background:var(--fr-sub);display:flex;flex-direction:column;gap:7px;flex-shrink:0;">
-                <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:11px;color:var(--fr-mut);user-select:none;">
-                    <input type="checkbox" id="tv-fr-cb-auto-dl" ${fr.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
-                    <span>Auto-download hourly log (.json)</span>
-                </label>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button id="tv-fr-btn-dl-now" type="button" style="flex:1;background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Export Flight Log</button>
-                    ${fr._bootState && fr._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" style="background:var(--fr-bg);color:var(--fr-fg);border:1px solid var(--fr-bds);border-radius:4px;padding:5px 8px;font-size:11px;cursor:pointer;">Slow-Boot Log</button>` : ''}
+            modal.innerHTML = `
+                <div style="padding:8px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">
+                    <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;flex-wrap:wrap;">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
+                        <span>Console Logs &amp; Diagnostics</span>
+                        ${counts.errCount > 0 ? `<span style="padding:1px 6px;border-radius:999px;font-size:10px;color:var(--fr-err);background:rgba(220,38,38,0.12);">${counts.errCount} err</span>` : ''}
+                        ${counts.warnCount > 0 ? `<span style="padding:1px 6px;border-radius:999px;font-size:10px;color:var(--fr-warn);background:rgba(217,119,6,0.12);">${counts.warnCount} warn</span>` : ''}
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm" title="Cycle panel width (Auto adapts to log volume &amp; length)">${sizeBtnLabel}</button>
+                        <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 3px;">✕</button>
+                    </div>
                 </div>
-                <details class="fr-det">
-                    <summary>Tools ▾</summary>
-                    <button id="tv-fr-btn-test-crash" type="button" style="margin-top:6px;width:100%;background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:4px 8px;font-size:10.5px;cursor:pointer;">Preview Crash Autopsy Modal</button>
-                </details>
-            </div>
-        `;
+                ${crashHtml}
+
+                <div class="fr-vitals-ribbon">
+                    <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · RAM <b>${current.mem ? `${current.mem.usedMB}/${current.mem.limitMB}MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
+                </div>
+
+                <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${allLogs.length})</button>
+                        <button type="button" class="fr-chip ${STATE.filter === 'error' ? 'active' : ''}" data-fr-filter="error">Errors (${counts.errCount})</button>
+                        <button type="button" class="fr-chip ${STATE.filter === 'warn' ? 'active' : ''}" data-fr-filter="warn">Warnings (${counts.warnCount})</button>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <input id="tv-fr-log-search" type="search" value="${escapeHtml(STATE.search)}" placeholder="Search message, file…" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;min-width:130px;">
+                        <button id="tv-fr-btn-expand-all" type="button" class="fr-btn-sm">${anyCollapsed ? 'Expand All' : 'Collapse All'}</button>
+                        <button id="tv-fr-btn-copy-all" type="button" class="fr-btn-sm">Copy All</button>
+                        <button id="tv-fr-btn-clear-logs" type="button" class="fr-btn-sm" style="color:var(--fr-err);">Clear</button>
+                    </div>
+                </div>
+                ${STATE.consoleHint ? `<div style="padding:5px 11px;background:rgba(37,99,235,0.10);color:var(--fr-acc);font-size:10.5px;font-weight:600;border-bottom:1px solid var(--fr-bd);flex-shrink:0;">${escapeHtml(STATE.consoleHint)}</div>` : ''}
+                <div class="fr-log-list">${logsHtml}</div>
+
+                <div style="padding:7px 12px;background:var(--fr-sub);border-top:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:10.5px;color:var(--fr-mut);user-select:none;">
+                        <input type="checkbox" id="tv-fr-cb-auto-dl" ${fr.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
+                        <span>Hourly auto-export</span>
+                    </label>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <button id="tv-fr-btn-test-crash" type="button" class="fr-btn-sm" style="color:var(--fr-mut);">Crash Preview</button>
+                        ${fr._bootState && fr._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" class="fr-btn-sm">Slow-Boot Log</button>` : ''}
+                        <button id="tv-fr-btn-dl-now" type="button" class="fr-btn-pri">Export Flight Log</button>
+                    </div>
+                </div>
+            `;
+        }
 
         document.getElementById('tv-fr-btn-close-inspector').onclick = () => fr.closeInspectorModal();
-        const wideBtn = document.getElementById('tv-fr-btn-wide');
-        if (wideBtn) wideBtn.onclick = () => { STATE.wide = !STATE.wide; renderInspectorContents(fr, modal); };
+        const sizeBtn = document.getElementById('tv-fr-btn-size-mode');
+        if (sizeBtn) {
+            sizeBtn.onclick = () => {
+                const order = ['auto', 'wide', 'compact'];
+                STATE.sizeMode = order[(order.indexOf(STATE.sizeMode) + 1) % order.length];
+                renderInspectorContents(fr, modal);
+            };
+        }
 
         const viewCrashBtn = document.getElementById('tv-fr-btn-view-crash');
         if (viewCrashBtn && crash) viewCrashBtn.onclick = () => { modal.remove(); fr.showAutopsyModal(crash); };
@@ -258,10 +363,44 @@
                 if (re) { re.focus(); try { re.setSelectionRange(pos, pos); } catch (_) {} }
             };
         }
+        const expandAllBtn = document.getElementById('tv-fr-btn-expand-all');
+        if (expandAllBtn) {
+            expandAllBtn.onclick = () => {
+                const anyCollapsed = filteredLogs.some((e, i) => !STATE.expandedIds.has(e.id || 'idx_' + i));
+                if (anyCollapsed) {
+                    filteredLogs.forEach((e, i) => {
+                        const id = e.id || 'idx_' + i;
+                        STATE.expandedIds.add(id);
+                        STATE.userCollapsedIds.delete(id);
+                    });
+                } else {
+                    filteredLogs.forEach((e, i) => {
+                        const id = e.id || 'idx_' + i;
+                        STATE.expandedIds.delete(id);
+                        STATE.userCollapsedIds.add(id);
+                    });
+                }
+                renderInspectorContents(fr, modal);
+            };
+        }
+        const copyAllBtn = document.getElementById('tv-fr-btn-copy-all');
+        if (copyAllBtn) {
+            copyAllBtn.onclick = async () => {
+                const txt = filteredLogs.map((e) =>
+                    `[${(e.level || 'error').toUpperCase()}] ${new Date(e.time || Date.now()).toISOString()}${e.source ? ' (' + e.source + ')' : ''}\n${e.message || ''}${e.stack ? '\n' + e.stack : ''}`
+                ).join('\n\n---\n\n');
+                try {
+                    await navigator.clipboard.writeText(txt);
+                    copyAllBtn.textContent = 'Copied All ✓';
+                } catch (_) {}
+            };
+        }
         const clearLogsBtn = document.getElementById('tv-fr-btn-clear-logs');
         if (clearLogsBtn) {
             clearLogsBtn.onclick = () => {
                 STATE.expandedIds.clear();
+                STATE.userCollapsedIds.clear();
+                STATE.autoExpandedLatestId = '';
                 STATE.consoleHint = '';
                 if (typeof fr.clearErrors === 'function') fr.clearErrors();
                 renderInspectorContents(fr, modal);
@@ -271,8 +410,13 @@
         modal.querySelectorAll('[data-toggle-id]').forEach((hdr) => {
             hdr.onclick = () => {
                 const id = hdr.getAttribute('data-toggle-id');
-                if (STATE.expandedIds.has(id)) STATE.expandedIds.delete(id);
-                else STATE.expandedIds.add(id);
+                if (STATE.expandedIds.has(id)) {
+                    STATE.expandedIds.delete(id);
+                    STATE.userCollapsedIds.add(id);
+                } else {
+                    STATE.expandedIds.add(id);
+                    STATE.userCollapsedIds.delete(id);
+                }
                 renderInspectorContents(fr, modal);
             };
         });
@@ -283,7 +427,7 @@
                 const id = btn.getAttribute('data-replay-id');
                 const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
                 if (replayEntryToConsole(fr, entry)) {
-                    STATE.consoleHint = 'Logged to Browser Console — press ⌥⌘J (Mac) / Ctrl+Shift+J or F12 if DevTools is closed.';
+                    STATE.consoleHint = 'Sent to Browser Console — press ⌥⌘J (Mac) / Ctrl+Shift+J / F12 to inspect in DevTools.';
                     renderInspectorContents(fr, modal);
                 }
             };
@@ -303,26 +447,33 @@
             };
         });
 
-        document.getElementById('tv-fr-cb-auto-dl').onchange = (e) => {
-            fr.settings.autoDownloadHourly = e.target.checked;
-            fr.saveSettings();
-            fr.showToast(`Hourly auto-download ${fr.settings.autoDownloadHourly ? 'ENABLED' : 'DISABLED'}`);
-        };
-        document.getElementById('tv-fr-btn-dl-now').onclick = () => fr.exportAndDownloadLog('manual');
+        const autoDlCb = document.getElementById('tv-fr-cb-auto-dl');
+        if (autoDlCb) {
+            autoDlCb.onchange = (e) => {
+                fr.settings.autoDownloadHourly = e.target.checked;
+                fr.saveSettings();
+                fr.showToast(`Hourly auto-download ${fr.settings.autoDownloadHourly ? 'ENABLED' : 'DISABLED'}`);
+            };
+        }
+        const dlNowBtn = document.getElementById('tv-fr-btn-dl-now');
+        if (dlNowBtn) dlNowBtn.onclick = () => fr.exportAndDownloadLog('manual');
         const slowBootBtn = document.getElementById('tv-fr-btn-dl-slowboot');
         if (slowBootBtn) slowBootBtn.onclick = () => fr.downloadSlowBootReport(fr._bootState.lastReport);
-        document.getElementById('tv-fr-btn-test-crash').onclick = () => {
-            modal.remove();
-            const mockSession = {
-                sessionId: 'test_crash_session',
-                startTime: Date.now() - 3600000 * 4,
-                lastHeartbeatTime: Date.now(),
-                uptimeSec: 14400
+        const testCrashBtn = document.getElementById('tv-fr-btn-test-crash');
+        if (testCrashBtn) {
+            testCrashBtn.onclick = () => {
+                modal.remove();
+                const mockSession = {
+                    sessionId: 'test_crash_session',
+                    startTime: Date.now() - 3600000 * 4,
+                    lastHeartbeatTime: Date.now(),
+                    uptimeSec: 14400
+                };
+                const autopsy = fr.generateAutopsyReport(mockSession, fr.timeline.length ? fr.timeline : [fr.takeSnapshot()], fr.errors);
+                fr.showAutopsyModal(autopsy);
             };
-            const autopsy = fr.generateAutopsyReport(mockSession, fr.timeline.length ? fr.timeline : [fr.takeSnapshot()], fr.errors);
-            fr.showAutopsyModal(autopsy);
-        };
-    }
+        }
+    };
 
     window.TVFlightRecorderRenderInspectorModal = function (fr) {
         if (!fr) return;

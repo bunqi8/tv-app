@@ -1242,7 +1242,7 @@
                 window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
                 return;
             }
-            const src = 'features/flight_recorder_modal.js?v=20261207frm2';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm3';
             const done = () => {
                 if (typeof window.TVFlightRecorderRenderAutopsyModal === 'function') {
                     window.TVFlightRecorderRenderAutopsyModal(this, autopsy);
@@ -1498,7 +1498,7 @@
             }
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261207frm2';
+            const src = 'features/flight_recorder_modal.js?v=20261207frm3';
             const done = () => {
                 this._loadingModal = false;
                 if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
