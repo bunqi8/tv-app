@@ -28,7 +28,7 @@ jobs:
 
       - name: Run Secret & Zero-Credential Guard
         run: |
-          python3 scripts/secret_guard.py --all --audit-out _ci_repo_security_audit.json
+          python3 scripts/secret_guard.py --all
           python3 scripts/secret_guard.py --history
 
       - name: Run Chart-First Performance Guard
@@ -131,12 +131,10 @@ jobs:
 
           with open(os.path.join(site_dir, "previews.json"), "w", encoding="utf-8") as mf:
               json.dump(previews_manifest, mf, indent=2)
-          if os.path.isfile("_ci_repo_security_audit.json"):
-              shutil.copy2("_ci_repo_security_audit.json", os.path.join(site_dir, "repo_security_audit.json"))
           PY
 
-      - name: Scan & Audit Assembled Deploy Site
-        run: python3 scripts/secret_guard.py --dir ./_deploy_site --audit-out ./_deploy_site/security_audit.json --force-rescan
+      - name: Scan Final Assembled Deploy Site
+        run: python3 scripts/secret_guard.py --dir ./_deploy_site --force-rescan
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

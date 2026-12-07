@@ -1087,10 +1087,7 @@
                         <span>Deploy &amp; Status</span>
                         <span id="tv-commit-hdr-checking" style="font-size:10px;color:var(--p-acc);font-weight:600;display:${this.isChecking ? 'inline' : 'none'};">Checking…</span>
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                        <button id="tv-open-leak-auditor-btn" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;" title="Verify GitHub &amp; Hugging Face public files and search for leaks">🛡 Audit</button>
-                        <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:var(--p-mut);cursor:pointer;font-size:14px;padding:0 2px;">✕</button>
-                    </div>
+                    <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:var(--p-mut);cursor:pointer;font-size:14px;padding:0 2px;">✕</button>
                 </div>
 
                 <div class="cbs-st" style="background:${bannerColors.bg};color:${bannerColors.fg};">
@@ -1214,17 +1211,6 @@
 
             const closeBtn = document.getElementById('tv-commit-close-btn');
             if (closeBtn) closeBtn.onclick = () => { this.isPopoverOpen = false; this.popover.style.display = 'none'; this.render(); };
-            const auditBtn = document.getElementById('tv-open-leak-auditor-btn');
-            if (auditBtn) {
-                auditBtn.onclick = async () => {
-                    try {
-                        if (!window.TVLeakAuditor && typeof window.TVLazyLoadFeature === 'function') {
-                            await window.TVLazyLoadFeature('features/leak_auditor.js?v=20261208sec1');
-                        }
-                        if (window.TVLeakAuditor) window.TVLeakAuditor.open();
-                    } catch (_) {}
-                };
-            }
 
             const det = document.getElementById('tv-commit-settings-det');
             if (det) det.addEventListener('toggle', () => { this.isSettingsExpanded = Boolean(det.open); });
