@@ -57,6 +57,7 @@
             this.inspectorModal = null;
             this.autopsyModal = null;
             this._pendingSlowBootReport = null;
+            this._pendingCrashAutopsy = null;
             this._bootState = {
                 marks: [],
                 longTasks: [],
@@ -134,6 +135,7 @@
                     if (this._pendingSlowBootReport) {
                         const pending = this._pendingSlowBootReport;
                         this._pendingSlowBootReport = null;
+            this._pendingCrashAutopsy = null;
                         this.saveSlowBootToIndexedDB(pending);
                     }
                 };
@@ -971,15 +973,15 @@
 
                 if (wasAbnormal && prevTimeline.length > 0) {
                     const autopsy = this.generateAutopsyReport(prevSession, prevTimeline, prevErrors);
-                    // Persist crash report for viewing
+                    // Store for pill badge & on-demand inspection (never auto-pop blocking overlay)
+                    this._pendingCrashAutopsy = autopsy;
                     localStorage.setItem(STORAGE_KEY_LAST_CRASH, JSON.stringify(autopsy));
-
-                    // Show autopsy modal on boot after DOM is ready
-                    if (document.readyState === 'loading') {
-                        document.addEventListener('DOMContentLoaded', () => this.showAutopsyModal(autopsy));
-                    } else {
-                        setTimeout(() => this.showAutopsyModal(autopsy), 1200);
-                    }
+                    if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
+                } else {
+                    try {
+                        const saved = localStorage.getItem(STORAGE_KEY_LAST_CRASH);
+                        if (saved) this._pendingCrashAutopsy = JSON.parse(saved);
+                    } catch (_) {}
                 }
             } catch (err) {
                 console.error('[FlightRecorder] Error checking previous session crash:', err);
@@ -1116,162 +1118,61 @@
 
         showAutopsyModal(autopsy) {
             if (document.getElementById('tv-fr-autopsy-modal')) return;
-
             const diag = autopsy.diagnosis;
             const finalMem = autopsy.finalSnapshot ? autopsy.finalSnapshot.mem : null;
-            const crashDateStr = new Date(autopsy.crashTime).toLocaleString();
+            const isOOM = diag.verdict === 'OUT_OF_MEMORY_KILL';
+            const accent = isOOM ? '#f23645' : '#d97706';
 
             const modal = document.createElement('div');
             modal.id = 'tv-fr-autopsy-modal';
-            modal.style.cssText = `
-                position: fixed;
-                top: 0;
-                left: 0;
-                right: 0;
-                bottom: 0;
-                background: rgba(8, 10, 16, 0.85);
-                backdrop-filter: blur(8px);
-                z-index: 9999999;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-                color: #e5e7eb;
-                animation: tvFrFadeIn 0.25s ease-out;
-            `;
-
-            const isOOM = diag.verdict === 'OUT_OF_MEMORY_KILL';
-            const badgeColor = isOOM ? '#ef4444' : '#f59e0b';
-            const badgeBg = isOOM ? 'rgba(239, 68, 68, 0.15)' : 'rgba(245, 158, 11, 0.15)';
-            const borderGlow = isOOM ? 'rgba(239, 68, 68, 0.4)' : 'rgba(245, 158, 11, 0.4)';
-
+            modal.style.cssText = 'position:fixed;inset:0;background:rgba(19,23,34,0.38);z-index:9999999;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;color:#131722;';
             modal.innerHTML = `
-                <style>
-                    @keyframes tvFrFadeIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
-                    .tv-fr-card { background: #131722; border: 1px solid ${borderGlow}; border-radius: 12px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7), 0 0 35px ${borderGlow}; width: 92%; max-width: 760px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; }
-                    .tv-fr-header { padding: 18px 24px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.02); }
-                    .tv-fr-body { padding: 22px 24px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 18px; }
-                    .tv-fr-footer { padding: 14px 24px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between; background: rgba(0,0,0,0.25); }
-                    .tv-fr-btn { padding: 8px 16px; border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer; border: none; transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px; }
-                    .tv-fr-btn-primary { background: #2962ff; color: #fff; }
-                    .tv-fr-btn-primary:hover { background: #1e4bd8; transform: translateY(-1px); }
-                    .tv-fr-btn-secondary { background: rgba(255,255,255,0.1); color: #e5e7eb; }
-                    .tv-fr-btn-secondary:hover { background: rgba(255,255,255,0.18); }
-                    .tv-fr-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-                    .tv-fr-metric-box { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 12px; }
-                </style>
-
-                <div class="tv-fr-card">
-                    <div class="tv-fr-header">
-                        <div style="display:flex; align-items:center; gap:12px;">
-                            <span style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:8px; background:${badgeBg}; border:1px solid ${borderGlow}; color:${badgeColor}; font-size:18px;">
-                                ⚠️
-                            </span>
-                            <div>
-                                <h3 style="margin:0; font-size:16px; font-weight:700; color:#fff; display:flex; align-items:center; gap:8px;">
-                                    Abnormal Session Termination Detected
-                                    <span style="font-size:10px; padding:2px 8px; border-radius:12px; background:${badgeBg}; color:${badgeColor}; border:1px solid ${borderGlow}; text-transform:uppercase; letter-spacing:0.5px;">
-                                        Aw, Snap! Autopsy
-                                    </span>
-                                </h3>
-                                <div style="font-size:12px; color:#9ca3af; margin-top:2px;">
-                                    Previous session crashed at ${crashDateStr} (Ran for ${autopsy.uptimeMinutes} minutes)
-                                </div>
+                <div style="background:#ffffff;border:1px solid #e0e3eb;border-radius:8px;box-shadow:0 12px 36px rgba(19,23,34,0.16);width:92%;max-width:560px;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;font-size:12px;">
+                    <div style="padding:11px 14px;border-bottom:1px solid #e0e3eb;display:flex;align-items:center;justify-content:space-between;">
+                        <div>
+                            <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;">
+                                <span style="color:${accent};">!</span>
+                                <span>Unclean Session Exit Report</span>
                             </div>
+                            <div style="font-size:11px;color:#6a6d78;margin-top:2px;">Ended ${new Date(autopsy.crashTime).toLocaleString()} · Ran ${autopsy.uptimeMinutes}m</div>
                         </div>
-                        <button id="tv-fr-btn-close-modal" style="background:none; border:none; color:#9ca3af; font-size:20px; cursor:pointer; padding:4px 8px;">✕</button>
+                        <button id="tv-fr-btn-close-modal" type="button" style="background:none;border:none;color:#6a6d78;font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>
                     </div>
-
-                    <div class="tv-fr-body">
-                        <!-- Verdict Card -->
-                        <div style="background:${badgeBg}; border:1px solid ${borderGlow}; border-radius:8px; padding:16px;">
-                            <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:${badgeColor}; letter-spacing:0.5px; margin-bottom:4px;">
-                                Forensic Verdict (${diag.confidence} Confidence)
-                            </div>
-                            <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:6px;">
-                                ${diag.headline}
-                            </div>
-                            <div style="font-size:13px; color:#d1d5db; line-height:1.45;">
-                                ${diag.summary}
-                            </div>
+                    <div style="padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;">
+                        <div style="padding:9px 11px;border-radius:6px;background:${isOOM ? '#fef2f2' : '#fffbeb'};border:1px solid ${isOOM ? '#fecaca' : '#fde68a'};">
+                            <div style="font-size:10px;font-weight:700;color:${accent};text-transform:uppercase;">${diag.confidence} Confidence Verdict</div>
+                            <div style="font-weight:700;font-size:13px;margin:2px 0;">${diag.headline}</div>
+                            <div style="color:#4b5563;line-height:1.4;">${diag.summary}</div>
                         </div>
-
-                        <!-- Key Telemetry Metrics at Death -->
-                        <div class="tv-fr-metric-grid">
-                            <div class="tv-fr-metric-box">
-                                <div style="font-size:11px; color:#9ca3af;">Peak V8 RAM</div>
-                                <div style="font-size:17px; font-weight:700; color:${finalMem && finalMem.pctOfLimit > 85 ? '#ef4444' : '#10b981'}; margin-top:4px;">
-                                    ${finalMem ? finalMem.usedMB + ' MB' : 'N/A'}
-                                </div>
-                                <div style="font-size:11px; color:#6b7280;">${finalMem ? finalMem.pctOfLimit + '% of ' + finalMem.limitMB + 'MB limit' : ''}</div>
-                            </div>
-                            <div class="tv-fr-metric-box">
-                                <div style="font-size:11px; color:#9ca3af;">Session Uptime</div>
-                                <div style="font-size:17px; font-weight:700; color:#fff; margin-top:4px;">
-                                    ${Math.floor(autopsy.uptimeMinutes / 60)}h ${autopsy.uptimeMinutes % 60}m
-                                </div>
-                                <div style="font-size:11px; color:#6b7280;">Continuous streaming</div>
-                            </div>
-                            <div class="tv-fr-metric-box">
-                                <div style="font-size:11px; color:#9ca3af;">DOM Elements</div>
-                                <div style="font-size:17px; font-weight:700; color:#fff; margin-top:4px;">
-                                    ${autopsy.finalSnapshot && autopsy.finalSnapshot.dom ? autopsy.finalSnapshot.dom.total : 'N/A'}
-                                </div>
-                                <div style="font-size:11px; color:#6b7280;">Active UI nodes</div>
-                            </div>
-                            <div class="tv-fr-metric-box">
-                                <div style="font-size:11px; color:#9ca3af;">Chart Bar Cache</div>
-                                <div style="font-size:17px; font-weight:700; color:#fff; margin-top:4px;">
-                                    ${autopsy.finalSnapshot && autopsy.finalSnapshot.cache ? autopsy.finalSnapshot.cache.keys + ' keys' : 'N/A'}
-                                </div>
-                                <div style="font-size:11px; color:#6b7280;">${autopsy.finalSnapshot && autopsy.finalSnapshot.cache ? '~' + autopsy.finalSnapshot.cache.bars + ' bars' : ''}</div>
-                            </div>
+                        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-size:11px;">
+                            <div style="padding:7px 9px;background:#f8fafd;border:1px solid #e0e3eb;border-radius:5px;"><span style="color:#6a6d78;">RAM:</span> <b>${finalMem ? `${finalMem.usedMB} / ${finalMem.limitMB} MB (${finalMem.pctOfLimit}%)` : 'N/A'}</b></div>
+                            <div style="padding:7px 9px;background:#f8fafd;border:1px solid #e0e3eb;border-radius:5px;"><span style="color:#6a6d78;">Uptime / DOM:</span> <b>${autopsy.uptimeMinutes}m · ${autopsy.finalSnapshot && autopsy.finalSnapshot.dom ? autopsy.finalSnapshot.dom.total : '—'} nodes</b></div>
                         </div>
-
-                        <!-- Empirical Evidence List -->
-                        <div style="background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.06); border-radius:8px; padding:14px;">
-                            <div style="font-size:12px; font-weight:700; color:#9ca3af; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px;">
-                                Log-Based Empirical Evidence
-                            </div>
-                            <ul style="margin:0; padding-left:18px; font-size:12.5px; color:#e5e7eb; display:flex; flex-direction:column; gap:5px;">
-                                ${diag.evidence.map(e => `<li>${e}</li>`).join('')}
-                            </ul>
-                        </div>
-
-                        <!-- Recent Errors (if any) -->
-                        ${autopsy.recentErrors.length > 0 ? `
-                            <div style="background:rgba(239,68,68,0.05); border:1px solid rgba(239,68,68,0.2); border-radius:8px; padding:12px;">
-                                <div style="font-size:11px; font-weight:700; color:#ef4444; margin-bottom:6px; text-transform:uppercase;">
-                                    Exceptions In Final Moments (${autopsy.recentErrors.length})
-                                </div>
-                                <div style="font-family:monospace; font-size:11px; color:#fca5a5; max-height:100px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;">
-                                    ${autopsy.recentErrors.map(err => `<div>• [${new Date(err.time).toLocaleTimeString()}] ${err.message || 'Unknown error'}</div>`).join('')}
-                                </div>
-                            </div>
-                        ` : ''}
+                        <ul style="margin:0;padding-left:18px;font-size:11.5px;color:#374151;line-height:1.45;">
+                            ${diag.evidence.map(e => `<li>${e}</li>`).join('')}
+                        </ul>
+                        ${autopsy.recentErrors.length > 0 ? `<div style="font-family:monospace;font-size:10.5px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:5px;padding:7px 9px;max-height:84px;overflow-y:auto;">${autopsy.recentErrors.map(err => `<div>• [${new Date(err.time).toLocaleTimeString()}] ${err.message || 'Error'}</div>`).join('')}</div>` : ''}
                     </div>
-
-                    <div class="tv-fr-footer">
-                        <div style="font-size:12px; color:#9ca3af;">
-                            Saved locally in Blackbox Flight Recorder.
-                        </div>
-                        <div style="display:flex; gap:10px;">
-                            <button id="tv-fr-btn-download-autopsy" class="tv-fr-btn tv-fr-btn-primary">
-                                📥 Download Full Forensic JSON (${autopsy.fullTimeline.length} points)
-                            </button>
-                            <button id="tv-fr-btn-dismiss" class="tv-fr-btn tv-fr-btn-secondary">
-                                Dismiss
-                            </button>
+                    <div style="padding:10px 14px;border-top:1px solid #e0e3eb;background:#f8fafd;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span style="font-size:11px;color:#6a6d78;">Saved in browser diagnostics</span>
+                        <div style="display:flex;gap:6px;">
+                            <button id="tv-fr-btn-download-autopsy" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Download JSON (${autopsy.fullTimeline.length})</button>
+                            <button id="tv-fr-btn-dismiss" type="button" style="background:#fff;color:#131722;border:1px solid #d1d4dc;border-radius:4px;padding:5px 10px;font-weight:600;font-size:11px;cursor:pointer;">Dismiss</button>
                         </div>
                     </div>
                 </div>
             `;
 
             document.body.appendChild(modal);
-
-            // Button handlers
             document.getElementById('tv-fr-btn-close-modal').onclick = () => modal.remove();
-            document.getElementById('tv-fr-btn-dismiss').onclick = () => modal.remove();
+            document.getElementById('tv-fr-btn-dismiss').onclick = () => {
+                this._pendingCrashAutopsy = null;
+                try { localStorage.removeItem(STORAGE_KEY_LAST_CRASH); } catch (_) {}
+                const lbl = document.getElementById('tv-fr-hud-mini-label');
+                if (lbl && lbl.textContent === 'Crash') { lbl.textContent = ''; lbl.style.display = 'none'; }
+                this.updateHUD(this.takeSnapshot());
+                modal.remove();
+            };
             document.getElementById('tv-fr-btn-download-autopsy').onclick = () => {
                 const now = new Date();
                 const pad = (n) => String(n).padStart(2, '0');
@@ -1328,6 +1229,13 @@
                 const dark = isDarkTheme();
                 const open = Boolean(document.getElementById('tv-fr-inspector-modal'));
                 const lbl = document.getElementById('tv-fr-hud-mini-label');
+                const dot = document.getElementById('tv-fr-hud-dot');
+                if (this._pendingCrashAutopsy && lbl && !lbl.textContent) {
+                    lbl.textContent = 'Crash';
+                    lbl.style.display = 'inline';
+                    if (dot) dot.style.background = '#d97706';
+                    this.hudPill.title = 'Previous session ended abruptly — Click to inspect or dismiss';
+                }
                 const hasLabel = Boolean(lbl && lbl.style.display !== 'none' && lbl.textContent);
                 this.hudPill.style.padding = hasLabel ? '0 8px' : '0 6px';
                 this.hudPill.style.height = '22px';
@@ -1476,25 +1384,29 @@
             // DOM count
             if (domEl && snapshot.dom) domEl.textContent = `DOM: ${snapshot.dom.total}`;
 
-            // Memory & Status Dot color (only show text when RAM/errors need attention)
+            // Memory & Status Dot color (only show text when RAM/errors/crash need attention)
             if (snapshot.mem) {
                 const usedMB = Math.round(snapshot.mem.usedMB);
                 const errCount = Array.isArray(this.errors) ? this.errors.length : 0;
                 const isDanger = snapshot.mem.pctOfLimit > 85 || usedMB > 1800;
                 const isWarn = snapshot.mem.pctOfLimit > 70 || usedMB > 1200 || errCount > 0;
+                const hasCrash = Boolean(this._pendingCrashAutopsy);
                 if (ramEl) ramEl.textContent = `RAM: ${snapshot.mem.usedMB} MB`;
                 if (miniLabelEl) {
                     if (isDanger || isWarn) {
                         miniLabelEl.textContent = isDanger || snapshot.mem.pctOfLimit > 70 || usedMB > 1200 ? `${usedMB}M` : `${errCount} err`;
+                        miniLabelEl.style.display = 'inline';
+                    } else if (hasCrash) {
+                        miniLabelEl.textContent = 'Crash';
                         miniLabelEl.style.display = 'inline';
                     } else {
                         miniLabelEl.textContent = '';
                         miniLabelEl.style.display = 'none';
                     }
                 }
-                this.hudPill.title = `RAM: ${usedMB} MB (${snapshot.mem.pctOfLimit}%) · Err: ${errCount} (Click for details)`;
+                this.hudPill.title = `${hasCrash ? 'Previous unclean exit logged | ' : ''}RAM: ${usedMB} MB (${snapshot.mem.pctOfLimit}%) · Err: ${errCount} (Click for details)`;
                 if (dotEl) {
-                    dotEl.style.background = isDanger ? '#f23645' : (isWarn ? '#d97706' : '#089981');
+                    dotEl.style.background = isDanger ? '#f23645' : ((isWarn || hasCrash) ? '#d97706' : '#089981');
                 }
                 if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
             }
@@ -1539,6 +1451,17 @@
             modal.setAttribute('data-theme', isDark ? 'dark' : 'light');
             modal.onclick = (e) => { if (e) e.stopPropagation(); };
 
+            const crash = this._pendingCrashAutopsy;
+            const crashHtml = crash ? `
+                <div style="padding:8px 12px;background:rgba(217,119,6,0.08);border-bottom:1px solid var(--fr-bd);font-size:11px;">
+                    <div style="font-weight:600;color:#b45309;margin-bottom:4px;">Unclean exit (${crash.uptimeMinutes || 0}m · ${crash.finalSnapshot && crash.finalSnapshot.mem ? crash.finalSnapshot.mem.usedMB + ' MB' : 'N/A'})</div>
+                    <div style="display:flex;gap:6px;">
+                        <button id="tv-fr-btn-view-crash" type="button" style="background:var(--fr-acc);color:#fff;border:none;border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Report</button>
+                        <button id="tv-fr-btn-dismiss-crash" type="button" style="background:var(--fr-bg);color:var(--fr-mut);border:1px solid var(--fr-bds);border-radius:4px;padding:3px 8px;font-size:10.5px;cursor:pointer;">Dismiss</button>
+                    </div>
+                </div>
+            ` : '';
+
             modal.innerHTML = `
                 <div style="padding:9px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;">
                     <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
@@ -1547,6 +1470,7 @@
                     </div>
                     <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 2px;">✕</button>
                 </div>
+                ${crashHtml}
 
                 <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
                 <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
@@ -1574,6 +1498,22 @@
 
             // Bindings
             document.getElementById('tv-fr-btn-close-inspector').onclick = () => this.closeInspectorModal();
+            const viewCrashBtn = document.getElementById('tv-fr-btn-view-crash');
+            if (viewCrashBtn && crash) {
+                viewCrashBtn.onclick = () => { modal.remove(); this.showAutopsyModal(crash); };
+            }
+            const dismissCrashBtn = document.getElementById('tv-fr-btn-dismiss-crash');
+            if (dismissCrashBtn) {
+                dismissCrashBtn.onclick = () => {
+                    this._pendingCrashAutopsy = null;
+                    try { localStorage.removeItem(STORAGE_KEY_LAST_CRASH); } catch (_) {}
+                    const lbl = document.getElementById('tv-fr-hud-mini-label');
+                    if (lbl && lbl.textContent === 'Crash') { lbl.textContent = ''; lbl.style.display = 'none'; }
+                    this.updateHUD(this.takeSnapshot());
+                    modal.remove();
+                    this.toggleInspectorModal();
+                };
+            }
             document.getElementById('tv-fr-cb-auto-dl').onchange = (e) => {
                 this.settings.autoDownloadHourly = e.target.checked;
                 this.saveSettings();

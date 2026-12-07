@@ -228,6 +228,7 @@
             this.unfocusedSince = (typeof document !== 'undefined' && (document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus()))) ? Date.now() : 0;
             this.isChecking = false;
             this.isPopoverOpen = false;
+            this.isSettingsExpanded = false;
             this.isChangelogExpanded = false;
             this.tvReleaseInfo = null;
             this._tvReleaseFetching = false;
@@ -439,10 +440,16 @@
                 }
             }, 15000);
 
-            // Refresh relative age strings ("2m ago") every 20s cleanly
             setInterval(() => {
-                if (this._mounted && !document.hidden) this.render();
+                if (!this._mounted || document.hidden) return;
+                if (this.isPopoverOpen) this._updateLiveClock();
+                else this.render();
             }, 20000);
+            setInterval(() => {
+                if (this._mounted && this.isPopoverOpen && !document.hidden) {
+                    this._updateLiveClock();
+                }
+            }, 1000);
         }
 
         mount() {
@@ -504,7 +511,7 @@
                     #tv-commit-popover {
                         --p-bg:#ffffff; --p-sub:#f8fafd; --p-hov:#f0f3fa; --p-bd:#e0e3eb; --p-bds:#d1d4dc;
                         --p-fg:#131722; --p-mut:#6a6d78; --p-acc:#2962ff; --p-ok:#089981; --p-warn:#d97706; --p-err:#f23645;
-                        position:fixed; bottom:38px; right:12px; width:368px; max-width:calc(100vw - 16px); max-height:calc(100vh - 64px);
+                        position:fixed; bottom:34px; right:12px; width:368px; max-width:calc(100vw - 16px); max-height:calc(100vh - 44px);
                         box-sizing:border-box; overflow-x:hidden; overflow-y:auto; z-index:100020;
                         background:var(--p-bg); border:1px solid var(--p-bd); border-radius:8px;
                         box-shadow:0 8px 28px rgba(19,23,34,0.12); color:var(--p-fg);
@@ -1103,6 +1110,42 @@
             }
         }
 
+        _fmtSec(sec) {
+            const s = Math.max(0, Math.floor(sec));
+            const h = Math.floor(s / 3600);
+            const m = Math.floor((s % 3600) / 60);
+            const rem = s % 60;
+            if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(rem).padStart(2, '0')}s`;
+            if (m > 0) return `${m}m ${String(rem).padStart(2, '0')}s`;
+            return `${rem}s`;
+        }
+
+        _getLiveTimingText() {
+            const now = Date.now();
+            const checkedTxt = this.lastCheckedAt
+                ? `Checked ${this._fmtSec((now - this.lastCheckedAt) / 1000)} ago`
+                : 'Not checked yet';
+            const isFocused = this._isWindowFocusedAndVisible();
+            const targetSec = isFocused
+                ? Number(this.refreshConfig && this.refreshConfig.focusedSec)
+                : Number(this.refreshConfig && this.refreshConfig.backgroundSec);
+            let nextTxt = '';
+            if (!Number.isFinite(targetSec) || targetSec <= 0) {
+                nextTxt = isFocused ? 'Next: Manual' : 'Next: Paused';
+            } else if (this.rateLimitedUntil > now) {
+                nextTxt = `Cooldown ${this._fmtSec((this.rateLimitedUntil - now) / 1000)}`;
+            } else {
+                const remSec = Math.max(0, Math.ceil((targetSec * 1000 - (now - (this.lastCheckedAt || now))) / 1000));
+                nextTxt = `Next ${this._fmtSec(remSec)}`;
+            }
+            return `${checkedTxt} · ${nextTxt}`;
+        }
+
+        _updateLiveClock() {
+            const el = (typeof document !== 'undefined') ? document.getElementById('tv-commit-live-timing') : null;
+            if (el) el.textContent = this._getLiveTimingText();
+        }
+
         renderPopover(st) {
             if (this.popover && typeof document !== 'undefined' && document.activeElement && this.popover.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') {
                 return;
@@ -1222,7 +1265,7 @@
                         : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}
                 </div>
 
-                <details class="cbs-det">
+                <details id="tv-commit-settings-det" class="cbs-det"${this.isSettingsExpanded ? ' open' : ''}>
                     <summary>
                         <span>Auto-Refresh &amp; API Quota</span>
                         <span style="font-weight:500;">${this._isWindowFocusedAndVisible() ? 'Focused' : 'Paused'} · ${autoReloadOn ? 'Auto-Reload' : 'Manual'} ▾</span>
@@ -1249,8 +1292,8 @@
                 </details>
 
                 <div class="cbs-ft">
-                    <span style="font-size:10.5px;color:var(--p-mut);">Checked ${this.lastCheckedAt ? escapeHtml(formatAge(new Date(this.lastCheckedAt).toISOString())) : 'never'}</span>
-                    <div style="display:flex;gap:6px;">
+                    <span id="tv-commit-live-timing" style="font-size:10.5px;color:var(--p-mut);font-variant-numeric:tabular-nums;">${escapeHtml(this._getLiveTimingText())}</span>
+                    <div style="display:flex;gap:6px;flex-shrink:0;">
                         <button id="tv-commit-check-btn" type="button" class="cbs-btn">Check</button>
                         <button id="tv-commit-reload-btn" type="button" class="cbs-btn ${showReloadPrimary ? 'cbs-pri' : ''}">Reload Tab</button>
                     </div>
@@ -1258,7 +1301,10 @@
             `;
 
             const closeBtn = document.getElementById('tv-commit-close-btn');
-            if (closeBtn) closeBtn.onclick = () => { this.isPopoverOpen = false; this.popover.style.display = 'none'; };
+            if (closeBtn) closeBtn.onclick = () => { this.isPopoverOpen = false; this.popover.style.display = 'none'; this.render(); };
+
+            const det = document.getElementById('tv-commit-settings-det');
+            if (det) det.addEventListener('toggle', () => { this.isSettingsExpanded = Boolean(det.open); });
 
             const chkBtn = document.getElementById('tv-commit-check-btn');
             if (chkBtn) chkBtn.onclick = () => this.refresh({ checkRemote: true, force: true });
