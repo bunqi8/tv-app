@@ -3,6 +3,41 @@ let expiries = []; // { dateStr, folderPath, dateObj, monthLabel, day, year }
 let currentExpiry = null;
 let modalOverlay = null;
 
+function _getSyncManager() {
+    if (window.TVSyncManager && typeof window.TVSyncManager.getAllExpiries === 'function') {
+        return window.TVSyncManager;
+    }
+    if (window.SyncManager && typeof window.SyncManager.getAllExpiries === 'function') {
+        return window.SyncManager;
+    }
+    return null;
+}
+
+function _waitForSyncManager(timeoutMs = 15000) {
+    const existing = _getSyncManager();
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+        let done = false;
+        let pollId = null;
+        let timeoutId = null;
+        const finish = (val) => {
+            if (done) return;
+            done = true;
+            if (pollId) clearInterval(pollId);
+            if (timeoutId) clearTimeout(timeoutId);
+            window.removeEventListener('tv_sync_manager_ready', onReady);
+            resolve(val);
+        };
+        const onReady = () => {
+            const sm = _getSyncManager();
+            if (sm) finish(sm);
+        };
+        window.addEventListener('tv_sync_manager_ready', onReady);
+        pollId = setInterval(onReady, 40);
+        timeoutId = setTimeout(() => finish(_getSyncManager()), timeoutMs);
+    });
+}
+
 function getBaseTickerFromSymbol(symbol, possibleList) {
     if (!symbol || !possibleList || !possibleList.length) return (possibleList && possibleList[0]) || '';
     let sym = symbol.replace(/^[A-Z]+:/, '').toUpperCase();
@@ -338,11 +373,13 @@ async function fetchCsvExpiries(baseTicker) {
     
     window._csv_fetching[baseTicker] = true;
     try {
-        let csvExpiries = await window.SyncManager.getCsvExpiries(baseTicker);
+        const sm = await _waitForSyncManager();
+        if (!sm) return [];
+        let csvExpiries = await sm.getCsvExpiries(baseTicker);
         if (!csvExpiries || csvExpiries.length === 0) {
             // Fallback: force fetch if missing in IndexedDB
-            await window.SyncManager.syncCsvExpiries([baseTicker]);
-            csvExpiries = await window.SyncManager.getCsvExpiries(baseTicker);
+            await sm.syncCsvExpiries([baseTicker]);
+            csvExpiries = await sm.getCsvExpiries(baseTicker);
         }
         if (csvExpiries && csvExpiries.length > 0) {
             const dateMap = new Map();
@@ -460,7 +497,9 @@ window.closeOptionsChainModal = function() {
 
 async function fetchExpiries() {
     try {
-        const cached = await window.SyncManager.getAllExpiries();
+        const sm = await _waitForSyncManager();
+        if (!sm) return;
+        const cached = await sm.getAllExpiries();
         if (cached && cached.length > 0) {
             expiries = cached.sort((a,b) => a.dateObjValue - b.dateObjValue);
             window.HF_EXPIRIES = expiries;
@@ -469,11 +508,11 @@ async function fetchExpiries() {
         }
         
         // Wait for the sync that was already started by cache.js on page load
-        if (window.SyncManager._syncPromise) {
-            await window.SyncManager._syncPromise;
+        if (sm._syncPromise) {
+            await sm._syncPromise;
         }
         
-        const fresh = await window.SyncManager.getAllExpiries();
+        const fresh = await sm.getAllExpiries();
         expiries = fresh.sort((a,b) => a.dateObjValue - b.dateObjValue);
         window.HF_EXPIRIES = expiries;
         
@@ -723,8 +762,9 @@ function updateExpiryStrip() {
 }
 
 window.checkGlobalGoldenPeriod = function() {
-    if (!window.SyncManager) return;
-    window.SyncManager.getAllCsvExpiries().then(allCsvs => {
+    const sm = _getSyncManager();
+    if (!sm) return;
+    sm.getAllCsvExpiries().then(allCsvs => {
         let anyMissing = false;
         let anyReady = false;
         
@@ -837,11 +877,12 @@ async function selectExpiry(expiry) {
     updateExpiryStrip();
     
     // In background, instantly check if this specific tab has newer data on HF. If so, it will sync and re-render.
-    if (window.SyncManager) {
-        window.SyncManager.forceSyncExpiry(expiry.id).then(updated => {
+    const sm = _getSyncManager();
+    if (sm) {
+        sm.forceSyncExpiry(expiry.id).then(updated => {
             if (updated && currentExpiry && currentExpiry.id === expiry.id) {
                 // If it updated, fetch the freshest copy from DB and re-render
-                window.SyncManager.getExpiry(expiry.id).then(fresh => {
+                sm.getExpiry(expiry.id).then(fresh => {
                     if (fresh) selectExpiry(fresh);
                 });
             }
@@ -955,7 +996,8 @@ async function selectExpiry(expiry) {
     } else if (!expiry.isLiveTarget) {
         // Fallback: If tracker.csv metadata is missing, query the files from HF Tree API
         if (!expiry.files || expiry.files.length === 0) {
-            await window.SyncManager.ensureFilesLoaded(expiry);
+            const sm = await _waitForSyncManager();
+            if (sm) await sm.ensureFilesLoaded(expiry);
         }
         
         if (!expiry.files || expiry.files.length === 0) {
@@ -1061,7 +1103,8 @@ async function selectExpiry(expiry) {
                     }
                 } else {
                     if (!lastValid.files || lastValid.files.length === 0) {
-                        await window.SyncManager.ensureFilesLoaded(lastValid);
+                        const sm = await _waitForSyncManager();
+                        if (sm) await sm.ensureFilesLoaded(lastValid);
                     }
                     let refD = (lastValid.files || []).find(f => isMcxLive ? f.path.includes('FUT_') : (f.path.includes('-INDEX_D_') || f.path.includes('-INDEX_1_')));
                     if (refD) refDPath = refD.path;
@@ -1170,8 +1213,9 @@ async function selectExpiry(expiry) {
                     // Cache it permanently to IndexedDB as a plain JS Number (never BigInt!)
                     if (Number.isFinite(newAtmPrice) && expiry.atmPrice !== newAtmPrice) {
                         expiry.atmPrice = newAtmPrice;
-                        if (window.SyncManager) {
-                            try { await window.SyncManager.saveExpiry(expiry); } catch (e) { console.warn("Failed to save ATM price to cache", e); }
+                        const sm = _getSyncManager();
+                        if (sm) {
+                            try { await sm.saveExpiry(expiry); } catch (e) { console.warn("Failed to save ATM price to cache", e); }
                         }
                         
                         // Re-render with updated ATM highlighting if they are still viewing this tab

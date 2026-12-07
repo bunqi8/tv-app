@@ -598,6 +598,8 @@ const SyncManager = {
 };
 
 window.SyncManager = SyncManager;
+window.TVSyncManager = SyncManager;
+try { window.dispatchEvent(new CustomEvent('tv_sync_manager_ready')); } catch (_) {}
 
 // Start syncing immediately on page load — don't wait for Options Chain or TradingView
 SyncManager._syncPromise = SyncManager.init().then(() => SyncManager.syncRoot());
