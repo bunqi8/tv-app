@@ -822,9 +822,9 @@ function bootWidget() {
 const _tvAppBootOnLoad = function() {
     const ensureDatafeedReady = async () => {
         if (typeof Datafeed !== 'undefined' || typeof window.Datafeed !== 'undefined') return true;
-        const existingTag = Array.from(document.scripts || []).find(s => /datafeed\.js/i.test(s.getAttribute('src') || ''));
+        const existingTag = Array.from(document.scripts || []).find(s => /datafeed\.js/i.test((s.dataset && s.dataset.tvSrc) || s.getAttribute('src') || ''));
         const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
-        const baseSrc = (existingTag && existingTag.getAttribute('src')) || `${appBase}datafeed.js`;
+        const baseSrc = (existingTag && ((existingTag.dataset && existingTag.dataset.tvSrc) ? `${appBase}${existingTag.dataset.tvSrc}` : existingTag.getAttribute('src'))) || `${appBase}datafeed.js`;
         const delays = [450, 900, 1600, 2500];
         for (let i = 0; i < delays.length; i++) {
             await new Promise(r => setTimeout(r, delays[i]));
@@ -863,6 +863,10 @@ const _tvAppBootOnLoad = function() {
         if (window.__tvLazyLoadedScripts.has(clean)) return window.__tvLazyLoadedScripts.get(clean);
         const promise = new Promise((resolve, reject) => {
             const run = () => {
+                if (typeof window.__tvLoadCachedScript === 'function') {
+                    window.__tvLoadCachedScript(clean).then(() => resolve(clean), (err) => reject(err || new Error(`Failed to load lazy feature: ${clean}`)));
+                    return;
+                }
                 const sc = document.createElement('script');
                 const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
                 sc.src = appBase + clean;
@@ -969,6 +973,7 @@ const _tvAppBootOnLoad = function() {
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261207tip1'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         wave2Promise.then(() => Promise.all([
+            window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui1'),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),

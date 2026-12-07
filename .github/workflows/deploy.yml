@@ -52,8 +52,10 @@ jobs:
       - name: Assemble Pages Root (main) & Non-Main Branch Previews
         run: |
           python3 - <<'PY'
-          import json, os, re, shutil, subprocess, tempfile
+          import json, os, re, shutil, subprocess, sys, tempfile
           from datetime import datetime, timezone
+          sys.path.insert(0, os.path.abspath("scripts"))
+          from generate_asset_manifest import generate_asset_manifest
 
           def git_out(args, cwd="."):
               return subprocess.check_output(["git"] + args, cwd=cwd).decode("utf-8", errors="replace").strip()
@@ -74,6 +76,7 @@ jobs:
               }
               with open(os.path.join(out_public, "build_info.json"), "w", encoding="utf-8") as f:
                   json.dump(payload, f, indent=2)
+              generate_asset_manifest(out_public, build_info=payload)
               return payload
 
           cur_branch = os.environ.get("GITHUB_REF_NAME", "main")
