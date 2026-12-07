@@ -574,6 +574,7 @@
         constructor() {
             this.state = this._loadState();
             this.isPopoverOpen = false;
+            this.isEditingRules = false;
             this.isChecking = false;
             this.lastStatusMsg = '';
             this._lastNetworkTriggerAt = 0;
@@ -834,9 +835,230 @@
             this.checkCurrentIp({ manual: false });
         }
 
+        _injectStyles() {
+            if (typeof document === 'undefined' || document.getElementById('tv-oci-ip-styles')) return;
+            const st = document.createElement('style');
+            st.id = 'tv-oci-ip-styles';
+            st.textContent = `
+                #tv-oci-ip-pill, #tv-oci-ip-popover, #tv-oci-ip-alert-banner {
+                    --oci-bg: #ffffff;
+                    --oci-subtle: #f8fafd;
+                    --oci-hover: #f0f3fa;
+                    --oci-border: #e0e3eb;
+                    --oci-border-strong: #d1d4dc;
+                    --oci-text: #131722;
+                    --oci-muted: #6a6d78;
+                    --oci-accent: #2962ff;
+                    --oci-accent-hover: #1e53e5;
+                    --oci-ok: #089981;
+                    --oci-ok-bg: rgba(8, 153, 129, 0.10);
+                    --oci-warn: #d97706;
+                    --oci-warn-bg: #fffbeb;
+                    --oci-warn-border: #fde68a;
+                    --oci-err: #f23645;
+                    font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
+                    color-scheme: light;
+                }
+                #tv-oci-ip-pill[data-theme="dark"],
+                #tv-oci-ip-popover[data-theme="dark"],
+                #tv-oci-ip-alert-banner[data-theme="dark"] {
+                    --oci-bg: #1e222d;
+                    --oci-subtle: #181c27;
+                    --oci-hover: #2a2e39;
+                    --oci-border: #2a2e39;
+                    --oci-border-strong: #363c4e;
+                    --oci-text: #d1d4dc;
+                    --oci-muted: #868993;
+                    --oci-ok-bg: rgba(8, 153, 129, 0.16);
+                    --oci-warn: #f59e0b;
+                    --oci-warn-bg: rgba(245, 158, 11, 0.12);
+                    --oci-warn-border: rgba(245, 158, 11, 0.35);
+                    color-scheme: dark;
+                }
+                #tv-oci-ip-pill {
+                    position: relative;
+                    pointer-events: auto;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    height: 22px;
+                    padding: 0 8px;
+                    border-radius: 5px;
+                    border: 1px solid var(--oci-border-strong);
+                    background: var(--oci-bg);
+                    color: var(--oci-text);
+                    font-size: 11px;
+                    font-weight: 600;
+                    letter-spacing: 0.01em;
+                    line-height: 1;
+                    box-sizing: border-box;
+                    cursor: pointer;
+                    user-select: none;
+                    flex-shrink: 0;
+                    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+                }
+                #tv-oci-ip-pill:hover {
+                    background: var(--oci-hover);
+                }
+                #tv-oci-ip-pill.is-open {
+                    border-color: var(--oci-accent);
+                    color: var(--oci-accent);
+                }
+                #tv-oci-ip-pill.is-warn {
+                    border-color: var(--oci-warn);
+                    background: var(--oci-warn-bg);
+                }
+                #tv-oci-ip-popover {
+                    position: fixed;
+                    bottom: 36px;
+                    right: 12px;
+                    width: 372px;
+                    max-width: calc(100vw - 16px);
+                    max-height: calc(100vh - 60px);
+                    box-sizing: border-box;
+                    overflow-x: hidden;
+                    overflow-y: auto;
+                    z-index: 100022;
+                    background: var(--oci-bg);
+                    border: 1px solid var(--oci-border);
+                    border-radius: 8px;
+                    box-shadow: 0 8px 28px rgba(19, 23, 34, 0.12);
+                    color: var(--oci-text);
+                    font-size: 12px;
+                    display: none;
+                }
+                #tv-oci-ip-popover button:focus-visible,
+                #tv-oci-ip-popover input:focus-visible,
+                #tv-oci-ip-popover select:focus-visible,
+                #tv-oci-ip-popover textarea:focus-visible {
+                    outline: 2px solid var(--oci-accent);
+                    outline-offset: 1px;
+                }
+                .oci-row-hover:hover {
+                    background: var(--oci-subtle);
+                }
+                .oci-btn-flat {
+                    background: var(--oci-bg);
+                    color: var(--oci-text);
+                    border: 1px solid var(--oci-border-strong);
+                    border-radius: 4px;
+                    padding: 4px 8px;
+                    font-size: 11px;
+                    font-weight: 500;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    transition: background-color 0.12s ease;
+                }
+                .oci-btn-flat:hover {
+                    background: var(--oci-hover);
+                }
+                .oci-btn-primary {
+                    background: var(--oci-accent);
+                    color: #ffffff;
+                    border: 1px solid var(--oci-accent);
+                    border-radius: 4px;
+                    padding: 4px 10px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    transition: background-color 0.12s ease;
+                }
+                .oci-btn-primary:hover {
+                    background: var(--oci-accent-hover);
+                }
+                .oci-btn-link {
+                    background: none;
+                    border: none;
+                    color: var(--oci-accent);
+                    font-size: 11px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    padding: 2px 4px;
+                }
+                .oci-btn-link:hover {
+                    text-decoration: underline;
+                }
+                .oci-seg {
+                    display: inline-flex;
+                    background: var(--oci-subtle);
+                    border: 1px solid var(--oci-border);
+                    border-radius: 5px;
+                    padding: 2px;
+                    gap: 2px;
+                }
+                .oci-seg button {
+                    border: none;
+                    background: transparent;
+                    color: var(--oci-muted);
+                    border-radius: 3px;
+                    padding: 2px 7px;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    cursor: pointer;
+                }
+                .oci-seg button.active {
+                    background: var(--oci-bg);
+                    color: var(--oci-text);
+                    box-shadow: 0 1px 2px rgba(19, 23, 34, 0.08);
+                }
+                .oci-details summary {
+                    cursor: pointer;
+                    color: var(--oci-muted);
+                    font-size: 10.5px;
+                    list-style: none;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    user-select: none;
+                }
+                .oci-details summary::-webkit-details-marker { display: none; }
+                .oci-details[open] summary { color: var(--oci-accent); }
+                #tv-oci-ip-alert-banner {
+                    position: fixed;
+                    bottom: 40px;
+                    right: 12px;
+                    z-index: 99999;
+                    max-width: calc(100vw - 24px);
+                    display: none;
+                    align-items: center;
+                    gap: 8px;
+                    padding: 6px 10px;
+                    border-radius: 6px;
+                    background: var(--oci-bg);
+                    border: 1px solid var(--oci-border);
+                    border-left: 3px solid var(--oci-warn);
+                    color: var(--oci-text);
+                    font-size: 11px;
+                    box-shadow: 0 6px 20px rgba(19, 23, 34, 0.12);
+                }
+                @media (max-width: 600px) {
+                    #tv-oci-ip-popover, #tv-oci-ip-alert-banner {
+                        left: 50%;
+                        right: auto;
+                        transform: translateX(-50%);
+                    }
+                }
+            `;
+            document.head.appendChild(st);
+        }
+
+        _isDarkTheme() {
+            try {
+                if (typeof window !== 'undefined' && window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function') {
+                    return Boolean(window.TVBottomDock.getTheme().isDark);
+                }
+                if (typeof document !== 'undefined') {
+                    return document.documentElement.classList.contains('theme-dark');
+                }
+            } catch (_) {}
+            return false;
+        }
+
         mount() {
             if (typeof document === 'undefined' || this._mounted) return;
             this._mounted = true;
+            this._injectStyles();
 
             let dock = document.getElementById('tv-bottom-status-dock');
             if (!dock) {
@@ -846,29 +1068,9 @@
                 document.body.appendChild(dock);
             }
 
-            const pill = document.createElement('div');
+            const pill = document.createElement('button');
+            pill.type = 'button';
             pill.id = 'tv-oci-ip-pill';
-            pill.style.cssText = [
-                'position:relative',
-                'pointer-events:auto',
-                'background:rgba(19, 23, 34, 0.9)',
-                'border:1px solid rgba(255, 255, 255, 0.14)',
-                'border-radius:14px',
-                'height:20px',
-                'box-sizing:border-box',
-                'padding:2px 8px',
-                'display:inline-flex',
-                'align-items:center',
-                'gap:5px',
-                'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,monospace',
-                'font-size:11px',
-                'color:#e5e7eb',
-                'backdrop-filter:blur(6px)',
-                'box-shadow:0 2px 8px rgba(0,0,0,0.28)',
-                'cursor:pointer',
-                'user-select:none',
-                'flex-shrink:0',
-            ].join(';');
             pill.title = 'OCI IP Whitelist Guard (local browser only)';
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -879,53 +1081,14 @@
 
             const pop = document.createElement('div');
             pop.id = 'tv-oci-ip-popover';
-            pop.style.cssText = [
-                'position:fixed',
-                'bottom:38px',
-                'left:50%',
-                'transform:translateX(-50%)',
-                'width:440px',
-                'max-width:calc(100vw - 16px)',
-                'max-height:calc(100vh - 64px)',
-                'box-sizing:border-box',
-                'overflow-x:hidden',
-                'overflow-y:auto',
-                'z-index:100022',
-                'background:#131722',
-                'border:1px solid #2a2e39',
-                'border-radius:10px',
-                'padding:12px 14px',
-                'box-shadow:0 16px 40px rgba(0,0,0,0.58)',
-                'color:#d1d4dc',
-                'font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif',
-                'font-size:12px',
-                'display:none',
-            ].join(';');
+            pop.setAttribute('role', 'dialog');
+            pop.setAttribute('aria-label', 'OCI Firewall IP Guard');
             pop.addEventListener('click', (e) => e.stopPropagation());
             document.body.appendChild(pop);
             this.pop = pop;
 
             const banner = document.createElement('div');
             banner.id = 'tv-oci-ip-alert-banner';
-            banner.style.cssText = [
-                'position:fixed',
-                'bottom:30px',
-                'left:50%',
-                'transform:translateX(-50%)',
-                'z-index:99999',
-                'max-width:calc(100vw - 24px)',
-                'display:none',
-                'align-items:center',
-                'gap:10px',
-                'padding:6px 12px',
-                'border-radius:8px',
-                'background:#451a03',
-                'border:1px solid #f59e0b',
-                'color:#fef3c7',
-                'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
-                'font-size:11.5px',
-                'box-shadow:0 8px 24px rgba(0,0,0,0.45)',
-            ].join(';');
             document.body.appendChild(banner);
             this.banner = banner;
 
@@ -935,6 +1098,12 @@
                     this.render();
                 }
             });
+            document.addEventListener('keydown', (e) => {
+                if (e && e.key === 'Escape' && this.isPopoverOpen) {
+                    this.isPopoverOpen = false;
+                    this.render();
+                }
+            }, true);
 
             window.addEventListener('online', () => this._onNetworkEvent());
             try {
@@ -958,7 +1127,16 @@
         }
 
         togglePopover(forceState) {
-            this.isPopoverOpen = typeof forceState === 'boolean' ? forceState : !this.isPopoverOpen;
+            const next = typeof forceState === 'boolean' ? forceState : !this.isPopoverOpen;
+            this.isPopoverOpen = next;
+            if (next && typeof window !== 'undefined') {
+                if (typeof window.__tvCloseOtherFloatingPopups === 'function') {
+                    window.__tvCloseOtherFloatingPopups('oci');
+                }
+                if (typeof window.__tvEnsureIframePopupOutsideClose === 'function') {
+                    window.__tvEnsureIframePopupOutsideClose();
+                }
+            }
             this.render();
         }
 
@@ -983,32 +1161,32 @@
         render() {
             if (!this._mounted) return;
             const evalRes = evaluateGuardState(this.state, this.state.lastIp);
+            const themeAttr = this._isDarkTheme() ? 'dark' : 'light';
+            if (this.pill) this.pill.setAttribute('data-theme', themeAttr);
+            if (this.pop) this.pop.setAttribute('data-theme', themeAttr);
+            if (this.banner) this.banner.setAttribute('data-theme', themeAttr);
 
-            // 1. Pill
+            // 1. Minimal Flat TradingView Pill
             if (this.pill) {
-                let dot = '#6b7280';
-                let border = 'rgba(255,255,255,0.14)';
-                let text = 'OCI';
+                let dot = 'var(--oci-muted)';
+                let stateGlyph = '';
+                this.pill.classList.toggle('is-open', Boolean(this.isPopoverOpen));
+                this.pill.classList.toggle('is-warn', Boolean(evalRes.configured && evalRes.allowed === false));
                 if (this.isChecking) {
-                    dot = '#38bdf8';
-                    text = 'OCI …';
-                } else if (!evalRes.configured) {
-                    dot = '#6b7280';
-                    text = 'OCI';
-                } else if (evalRes.allowed === true) {
-                    dot = evalRes.isZeroAll ? '#f59e0b' : '#22c55e';
-                    border = evalRes.isZeroAll ? 'rgba(245,158,11,0.5)' : 'rgba(34,197,94,0.45)';
-                    text = evalRes.isZeroAll ? 'OCI Open' : 'OCI OK';
-                } else if (evalRes.allowed === false) {
-                    dot = '#f59e0b';
-                    border = '#f59e0b';
-                    text = 'OCI Blocked';
+                    dot = 'var(--oci-accent)';
+                    stateGlyph = '…';
+                } else if (evalRes.configured && evalRes.allowed === true) {
+                    dot = evalRes.isZeroAll ? 'var(--oci-warn)' : 'var(--oci-ok)';
+                    stateGlyph = evalRes.isZeroAll ? 'Open' : '✓';
+                } else if (evalRes.configured && evalRes.allowed === false) {
+                    dot = 'var(--oci-warn)';
+                    stateGlyph = '!';
                 }
-                this.pill.style.borderColor = border;
-                this.pill.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:${dot};display:inline-block;"></span><span>${this._esc(text)}</span>`;
+                const shieldSvg = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 1.8l4.8 1.9v3.9c0 3.2-2 5.4-4.8 6.3-2.8-.9-4.8-3.1-4.8-6.3V3.7L8 1.8z"/></svg>';
+                this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;"></span>${shieldSvg}<span>OCI${stateGlyph ? ' ' + this._esc(stateGlyph) : ''}</span>`;
             }
 
-            // 2. Banner (only when configured, disallowed, and not dismissed for this IP)
+            // 2. Non-Intrusive Single-Line Toast (only when configured, disallowed, and not dismissed)
             if (this.banner) {
                 const showBanner = evalRes.configured && evalRes.allowed === false && this.state.dismissedIp !== evalRes.currentIp;
                 if (!showBanner) {
@@ -1021,23 +1199,20 @@
                         ? evalRes.bestMerge.resulting
                         : evalRes.addedList;
                     const actionLabel = evalRes.bestMerge
-                        ? `Expand ${evalRes.bestMerge.target.cidr} → ${evalRes.bestMerge.merged.cidr}`
+                        ? `Expand → ${evalRes.bestMerge.merged.cidr}`
                         : `Add ${copyTarget}`;
 
                     this.banner.style.display = 'flex';
                     this.banner.innerHTML = `
-                        <span style="flex-shrink:0;">🛡️</span>
-                        <span style="line-height:1.35;">
-                            <b>OCI Whitelist Alert:</b> Your IP <code style="background:rgba(0,0,0,0.3);padding:1px 4px;border-radius:3px;">${this._esc(evalRes.currentIp)}</code> is not covered (${this._esc(evalRes.mode.toUpperCase())}).
-                            <br><span style="color:#fde68a;">Suggested: ${this._esc(actionLabel)}</span>
-                        </span>
-                        <button id="tv-oci-ban-copy" type="button" style="background:#f59e0b;color:#111827;border:none;border-radius:4px;padding:4px 8px;font-weight:700;font-size:11px;cursor:pointer;white-space:nowrap;">Copy ${this._esc(copyTarget)}</button>
-                        <button id="tv-oci-ban-apply" type="button" style="background:rgba(255,255,255,0.14);color:#fff;border:1px solid rgba(255,255,255,0.28);border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;white-space:nowrap;">Save Locally</button>
-                        <button id="tv-oci-ban-open" type="button" style="background:none;color:#fde68a;border:none;font-size:11px;cursor:pointer;text-decoration:underline;white-space:nowrap;">Edit</button>
-                        <button id="tv-oci-ban-close" type="button" title="Dismiss for this IP" style="background:none;border:none;color:#fde68a;font-size:13px;cursor:pointer;padding:0 3px;">✕</button>
+                        <span style="color:var(--oci-warn);font-weight:700;">!</span>
+                        <span>IP <code style="font-weight:600;">${this._esc(evalRes.currentIp)}</code> not in OCI · <span style="color:var(--oci-muted);">${this._esc(actionLabel)}</span></span>
+                        <button id="tv-oci-ban-apply" type="button" class="oci-btn-primary">Save</button>
+                        <button id="tv-oci-ban-copy" type="button" class="oci-btn-flat">Copy</button>
+                        <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
+                        <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
                     `;
                     this.banner.querySelector('#tv-oci-ban-copy').onclick = () => this._copyText(copyTarget, 'CIDR');
-                    this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated local list with ${copyTarget}`);
+                    this.banner.querySelector('#tv-oci-ban-apply').onclick = () => this._applyRuleList(applyList, `Updated with ${copyTarget}`);
                     this.banner.querySelector('#tv-oci-ban-open').onclick = (e) => { e.stopPropagation(); this.togglePopover(true); };
                     this.banner.querySelector('#tv-oci-ban-close').onclick = () => {
                         this.state.dismissedIp = evalRes.currentIp;
@@ -1047,7 +1222,7 @@
                 }
             }
 
-            // 3. Popover
+            // 3. Fresh Flat TradingView Popover (Light-Mode Default)
             if (this.pop) {
                 if (!this.isPopoverOpen) {
                     this.pop.style.display = 'none';
@@ -1055,154 +1230,171 @@
                 }
                 this.pop.style.display = 'block';
                 const checkedStr = this.state.lastCheckedAt
-                    ? new Date(this.state.lastCheckedAt).toLocaleTimeString()
+                    ? new Date(this.state.lastCheckedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                     : 'Never';
+                const rulesList = evalRes.consolidated || [];
+                const showEditor = this.isEditingRules || rulesList.length === 0;
                 const rulesText = (this.state.rules || [])
-                    .map((r) => `${r.cidr}${r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : ''}`)
+                    .map((r) => `${r.cidr}${r.ports && r.ports !== '22,3389' ? ` [${r.ports}]` : ''}${r.desc ? ` # ${r.desc}` : ''}`)
                     .join('\n');
 
-                let statusBadge = `<span style="color:#9ca3af;">No rules configured (idle)</span>`;
+                let statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-subtle);color:var(--oci-muted);font-size:10.5px;font-weight:600;">Idle</span>`;
                 if (evalRes.configured) {
                     if (evalRes.allowed === true) {
                         statusBadge = evalRes.isZeroAll
-                            ? `<span style="color:#f59e0b;font-weight:700;">⚠ OPEN (0.0.0.0/0)</span>`
-                            : `<span style="color:#22c55e;font-weight:700;">✓ ALLOWED</span>`;
+                            ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">! Open 0.0.0.0/0</span>`
+                            : `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-ok-bg);color:var(--oci-ok);font-size:10.5px;font-weight:600;">✓ Allowed</span>`;
                     } else if (evalRes.allowed === false) {
-                        statusBadge = `<span style="color:#f59e0b;font-weight:700;">✕ NOT COVERED</span>`;
+                        statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:4px;background:var(--oci-warn-bg);color:var(--oci-warn);font-size:10.5px;font-weight:600;">✕ Not Covered</span>`;
                     } else {
-                        statusBadge = `<span style="color:#9ca3af;">Click "Check IP" to verify</span>`;
+                        statusBadge = `<span style="color:var(--oci-muted);font-size:10.5px;">Unchecked</span>`;
                     }
+                }
+
+                // Quiet disclosure only when HTTPS proxy / multi-path differs (zero visual clutter)
+                let pathDisclosureHtml = '';
+                if (this.state.lastProxyHint && Array.isArray(this.state.lastObservedIps) && this.state.lastObservedIps.length > 0) {
+                    const summaryText = (this.state.lastDirectIp && this.state.lastHttpIp && this.state.lastDirectIp !== this.state.lastHttpIp)
+                        ? `HTTPS proxy saw ${this.state.lastHttpIp} ▾`
+                        : 'Network path details ▾';
+                    pathDisclosureHtml = `
+                        <details class="oci-details" style="margin-top:4px;">
+                            <summary>${this._esc(summaryText)}</summary>
+                            <div style="margin-top:4px;padding:6px 8px;border-radius:5px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-muted);line-height:1.45;">
+                                ${(this.state.lastDirectIp && this.state.lastHttpIp && this.state.lastDirectIp !== this.state.lastHttpIp)
+                                    ? `Using direct UDP STUN (same egress as OCI SSH/RDP).`
+                                    : (!this.state.lastDirectIp ? `Direct UDP unavailable here; verify in standard browser if HTTPS uses a proxy.` : '')}
+                                ${this.state.lastObservedIps.map((o) => `<div style="margin-top:2px;"><code style="color:var(--oci-text);font-weight:600;">${this._esc(o.ip)}</code> ← ${this._esc((o.sources || []).join(', '))}</div>`).join('')}
+                            </div>
+                        </details>
+                    `;
                 }
 
                 let suggestHtml = '';
                 if (evalRes.hasIp && evalRes.allowed === false) {
                     if (evalRes.mode === 'strict') {
                         suggestHtml = `
-                            <div style="margin-top:8px;padding:8px;border-radius:6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);">
-                                <div style="font-weight:700;color:#fbbf24;margin-bottom:4px;">${this._esc(evalRes.summary)}</div>
+                            <div style="padding:8px 12px;background:var(--oci-warn-bg);border-bottom:1px solid var(--oci-warn-border);display:flex;flex-direction:column;gap:6px;">
+                                <div style="font-size:11px;font-weight:600;color:var(--oci-warn);">${this._esc(evalRes.summary)}</div>
                                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                    <button id="tv-oci-add-exact" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:4px;padding:4px 8px;font-size:11px;font-weight:600;cursor:pointer;">+ Add ${this._esc(evalRes.currentIp)}/32</button>
-                                    ${evalRes.replacedList ? `<button id="tv-oci-replace-exact" type="button" style="background:#374151;color:#fff;border:none;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">Replace ${this._esc(evalRes.replacedTarget.cidr)}</button>` : ''}
-                                    <button id="tv-oci-copy-exact" type="button" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">Copy /32</button>
+                                    <button id="tv-oci-add-exact" type="button" class="oci-btn-primary">+ Add ${this._esc(evalRes.currentIp)}/32</button>
+                                    ${evalRes.replacedList ? `<button id="tv-oci-replace-exact" type="button" class="oci-btn-flat">Replace ${this._esc(evalRes.replacedTarget.cidr)}</button>` : ''}
+                                    <button id="tv-oci-copy-exact" type="button" class="oci-btn-flat">Copy /32</button>
                                 </div>
                             </div>
                         `;
                     } else {
                         suggestHtml = `
-                            <div style="margin-top:8px;padding:8px;border-radius:6px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);">
-                                <div style="font-weight:700;color:#fbbf24;margin-bottom:4px;">Smart Recommendation</div>
-                                <div style="font-size:11px;color:#fde68a;margin-bottom:6px;">${this._esc(evalRes.summary)}</div>
+                            <div style="padding:8px 12px;background:var(--oci-warn-bg);border-bottom:1px solid var(--oci-warn-border);display:flex;flex-direction:column;gap:6px;">
+                                <div style="font-size:11px;color:var(--oci-text);"><b style="color:var(--oci-warn);">Fix:</b> ${this._esc(evalRes.summary)}</div>
                                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                     ${evalRes.bestMerge ? `
-                                        <button id="tv-oci-apply-merge" type="button" style="background:#f59e0b;color:#111827;border:none;border-radius:4px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;">Expand → ${this._esc(evalRes.bestMerge.merged.cidr)}</button>
-                                        <button id="tv-oci-copy-merge" type="button" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">Copy ${this._esc(evalRes.bestMerge.merged.cidr)}</button>
+                                        <button id="tv-oci-apply-merge" type="button" class="oci-btn-primary">Expand → ${this._esc(evalRes.bestMerge.merged.cidr)}</button>
+                                        <button id="tv-oci-copy-merge" type="button" class="oci-btn-flat">Copy</button>
                                     ` : ''}
-                                    <button id="tv-oci-apply-new" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:4px;padding:4px 8px;font-size:11px;font-weight:600;cursor:pointer;">+ Add ${this._esc(evalRes.newRule.cidr)}</button>
-                                    <button id="tv-oci-copy-new" type="button" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">Copy ${this._esc(evalRes.newRule.cidr)}</button>
+                                    <button id="tv-oci-apply-new" type="button" class="oci-btn-flat">+ Add ${this._esc(evalRes.newRule.cidr)}</button>
+                                    <button id="tv-oci-copy-new" type="button" class="oci-btn-flat">Copy New</button>
                                 </div>
                             </div>
                         `;
                     }
                 }
 
-                const rulesPreviewHtml = (evalRes.consolidated || []).map((r, idx) => {
+                const rulesPreviewHtml = rulesList.map((r, idx) => {
                     const isMatch = evalRes.matchedBy && evalRes.matchedBy.some((m) => m.cidr === r.cidr);
                     return `
-                        <div style="display:flex;align-items:center;justify-content:space-between;padding:3px 6px;border-radius:4px;background:${isMatch ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.03)'};border:1px solid ${isMatch ? 'rgba(34,197,94,0.35)' : 'rgba(255,255,255,0.06)'};font-size:11px;">
-                            <div>
-                                <code style="color:${isMatch ? '#4ade80' : '#e5e7eb'};font-weight:600;">${this._esc(r.cidr)}</code>
-                                <span style="color:#9ca3af;margin-left:5px;">(${r.size.toLocaleString()} IPs · ${this._esc(r.ports || '22,3389')}${r.desc ? ' · ' + this._esc(r.desc) : ''})</span>
+                        <div class="oci-row-hover" style="display:flex;align-items:center;justify-content:space-between;padding:5px 12px;border-top:1px solid var(--oci-border);border-left:2px solid ${isMatch ? 'var(--oci-ok)' : 'transparent'};font-size:11px;">
+                            <div style="display:flex;align-items:baseline;gap:6px;min-width:0;overflow:hidden;">
+                                <code style="color:${isMatch ? 'var(--oci-ok)' : 'var(--oci-text)'};font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(r.cidr)}</code>
+                                <span style="color:var(--oci-muted);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.size.toLocaleString()} IPs · ${this._esc(r.ports || '22,3389')}${r.desc ? ' · ' + this._esc(r.desc) : ''}</span>
                             </div>
-                            <button class="tv-oci-del-rule" data-idx="${idx}" type="button" style="background:none;border:none;color:#9ca3af;cursor:pointer;font-size:12px;padding:0 4px;" title="Remove">✕</button>
+                            <button class="tv-oci-del-rule" data-idx="${idx}" type="button" aria-label="Remove rule" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:12px;padding:0 3px;">✕</button>
                         </div>
                     `;
                 }).join('');
 
                 this.pop.innerHTML = `
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-                        <div style="font-weight:700;font-size:13px;color:#fff;">🛡️ OCI IP Whitelist Guard <span style="font-weight:400;font-size:10.5px;color:#8b949e;">(Local Only)</span></div>
-                        <button id="tv-oci-pop-close" type="button" style="background:none;border:none;color:#8b949e;cursor:pointer;font-size:14px;">✕</button>
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--oci-border);">
+                        <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
+                            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--oci-accent)" stroke-width="1.7" aria-hidden="true"><path d="M8 1.8l4.8 1.9v3.9c0 3.2-2 5.4-4.8 6.3-2.8-.9-4.8-3.1-4.8-6.3V3.7L8 1.8z"/></svg>
+                            <span>OCI Firewall</span>
+                            <span style="font-weight:500;font-size:10px;color:var(--oci-muted);padding:1px 5px;border-radius:3px;background:var(--oci-subtle);border:1px solid var(--oci-border);">Local</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <div class="oci-seg">
+                                <button id="tv-oci-mode-cidr" type="button" class="${this.state.mode === 'cidr' ? 'active' : ''}">CIDR</button>
+                                <button id="tv-oci-mode-strict" type="button" class="${this.state.mode === 'strict' ? 'active' : ''}">Strict IP</button>
+                            </div>
+                            <button id="tv-oci-pop-close" type="button" aria-label="Close" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:14px;line-height:1;padding:2px;">✕</button>
+                        </div>
                     </div>
 
-                    <div style="padding:8px;border-radius:6px;background:#1e222d;border:1px solid #2a2e39;margin-bottom:8px;">
-                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
-                            <div>
-                                <div style="font-size:11px;color:#8b949e;">Current Public IPv4 (${this._esc(checkedStr)}${this.state.lastIpSource ? ' · ' + this._esc(this.state.lastIpSource) : ''})</div>
-                                <div style="font-size:13px;font-weight:700;color:#fff;margin-top:2px;">
-                                    <code>${this._esc(this.state.lastIp || 'Not fetched')}</code>
-                                    <span style="font-size:11px;margin-left:6px;">${statusBadge}</span>
+                    <div style="padding:10px 12px;border-bottom:1px solid var(--oci-border);">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <div style="min-width:0;">
+                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <code style="font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;">${this._esc(this.state.lastIp || 'Not fetched')}</code>
+                                    ${statusBadge}
                                 </div>
+                                <div style="font-size:10.5px;color:var(--oci-muted);margin-top:2px;">
+                                    Checked ${this._esc(checkedStr)}${this.state.lastIpSource ? ' · ' + this._esc(this.state.lastIpSource) : ''}
+                                </div>
+                                ${pathDisclosureHtml}
                             </div>
-                            <button id="tv-oci-check-now" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:5px;padding:5px 9px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;">${this.isChecking ? 'Checking…' : 'Check IP Now'}</button>
+                            <button id="tv-oci-check-now" type="button" class="${this.state.lastIp ? 'oci-btn-flat' : 'oci-btn-primary'}">${this.isChecking ? 'Checking…' : 'Check IP'}</button>
                         </div>
-                        ${this.state.lastProxyHint ? `
-                            <div style="margin-top:6px;padding:6px 8px;border-radius:5px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.32);font-size:10.5px;color:#bae6fd;line-height:1.4;">
-                                ${(this.state.lastDirectIp && this.state.lastHttpIp && this.state.lastDirectIp !== this.state.lastHttpIp)
-                                    ? `<b>Proxy / Multi-NAT Detected:</b> Direct UDP (STUN) is <code>${this._esc(this.state.lastDirectIp)}</code>, while browser HTTPS saw <code>${this._esc(this.state.lastHttpIp)}</code>. OCI SSH/RDP uses your Direct IP.`
-                                    : (!this.state.lastDirectIp
-                                        ? `<b>Note:</b> Browser HTTPS may be going through a proxy/relay (<code>1.1.1.1</code> &amp; Direct STUN unavailable). On macOS/Jio, check in normal Chrome/Safari if IP differs from SSH/RDP.`
-                                        : `<b>Multi-Path CGNAT Detected:</b> Different endpoints observed different carrier IPs.`)}
-                                ${Array.isArray(this.state.lastObservedIps) && this.state.lastObservedIps.length > 0 ? `
-                                    <div style="margin-top:3px;color:#7dd3fc;">
-                                        ${this.state.lastObservedIps.map((o) => `<div><code>${this._esc(o.ip)}</code> ← ${this._esc((o.sources || []).join(', '))}</div>`).join('')}
-                                    </div>
-                                ` : ''}
-                            </div>
-                        ` : ''}
-                        ${this.state.lastIp ? `
+                        ${this.state.lastIp && (!evalRes.configured || evalRes.allowed === false) ? `
                             <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">
-                                <button id="tv-oci-quick-32" type="button" style="background:#2a2e39;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:3px 7px;font-size:10.5px;cursor:pointer;">+ Add ${this._esc(this.state.lastIp)}/32</button>
-                                <button id="tv-oci-quick-24" type="button" style="background:#2a2e39;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:3px 7px;font-size:10.5px;cursor:pointer;">+ Add /24 Block</button>
+                                <button id="tv-oci-quick-32" type="button" class="oci-btn-flat">+ Add ${this._esc(this.state.lastIp)}/32</button>
+                                <button id="tv-oci-quick-24" type="button" class="oci-btn-flat">+ Add /24 Block</button>
                             </div>
                         ` : ''}
-                        ${suggestHtml}
                     </div>
 
-                    <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;">
-                        <div style="display:inline-flex;border:1px solid #363c4e;border-radius:5px;overflow:hidden;">
-                            <button id="tv-oci-mode-cidr" type="button" style="border:none;padding:4px 9px;font-size:11px;cursor:pointer;font-weight:600;background:${this.state.mode === 'cidr' ? '#2962ff' : '#1e222d'};color:${this.state.mode === 'cidr' ? '#fff' : '#9ca3af'};">CIDR Mode</button>
-                            <button id="tv-oci-mode-strict" type="button" style="border:none;padding:4px 9px;font-size:11px;cursor:pointer;font-weight:600;background:${this.state.mode === 'strict' ? '#2962ff' : '#1e222d'};color:${this.state.mode === 'strict' ? '#fff' : '#9ca3af'};">Strict IP Mode</button>
+                    ${suggestHtml}
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px 5px;font-size:10.5px;color:var(--oci-muted);font-weight:600;letter-spacing:0.03em;text-transform:uppercase;">
+                        <span>Allowed Rules (${rulesList.length})</span>
+                        ${rulesList.length > 0 ? `<button id="tv-oci-toggle-edit" type="button" class="oci-btn-link" style="text-transform:none;">${showEditor ? 'Done' : '+ Paste / Edit'}</button>` : ''}
+                    </div>
+
+                    ${rulesPreviewHtml ? `<div style="max-height:132px;overflow-y:auto;">${rulesPreviewHtml}</div>` : ''}
+
+                    ${showEditor ? `
+                        <div style="padding:8px 12px 10px;background:var(--oci-subtle);border-top:1px solid var(--oci-border);">
+                            <textarea id="tv-oci-input" rows="4" placeholder="Paste OCI Ingress Rules table or CIDRs / IPs (e.g. 203.0.113.0/24)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border-strong);border-radius:5px;padding:6px 8px;font-family:monospace;font-size:11px;resize:vertical;">${this._esc(rulesText)}</textarea>
+                            <div style="display:flex;gap:6px;margin-top:6px;align-items:center;">
+                                <button id="tv-oci-import" type="button" class="oci-btn-primary">Save & Merge</button>
+                                <button id="tv-oci-append" type="button" class="oci-btn-flat">+ Append</button>
+                                ${rulesList.length > 0 ? `<button id="tv-oci-clear" type="button" class="oci-btn-link" style="color:var(--oci-err);margin-left:auto;">Clear</button>` : ''}
+                            </div>
                         </div>
-                        <div style="display:flex;gap:6px;align-items:center;font-size:11px;color:#8b949e;">
-                            <span>Auto:</span>
-                            <select id="tv-oci-interval" style="background:#1e222d;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:2px 5px;font-size:11px;">
+                    ` : ''}
+
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 12px;border-top:1px solid var(--oci-border);background:var(--oci-subtle);font-size:10.5px;color:var(--oci-muted);">
+                        <label style="display:inline-flex;align-items:center;gap:4px;">Auto
+                            <select id="tv-oci-interval" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
                                 <option value="15" ${this.state.checkIntervalMin === 15 ? 'selected' : ''}>15m</option>
                                 <option value="30" ${this.state.checkIntervalMin === 30 ? 'selected' : ''}>30m</option>
                                 <option value="60" ${this.state.checkIntervalMin === 60 ? 'selected' : ''}>60m</option>
                                 <option value="0" ${this.state.checkIntervalMin === 0 ? 'selected' : ''}>Manual</option>
                             </select>
-                            <span>Cap:</span>
-                            <select id="tv-oci-minpref" style="background:#1e222d;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:2px 5px;font-size:11px;">
+                        </label>
+                        <label style="display:inline-flex;align-items:center;gap:4px;">Cap
+                            <select id="tv-oci-minpref" style="background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 4px;font-size:10.5px;">
                                 <option value="18" ${this.state.minPrefix === 18 ? 'selected' : ''}>/18</option>
                                 <option value="19" ${this.state.minPrefix === 19 ? 'selected' : ''}>/19</option>
                                 <option value="20" ${this.state.minPrefix === 20 ? 'selected' : ''}>/20</option>
                                 <option value="22" ${this.state.minPrefix === 22 ? 'selected' : ''}>/22</option>
                                 <option value="24" ${this.state.minPrefix === 24 ? 'selected' : ''}>/24</option>
                             </select>
-                        </div>
+                        </label>
+                        <label style="display:inline-flex;align-items:center;gap:4px;min-width:0;">Ports
+                            <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389" style="width:68px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;">
+                        </label>
                     </div>
 
-                    <div style="margin-bottom:6px;display:flex;gap:6px;align-items:center;font-size:11px;color:#8b949e;">
-                        <span>Target Ports:</span>
-                        <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389 or All" style="flex:1;background:#1e222d;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:3px 6px;font-size:11px;">
-                    </div>
-
-                    ${rulesPreviewHtml ? `
-                        <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto;margin-bottom:8px;">
-                            ${rulesPreviewHtml}
-                        </div>
-                    ` : ''}
-
-                    <div style="font-size:11px;color:#8b949e;margin-bottom:4px;">Paste OCI Ingress Rules table or CIDRs / IPs:</div>
-                    <textarea id="tv-oci-input" rows="4" placeholder="Paste OCI Security List table rows or CIDRs (e.g. 203.0.113.0/24)" style="width:100%;box-sizing:border-box;background:#0b0e14;color:#e5e7eb;border:1px solid #363c4e;border-radius:6px;padding:6px 8px;font-family:monospace;font-size:11px;resize:vertical;">${this._esc(rulesText)}</textarea>
-
-                    <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">
-                        <button id="tv-oci-import" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:4px;padding:5px 10px;font-size:11px;font-weight:600;cursor:pointer;">Parse & Save (Auto-Merge)</button>
-                        <button id="tv-oci-append" type="button" style="background:#2a2e39;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:5px 9px;font-size:11px;cursor:pointer;">+ Append & Merge</button>
-                        <button id="tv-oci-clear" type="button" style="background:none;color:#f87171;border:1px solid rgba(248,113,113,0.35);border-radius:4px;padding:5px 8px;font-size:11px;cursor:pointer;margin-left:auto;">Clear</button>
-                    </div>
-
-                    ${this.lastStatusMsg ? `<div style="margin-top:7px;font-size:11px;color:#93c5fd;">${this._esc(this.lastStatusMsg)}</div>` : ''}
+                    ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
                 `;
 
                 this._bindPopoverEvents(evalRes);
@@ -1270,6 +1462,14 @@
                 }
             }
 
+            const toggleEdit = q('#tv-oci-toggle-edit');
+            if (toggleEdit) {
+                toggleEdit.onclick = () => {
+                    this.isEditingRules = !this.isEditingRules;
+                    this.render();
+                };
+            }
+
             const parseBox = (replace) => {
                 const ta = q('#tv-oci-input');
                 const tPorts = (q('#tv-oci-ports') && q('#tv-oci-ports').value.trim()) || this.state.targetPorts || '22,3389';
@@ -1287,6 +1487,7 @@
                     ? ` (skipped ${parsed.skipped.length} non-matching rule${parsed.skipped.length > 1 ? 's' : ''}: ${parsed.skipped.map((s) => `${s.cidr} ${s.reason}`).slice(0, 2).join('; ')})`
                     : '';
                 const invNote = parsed.invalid.length > 0 ? ` (ignored invalid: ${parsed.invalid.slice(0, 2).join(', ')})` : '';
+                if (finalRules.length > 0) this.isEditingRules = false;
                 this._applyRuleList(finalRules, `Saved ${finalRules.length} minimal rule(s)${skipNote}${invNote}.`);
             };
 
