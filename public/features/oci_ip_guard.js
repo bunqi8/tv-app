@@ -682,142 +682,93 @@
      * (or OCI_PICK), filters to active public VNICs (falling back to primary/attached VNICs),
      * and returns (chosen, pub_ips, active_vnics, attached_vnics, sl_ids, nsg_ids).
      */
-    function buildOciInstanceResolverPyLines() {
+    function compressLz4kBytes(asciiStr) {
+        const len = asciiStr.length;
+        const raw = new Uint8Array(len);
+        for (let k = 0; k < len; k++) raw[k] = asciiStr.charCodeAt(k) & 0x7f;
+        const out = [];
+        let i = 0;
+        while (i < len) {
+            let bestLen = 0;
+            let bestDist = 0;
+            const winStart = Math.max(0, i - 16383);
+            const maxLen = Math.min(255, len - i);
+            for (let pos = i - 1; pos >= winStart; pos--) {
+                let l = 0;
+                while (l < maxLen && raw[pos + l] === raw[i + l]) l++;
+                if (l >= 4 && l > bestLen) {
+                    bestLen = l;
+                    bestDist = i - pos;
+                    if (bestLen >= 64) break;
+                }
+            }
+            if (bestLen >= 4) {
+                out.push(128 + (bestDist >> 8), bestDist & 255, bestLen);
+                i += bestLen;
+            } else {
+                out.push(raw[i]);
+                i++;
+            }
+        }
+        if (typeof Buffer !== 'undefined') {
+            return Buffer.from(out).toString('base64');
+        }
+        let bin = '';
+        for (let k = 0; k < out.length; k++) bin += String.fromCharCode(out[k]);
+        return btoa(bin);
+    }
+
+    function buildSingleLinePyCommand(pyLines) {
+        const src = pyLines.join('\n');
+        const b64 = compressLz4kBytes(src);
+        return `python3 -c 'import base64;b=base64.b64decode("${b64}");exec("i,o=0,bytearray()\\nwhile i<len(b):\\n c=b[i];i+=1\\n if c>127:d=(c-128)*256+b[i];l=b[i+1];i+=2;p=len(o)-d;[o.append(o[p+k])for k in range(l)]\\n else:o.append(c)\\nexec(o.decode())")'`;
+    }
+
+    function buildCompactOciResolverLines() {
         return [
-            'def run_oci(args):',
-            '    out = subprocess.check_output(["oci"] + args + ["--output", "json"], text=True)',
-            '    return json.loads(out) if out.strip() else {}',
-            'def prompt_pick(msg, env_key="OCI_PICK"):',
-            '    raw = os.environ.get(env_key, "").strip()',
-            '    if raw: return raw',
-            '    try:',
-            '        with open("/dev/tty", "r") as tty:',
-            '            sys.stderr.write(msg); sys.stderr.flush()',
-            '            return tty.readline().strip()',
-            '    except Exception:',
-            '        sys.stderr.write(msg); sys.stderr.flush()',
-            '        return sys.stdin.readline().strip()',
-            'def resolve_instance_network():',
-            '    tenancy = os.environ.get("OCI_TENANCY", "").strip()',
-            '    if not tenancy:',
-            '        raise SystemExit("OCI_TENANCY not set. Run inside OCI Cloud Shell.")',
-            '    comps = [tenancy]',
-            '    try:',
-            '        sub = run_oci(["iam", "compartment", "list", "--compartment-id", tenancy, "--compartment-id-in-subtree", "true", "--access-level", "ACCESSIBLE", "--all"]).get("data", [])',
-            '        comps += [c["id"] for c in sub if c.get("lifecycle-state") == "ACTIVE" and c.get("id")]',
-            '    except Exception:',
-            '        pass',
-            '    instances, seen_i = [], set()',
-            '    for cid in comps:',
-            '        try:',
-            '            for inst in run_oci(["compute", "instance", "list", "--compartment-id", cid, "--all"]).get("data", []):',
-            '                if inst.get("lifecycle-state") != "TERMINATED" and inst["id"] not in seen_i:',
-            '                    seen_i.add(inst["id"]); instances.append(inst)',
-            '        except Exception:',
-            '            pass',
-            '    if not instances:',
-            '        raise SystemExit("No compute instances found.")',
-            '    if len(instances) == 1:',
-            '        chosen = instances[0]',
-            '        print(f"Selected: {chosen.get(\'display-name\')} ({chosen.get(\'lifecycle-state\')})", file=sys.stderr)',
-            '    else:',
-            '        for idx, i in enumerate(instances, 1):',
-            '            print(f"[{idx}] {i.get(\'display-name\')} ({i.get(\'lifecycle-state\')}) [{i.get(\'availability-domain\', \'\')}]", file=sys.stderr)',
-            '        chosen = instances[int(prompt_pick("Pick instance number: ", "OCI_PICK")) - 1]',
-            '    icomp = chosen["compartment-id"]',
-            '    vas = run_oci(["compute", "vnic-attachment", "list", "--compartment-id", icomp, "--instance-id", chosen["id"], "--all"]).get("data", [])',
-            '    attached_vnics = []',
-            '    for va in vas:',
-            '        if va.get("lifecycle-state") != "ATTACHED" or not va.get("vnic-id"): continue',
-            '        vnic = run_oci(["network", "vnic", "get", "--vnic-id", va["vnic-id"]]).get("data", {})',
-            '        if vnic and vnic.get("lifecycle-state", "AVAILABLE") == "AVAILABLE":',
-            '            attached_vnics.append(vnic)',
-            '    public_vnics = [v for v in attached_vnics if str(v.get("public-ip") or "").strip()]',
-            '    active_vnics = public_vnics if public_vnics else ([v for v in attached_vnics if v.get("is-primary")] or attached_vnics)',
-            '    sl_ids, nsg_ids, pub_ips = [], [], []',
-            '    for vnic in active_vnics:',
-            '        pip = str(vnic.get("public-ip") or "").strip()',
-            '        if pip: pub_ips.append(pip)',
-            '        for nid in (vnic.get("nsg-ids") or []):',
-            '            if nid not in nsg_ids: nsg_ids.append(nid)',
-            '        if vnic.get("subnet-id"):',
-            '            subn = run_oci(["network", "subnet", "get", "--subnet-id", vnic["subnet-id"]]).get("data", {})',
-            '            for sid in (subn.get("security-list-ids") or []):',
-            '                if sid not in sl_ids: sl_ids.append(sid)',
-            '    return chosen, pub_ips, active_vnics, attached_vnics, sl_ids, nsg_ids',
+            'def R(a):',
+            ' o=subprocess.check_output(["oci"]+a+["--output","json"],text=True)',
+            ' return json.loads(o) if o.strip() else {}',
+            'def P(m,k):',
+            ' v=os.environ.get(k,"").strip()',
+            ' if v:return v',
+            ' try:',
+            '  with open("/dev/tty") as t:sys.stderr.write(m);sys.stderr.flush();return t.readline().strip()',
+            ' except Exception:sys.stderr.write(m);sys.stderr.flush();return sys.stdin.readline().strip()',
+            'def resolve_net():',
+            ' ten=os.environ.get("OCI_TENANCY","").strip()',
+            ' if not ten:raise SystemExit("Run in Cloud Shell or set SL OCID")',
+            ' cs=[ten]',
+            ' try:cs+=[c["id"] for c in R(["iam","compartment","list","--compartment-id",ten,"--compartment-id-in-subtree","true","--access-level","ACCESSIBLE","--all"]).get("data",[]) if c.get("lifecycle-state")=="ACTIVE"]',
+            ' except Exception:pass',
+            ' ins,si=[],set()',
+            ' for c in cs:',
+            '  try:',
+            '   for i in R(["compute","instance","list","--compartment-id",c,"--all"]).get("data",[]):',
+            '    if i.get("lifecycle-state")!="TERMINATED" and i["id"] not in si:si.add(i["id"]);ins.append(i)',
+            '  except Exception:pass',
+            ' if not ins:raise SystemExit("No instances")',
+            ' if len(ins)==1:ch=ins[0];print("Instance:",ch.get("display-name"),file=sys.stderr)',
+            ' else:',
+            '  for k,i in enumerate(ins,1):print(f"[{k}] {i.get(\'display-name\')}",file=sys.stderr)',
+            '  ch=ins[int(P("Instance #: ","OCI_PICK"))-1]',
+            ' vs=[]',
+            ' for va in R(["compute","vnic-attachment","list","--compartment-id",ch["compartment-id"],"--instance-id",ch["id"],"--all"]).get("data",[]):',
+            '  if va.get("lifecycle-state")=="ATTACHED" and va.get("vnic-id"):v=R(["network","vnic","get","--vnic-id",va["vnic-id"]]).get("data",{});(vs.append(v) if v.get("lifecycle-state","AVAILABLE")=="AVAILABLE" else None)',
+            ' pvs=[v for v in vs if str(v.get("public-ip") or "").strip()]',
+            ' avs=pvs or [v for v in vs if v.get("is-primary")] or vs',
+            ' sls,nsgs=[],[]',
+            ' for v in avs:',
+            '  for nid in (v.get("nsg-ids") or []):(nsgs.append(nid) if nid not in nsgs else None)',
+            '  if v.get("subnet-id"):[sls.append(s) for s in (R(["network","subnet","get","--subnet-id",v["subnet-id"]]).get("data",{}).get("security-list-ids") or []) if s not in sls]',
+            ' return ch,sls,nsgs',
         ];
     }
 
     /**
-     * Shared Python helper lines that extract and deduplicate valid IPv4 TCP/All CIDR rules
-     * cleanly as `CIDR [ports] # desc` (compatible with parseOciOrPlainInput).
-     */
-    function buildOciRuleExportPyLines() {
-        return [
-            'def fmt_ports(rule, proto):',
-            '    if proto == "all": return "All"',
-            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
-            '    if not dpr: return "All"',
-            '    lo, hi = dpr.get("min"), dpr.get("max")',
-            '    return str(lo) if lo == hi else f"{lo}-{hi}"',
-            'def collect_clean_rules(sl_rule_sets, nsg_ids):',
-            '    lines, seen_rules = [], set()',
-            '    def add_rule(rule, tag):',
-            '        proto = str(rule.get("protocol", "")).lower()',
-            '        src = str(rule.get("source") or "").strip()',
-            '        st = str(rule.get("source-type") or "CIDR_BLOCK")',
-            '        if not src or st != "CIDR_BLOCK" or proto not in ("6", "all"): return',
-            '        try:',
-            '            net = ipaddress.ip_network(src, strict=False)',
-            '            if net.version != 4: return',
-            '            src_norm = str(net)',
-            '        except Exception:',
-            '            return',
-            '        ports = fmt_ports(rule, proto)',
-            '        desc = str(rule.get("description") or tag or "").replace("#", "").strip()',
-            '        key = (src_norm, ports)',
-            '        if key in seen_rules: return',
-            '        seen_rules.add(key)',
-            '        lines.append(f"{src_norm} [{ports}]" + (f" # {desc}" if desc else ""))',
-            '    for rlist in sl_rule_sets:',
-            '        for r in (rlist or []): add_rule(r, "")',
-            '    for nid in nsg_ids:',
-            '        for r in run_oci(["network", "nsg", "rules", "list", "--nsg-id", nid, "--direction", "INGRESS", "--all"]).get("data", []):',
-            '            add_rule(r, "NSG")',
-            '    return lines',
-        ];
-    }
-
-    /**
-     * Shared Bash lines to send `$OUT` to clipboard (OSC 52 + system tools) and print clean final rules.
-     */
-    function buildOciClipboardBashLines() {
-        return [
-            'if [ -z "$OUT" ]; then echo "No active VNIC TCP/All CIDR rules found."; exit 0; fi',
-            'B64=$(printf "%s" "$OUT" | base64 | tr -d "\\n")',
-            'if [ -w /dev/tty ]; then',
-            '  if [ -n "${TMUX:-}" ]; then printf "\\033Ptmux;\\033\\033]52;c;%s\\007\\033\\\\" "$B64" >/dev/tty 2>/dev/null || true',
-            '  else printf "\\033]52;c;%s\\007\\033]52;c;%s\\033\\\\" "$B64" "$B64" >/dev/tty 2>/dev/null || true; fi',
-            'else',
-            '  printf "\\033]52;c;%s\\007" "$B64"',
-            'fi',
-            'COPIED=0',
-            'for cmd in "pbcopy" "clip.exe" "wl-copy" "xclip -selection clipboard" "xsel --clipboard --input"; do',
-            '  bin=$(echo "$cmd" | awk \'{print $1}\')',
-            '  if command -v "$bin" >/dev/null 2>&1; then printf "%s" "$OUT" | $cmd && COPIED=1 && break || true; fi',
-            'done',
-            'echo ""',
-            'printf "%s\\n" "$OUT"',
-            'echo ""',
-            'if [ "$COPIED" = "1" ]; then echo "# Auto-copied final rules to clipboard. Paste into OCI Firewall -> Save & Merge."; else echo "# Copy final rules above into OCI Firewall -> Save & Merge."; fi',
-        ];
-    }
-
-    /**
-     * Generates an append-only Oracle Cloud Shell script that resolves the target Security List by
-     * picking a Compute instance (matching Fetch Instance IPs) or direct SL OCID, preserves 100% of
-     * existing ingress-security-rules (or in strict+prune mode adds /32s first then prunes wide
-     * < /32 target-port CIDRs atomically), and outputs/copies the full updated final rules list.
+     * Generates a compact single-line Oracle Cloud Shell command (<3.8KB) that resolves the target
+     * Security List via active Compute VNIC (or explicit OCID), enforces strict or CIDR rules cleanly
+     * with zero /32-vs-CIDR mix, and applies the update atomically.
      */
     function generateCloudShellAppendScript({
         cidrs = [],
@@ -845,161 +796,106 @@
             : (pSpec.ranges.length > 0 ? pSpec.ranges : [[22, 22], [3389, 3389]]);
 
         const targetsPy = cleanCidrs.flatMap((c) =>
-            portRanges.map(([lo, hi]) => `(${JSON.stringify(c)}, ${lo === null ? 'None' : lo}, ${hi === null ? 'None' : hi})`)
-        ).join(', ');
-        const targetRangesPy = portRanges.map(([lo, hi]) => `(${lo === null ? 'None' : lo}, ${hi === null ? 'None' : hi})`).join(', ');
+            portRanges.map(([lo, hi]) => `(${JSON.stringify(c)},${lo === null ? 'None' : lo},${hi === null ? 'None' : hi})`)
+        ).join(',');
+        const targetRangesPy = portRanges.map(([lo, hi]) => `(${lo === null ? 'None' : lo},${hi === null ? 'None' : hi})`).join(',');
 
         const cleanOcid = /^ocid1\.securitylist\.[a-z0-9._-]+$/i.test(String(securityListOcid || '').trim())
             ? String(securityListOcid).trim()
             : '';
 
-        return [
-            'bash <<\'OCI_APPEND_EOF\'',
-            'set -euo pipefail',
-            `SL_OCID=${JSON.stringify(cleanOcid)}`,
-            'OUT=$(python3 - "$SL_OCID" <<\'PYEOF\'',
-            'import ipaddress, json, os, subprocess, sys, tempfile',
-            `TARGETS = [${targetsPy}]`,
-            `TARGET_RANGES = [${targetRangesPy}]`,
-            `ENFORCE_MODE = ${JSON.stringify(modeNorm)}`,
-            `STRICT_EXACT = ${effectiveStrictExact ? 'True' : 'False'}`,
-            `PRUNE_WIDE = ${modeNorm === 'strict' || pruneWideCidrs ? 'True' : 'False'}`,
-            `PRUNE_32 = ${modeNorm === 'cidr' ? 'True' : 'False'}`,
-            ...buildOciInstanceResolverPyLines(),
-            ...buildOciRuleExportPyLines(),
-            'sl_id = sys.argv[1].strip()',
-            'extra_sl_ids, nsg_ids = [], []',
-            'if not sl_id:',
-            '    chosen, pub_ips, active_vnics, attached_vnics, sl_ids, nsg_ids = resolve_instance_network()',
-            '    if not sl_ids:',
-            '        raise SystemExit("No Subnet Security Lists found on active VNICs (or pass Security List OCID).")',
-            '    if len(sl_ids) == 1:',
-            '        sl_id = sl_ids[0]',
-            '    else:',
-            '        sls = [run_oci(["network", "security-list", "get", "--security-list-id", sid]).get("data", {"id": sid}) for sid in sl_ids]',
-            '        for idx, s in enumerate(sls, 1):',
-            '            print(f"[{idx}] {s.get(\'display-name\')} ({s[\'id\']})", file=sys.stderr)',
-            '        sl_id = sls[int(prompt_pick("Pick Security List number: ", "OCI_SL_PICK")) - 1]["id"]',
-            '    extra_sl_ids = [sid for sid in sl_ids if sid != sl_id]',
-            '    print(f"Instance: {chosen.get(\'display-name\')} | Public: {\',\'.join(pub_ips) or \'none\'} | Active VNICs: {len(active_vnics)}/{len(attached_vnics)}", file=sys.stderr)',
-            'cur = run_oci(["network", "security-list", "get", "--security-list-id", sl_id]).get("data", {})',
-            'print(f"Target SL: {cur.get(\'display-name\')} ({sl_id})", file=sys.stderr)',
-            'existing = list(cur.get("ingress-security-rules") or [])',
-            'def ports_overlap_target(rule, proto):',
-            '    if proto == "all": return True',
-            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
-            '    if not dpr: return True',
-            '    rlo, rhi = int(dpr.get("min", 0)), int(dpr.get("max", 0))',
-            '    for tlo, thi in TARGET_RANGES:',
-            '        if tlo is None: return True',
-            '        if max(rlo, int(tlo)) <= min(rhi, int(thi)): return True',
-            '    return False',
-            'def covers(rule, net, lo, hi):',
-            '    if rule.get("source-type") not in (None, "CIDR_BLOCK") or not rule.get("source"):',
-            '        return False',
-            '    proto = str(rule.get("protocol", "")).lower()',
-            '    if proto not in ("6", "all"):',
-            '        return False',
-            '    try:',
-            '        rnet = ipaddress.ip_network(rule["source"], strict=False)',
-            '    except Exception:',
-            '        return False',
-            '    if STRICT_EXACT:',
-            '        if net != rnet: return False',
-            '    else:',
-            '        if not net.subnet_of(rnet): return False',
-            '    if proto == "all":',
-            '        return True',
-            '    dpr = (rule.get("tcp-options") or {}).get("destination-port-range")',
-            '    if not dpr:',
-            '        return True',
-            '    if lo is None:',
-            '        return False',
-            '    return int(dpr.get("min", 0)) <= lo and hi <= int(dpr.get("max", 0))',
-            'added = []',
-            'for cidr, lo, hi in TARGETS:',
-            '    net = ipaddress.ip_network(cidr, strict=False)',
-            '    if any(covers(r, net, lo, hi) for r in existing):',
-            '        continue',
-            '    rule = {"description": "Added via TV OCI Guard", "is-stateless": False, "protocol": "6", "source": cidr, "source-type": "CIDR_BLOCK"}',
-            '    if lo is not None:',
-            '        rule["tcp-options"] = {"destination-port-range": {"min": int(lo), "max": int(hi)}}',
-            '    existing.append(rule)',
-            '    added.append(f"{cidr} port {lo}-{hi}" if lo is not None else f"{cidr} all TCP")',
-            'pruned = []',
-            'if PRUNE_WIDE or PRUNE_32:',
-            '    kept = []',
-            '    for r in existing:',
-            '        st = r.get("source-type")',
-            '        proto = str(r.get("protocol", "")).lower()',
-            '        src = str(r.get("source") or "").strip()',
-            '        remove_rule = False',
-            '        if st in (None, "CIDR_BLOCK") and src and proto in ("6", "all") and ports_overlap_target(r, proto):',
-            '            try:',
-            '                rnet = ipaddress.ip_network(src, strict=False)',
-            '                if rnet.version == 4:',
-            '                    if PRUNE_WIDE and 0 < rnet.prefixlen < 32:',
-            '                        remove_rule = True',
-            '                    elif PRUNE_32 and rnet.prefixlen == 32:',
-            '                        remove_rule = True',
-            '            except Exception:',
-            '                pass',
-            '        if remove_rule:',
-            '            pruned.append(src)',
-            '        else:',
-            '            kept.append(r)',
-            '    existing = kept',
-            'if not added and not pruned:',
-            '    print("All target rules already covered in OCI; 0 changes made.", file=sys.stderr)',
+        const pyLines = [
+            'import ipaddress,json,os,subprocess,sys,tempfile',
+            `T=[${targetsPy}];TR=[${targetRangesPy}];EM=${JSON.stringify(modeNorm)};SE=${effectiveStrictExact ? 'True' : 'False'};PW=${modeNorm === 'strict' || pruneWideCidrs ? 'True' : 'False'};P32=${modeNorm === 'cidr' ? 'True' : 'False'};sl=${JSON.stringify(cleanOcid)}`,
+            ...buildCompactOciResolverLines(),
+            'if not sl:',
+            ' _,sls,_=resolve_net()',
+            ' if not sls:raise SystemExit("No Security Lists found")',
+            ' if len(sls)==1:sl=sls[0]',
+            ' else:',
+            '  for k,s in enumerate(sls,1):print(f"[{k}] {R([\'network\',\'security-list\',\'get\',\'--security-list-id\',s]).get(\'data\',{}).get(\'display-name\')} ({s})",file=sys.stderr)',
+            '  sl=sls[int(P("SL #: ","OCI_SL_PICK"))-1]',
+            'cur=R(["network","security-list","get","--security-list-id",sl]).get("data",{})',
+            'ex=list(cur.get("ingress-security-rules") or [])',
+            'def ov(r,pr):',
+            ' if pr=="all":return True',
+            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
+            ' if not d:return True',
+            ' lo,hi=int(d.get("min",0)),int(d.get("max",0))',
+            ' return any(t0 is None or max(lo,int(t0))<=min(hi,int(t1)) for t0,t1 in TR)',
+            'def cv(r,n,lo,hi):',
+            ' if r.get("source-type") not in (None,"CIDR_BLOCK") or not r.get("source"):return False',
+            ' pr=str(r.get("protocol","")).lower()',
+            ' if pr not in ("6","all"):return False',
+            ' try:rn=ipaddress.ip_network(r["source"],strict=False)',
+            ' except Exception:return False',
+            ' if rn.prefixlen==0:return False',
+            ' if SE:',
+            '  if n!=rn:return False',
+            ' elif not n.subnet_of(rn):return False',
+            ' if pr=="all":return True',
+            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
+            ' return (True if not d else lo is not None and int(d.get("min",0))<=lo and hi<=int(d.get("max",0)))',
+            'add=[]',
+            'for c,lo,hi in T:',
+            ' n=ipaddress.ip_network(c,strict=False)',
+            ' if any(cv(r,n,lo,hi) for r in ex):continue',
+            ' u={"description":"TV OCI Guard","is-stateless":False,"protocol":"6","source":c,"source-type":"CIDR_BLOCK"}',
+            ' if lo is not None:u["tcp-options"]={"destination-port-range":{"min":int(lo),"max":int(hi)}}',
+            ' ex.append(u);add.append(f"{c}:{lo}-{hi}" if lo is not None else c)',
+            'prn=[]',
+            'if PW or P32:',
+            ' kp=[]',
+            ' for r in ex:',
+            '  st=r.get("source-type");pr=str(r.get("protocol","")).lower();sr=str(r.get("source") or "").strip();rm=False',
+            '  if st in (None,"CIDR_BLOCK") and sr and pr in ("6","all") and ov(r,pr):',
+            '   try:',
+            '    rn=ipaddress.ip_network(sr,strict=False)',
+            '    if rn.version==4 and ((PW and 0<rn.prefixlen<32) or (P32 and rn.prefixlen==32)):rm=True',
+            '   except Exception:pass',
+            '  (prn.append(sr) if rm else kp.append(r))',
+            ' ex=kp',
+            'if not add and not prn:print("OCI already synced; 0 changes.")',
             'else:',
-            '    prune_lbl = "/32 IP(s)" if PRUNE_32 else "wide CIDR(s)"',
-            '    print(f"Updating OCI SL [{ENFORCE_MODE}]: +{len(added)} added {added}, -{len(pruned)} {prune_lbl} pruned {pruned}", file=sys.stderr)',
-            '    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:',
-            '        json.dump(existing, tf)',
-            '        tmp_path = tf.name',
-            '    try:',
-            '        subprocess.check_call(["oci", "network", "security-list", "update", "--security-list-id", sl_id, "--ingress-security-rules", f"file://{tmp_path}", "--force"], stdout=subprocess.DEVNULL)',
-            '        print("OCI Security List updated atomically.", file=sys.stderr)',
-            '    finally:',
-            '        if os.path.exists(tmp_path):',
-            '            os.remove(tmp_path)',
-            'sl_rule_sets = [existing]',
-            'for sid in extra_sl_ids:',
-            '    sdata = run_oci(["network", "security-list", "get", "--security-list-id", sid]).get("data", {})',
-            '    sl_rule_sets.append(sdata.get("ingress-security-rules") or [])',
-            'final_lines = collect_clean_rules(sl_rule_sets, nsg_ids)',
-            'print(f"# Final updated rules ({len(final_lines)}):", file=sys.stderr)',
-            'print("\\n".join(final_lines))',
-            'PYEOF',
-            ')',
-            ...buildOciClipboardBashLines(),
-            'OCI_APPEND_EOF',
-        ].join('\n');
+            ' print(f"Updating {cur.get(\'display-name\')} [{EM}]: +{len(add)} {add}, -{len(prn)} {prn}")',
+            ' with tempfile.NamedTemporaryFile("w",suffix=".json",delete=False) as tf:json.dump(ex,tf);tp=tf.name',
+            ' try:subprocess.check_call(["oci","network","security-list","update","--security-list-id",sl,"--ingress-security-rules",f"file://{tp}","--force"],stdout=subprocess.DEVNULL);print("OCI updated.")',
+            ' finally:',
+            '  if os.path.exists(tp):os.remove(tp)',
+        ];
+        return buildSingleLinePyCommand(pyLines);
     }
 
     /**
-     * Generates a safe read-only Oracle Cloud Shell script that lets you pick any Compute instance,
-     * filters to active public VNICs (falling back to primary/attached VNICs), extracts valid IPv4 TCP/All
-     * CIDR ingress rules with zero empty SL/header clutter, prints cleanly, and attempts auto-copy.
+     * Generates a compact single-line read-only Cloud Shell script to export active VNIC TCP rules.
      */
     function generateCloudShellExportScript() {
-        return [
-            'bash <<\'OCI_EXPORT_EOF\'',
-            'set -euo pipefail',
-            'OUT=$(python3 - <<\'PYEOF\'',
-            'import ipaddress, json, os, subprocess, sys',
-            ...buildOciInstanceResolverPyLines(),
-            ...buildOciRuleExportPyLines(),
-            'chosen, pub_ips, active_vnics, attached_vnics, sl_ids, nsg_ids = resolve_instance_network()',
-            'sl_rule_sets = [run_oci(["network", "security-list", "get", "--security-list-id", sid]).get("data", {}).get("ingress-security-rules") or [] for sid in sl_ids]',
-            'lines = collect_clean_rules(sl_rule_sets, nsg_ids)',
-            'print(f"# Instance: {chosen.get(\'display-name\')} | Public: {\',\'.join(pub_ips) or \'none\'} | Active VNICs: {len(active_vnics)}/{len(attached_vnics)} | Rules: {len(lines)}", file=sys.stderr)',
-            'print("\\n".join(lines))',
-            'PYEOF',
-            ')',
-            ...buildOciClipboardBashLines(),
-            'OCI_EXPORT_EOF',
-        ].join('\n');
+        const pyLines = [
+            'import ipaddress,json,os,subprocess,sys',
+            ...buildCompactOciResolverLines(),
+            'ch,sls,nsgs=resolve_net()',
+            'out,seen=[],set()',
+            'def add(r,tag):',
+            ' pr=str(r.get("protocol","")).lower();sr=str(r.get("source") or "").strip();st=str(r.get("source-type") or "CIDR_BLOCK")',
+            ' if not sr or st!="CIDR_BLOCK" or pr not in ("6","all"):return',
+            ' try:',
+            '  n=ipaddress.ip_network(sr,strict=False)',
+            '  if n.version!=4:return',
+            ' except Exception:return',
+            ' d=(r.get("tcp-options") or {}).get("destination-port-range")',
+            ' ps="All" if (pr=="all" or not d) else (str(d.get("min")) if d.get("min")==d.get("max") else f"{d.get(\'min\')}-{d.get(\'max\')}")',
+            ' k=(str(n),ps)',
+            ' if k in seen:return',
+            ' seen.add(k);ds=str(r.get("description") or tag or "").replace("#","").strip()',
+            ' out.append(f"{n} [{ps}]"+(f" # {ds}" if ds else ""))',
+            'for s in sls:',
+            ' for r in (R(["network","security-list","get","--security-list-id",s]).get("data",{}).get("ingress-security-rules") or []):add(r,"")',
+            'for n in nsgs:',
+            ' for r in R(["network","nsg","rules","list","--nsg-id",n,"--direction","INGRESS","--all"]).get("data",[]):add(r,"NSG")',
+            'print(f"# {ch.get(\'display-name\')} ({len(out)} rules):",file=sys.stderr)',
+            'print("\\n".join(out))',
+        ];
+        return buildSingleLinePyCommand(pyLines);
     }
 
     class OciIpGuard {
@@ -2318,8 +2214,8 @@
             this._saveState();
             const info = this._buildModeTargets();
             this.lastStatusMsg = target === 'strict'
-                ? `Strict IP mode: ${info.targetCidrs.length} /32 IP(s). Copy Strict Script to prune CIDRs & allow /32 IPs only.`
-                : `CIDR mode: ${info.targetCidrs.length} dynamic CIDR(s) from ${info.knownIps.length} unique IP(s). Copy CIDR Script to replace /32 IPs.`;
+                ? `Strict IP mode: ${info.targetCidrs.length} exact IP(s). Copy Strict Script to prune CIDRs & allow single IPs only.`
+                : `CIDR mode: ${info.targetCidrs.length} dynamic CIDR(s) from ${info.knownIps.length} unique IP(s). Copy CIDR Script to replace single IPs.`;
             this.render();
         }
 
@@ -2329,7 +2225,7 @@
                     navigator.clipboard.writeText(txt);
                 }
                 this.lastStatusMsg = (txt && (txt.includes('\n') || txt.length > 64))
-                    ? `Copied ${label}. Paste in OCI Console → Cloud Shell.`
+                    ? `Copied 1-line ${label} (${txt.length} chars). Click Cloud Shell & press Cmd+V (or Ctrl+Shift+V / Right-click Paste).`
                     : `Copied ${label}: ${txt}`;
                 this.render();
             } catch (_) {}
@@ -2421,7 +2317,7 @@
                         this.banner.innerHTML = `
                             <div class="oci-ban-msg">
                                 <span style="color:var(--oci-warn);font-weight:700;flex-shrink:0;">!</span>
-                                <span>IP <code style="font-weight:600;">${this._esc(this.state.lastIp)}</code> changed · <span style="color:var(--oci-muted);">${targetsInfo.targetCidrs.length} ${targetsInfo.mode === 'strict' ? '/32 IP(s)' : 'CIDR(s)'} ready for OCI</span></span>
+                                <span>IP <code style="font-weight:600;">${this._esc(this.state.lastIp)}</code> changed · <span style="color:var(--oci-muted);">${targetsInfo.targetCidrs.length} ${targetsInfo.mode === 'strict' ? 'exact IP(s)' : 'CIDR(s)'} ready for OCI</span></span>
                             </div>
                             <div class="oci-ban-actions">
                                 ${activeScriptTextMode ? `<button id="tv-oci-ban-copy-script" type="button" class="oci-btn-primary">${scriptLabel}</button>` : ''}
@@ -2611,7 +2507,7 @@
                         </div>
                         ${histIps.length > 0 ? `
                             <div style="padding:5px 7px;border-radius:4px;background:var(--oci-subtle);border:1px solid var(--oci-border);font-size:10.5px;">
-                                <div style="font-weight:600;color:var(--oci-text);margin-bottom:3px;">Retired /32 IPs (${histIps.length}) · Auto-included in Strict &amp; CIDR</div>
+                                <div style="font-weight:600;color:var(--oci-text);margin-bottom:3px;">Retired Exact IPs (${histIps.length}) · Auto-included in Strict &amp; CIDR</div>
                                 <div style="font-family:monospace;color:var(--oci-muted);white-space:normal;word-break:break-all;">${this._esc(histIps.map((x) => x.ip).slice(0, 8).join(', '))}${histIps.length > 8 ? ` +${histIps.length - 8}` : ''}</div>
                             </div>
                         ` : `<div style="font-size:10.5px;color:var(--oci-muted);">No retired IPs recorded yet (older IPs seal automatically when your IP rotates).</div>`}
@@ -2690,8 +2586,8 @@
                     ${appendScriptText ? `
                         <div style="padding:7px 12px;border-bottom:1px solid var(--oci-border);background:var(--oci-subtle);display:flex;align-items:center;justify-content:space-between;gap:8px;">
                             <span style="font-size:10.5px;color:var(--oci-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${targetsInfo.mode === 'strict'
-                                ? `${targetsInfo.targetCidrs.length} /32 IP${targetsInfo.targetCidrs.length > 1 ? 's' : ''} · deletes Cloud CIDRs`
-                                : `${targetsInfo.targetCidrs.length} CIDR${targetsInfo.targetCidrs.length > 1 ? 's' : ''} (${targetsInfo.knownIps.length} IP${targetsInfo.knownIps.length > 1 ? 's' : ''}) · deletes /32s`}</span>
+                                ? `${targetsInfo.targetCidrs.length} exact IP${targetsInfo.targetCidrs.length > 1 ? 's' : ''} · deletes Cloud CIDRs`
+                                : `${targetsInfo.targetCidrs.length} CIDR${targetsInfo.targetCidrs.length > 1 ? 's' : ''} (${targetsInfo.knownIps.length} IP${targetsInfo.knownIps.length > 1 ? 's' : ''}) · deletes single IPs`}</span>
                             <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
                                 <button id="tv-oci-copy-sync-script" type="button" class="oci-btn-primary">${targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script'}</button>
                                 ${targetsInfo.needsSync ? `<button id="tv-oci-mark-synced" type="button" class="oci-btn-flat" title="Mark these rules as applied in OCI Cloud">Mark Synced</button>` : ''}
@@ -2700,7 +2596,7 @@
                     ` : ''}
 
                     <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 12px 5px;font-size:10.5px;color:var(--oci-muted);font-weight:600;letter-spacing:0.03em;text-transform:uppercase;">
-                        <span>${targetsInfo.mode === 'strict' ? `Strict /32 IPs (${targetRules.length})` : `Dynamic CIDRs (${targetRules.length})`}</span>
+                        <span>${targetsInfo.mode === 'strict' ? `Strict Exact IPs (${targetRules.length})` : `Dynamic CIDRs (${targetRules.length})`}</span>
                         <button id="tv-oci-toggle-edit" type="button" class="oci-btn-link" style="text-transform:none;">${showEditor ? 'Done' : 'Edit / Import'}</button>
                     </div>
 
@@ -2745,8 +2641,8 @@
                             ${activeScriptMode === 'append' ? `
                                 <input id="tv-oci-sl-ocid" type="text" value="${this._esc(this.state.securityListOcid || '')}" placeholder="Optional Security List OCID (blank = pick by Instance)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:3px 6px;font-family:monospace;font-size:10.5px;">
                                 <div style="font-size:10.5px;color:var(--oci-muted);">${targetsInfo.mode === 'strict'
-                                    ? `Adds ${targetsInfo.targetCidrs.length} /32 IP(s), deletes ALL &lt;/32 CIDRs on Cloud, &amp; prints final rules.`
-                                    : `Adds ${targetsInfo.targetCidrs.length} dynamic CIDR(s), deletes ALL /32 IPs on Cloud, &amp; prints final rules.`}</div>
+                                    ? `Adds ${targetsInfo.targetCidrs.length} exact IP(s) and deletes ALL wide CIDRs on Cloud.`
+                                    : `Adds ${targetsInfo.targetCidrs.length} dynamic CIDR(s) and deletes ALL single-IP (/32) rules on Cloud.`}</div>
                             ` : `<div style="font-size:10.5px;color:var(--oci-muted);">Backup retrieval: exports active VNIC TCP rules from Cloud Shell.</div>`}
                             <textarea id="tv-oci-script-preview" readonly rows="4" style="width:100%;box-sizing:border-box;background:var(--oci-subtle);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:5px 7px;font-family:monospace;font-size:10px;resize:vertical;">${this._esc(activeScriptText)}</textarea>
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
