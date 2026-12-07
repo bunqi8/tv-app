@@ -3833,34 +3833,38 @@
                         type: 'success',
                         icon: '✓',
                         durationMs: 5500,
-                        message: `✓ [${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}`
+                        message: `[${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}`
                     });
                     return;
                 }
 
                 let icon = '🔔';
                 let noticeType = 'info';
+                let priority = 'normal';
                 let summary = `${action} ${symbol}`.trim();
                 let batchTitle = '';
                 let mergeItem = '';
                 if (type === 'opened') {
                     const isBuy = String(side).toUpperCase() === 'BUY';
-                    icon = isBuy ? '🟢' : '🔴';
-                    noticeType = 'info';
+                    icon = isBuy ? '↗' : '↘';
+                    noticeType = 'success';
+                    priority = 'normal';
                     summary = `${action}: ${side} ${lots} ${symbol} @ ${price}${tktTag}${accountName}`;
                     batchTitle = 'Positions Opened';
                     mergeItem = `${side} ${lots} ${symbol} @ ${price}${tktTag}`;
                 } else if (type === 'closed') {
                     const profitNum = Number(profit || 0);
-                    icon = profitNum >= 0 ? '✓' : '⚠️';
-                    noticeType = profitNum >= 0 ? 'success' : 'error';
+                    icon = profitNum >= 0 ? '✓' : '−';
+                    noticeType = profitNum >= 0 ? 'success' : 'warning';
+                    priority = 'normal';
                     const pTxt = `${profitNum >= 0 ? '+' : '-'}$${Math.abs(profitNum).toFixed(2)}`;
                     summary = `${action}: ${side} ${lots} ${symbol} (${pTxt})${tktTag}${accountName}`;
                     batchTitle = 'Positions Closed';
                     mergeItem = `${side} ${symbol} ${pTxt}${tktTag}`;
                 } else if (type === 'modified') {
-                    icon = '⚙️';
-                    noticeType = 'warning';
+                    icon = '⚙';
+                    noticeType = 'info';
+                    priority = 'low';
                     summary = `${action}: ${symbol} · SL ${notif.newSl || 'None'} | TP ${notif.newTp || 'None'}${accountName}`;
                     batchTitle = 'Orders Modified';
                     mergeItem = `${symbol} SL:${notif.newSl || 'None'} TP:${notif.newTp || 'None'}`;
@@ -3870,8 +3874,8 @@
                     : `mt5_batch:${type}`;
                 window.TVNotify.show({
                     type: noticeType,
+                    priority,
                     icon,
-                    durationMs: 5500,
                     message: summary,
                     groupKey,
                     batchTitle,

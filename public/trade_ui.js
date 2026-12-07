@@ -4948,11 +4948,15 @@
         }
 
         closeExitAllConfirmModal() {
+            const wasReceipt = Boolean(this._exitAllReceipt);
             this._exitAllReceipt = null;
             const modal = typeof document !== 'undefined' ? document.getElementById('tv-exit-all-confirm-modal') : null;
             if (modal) {
                 modal.style.display = 'none';
                 modal._structKey = null;
+            }
+            if (wasReceipt && typeof window !== 'undefined' && window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
+                window.TVNotify.dismiss('tv-exit-all-slippage-bar');
             }
         }
 

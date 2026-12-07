@@ -1727,7 +1727,7 @@ class FyersEngine {
         }
     }
 
-    showToast(message, type = 'info', durationMs = 4500, opts = null) {
+    showToast(message, type = 'info', durationMs = null, opts = null) {
         if (typeof document === 'undefined') return;
         if (window.TVNotify && typeof window.TVNotify.show === 'function') {
             window.TVNotify.show({ ...(opts && typeof opts === 'object' ? opts : {}), message, type, durationMs });

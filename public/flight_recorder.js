@@ -1643,11 +1643,45 @@
     (function installUnifiedNoticeBar() {
         if (typeof window === 'undefined' || window.TVNotify) return;
         const barStates = new Map();
-        const PALETTES = {
-            success: { bg: '#064e3b', border: '#10b981', text: '#ecfdf5', icon: '✓' },
-            error: { bg: '#450a0a', border: '#ef4444', text: '#fee2e2', icon: '⚠️' },
-            warning: { bg: '#451a03', border: '#d97706', text: '#fef3c7', icon: '⚡' },
-            info: { bg: '#1e293b', border: '#3b82f6', text: '#f1f5f9', icon: 'ℹ️' }
+        const PRIORITY_BASE_MS = { low: 3200, normal: 5000, high: 8500, critical: 12000 };
+        const PRIORITY_RANK = { low: 1, normal: 2, high: 3, critical: 4 };
+        const detectDark = () => {
+            try {
+                if (window.TradeUIInstance && typeof window.TradeUIInstance.getTheme === 'function') {
+                    return Boolean(window.TradeUIInstance.getTheme().isDark);
+                }
+                if (typeof document !== 'undefined') {
+                    return Boolean(
+                        (document.body && document.body.classList && document.body.classList.contains('theme-dark')) ||
+                        (document.documentElement && document.documentElement.getAttribute('data-theme') === 'dark')
+                    );
+                }
+            } catch (_) {}
+            return false;
+        };
+        const THEMES = {
+            light: {
+                info: { bg: '#f8fafc', border: '#e2e8f0', accent: '#2962ff', text: '#1e293b', iconBg: 'rgba(41,98,255,0.12)', iconColor: '#2962ff', btnBg: '#e2e8f0', btnBorder: '#cbd5e1', btnText: '#0f172a', icon: 'i' },
+                success: { bg: '#f0fdf4', border: '#bbf7d0', accent: '#089981', text: '#064e3b', iconBg: 'rgba(8,153,129,0.14)', iconColor: '#089981', btnBg: '#dcfce7', btnBorder: '#86efac', btnText: '#065f46', icon: '✓' },
+                warning: { bg: '#fffbeb', border: '#fde68a', accent: '#f59e0b', text: '#78350f', iconBg: 'rgba(245,158,11,0.18)', iconColor: '#d97706', badgeBg: '#fef3c7', badgeText: '#b45309', btnBg: '#fef3c7', btnBorder: '#fcd34d', btnText: '#78350f', icon: '!' },
+                error: { bg: '#fef2f2', border: '#fecaca', accent: '#f23645', text: '#7f1d1d', iconBg: 'rgba(242,54,69,0.14)', iconColor: '#f23645', badgeBg: '#fee2e2', badgeText: '#b91c1c', btnBg: '#fee2e2', btnBorder: '#fca5a5', btnText: '#991b1b', icon: '✕' }
+            },
+            dark: {
+                info: { bg: '#1e222d', border: '#2a2e39', accent: '#3b82f6', text: '#e2e8f0', iconBg: 'rgba(59,130,246,0.16)', iconColor: '#60a5fa', btnBg: 'rgba(255,255,255,0.09)', btnBorder: 'rgba(255,255,255,0.18)', btnText: '#f8fafc', icon: 'i' },
+                success: { bg: '#0f241f', border: '#17463a', accent: '#10b981', text: '#d1fae5', iconBg: 'rgba(16,185,129,0.18)', iconColor: '#34d399', btnBg: 'rgba(16,185,129,0.20)', btnBorder: 'rgba(52,211,153,0.35)', btnText: '#ecfdf5', icon: '✓' },
+                warning: { bg: '#281c08', border: '#6b440c', accent: '#f59e0b', text: '#fef3c7', iconBg: 'rgba(245,158,11,0.20)', iconColor: '#fbbf24', badgeBg: 'rgba(245,158,11,0.24)', badgeText: '#fcd34d', btnBg: 'rgba(245,158,11,0.22)', btnBorder: 'rgba(251,191,36,0.38)', btnText: '#fef3c7', icon: '!' },
+                error: { bg: '#2d1115', border: '#7f1d1d', accent: '#f23645', text: '#fee2e2', iconBg: 'rgba(242,54,69,0.22)', iconColor: '#f87171', badgeBg: 'rgba(242,54,69,0.26)', badgeText: '#fca5a5', btnBg: 'rgba(242,54,69,0.22)', btnBorder: 'rgba(248,113,113,0.40)', btnText: '#fee2e2', icon: '✕' }
+            }
+        };
+        const resolvePriority = (type, explicitPriority, cleanMsg) => {
+            if (explicitPriority && PRIORITY_RANK[explicitPriority]) return explicitPriority;
+            const lowMsg = String(cleanMsg || '').toLowerCase();
+            if (type === 'error') return 'critical';
+            if (type === 'warning') return 'high';
+            if (/crash|failed|rejected|disconnected|unauthorized|emergency/.test(lowMsg)) return 'high';
+            if (type === 'success') return 'normal';
+            if (/exiting|requesting|loading|switched|filter|checkpoint/.test(lowMsg)) return 'low';
+            return 'low';
         };
         const syncDock = () => {
             try {
@@ -1661,27 +1695,45 @@
             const st = document.createElement('style');
             st.id = 'tv-unified-notice-styles';
             st.textContent = `
+                @keyframes tvNbShrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
                 #tv-app-notice-stack {
                     position: fixed; bottom: 0; left: 0; right: 0; z-index: 100010;
                     display: flex; flex-direction: column; width: 100%; pointer-events: none;
-                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                    font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif;
                 }
                 .tv-nb-bar {
-                    pointer-events: auto; display: flex; align-items: center; justify-content: space-between;
-                    gap: 8px; padding: 4px 10px; min-height: 28px; width: 100%; box-sizing: border-box;
-                    font-size: 11.5px; line-height: 1.25; opacity: 0; transition: opacity 0.18s ease;
+                    position: relative; pointer-events: auto; display: flex; align-items: center; justify-content: space-between;
+                    gap: 10px; padding: 6px 12px; min-height: 34px; width: 100%; box-sizing: border-box;
+                    font-size: 12px; line-height: 1.3; opacity: 0; transition: opacity 0.18s ease, background-color 0.18s ease;
                 }
-                .tv-nb-msg { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+                .tv-nb-msg { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
+                .tv-nb-ico {
+                    display: inline-flex; align-items: center; justify-content: center;
+                    width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 800; flex-shrink: 0;
+                }
+                .tv-nb-badge {
+                    font-size: 9.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase;
+                    padding: 1px 6px; border-radius: 4px; flex-shrink: 0;
+                }
                 .tv-nb-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
                 .tv-nb-bar:hover .tv-nb-text { white-space: normal; word-break: break-word; }
-                .tv-nb-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+                .tv-nb-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
                 .tv-nb-btn {
-                    border: 1px solid rgba(255,255,255,0.28); background: rgba(255,255,255,0.14); color: #fff;
-                    border-radius: 4px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+                    border: 1px solid transparent; border-radius: 5px; padding: 3px 9px;
+                    font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
                 }
-                .tv-nb-btn-primary { background: #fff; color: #1e293b; border-color: transparent; }
-                .tv-nb-close { background: none; border: none; color: rgba(255,255,255,0.8); cursor: pointer; font-size: 13px; padding: 0 3px; line-height: 1; }
-                @media (max-width: 720px) { .tv-nb-bar { padding: 4px 8px; gap: 6px; font-size: 11px; } }
+                .tv-nb-btn:hover { filter: brightness(0.95); }
+                .tv-nb-close {
+                    background: none; border: none; cursor: pointer; font-size: 13px; padding: 2px 5px;
+                    line-height: 1; opacity: 0.7; border-radius: 4px;
+                }
+                .tv-nb-close:hover { opacity: 1; }
+                .tv-nb-progress {
+                    position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+                    transform-origin: left center; opacity: 0.55; pointer-events: none;
+                }
+                .tv-nb-bar:hover .tv-nb-progress { animation-play-state: paused !important; opacity: 0.9; }
+                @media (max-width: 720px) { .tv-nb-bar { padding: 5px 8px; gap: 6px; font-size: 11px; min-height: 32px; } }
             `;
             document.head.appendChild(st);
         };
@@ -1704,6 +1756,17 @@
                 st.timerId = null;
             }
         };
+        const restartBarProgress = (bar, durationMs, accent) => {
+            if (!bar) return;
+            const prev = bar.querySelector('.tv-nb-progress');
+            if (prev) prev.remove();
+            if (!(Number(durationMs) > 0)) return;
+            const prog = document.createElement('div');
+            prog.className = 'tv-nb-progress';
+            prog.style.background = accent;
+            prog.style.animation = `tvNbShrink ${Number(durationMs)}ms linear forwards`;
+            bar.appendChild(prog);
+        };
         const scheduleBarDismiss = (key) => {
             clearBarTimer(key);
             const st = barStates.get(key);
@@ -1725,11 +1788,14 @@
             const stack = document.getElementById('tv-app-notice-stack');
             return Boolean(stack && stack.querySelector(`[data-group-key="${CSS && CSS.escape ? CSS.escape(groupKey) : groupKey}"]`));
         };
-        const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', durationMs = 4500, icon, actions } = {}) => {
+        const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', priority = null, durationMs = null, icon, actions } = {}) => {
             if (typeof document === 'undefined' || !document.body) return null;
             const stack = getStack();
             if (!stack) return null;
             const cleanMsg = String(message || '').replace(/<[^>]+>/g, '');
+            const prio = resolvePriority(type, priority, cleanMsg);
+            const prioFloor = PRIORITY_BASE_MS[prio] || 4500;
+            const requestedMs = durationMs === 0 ? 0 : (durationMs != null && Number.isFinite(Number(durationMs)) ? Math.max(Number(durationMs), prioFloor) : prioFloor);
             let autoGroupKey = groupKey || '';
             if (!autoGroupKey && !id) {
                 const tktMatch = cleanMsg.match(/#(\d{6,})/);
@@ -1749,7 +1815,9 @@
             }
             if (!key) key = id || `nt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
-            const pal = PALETTES[type] || PALETTES.info;
+            const isDark = detectDark();
+            const themeSet = isDark ? THEMES.dark : THEMES.light;
+            const pal = themeSet[type] || themeSet.info;
             let st = bar ? (barStates.get(key) || null) : null;
 
             if (!bar) {
@@ -1779,21 +1847,24 @@
                     const cur = barStates.get(key);
                     if (cur) {
                         cur.hovered = false;
+                        restartBarProgress(bar, cur.durationMs, cur.accent || pal.accent);
                         scheduleBarDismiss(key);
                     }
                 };
                 stack.appendChild(bar);
-                st = { durationMs: Number(durationMs) || 0, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '' };
+                st = { durationMs: requestedMs, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
                 barStates.set(key, st);
             } else if (!st) {
-                st = { durationMs: Number(durationMs) || 0, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '' };
+                st = { durationMs: requestedMs, hovered: false, timerId: null, items: [], batchTitle: batchTitle || '', priority: prio, accent: pal.accent };
                 barStates.set(key, st);
             }
+            st.accent = pal.accent;
 
             let displayMsg = cleanMsg;
             if (replaceMessage) {
                 st.items = [cleanMsg];
-                st.durationMs = Number(durationMs) || st.durationMs;
+                st.durationMs = requestedMs === 0 ? 0 : (requestedMs || st.durationMs);
+                st.priority = prio;
             } else if (autoGroupKey && (st.items.length > 0 || bar._rawMsg)) {
                 const entry = String(mergeItem || cleanMsg).replace(/<[^>]+>/g, '').trim();
                 if (!st.items.length && bar._rawMsg) st.items.push(bar._rawMsg);
@@ -1806,30 +1877,50 @@
                 } else {
                     displayMsg = st.items[0] || cleanMsg;
                 }
-                st.durationMs = Math.max(Number(durationMs) || 0, Number(st.durationMs) || 0);
+                const extraBatchMs = Math.min((st.items.length - 1) * 1200, 5000);
+                st.durationMs = requestedMs === 0 ? 0 : Math.max(requestedMs + extraBatchMs, Number(st.durationMs) || 0);
+                if (PRIORITY_RANK[prio] > PRIORITY_RANK[st.priority || 'low']) st.priority = prio;
             } else {
                 const entry = String(mergeItem || cleanMsg).replace(/<[^>]+>/g, '').trim();
                 st.items = entry ? [entry] : [];
-                st.durationMs = Number(durationMs) || 0;
+                st.durationMs = requestedMs;
+                st.priority = prio;
             }
             if (batchTitle) st.batchTitle = batchTitle;
             bar._rawMsg = displayMsg;
 
+            const activePrio = st.priority || prio;
+            const leftBarWidth = (activePrio === 'critical' || activePrio === 'high') ? '4px' : '3px';
             bar.style.background = pal.bg;
             bar.style.borderTop = `1px solid ${pal.border}`;
+            bar.style.borderLeft = `${leftBarWidth} solid ${pal.accent}`;
+            bar.style.boxShadow = isDark ? '0 -2px 12px rgba(0,0,0,0.35)' : '0 -2px 10px rgba(15,23,42,0.08)';
             bar.style.color = pal.text;
 
             bar.innerHTML = '';
             const msgWrap = document.createElement('div');
             msgWrap.className = 'tv-nb-msg';
             const icoSpan = document.createElement('span');
-            icoSpan.style.flexShrink = '0';
+            icoSpan.className = 'tv-nb-ico';
+            icoSpan.style.background = pal.iconBg;
+            icoSpan.style.color = pal.iconColor;
             icoSpan.textContent = icon || pal.icon;
+            msgWrap.appendChild(icoSpan);
+
+            if (activePrio === 'critical' || activePrio === 'high') {
+                const badge = document.createElement('span');
+                badge.className = 'tv-nb-badge';
+                badge.style.background = pal.badgeBg || pal.iconBg;
+                badge.style.color = pal.badgeText || pal.accent;
+                badge.textContent = activePrio === 'critical' ? 'CRITICAL' : 'HIGH';
+                msgWrap.appendChild(badge);
+            }
+
             const txtSpan = document.createElement('span');
             txtSpan.className = 'tv-nb-text';
             txtSpan.textContent = displayMsg;
             txtSpan.title = displayMsg;
-            msgWrap.append(icoSpan, txtSpan);
+            msgWrap.appendChild(txtSpan);
 
             const actWrap = document.createElement('div');
             actWrap.className = 'tv-nb-actions';
@@ -1839,6 +1930,9 @@
                     const b = document.createElement('button');
                     b.type = 'button';
                     b.className = `tv-nb-btn${a.primary ? ' tv-nb-btn-primary' : ''}`;
+                    b.style.background = a.primary ? pal.accent : pal.btnBg;
+                    b.style.borderColor = a.primary ? pal.accent : pal.btnBorder;
+                    b.style.color = a.primary ? '#ffffff' : pal.btnText;
                     b.textContent = a.label;
                     b.onclick = () => { if (typeof a.onClick === 'function') a.onClick(b); };
                     actWrap.appendChild(b);
@@ -1847,12 +1941,14 @@
             const cls = document.createElement('button');
             cls.type = 'button';
             cls.className = 'tv-nb-close';
+            cls.style.color = pal.text;
             cls.title = 'Dismiss';
             cls.textContent = '✕';
             cls.onclick = () => dismiss(key);
             actWrap.appendChild(cls);
 
             bar.append(msgWrap, actWrap);
+            restartBarProgress(bar, st.durationMs, pal.accent);
             requestAnimationFrame(() => { bar.style.opacity = '1'; syncDock(); });
 
             scheduleBarDismiss(key);
