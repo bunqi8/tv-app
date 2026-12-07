@@ -12,6 +12,21 @@
     const WORKFLOW_FILE = 'deploy.yml';
     const GH_USAGE_KEY = 'tv_gh_api_usage_v1';
     const GH_SHARED_STATUS_KEY = 'tv_gh_status_cache_v1';
+    const HF_SHARED_STATUS_KEY = 'tv_hf_status_cache_v1';
+
+    function getActiveCdn() {
+        if (typeof window !== 'undefined' && window.TV_APP_CDN) {
+            return String(window.TV_APP_CDN).toLowerCase() === 'hf' ? 'hf' : 'gh';
+        }
+        try {
+            const base = String((typeof window !== 'undefined' && window.TV_APP_BASE) || '');
+            if (/\.hf\.space/i.test(base)) return 'hf';
+            const saved = (localStorage.getItem('tv_app_cdn_origin') || '').toLowerCase();
+            if (saved === 'hf' || saved === 'gh') return saved;
+            if (/\.hf\.space$/i.test(window.location.hostname || '')) return 'hf';
+        } catch (_) {}
+        return 'gh';
+    }
 
     function getRepoSlug(monitor) {
         if (typeof window !== 'undefined' && window.TV_APP_REPO) return String(window.TV_APP_REPO);
@@ -113,22 +128,45 @@
             this._bc = null;
         }
 
+        _hasAnyGitHubToken() {
+            if (this._hasResolvedPat) return true;
+            try {
+                if ((localStorage.getItem('tv_master_gist_token') || '').trim()) return true;
+                const scripts = JSON.parse(localStorage.getItem('tv_script_tokens') || '[]');
+                if (Array.isArray(scripts) && scripts.some((s) => s && String(s.token || '').trim())) return true;
+                const accts = JSON.parse(localStorage.getItem('tv_gh_accounts_v1') || '[]');
+                if (Array.isArray(accts) && accts.some((a) => a && String(a.token || '').trim())) return true;
+                const oci = JSON.parse(localStorage.getItem('tv_oci_vault_cfg_v1') || 'null');
+                if (oci && oci.vaultToken && String(oci.vaultToken).trim()) return true;
+                const eps = JSON.parse(localStorage.getItem('mt5_endpoints_v1') || '[]');
+                if (Array.isArray(eps) && eps.some((e) => e && String(e.githubToken || '').trim())) return true;
+            } catch (_) {}
+            return false;
+        }
+
         _loadRefreshConfig() {
+            const hasPat = this._hasAnyGitHubToken();
             const defaults = {
-                focusedSec: 90,
+                focusedSec: hasPat ? 90 : 0,
                 backgroundSec: 0,
                 wakeThresholdSec: 20,
-                autoReload: true
+                autoReload: true,
+                userPickedFocused: false
             };
             try {
                 const raw = localStorage.getItem('tv_commit_refresh_settings_v1');
                 if (!raw) return defaults;
                 const parsed = JSON.parse(raw);
+                const userPicked = Boolean(parsed.userPickedFocused);
+                const focusedSec = (!hasPat && !userPicked)
+                    ? 0
+                    : (parsed.focusedSec !== undefined ? Number(parsed.focusedSec) : defaults.focusedSec);
                 return {
-                    focusedSec: parsed.focusedSec !== undefined ? Number(parsed.focusedSec) : defaults.focusedSec,
+                    focusedSec,
                     backgroundSec: parsed.backgroundSec !== undefined ? Number(parsed.backgroundSec) : defaults.backgroundSec,
                     wakeThresholdSec: parsed.wakeThresholdSec !== undefined ? Number(parsed.wakeThresholdSec) : defaults.wakeThresholdSec,
-                    autoReload: parsed.autoReload !== undefined ? Boolean(parsed.autoReload) : defaults.autoReload
+                    autoReload: parsed.autoReload !== undefined ? Boolean(parsed.autoReload) : defaults.autoReload,
+                    userPickedFocused: userPicked
                 };
             } catch (_) {
                 return defaults;
@@ -136,7 +174,9 @@
         }
 
         _saveRefreshConfig(partial) {
-            this.refreshConfig = { ...this._loadRefreshConfig(), ...partial };
+            const nextPatch = { ...partial };
+            if (nextPatch.focusedSec !== undefined) nextPatch.userPickedFocused = true;
+            this.refreshConfig = { ...this._loadRefreshConfig(), ...nextPatch };
             if (partial && partial.autoReload === true) {
                 this._autoReloadCancelledSha = '';
             } else if (partial && partial.autoReload === false) {
@@ -170,6 +210,10 @@
                     now
                 ).slice(0, 12);
                 localStorage.setItem('tv_app_ver', verTok);
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith('tv_asset_manifest_snap_v1::')) localStorage.removeItem(k);
+                }
                 sessionStorage.setItem('tv_commit_last_autoreload_sha', shaStr);
                 sessionStorage.setItem('tv_commit_last_autoreload_ts', String(now));
                 if (!fromBroadcast) {
@@ -260,7 +304,9 @@
                 const runRefresh = () => {
                     if (refreshed) return;
                     refreshed = true;
-                    this.refresh({ checkRemote: true, force: true });
+                    const cdn = getActiveCdn();
+                    const hasPat = this._hasAnyGitHubToken();
+                    this.refresh({ checkRemote: cdn === 'hf' || hasPat, force: false });
                 };
                 if (window.__tvChartReady) {
                     setTimeout(runRefresh, 80);
@@ -476,7 +522,9 @@
             this.render();
             if (this.isPopoverOpen) {
                 this.syncPosition();
-                this.refresh({ checkRemote: true, force: true });
+                const cdn = getActiveCdn();
+                const hasPat = this._hasAnyGitHubToken();
+                this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
             }
         }
 
@@ -492,7 +540,14 @@
                     const data = await buildRes.json().catch(() => null);
                     if (data && typeof data === 'object') {
                         if (!this.loadedBuild) {
-                            this.loadedBuild = { ...data, loadedAt: new Date().toISOString() };
+                            const manSha = (typeof window !== 'undefined' && window.__tvAssetCacheStats && window.__tvAssetCacheStats.manifestSha)
+                                ? String(window.__tvAssetCacheStats.manifestSha).trim()
+                                : '';
+                            if (manSha && data.short_sha && manSha !== String(data.short_sha)) {
+                                this.loadedBuild = { ...data, sha: manSha, short_sha: manSha, _fromManifest: true, loadedAt: new Date().toISOString() };
+                            } else {
+                                this.loadedBuild = { ...data, loadedAt: new Date().toISOString() };
+                            }
                             window.__TV_LOADED_BUILD__ = this.loadedBuild;
                         }
                         this.liveDeployedBuild = data;
@@ -503,87 +558,26 @@
                     }
                 }
 
-                let resolvedGhTokens = null;
-                // 2. Refresh upstream GitHub commit & workflow status (cross-tab cached 45s unless forced)
-                if (checkRemote && Date.now() >= this.rateLimitedUntil) {
-                    const repoSlug = getRepoSlug(this);
-                    const activeBranch = getActiveBranchName(this);
-                    const sharedKey = `${repoSlug}:${activeBranch}`;
-                    let usedShared = false;
-                    if (!force) {
-                        try {
-                            const sh = JSON.parse(localStorage.getItem(GH_SHARED_STATUS_KEY) || 'null');
-                            if (sh && sh.key === sharedKey && (Date.now() - Number(sh.ts || 0)) < 45000) {
-                                if (sh.remoteCommit) this.remoteCommit = sh.remoteCommit;
-                                if (sh.latestWorkflowRun) this.latestWorkflowRun = sh.latestWorkflowRun;
-                                usedShared = true;
-                                if (window.TVGitHubQuotaTracker?._recordSaved) window.TVGitHubQuotaTracker._recordSaved(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}`);
-                            }
-                        } catch (_) {}
-                    }
-                    const tokens = await this._resolveGitHubTokens();
-                    resolvedGhTokens = tokens;
-                    if (!usedShared && (tokens.length > 0 || force)) {
-                        this.lastRemoteCheckedAt = Date.now();
-                        const { cRes, rRes } = await this._fetchGitHubStatusPair(tokens);
-                        const isRealRateLimit = (r) => {
-                            if (!r || (r.status !== 403 && r.status !== 429)) return false;
-                            if (r.status === 429) return true;
-                            const rem = r.headers && r.headers.get('X-RateLimit-Remaining');
-                            return rem === '0' || rem === 0;
-                        };
-                        if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
-                            this.rateLimitedUntil = 0;
-                            try { localStorage.removeItem('tv_gh_build_status_rl_until'); } catch (_) {}
+                if (checkRemote) {
+                    const opts = { repoSlug: getRepoSlug(this), branch: getActiveBranchName(this), workflowFile: WORKFLOW_FILE, force: Boolean(force) };
+                    if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshRemoteStatus === 'function') {
+                        await window.TVBranchSwitcher.refreshRemoteStatus(this, opts);
+                    } else if (getActiveCdn() === 'hf') {
+                        const r = await fetch(`https://huggingface.co/api/spaces/${opts.repoSlug}/commits/main?limit=1&_=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+                        const arr = r && r.ok ? await r.json().catch(() => null) : null;
+                        const top = Array.isArray(arr) ? arr[0] : null;
+                        if (top && top.id) {
+                            this.remoteCommit = { provider: 'hf', sha: String(top.id), short_sha: String(top.id).slice(0, 7), committed_at: String(top.date || ''), message: String(top.title || '').split('\n')[0], html_url: `https://huggingface.co/spaces/${opts.repoSlug}/commit/${top.id}` };
+                            this.latestWorkflowRun = null;
                         }
-                        if (isRealRateLimit(cRes) || isRealRateLimit(rRes)) {
-                            const resetHeader = (cRes && cRes.headers && cRes.headers.get('X-RateLimit-Reset'))
-                                || (rRes && rRes.headers && rRes.headers.get('X-RateLimit-Reset'));
-                            const resetMs = resetHeader ? (Number(resetHeader) * 1000) : 0;
-                            this.rateLimitedUntil = (resetMs > Date.now()) ? resetMs : (Date.now() + 15 * 60 * 1000);
-                            try { localStorage.setItem('tv_gh_build_status_rl_until', String(this.rateLimitedUntil)); } catch (_) {}
-                        }
-                        if (cRes && cRes.ok) {
-                            const cJson = await cRes.json().catch(() => null);
-                            if (cJson && cJson.sha) {
-                                const msgLines = String((cJson.commit && cJson.commit.message) || '').split('\n');
-                                this.remoteCommit = {
-                                    sha: cJson.sha,
-                                    short_sha: cJson.sha.slice(0, 7),
-                                    committed_at: (cJson.commit && (cJson.commit.committer?.date || cJson.commit.author?.date)) || '',
-                                    author: (cJson.commit && cJson.commit.author?.name) || '',
-                                    message: msgLines[0] || '',
-                                    html_url: cJson.html_url || `https://github.com/${repoSlug}/commit/${cJson.sha}`
-                                };
-                            }
-                        }
-                        if (rRes && rRes.ok) {
-                            const rJson = await rRes.json().catch(() => null);
-                            const run = rJson && Array.isArray(rJson.workflow_runs) ? rJson.workflow_runs[0] : null;
-                            if (run) {
-                                this.latestWorkflowRun = {
-                                    id: run.id,
-                                    run_number: run.run_number,
-                                    status: run.status,
-                                    conclusion: run.conclusion,
-                                    head_sha: run.head_sha,
-                                    short_sha: String(run.head_sha || '').slice(0, 7),
-                                    created_at: run.created_at,
-                                    updated_at: run.updated_at,
-                                    html_url: run.html_url
-                                };
-                            }
-                        }
-                        try {
-                            localStorage.setItem(GH_SHARED_STATUS_KEY, JSON.stringify({ key: sharedKey, ts: Date.now(), remoteCommit: this.remoteCommit, latestWorkflowRun: this.latestWorkflowRun }));
-                        } catch (_) {}
-                        const rc = this.remoteCommit;
-                        const wfNow = this.latestWorkflowRun;
-                        const ld = this.loadedBuild;
-                        const wfMatches = Boolean(wfNow && wfNow.head_sha && rc && rc.sha && wfNow.head_sha === rc.sha);
-                        const ageMs = (rc && rc.committed_at) ? (Date.now() - Date.parse(rc.committed_at)) : 0;
-                        if (rc && rc.sha && ld && ld.sha && rc.sha !== ld.sha && !wfMatches && ageMs >= 45000 && this._workflowDispatchToken) {
-                            this._dispatchWorkflowRun(rc.sha, true);
+                    } else if (Date.now() >= this.rateLimitedUntil) {
+                        const tokens = await this._resolveGitHubTokens();
+                        if (tokens.length > 0 && !this._hasResolvedPat) { this._hasResolvedPat = true; this.refreshConfig = this._loadRefreshConfig(); }
+                        if (tokens.length > 0 || force) {
+                            this.lastRemoteCheckedAt = Date.now();
+                            const { cRes, rRes } = await this._fetchGitHubStatusPair(tokens);
+                            if (cRes && cRes.ok) { const c = await cRes.json().catch(() => null); if (c && c.sha) this.remoteCommit = { provider: 'gh', sha: c.sha, short_sha: c.sha.slice(0, 7), committed_at: c.commit?.committer?.date || '', message: String(c.commit?.message || '').split('\n')[0], html_url: c.html_url || '' }; }
+                            if (rRes && rRes.ok) { const r = await rRes.json().catch(() => null); const run = r && r.workflow_runs && r.workflow_runs[0]; if (run) this.latestWorkflowRun = { id: run.id, run_number: run.run_number, status: run.status, conclusion: run.conclusion, head_sha: run.head_sha, short_sha: String(run.head_sha || '').slice(0, 7), html_url: run.html_url }; }
                         }
                     }
                 }
@@ -620,21 +614,68 @@
             const live = this.liveDeployedBuild;
             const remote = this.remoteCommit;
             const wf = this.latestWorkflowRun;
+            const activeCdn = getActiveCdn();
+            const cdnLabel = activeCdn === 'hf' ? 'HF Mirror' : 'GitHub Pages';
 
             const loadedSha = (loaded && loaded.sha) || '';
             const liveSha = (live && live.sha) || '';
-            const remoteSha = (remote && remote.sha) || '';
+            const remoteSha = (remote && remote.provider !== 'hf' && remote.sha) || '';
 
             const loadedShort = (loaded && loaded.short_sha) || 'local';
             const liveShort = (live && live.short_sha) || '';
             const remoteShort = (remote && remote.short_sha) || '';
+            const curBr = getActiveBranchName(this);
+
+            const hasLiveUpdate = Boolean(loadedShort && liveShort && loadedSha !== liveSha && loadedShort !== liveShort);
+
+            if (activeCdn === 'hf') {
+                if (hasLiveUpdate) {
+                    return {
+                        kind: 'reload_needed',
+                        dot: '#3b82f6',
+                        border: 'rgba(59, 130, 246, 0.75)',
+                        badgeText: `Update ${liveShort} Live · Reload`,
+                        headline: `New commit ${liveShort} is live on ${cdnLabel} (this tab is on ${loadedShort})`,
+                        severity: 'update'
+                    };
+                }
+                const hfAt = (remote && remote.provider === 'hf' && remote.committed_at) ? Date.parse(remote.committed_at) : 0;
+                const depAt = (live && live.deployed_at) ? Date.parse(live.deployed_at) : 0;
+                const hfSyncPending = Boolean(hfAt && depAt && (hfAt - depAt) > 45000);
+                if (hfSyncPending) {
+                    return {
+                        kind: 'pending_pages',
+                        dot: '#f59e0b',
+                        border: 'rgba(245, 158, 11, 0.65)',
+                        badgeText: `HF Syncing · ${loadedShort}`,
+                        headline: `HF Space repo updated (${remoteShort}), CDN rebuild finishing (tab: ${loadedShort})`,
+                        severity: 'warn'
+                    };
+                }
+                if (loadedSha) {
+                    return {
+                        kind: 'current',
+                        dot: '#10b981',
+                        border: 'rgba(16, 185, 129, 0.45)',
+                        badgeText: `${loadedShort} · ${formatAge(loaded.committed_at || loaded.deployed_at)} · HF`,
+                        headline: `Running latest commit ${loadedShort} on ${cdnLabel} (${formatAge(loaded.committed_at)})`,
+                        severity: 'ok'
+                    };
+                }
+                return {
+                    kind: 'fallback',
+                    dot: '#9ca3af',
+                    border: 'rgba(255, 255, 255, 0.16)',
+                    badgeText: `${loadedShort} · HF`,
+                    headline: `Loaded fallback metadata (${loadedShort}) on ${cdnLabel}`,
+                    severity: 'neutral'
+                };
+            }
 
             const wfMatchesRemote = Boolean(wf && wf.head_sha && remoteSha && wf.head_sha === remoteSha);
-            const hasLiveUpdate = Boolean(loadedSha && liveSha && loadedSha !== liveSha);
             const hasNewerBeyondLive = Boolean(remoteSha && liveSha && remoteSha !== liveSha);
             const wfDeploying = Boolean(wfMatchesRemote && wf && ['queued', 'in_progress', 'waiting', 'pending'].includes(wf.status));
             const wfFailed = Boolean(wfMatchesRemote && wf && wf.status === 'completed' && wf.conclusion && wf.conclusion !== 'success');
-            const curBr = getActiveBranchName(this);
 
             if (hasLiveUpdate && hasNewerBeyondLive && !wfFailed) {
                 if (wfDeploying) {
@@ -652,7 +693,7 @@
                     dot: '#f59e0b',
                     border: 'rgba(245, 158, 11, 0.65)',
                     badgeText: `Updating → ${remoteShort} (${liveShort} live)`,
-                    headline: `Pages CDN at ${liveShort}, awaiting ${remoteShort} (tab is on ${loadedShort})`,
+                    headline: `${cdnLabel} at ${liveShort}, awaiting ${remoteShort} (tab is on ${loadedShort})`,
                     severity: 'warn'
                 };
             }
@@ -665,7 +706,7 @@
                     dot: '#3b82f6',
                     border: 'rgba(59, 130, 246, 0.75)',
                     badgeText: `Update ${liveShort} Live · Reload`,
-                    headline: `New commit ${liveShort} is live on GitHub Pages (this tab is on ${loadedShort})${extraNote}`,
+                    headline: `New commit ${liveShort} is live on ${cdnLabel} (this tab is on ${loadedShort})${extraNote}`,
                     severity: 'update'
                 };
             }
@@ -962,6 +1003,7 @@
             if (clearUsageBtn) {
                 clearUsageBtn.onclick = () => {
                     if (window.TVGitHubQuotaTracker) window.TVGitHubQuotaTracker.clear();
+                    if (window.TVHfQuotaTracker) window.TVHfQuotaTracker.clear();
                     this._updateUsageCardInPlace();
                 };
             }
@@ -1066,17 +1108,22 @@
                                 : `<span style="color:var(--p-mut);margin-left:4px;">· Live${live.run_number ? ` #${escapeHtml(live.run_number)}` : ''}</span>`}
                         </div>
 
-                        <span class="cbs-k">GitHub:</span>
+                        <span class="cbs-k">${getActiveCdn() === 'hf' ? 'HF Space:' : 'GitHub:'}</span>
                         <div class="cbs-v" title="${escapeHtml(remote.message || '')}">
-                            ${remote.short_sha
-                                ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
-                                : '<code style="color:var(--p-mut);">—</code>'}
-                            <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · </span>
-                            ${(remote.sha && wf.head_sha && !wfMatchesGh)
-                                ? `<a href="${escapeHtml(wfWorkflowUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-warn);font-weight:600;text-decoration:underline;">${escapeHtml(wfLabel)}</a>${this._workflowDispatchToken ? ` <button id="tv-commit-pop-dispatch" type="button" class="cbs-btn" style="margin-left:4px;padding:1px 6px;font-size:10px;">▶ Run</button>` : ''}`
-                                : (wf.html_url
-                                    ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
-                                    : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`)}
+                            ${getActiveCdn() === 'hf'
+                                ? `${remote.short_sha
+                                    ? `<a href="${escapeHtml(remote.html_url || `https://huggingface.co/spaces/${getRepoSlug(this)}/commits/main`)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
+                                    : '<code style="color:var(--p-mut);">—</code>'}
+                                  <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · HF Direct</span>`
+                                : `${remote.short_sha
+                                    ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
+                                    : '<code style="color:var(--p-mut);">—</code>'}
+                                  <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : (this._hasAnyGitHubToken() ? 'Not fetched' : 'Manual (No PAT)')} · </span>
+                                  ${(remote.sha && wf.head_sha && !wfMatchesGh)
+                                      ? `<a href="${escapeHtml(wfWorkflowUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-warn);font-weight:600;text-decoration:underline;">${escapeHtml(wfLabel)}</a>${this._workflowDispatchToken ? ` <button id="tv-commit-pop-dispatch" type="button" class="cbs-btn" style="margin-left:4px;padding:1px 6px;font-size:10px;">▶ Run</button>` : ''}`
+                                      : (wf.html_url
+                                          ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
+                                          : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`)}`}
                         </div>
 
                         ${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
@@ -1121,7 +1168,7 @@
                         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;margin-bottom:7px;">
                             <label style="display:flex;flex-direction:column;gap:2px;color:var(--p-mut);">Focused
                                 <select id="tv-commit-focused-interval" class="cbs-sel">
-                                    ${[{ v: 15, label: '15s' }, { v: 30, label: '30s' }, { v: 60, label: '1m' }, { v: 90, label: '90s (Default)' }, { v: 180, label: '3m' }, { v: 300, label: '5m' }, { v: 0, label: 'Manual' }].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.focusedSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
+                                    ${[{ v: 15, label: '15s' }, { v: 30, label: '30s' }, { v: 60, label: '1m' }, { v: 90, label: this._hasAnyGitHubToken() ? '90s (Default)' : '90s' }, { v: 180, label: '3m' }, { v: 300, label: '5m' }, { v: 0, label: this._hasAnyGitHubToken() ? 'Manual' : 'Manual (No PAT default)' }].map(opt => `<option value="${opt.v}" ${Number(this.refreshConfig.focusedSec) === opt.v ? 'selected' : ''}>${opt.label}</option>`).join('')}
                                 </select>
                             </label>
                             <label style="display:flex;flex-direction:column;gap:2px;color:var(--p-mut);">Unfocused
@@ -1253,39 +1300,10 @@
         }
 
         _renderGitHubQuotaCard() {
-            const tracker = window.TVGitHubQuotaTracker;
-            if (!tracker || typeof tracker.getStats !== 'function') return '';
-            const s = tracker.getStats();
-            const h = s.header;
-            let acctMap = {};
-            try { acctMap = JSON.parse(localStorage.getItem('tv_gh_pat_accounts_v1') || '{}') || {}; } catch (_) {}
-            const activeLogin = h && h.auth && h.pat && acctMap[h.pat] && acctMap[h.pat].login ? `@${acctMap[h.pat].login}` : '';
-            const quotaLabel = h && h.auth ? (activeLogin ? `${activeLogin} · ${h.pat || 'PAT'}` : (h.pat || 'PAT')) : 'No PAT';
-            const quotaLine = (h && h.limit)
-                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${quotaLabel})`
-                : 'No headers yet';
-            const srcParts = Object.entries(s.bySrc || {}).filter(([, cnt]) => cnt > 0).map(([k, cnt]) => `${k}:${cnt}`).join(' · ') || 'none';
-            const patTags = Object.keys(s.byPat || {}).filter((t) => t && t !== 'none');
-            const distinctAccts = new Set(patTags.map((t) => acctMap[t] && acctMap[t].login).filter(Boolean));
-            const acctSummary = patTags.length > 1
-                ? (distinctAccts.size > 0
-                    ? ` · ${patTags.length} PATs (${distinctAccts.size} ${distinctAccts.size === 1 ? 'acct' : 'accts'})`
-                    : ` · ${patTags.length} PATs`)
-                : '';
-            const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? 'var(--p-err)' : ((h && h.auth) ? 'var(--p-ok)' : 'var(--p-warn)');
-
-            return `
-                <div style="margin-top:7px;font-size:10.5px;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);gap:6px;">
-                        <span>API: <b style="color:var(--p-fg);">${s.calls1m}/1m · ${s.calls1h}/1h</b>${s.savedDup > 0 ? ` <span style="color:var(--p-ok);" title="Calls avoided by in-flight & cross-tab dedup">(−${s.savedDup} dup)</span>` : ''}</span>
-                        <span style="display:inline-flex;align-items:center;gap:5px;">
-                            <button id="tv-gh-usage-details-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Details ↗</button>
-                            <button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button>
-                        </span>
-                    </div>
-                    <div style="color:${quotaColor};font-weight:600;">${escapeHtml(quotaLine)} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)}${escapeHtml(acctSummary)})</span></div>
-                </div>
-            `;
+            if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderQuotaCardHtml === 'function') {
+                return window.TVBranchSwitcher.renderQuotaCardHtml(this, escapeHtml);
+            }
+            return `<div style="margin-top:7px;display:flex;justify-content:space-between;align-items:center;font-size:10.5px;color:var(--p-mut);"><span>API Quota</span><span style="display:inline-flex;gap:5px;"><button id="tv-gh-usage-details-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Details ↗</button><button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button></span></div>`;
         }
     }
 

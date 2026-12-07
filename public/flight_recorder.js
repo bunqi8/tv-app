@@ -1796,11 +1796,45 @@
             st.events = st.events.filter(e => (now - Number(e.ts || 0)) <= 3600000).slice(-250);
             try { localStorage.setItem(KEY, JSON.stringify({ events: st.events, latestHeader: hdr, byPat: st.byPat, savedDup: st.savedDup })); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
         };
+        const HF_KEY = 'tv_hf_api_usage_v1';
+        const loadHf = () => {
+            const now = Date.now();
+            try {
+                const d = JSON.parse(localStorage.getItem(HF_KEY) || '{}');
+                return { events: Array.isArray(d.events) ? d.events.filter(e => e && (now - Number(e.ts || 0)) <= 3600000).slice(-200) : [], latestHeader: d.latestHeader || null, savedDup: Number(d.savedDup || 0) };
+            } catch (_) { return { events: [], latestHeader: null, savedDup: 0 }; }
+        };
+        const recordHf = (urlStr, method, res, saved) => {
+            const now = Date.now(), st = loadHf(), path = cleanPath(urlStr), code = res ? Number(res.status || 0) : 0;
+            if (saved) st.savedDup = (st.savedDup || 0) + 1;
+            let hdr = st.latestHeader;
+            try {
+                const rl = res && res.headers && (res.headers.get('RateLimit') || res.headers.get('ratelimit') || '');
+                const pol = res && res.headers && (res.headers.get('RateLimit-Policy') || res.headers.get('ratelimit-policy') || '');
+                const rm = rl.match(/\br=(\d+)/), tm = rl.match(/\bt=(\d+)/), qm = pol.match(/\bq=(\d+)/), wm = pol.match(/\bw=(\d+)/);
+                if (rm || qm) {
+                    hdr = { remaining: rm ? +rm[1] : null, limit: qm ? +qm[1] : 500, windowSec: wm ? +wm[1] : 300, resetAtMs: tm ? (now + (+tm[1]) * 1000) : null, updatedAtMs: now };
+                }
+            } catch (_) {}
+            if (!saved) st.events.push({ ts: now, m: method, path, st: code });
+            st.events = st.events.filter(e => (now - Number(e.ts || 0)) <= 3600000).slice(-200);
+            try { localStorage.setItem(HF_KEY, JSON.stringify({ events: st.events, latestHeader: hdr, savedDup: st.savedDup })); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
+        };
         const origFetch = window.fetch.bind(window);
         window.fetch = function (input, init) {
             const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
-            if (!urlStr || !String(urlStr).includes('api.github.com')) return origFetch(input, init);
+            if (!urlStr) return origFetch(input, init);
+            const isGh = String(urlStr).includes('api.github.com');
+            const isHf = !isGh && String(urlStr).includes('huggingface.co/api/');
+            if (!isGh && !isHf) return origFetch(input, init);
             const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+            if (isHf) {
+                const pKey = `hf|${method}|${cleanPath(urlStr)}`;
+                if (method === 'GET' && inflight.has(pKey)) { recordHf(urlStr, method, null, true); return inflight.get(pKey).then(r => r.clone()); }
+                const p = origFetch(input, init).then((res) => { recordHf(urlStr, method, res, false); return res; }, (err) => { recordHf(urlStr, method, null, false); throw err; });
+                if (method === 'GET') { inflight.set(pKey, p); p.finally(() => inflight.delete(pKey)).catch(() => {}); }
+                return p;
+            }
             let authHdr = '';
             try {
                 const h = (init && init.headers) || (input && input.headers);
@@ -1842,6 +1876,18 @@
                 const ratePerMin = events.length / Math.max(1, (now - oldest) / 60000);
                 const hdr = (latestHeader && latestHeader.resetAtMs && latestHeader.resetAtMs < now - 120000) ? null : latestHeader;
                 return { calls1h: events.length, calls15m, calls5m, calls1m, dup1h, savedDup, err403, bySrc, byPat, ratePerMin: +ratePerMin.toFixed(2), estPerHour: Math.round(ratePerMin * 60), header: hdr };
+            }
+        };
+        window.TVHfQuotaTracker = {
+            _record: (u, res) => recordHf(u, 'GET', res, false),
+            clear() { try { localStorage.removeItem(HF_KEY); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {} },
+            getDetailed() { return loadHf(); },
+            getStats() {
+                const now = Date.now(), { events, latestHeader, savedDup } = loadHf();
+                let calls1m = 0, calls5m = 0, err429 = 0;
+                events.forEach(e => { const age = now - Number(e.ts || 0); if (age <= 60000) calls1m++; if (age <= 300000) calls5m++; if (+e.st === 429) err429++; });
+                const hdr = (latestHeader && latestHeader.resetAtMs && latestHeader.resetAtMs < now - 60000) ? null : latestHeader;
+                return { calls1h: events.length, calls5m, calls1m, savedDup, err429, header: hdr };
             }
         };
     })();

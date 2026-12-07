@@ -246,10 +246,20 @@
             return 'gh';
         }
 
+        clearManifestSnapshots() {
+            try {
+                localStorage.removeItem('tv_app_ver');
+                for (let i = localStorage.length - 1; i >= 0; i--) {
+                    const k = localStorage.key(i);
+                    if (k && k.startsWith('tv_asset_manifest_snap_v1::')) localStorage.removeItem(k);
+                }
+            } catch (_) {}
+        }
+
         switchCdn(cdn) {
             const target = String(cdn || '').trim().toLowerCase() === 'hf' ? 'hf' : 'gh';
             try {
-                localStorage.removeItem('tv_app_ver');
+                this.clearManifestSnapshots();
                 localStorage.setItem('tv_app_cdn_origin', target);
                 const url = new URL(window.location.href);
                 url.searchParams.set('tv_cdn', target);
@@ -262,7 +272,7 @@
         switchToSlug(slug) {
             const clean = String(slug || '').trim();
             try {
-                localStorage.removeItem('tv_app_ver');
+                this.clearManifestSnapshots();
                 if (clean) localStorage.setItem('tv_app_preview_branch', clean);
                 else localStorage.removeItem('tv_app_preview_branch');
                 const url = new URL(window.location.href);
@@ -451,6 +461,211 @@
             return false;
         }
 
+        async fetchHfSpaceCommit(repoSlug = 'bunqi8/tv-app') {
+            const ts = Date.now();
+            try {
+                const res = await fetch(`https://huggingface.co/api/spaces/${repoSlug}/commits/main?limit=1&_=${ts}`, { cache: 'no-store' }).catch(() => null);
+                if (!res || !res.ok) return { ok: false, status: res ? res.status : 0 };
+                const arr = await res.json().catch(() => null);
+                const top = Array.isArray(arr) ? arr[0] : null;
+                if (!top || !top.id) return { ok: false, status: res.status };
+                return {
+                    ok: true,
+                    commit: {
+                        provider: 'hf',
+                        sha: String(top.id),
+                        short_sha: String(top.id).slice(0, 7),
+                        committed_at: String(top.date || ''),
+                        author: (top.authors && top.authors[0] && top.authors[0].user) || 'bunqi8',
+                        message: String(top.title || '').split('\n')[0],
+                        html_url: `https://huggingface.co/spaces/${repoSlug}/commit/${top.id}`
+                    }
+                };
+            } catch (_) {
+                return { ok: false, status: 0 };
+            }
+        }
+
+        async refreshRemoteStatus(monitor, opts = {}) {
+            const activeCdn = this.getActiveCdn();
+            const repoSlug = opts.repoSlug || 'bunqi8/tv-app';
+            const activeBranch = opts.branch || 'main';
+            const wfFile = opts.workflowFile || 'deploy.yml';
+            const force = Boolean(opts.force);
+            const sharedKey = `${activeCdn}:${repoSlug}:${activeBranch}`;
+            const GH_KEY = 'tv_gh_status_cache_v1';
+            const HF_KEY = 'tv_hf_status_cache_v1';
+
+            if (activeCdn === 'hf') {
+                let usedShared = false;
+                if (!force) {
+                    try {
+                        const sh = JSON.parse(localStorage.getItem(HF_KEY) || 'null');
+                        if (sh && sh.key === sharedKey && (Date.now() - Number(sh.ts || 0)) < 45000 && sh.remoteCommit) {
+                            monitor.remoteCommit = sh.remoteCommit;
+                            monitor.latestWorkflowRun = null;
+                            usedShared = true;
+                        }
+                    } catch (_) {}
+                }
+                if (!usedShared) {
+                    monitor.lastRemoteCheckedAt = Date.now();
+                    const hfRes = await this.fetchHfSpaceCommit(repoSlug);
+                    if (hfRes && hfRes.ok && hfRes.commit) {
+                        monitor.remoteCommit = hfRes.commit;
+                        monitor.latestWorkflowRun = null;
+                        try {
+                            localStorage.setItem(HF_KEY, JSON.stringify({ key: sharedKey, ts: Date.now(), remoteCommit: monitor.remoteCommit }));
+                        } catch (_) {}
+                    }
+                }
+                return;
+            }
+
+            if (Date.now() < monitor.rateLimitedUntil) return;
+            const tokens = await monitor._resolveGitHubTokens();
+            if (tokens.length > 0 && !monitor._hasResolvedPat) {
+                monitor._hasResolvedPat = true;
+                monitor.refreshConfig = monitor._loadRefreshConfig();
+            }
+            const ttlMs = tokens.length > 0 ? 45000 : 300000;
+            let usedShared = false;
+            if (!force) {
+                try {
+                    const sh = JSON.parse(localStorage.getItem(GH_KEY) || 'null');
+                    if (sh && sh.key === sharedKey && (Date.now() - Number(sh.ts || 0)) < ttlMs) {
+                        if (sh.remoteCommit) monitor.remoteCommit = sh.remoteCommit;
+                        if (sh.latestWorkflowRun) monitor.latestWorkflowRun = sh.latestWorkflowRun;
+                        usedShared = true;
+                        if (window.TVGitHubQuotaTracker && window.TVGitHubQuotaTracker._recordSaved) {
+                            window.TVGitHubQuotaTracker._recordSaved(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}`);
+                        }
+                    }
+                } catch (_) {}
+            }
+            if (!usedShared && (tokens.length > 0 || force)) {
+                monitor.lastRemoteCheckedAt = Date.now();
+                const { cRes, rRes } = await monitor._fetchGitHubStatusPair(tokens);
+                const isRL = (r) => r && (r.status === 429 || (r.status === 403 && r.headers && (r.headers.get('X-RateLimit-Remaining') === '0' || Number(r.headers.get('X-RateLimit-Remaining')) === 0)));
+                if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
+                    monitor.rateLimitedUntil = 0;
+                    try { localStorage.removeItem('tv_gh_build_status_rl_until'); } catch (_) {}
+                }
+                if (isRL(cRes) || isRL(rRes)) {
+                    const rst = (cRes && cRes.headers && cRes.headers.get('X-RateLimit-Reset')) || (rRes && rRes.headers && rRes.headers.get('X-RateLimit-Reset'));
+                    const rstMs = rst ? Number(rst) * 1000 : 0;
+                    monitor.rateLimitedUntil = rstMs > Date.now() ? rstMs : (Date.now() + 15 * 60 * 1000);
+                    try { localStorage.setItem('tv_gh_build_status_rl_until', String(monitor.rateLimitedUntil)); } catch (_) {}
+                }
+                if (cRes && cRes.ok) {
+                    const cJson = await cRes.json().catch(() => null);
+                    if (cJson && cJson.sha) {
+                        const msgLines = String((cJson.commit && cJson.commit.message) || '').split('\n');
+                        monitor.remoteCommit = {
+                            provider: 'gh',
+                            sha: cJson.sha,
+                            short_sha: cJson.sha.slice(0, 7),
+                            committed_at: (cJson.commit && ((cJson.commit.committer && cJson.commit.committer.date) || (cJson.commit.author && cJson.commit.author.date))) || '',
+                            author: (cJson.commit && cJson.commit.author && cJson.commit.author.name) || '',
+                            message: msgLines[0] || '',
+                            html_url: cJson.html_url || `https://github.com/${repoSlug}/commit/${cJson.sha}`
+                        };
+                    }
+                }
+                if (rRes && rRes.ok) {
+                    const rJson = await rRes.json().catch(() => null);
+                    const run = rJson && Array.isArray(rJson.workflow_runs) ? rJson.workflow_runs[0] : null;
+                    if (run) {
+                        monitor.latestWorkflowRun = {
+                            id: run.id,
+                            run_number: run.run_number,
+                            status: run.status,
+                            conclusion: run.conclusion,
+                            head_sha: run.head_sha,
+                            short_sha: String(run.head_sha || '').slice(0, 7),
+                            created_at: run.created_at,
+                            updated_at: run.updated_at,
+                            html_url: run.html_url
+                        };
+                    }
+                }
+                try {
+                    localStorage.setItem(GH_KEY, JSON.stringify({ key: sharedKey, ts: Date.now(), remoteCommit: monitor.remoteCommit, latestWorkflowRun: monitor.latestWorkflowRun }));
+                } catch (_) {}
+                const rc = monitor.remoteCommit;
+                const wfNow = monitor.latestWorkflowRun;
+                const ld = monitor.loadedBuild;
+                const wfMatches = Boolean(wfNow && wfNow.head_sha && rc && rc.sha && wfNow.head_sha === rc.sha);
+                const ageMs = (rc && rc.committed_at) ? (Date.now() - Date.parse(rc.committed_at)) : 0;
+                if (rc && rc.sha && ld && ld.sha && rc.sha !== ld.sha && !wfMatches && ageMs >= 45000 && monitor._workflowDispatchToken) {
+                    monitor._dispatchWorkflowRun(rc.sha, true);
+                }
+            }
+            void wfFile;
+        }
+
+        renderQuotaCardHtml(monitor, escapeHtml) {
+            const activeCdn = this.getActiveCdn();
+            const tracker = window.TVGitHubQuotaTracker;
+            const hfTracker = window.TVHfQuotaTracker;
+            if (!tracker && !hfTracker) return '';
+            const s = (tracker && typeof tracker.getStats === 'function') ? tracker.getStats() : { calls1m: 0, calls1h: 0, savedDup: 0, bySrc: {}, byPat: {}, header: null };
+            const hfS = (hfTracker && typeof hfTracker.getStats === 'function') ? hfTracker.getStats() : { calls1m: 0, calls5m: 0, calls1h: 0, savedDup: 0, header: null };
+
+            if (activeCdn === 'hf') {
+                const h = hfS.header;
+                const quotaLine = (h && h.limit)
+                    ? `${Number(h.remaining ?? h.limit).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${Math.round((h.windowSec || 300) / 60)}m window)`
+                    : 'No HF limit header yet';
+                const qColor = (h && h.remaining !== null && h.remaining <= 20) ? 'var(--p-err)' : 'var(--p-ok)';
+                const ghExtra = s.calls1h > 0 ? `GH:${s.calls1h}/1h` : 'GH status: paused';
+                return `
+                    <div style="margin-top:7px;font-size:10.5px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);gap:6px;">
+                            <span>HF API: <b style="color:var(--p-fg);">${hfS.calls1m}/1m · ${hfS.calls1h}/1h</b>${hfS.savedDup > 0 ? ` <span style="color:var(--p-ok);">(-${hfS.savedDup} dup)</span>` : ''}</span>
+                            <span style="display:inline-flex;align-items:center;gap:5px;">
+                                <button id="tv-gh-usage-details-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Details ↗</button>
+                                <button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button>
+                            </span>
+                        </div>
+                        <div style="color:${qColor};font-weight:600;">${escapeHtml(quotaLine)} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(ghExtra)})</span></div>
+                    </div>
+                `;
+            }
+
+            const h = s.header;
+            let acctMap = {};
+            try { acctMap = JSON.parse(localStorage.getItem('tv_gh_pat_accounts_v1') || '{}') || {}; } catch (_) {}
+            const activeLogin = h && h.auth && h.pat && acctMap[h.pat] && acctMap[h.pat].login ? `@${acctMap[h.pat].login}` : '';
+            const quotaLabel = h && h.auth ? (activeLogin ? `${activeLogin} · ${h.pat || 'PAT'}` : (h.pat || 'PAT')) : 'No PAT';
+            const hasPat = monitor && typeof monitor._hasAnyGitHubToken === 'function' ? monitor._hasAnyGitHubToken() : false;
+            const quotaLine = (h && h.limit)
+                ? `${Number(h.remaining).toLocaleString()} / ${Number(h.limit).toLocaleString()} (${quotaLabel})`
+                : (hasPat ? 'No headers yet (PAT configured)' : 'No headers yet (No PAT · Manual default)');
+            const srcParts = Object.entries(s.bySrc || {}).filter(([, cnt]) => cnt > 0).map(([k, cnt]) => `${k}:${cnt}`).join(' · ') || 'none';
+            const patTags = Object.keys(s.byPat || {}).filter((t) => t && t !== 'none');
+            const distinctAccts = new Set(patTags.map((t) => acctMap[t] && acctMap[t].login).filter(Boolean));
+            const acctSummary = patTags.length > 1
+                ? (distinctAccts.size > 0
+                    ? ` · ${patTags.length} PATs (${distinctAccts.size} ${distinctAccts.size === 1 ? 'acct' : 'accts'})`
+                    : ` · ${patTags.length} PATs`)
+                : '';
+            const quotaColor = (h && h.remaining !== null && h.remaining <= 10) ? 'var(--p-err)' : ((h && h.auth) ? 'var(--p-ok)' : 'var(--p-warn)');
+
+            return `
+                <div style="margin-top:7px;font-size:10.5px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;color:var(--p-mut);gap:6px;">
+                        <span>API: <b style="color:var(--p-fg);">${s.calls1m}/1m · ${s.calls1h}/1h</b>${s.savedDup > 0 ? ` <span style="color:var(--p-ok);" title="Calls avoided by in-flight & cross-tab dedup">(−${s.savedDup} dup)</span>` : ''}</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;">
+                            <button id="tv-gh-usage-details-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Details ↗</button>
+                            <button id="tv-gh-usage-clear-btn" type="button" class="cbs-btn" style="padding:1px 6px;font-size:10px;">Reset</button>
+                        </span>
+                    </div>
+                    <div style="color:${quotaColor};font-weight:600;">${escapeHtml(quotaLine)} <span style="color:var(--p-mut);font-weight:400;">(${escapeHtml(srcParts)}${escapeHtml(acctSummary)})</span></div>
+                </div>
+            `;
+        }
+
         renderBuildAlertBanner(monitor, st, loaded, live, remote, wf, helpers = {}) {
             const b = monitor && monitor.alertBanner;
             if (!b) return;
@@ -461,11 +676,16 @@
             b.style.display = 'flex';
             b.style.animation = 'none';
             b.style.border = 'none';
+            const isHf = this.getActiveCdn() === 'hf';
             const wfMatchesRemote = Boolean(wf && wf.head_sha && remote && remote.sha && wf.head_sha === remote.sha);
             const wfMatchesLive = Boolean(wf && wf.head_sha && live && live.sha && wf.head_sha === live.sha);
             const showBuildRun = st.kind === 'reload_needed' ? (wfMatchesRemote || wfMatchesLive) : wfMatchesRemote;
-            const buildPageUrl = (showBuildRun && wf.html_url) || remote.html_url || live.html_url || `https://github.com/${repoSlug}/actions`;
-            const buildLinkLabel = (showBuildRun && wf.run_number) ? `↗ Build #${escapeHtml(wf.run_number)}` : (showBuildRun ? '↗ Build' : '↗ Actions');
+            const buildPageUrl = isHf
+                ? ((remote && remote.html_url) || `https://huggingface.co/spaces/${repoSlug}/tree/main`)
+                : ((showBuildRun && wf.html_url) || remote.html_url || live.html_url || `https://github.com/${repoSlug}/actions`);
+            const buildLinkLabel = isHf
+                ? '↗ HF Space'
+                : ((showBuildRun && wf.run_number) ? `↗ Build #${escapeHtml(wf.run_number)}` : (showBuildRun ? '↗ Build' : '↗ Actions'));
             const buildLinkHtml = `<a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" title="Open build page in new tab" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">${buildLinkLabel}</a>`;
             const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>`;
             const closeBtnHtml = (t = 'Dismiss') => `<button id="tv-commit-banner-close" type="button" title="${t}" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>`;
