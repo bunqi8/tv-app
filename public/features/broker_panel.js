@@ -161,9 +161,9 @@
                     align-items: center;
                     justify-content: space-between;
                     gap: 10px;
-                    padding: 6px 14px;
+                    padding: 5px 14px;
                     min-block-size: 38px;
-                    flex-wrap: wrap;
+                    flex-wrap: nowrap;
                     box-sizing: border-box;
                 }
                 .tv-bp-acc-group {
@@ -171,13 +171,15 @@
                     align-items: center;
                     gap: 6px;
                     min-inline-size: 0;
-                    flex-wrap: wrap;
+                    flex-shrink: 0;
+                    flex-wrap: nowrap;
                 }
                 .tv-bp-toolbar {
                     display: flex;
                     align-items: center;
                     gap: 6px;
-                    flex-wrap: wrap;
+                    flex-shrink: 0;
+                    flex-wrap: nowrap;
                 }
                 .tv-bp-sep {
                     inline-size: 1px;
@@ -203,7 +205,7 @@
                     font-size: 12px;
                     font-weight: 600;
                     cursor: pointer;
-                    max-width: clamp(190px, 30vw, 360px);
+                    max-width: clamp(160px, 21vw, 275px);
                     text-overflow: ellipsis;
                 }
                 .tv-bp-btn {
@@ -249,30 +251,33 @@
                 .tv-bp-kpis {
                     display: flex;
                     align-items: center;
-                    gap: 16px;
-                    padding: 6px 14px;
+                    gap: 12px;
+                    padding: 0 4px 0 10px;
+                    flex: 1 1 0;
+                    min-width: 0;
                     overflow-x: auto;
                     scrollbar-width: none;
                     box-sizing: border-box;
+                    white-space: nowrap;
                 }
                 .tv-bp-kpis::-webkit-scrollbar { display: none; }
                 .tv-bp-kpi {
                     display: flex;
                     flex-direction: column;
-                    gap: 1px;
+                    gap: 0px;
                     flex-shrink: 0;
                 }
                 .tv-bp-kpi-lbl {
-                    font-size: 10px;
+                    font-size: 9.5px;
                     font-weight: 500;
                     letter-spacing: 0.02em;
-                    line-height: 1.15;
+                    line-height: 1.1;
                 }
                 .tv-bp-kpi-val {
-                    font-size: 12px;
+                    font-size: 11.5px;
                     font-weight: 600;
                     font-variant-numeric: tabular-nums;
-                    line-height: 1.25;
+                    line-height: 1.2;
                 }
                 #tv-bp-exit-ticker-bar {
                     display: grid;
@@ -603,13 +608,20 @@
                         padding: 5px 8px;
                         gap: 6px;
                     }
+                    .tv-bp-hdr-bar:has(.tv-bp-kpis-mob-open) {
+                        flex-wrap: wrap;
+                    }
                     .tv-bp-kpis {
                         display: none;
+                        order: 3;
+                        flex: 0 0 100%;
                         width: 100%;
                         flex-wrap: nowrap;
                         overflow-x: auto;
                         gap: 12px;
                         padding: 5px 8px;
+                        border-left: none !important;
+                        border-top: 1px solid rgba(128,128,128,0.18);
                         scrollbar-width: none;
                         -webkit-overflow-scrolling: touch;
                     }
@@ -1874,46 +1886,10 @@
                 `;
             }
             const showExitBar = Boolean(isConfirmingExit && !isExitingAcc && hasOpen);
-            const exitTickerBarHtml = showExitBar ? (() => {
-                const chipCss = (on, col) => `height:22px;min-block-size:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.10)' : 'rgba(242,54,69,0.10)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:600;cursor:pointer;flex-shrink:0;`;
-                const multiTicker = allTickers.length > 1;
-                const chips = multiTicker ? allTickers.map((sym) => {
-                    const on = exitSelSet.has(sym);
-                    const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
-                    return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cnt}</span></button>`;
-                }).join('') : '';
-                const selPnlCol = selPnl > 0.004 ? '#089981' : (selPnl < -0.004 ? '#f23645' : theme.muted);
-                const selPnlHtml = (selPosCnt > 0)
-                    ? `<span style="font-size:11px;font-weight:700;color:${selPnlCol};font-variant-numeric:tabular-nums;flex-shrink:0;">Est. ${fmtSignedMoney(selPnl, snap.currencySym)}</span>`
-                    : '';
-                const leftHtml = multiTicker
-                    ? `
-                        <span style="font-size:11px;font-weight:600;color:${theme.muted};flex-shrink:0;">Close (${exitSelSet.size}/${allTickers.length})</span>
-                        <span class="tv-bp-sep" style="background:${theme.border};"></span>
-                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
-                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
-                        ${chips}
-                        ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
-                    `
-                    : `
-                        <span style="font-size:11px;font-weight:600;color:${theme.text};flex-shrink:0;">Close ${escHtml(allTickers[0] || 'All')} (${selTotalCnt} ${openCnt > 0 ? 'pos' : 'ord'})</span>
-                        ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
-                    `;
-                const confirmBtnLabel = selTotalCnt > 0
-                    ? (openCnt > 0 ? `Confirm Exit (${selTotalCnt})` : `Confirm Cancel (${selTotalCnt})`)
-                    : 'Select Ticker';
-                return `
-                    <div id="tv-bp-exit-ticker-bar" data-open="true" class="${this._suppressExitBarEntry ? 'tv-bp-exit-no-anim' : ''}" style="background:${theme.subBg};border-top-color:${theme.border};">
-                        <div class="tv-bp-exit-bar-inner">
-                            <div class="tv-bp-exit-left">${leftHtml}</div>
-                            <div class="tv-bp-exit-right" role="group" aria-label="Confirm Exit">
-                                <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="height:24px;min-block-size:24px;background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.45' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${confirmBtnLabel}</button>
-                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="height:24px;min-block-size:24px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">Cancel</button>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            })() : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.subBg};"><div class="tv-bp-exit-bar-inner"></div></div>`;
+            const exitDrawerInnerHtml = showExitBar ? this.renderExitDrawerInnerHtml(brokerKey, snap, theme) : '';
+            const exitTickerBarHtml = showExitBar
+                ? `<div id="tv-bp-exit-ticker-bar" data-open="true" class="${this._suppressExitBarEntry ? 'tv-bp-exit-no-anim' : ''}" style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};border-top-color:${theme.border};"><div class="tv-bp-exit-bar-inner">${exitDrawerInnerHtml}</div></div>`
+                : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};"><div class="tv-bp-exit-bar-inner"></div></div>`;
 
             let controlsRight = '';
             if (brokerKey === 'mt5') {
@@ -1940,6 +1916,32 @@
             }
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
+            const kpisStripHtml = brokerKey !== 'fyers' ? (() => {
+                const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
+                    ? window.TVPropAudit.computeAccountHistoryTotals(snap.history)
+                    : null;
+                const htProfCol = ht && ht.hasHistory ? (ht.netProfit >= 0 ? '#089981' : '#f23645') : theme.muted;
+                const htSwpCol = ht && ht.hasHistory ? (ht.swap >= 0 ? (ht.swap > 0 ? '#089981' : theme.text) : '#f23645') : theme.muted;
+                const htComCol = ht && ht.hasHistory ? (ht.commission < 0 ? '#f23645' : theme.text) : theme.muted;
+                const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'Sync history to populate';
+                return `
+                    <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-left:1px solid ${theme.border};">
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free Margin</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin Lvl</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
+                        ${brokerKey === 'mt5' ? `
+                            <span class="tv-bp-sep" style="background:${theme.border};height:18px;"></span>
+                            <div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>
+                            <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
+                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
+                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
+                        ` : ''}
+                    </div>
+                `;
+            })() : '';
 
             return `
                 <div class="tv-bp-header" style="background:${theme.bg};border-bottom:1px solid ${theme.border};">
@@ -1958,6 +1960,8 @@
                             ` : (tAcc && brokerKey === 'mt5' ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
                         </div>
 
+                        ${kpisStripHtml}
+
                         <div class="tv-bp-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Account Actions">
                             ${brokerKey !== 'fyers' ? `
                                 <button type="button" aria-expanded="${this.mobileDetailsOpen ? 'true' : 'false'}" class="tv-bp-btn tv-bp-mob-kpis-btn" title="Show / Hide full account details" style="background:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.12)' : 'transparent'};color:${this.mobileDetailsOpen ? theme.accent : theme.text};border-color:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.4)' : theme.border};">
@@ -1971,34 +1975,63 @@
                     </div>
 
                     ${exitTickerBarHtml}
-                    ${brokerKey !== 'fyers' ? (() => {
-                        const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
-                            ? window.TVPropAudit.computeAccountHistoryTotals(snap.history)
-                            : null;
-                        const htProfCol = ht && ht.hasHistory ? (ht.netProfit >= 0 ? '#089981' : '#f23645') : theme.muted;
-                        const htSwpCol = ht && ht.hasHistory ? (ht.swap >= 0 ? (ht.swap > 0 ? '#089981' : theme.text) : '#f23645') : theme.muted;
-                        const htComCol = ht && ht.hasHistory ? (ht.commission < 0 ? '#f23645' : theme.text) : theme.muted;
-                        const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'Sync history to populate';
-                        return `
-                        <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-top:1px solid ${theme.border};background:${theme.subBg};">
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free Margin</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin Lvl</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
-                            ${brokerKey === 'mt5' ? `
-                                <span class="tv-bp-sep" style="background:${theme.border};height:20px;"></span>
-                                <div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>
-                                <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
-                                <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
-                                <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
-                            ` : ''}
-                        </div>
-                    `;
-                    })() : ''}
                 </div>
                 ${this.renderPropGuardStripHtml(brokerKey, snap, theme)}
+            `;
+        }
+
+        renderExitDrawerInnerHtml(brokerKey, snap, theme) {
+            const targetId = snap.targetAccount ? String(snap.targetAccount.id || snap.targetAccount.fy_id || '') : '';
+            const exitKey = `exit_acc:${brokerKey}:${targetId}`;
+            const openCnt = snap.positions.length;
+            const allItems = [...snap.positions, ...snap.orders];
+            const allTickers = Array.from(new Set(allItems.map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
+            let exitSelSet = this.exitSelectedTickers.get(exitKey);
+            if (!exitSelSet) {
+                exitSelSet = new Set(allTickers);
+                this.exitSelectedTickers.set(exitKey, exitSelSet);
+            } else {
+                for (const s of Array.from(exitSelSet)) { if (!allTickers.includes(s)) exitSelSet.delete(s); }
+            }
+            const selItems = allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || '')));
+            const selTotalCnt = selItems.length;
+            const selPosCnt = snap.positions.filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || ''))).length;
+            const selPnl = snap.positions
+                .filter(p => exitSelSet.has(cleanSymName(p.symbol || p.ticker || '')))
+                .reduce((acc, p) => acc + (brokerKey === 'mt5' ? (this.estimateMt5PosLivePnl(p, targetId).pnl || 0) : Number(p.profit || 0)), 0);
+            const chipCss = (on, col) => `height:22px;min-block-size:22px;padding:0 9px;border-radius:999px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:600;cursor:pointer;flex-shrink:0;`;
+            const multiTicker = allTickers.length > 1;
+            const chips = multiTicker ? allTickers.map((sym) => {
+                const on = exitSelSet.has(sym);
+                const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
+                return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cnt}</span></button>`;
+            }).join('') : '';
+            const selPnlCol = selPnl > 0.004 ? '#089981' : (selPnl < -0.004 ? '#f23645' : theme.muted);
+            const selPnlHtml = (selPosCnt > 0)
+                ? `<span style="font-size:11px;font-weight:700;color:${selPnlCol};font-variant-numeric:tabular-nums;flex-shrink:0;">Est. ${fmtSignedMoney(selPnl, snap.currencySym)}</span>`
+                : '';
+            const leftHtml = multiTicker
+                ? `
+                    <span style="font-size:11px;font-weight:600;color:${theme.muted};flex-shrink:0;">Close (${exitSelSet.size}/${allTickers.length})</span>
+                    <span class="tv-bp-sep" style="background:${theme.border};"></span>
+                    <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
+                    <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
+                    ${chips}
+                    ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
+                `
+                : `
+                    <span style="font-size:11px;font-weight:600;color:${theme.text};flex-shrink:0;">Close ${escHtml(allTickers[0] || 'All')} (${selTotalCnt} ${openCnt > 0 ? 'pos' : 'ord'})</span>
+                    ${selPnlHtml ? `<span class="tv-bp-sep" style="background:${theme.border};"></span>${selPnlHtml}` : ''}
+                `;
+            const confirmBtnLabel = selTotalCnt > 0
+                ? (openCnt > 0 ? `Confirm Exit (${selTotalCnt})` : `Confirm Cancel (${selTotalCnt})`)
+                : 'Select Ticker';
+            return `
+                <div class="tv-bp-exit-left">${leftHtml}</div>
+                <div class="tv-bp-exit-right" role="group" aria-label="Confirm Exit">
+                    <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="height:24px;min-block-size:24px;background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.45' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${confirmBtnLabel}</button>
+                    <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="height:24px;min-block-size:24px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">Cancel</button>
+                </div>
             `;
         }
 
@@ -3406,13 +3439,138 @@
                 }
             };
 
+            const syncExitRowDimming = (exKey) => {
+                const selSet = exKey && this.confirmActionKey === exKey ? this.exitSelectedTickers.get(exKey) : null;
+                slot.querySelectorAll('tr.tv-bp-pos-row, tr.tv-bp-ord-row').forEach((tr) => {
+                    const sym = cleanSymName(tr.getAttribute('data-symbol') || '');
+                    tr.style.opacity = (selSet && sym && !selSet.has(sym)) ? '0.38' : '';
+                });
+            };
+
+            const bindExitBarControls = (barEl) => {
+                if (!barEl) return;
+                barEl.querySelectorAll('.tv-bp-exit-tick-all').forEach((btn) => {
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        const key = btn.getAttribute('data-exit-key');
+                        const snapNow = this.getBrokerSnapshot(brokerKey);
+                        const syms = Array.from(new Set([...snapNow.positions, ...snapNow.orders].map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
+                        if (key) this.exitSelectedTickers.set(key, new Set(syms));
+                        updateExitDrawerInPlace(key);
+                    };
+                });
+                barEl.querySelectorAll('.tv-bp-exit-tick-none').forEach((btn) => {
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        const key = btn.getAttribute('data-exit-key');
+                        if (key) this.exitSelectedTickers.set(key, new Set());
+                        updateExitDrawerInPlace(key);
+                    };
+                });
+                barEl.querySelectorAll('.tv-bp-exit-tick-chip').forEach((btn) => {
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        const key = btn.getAttribute('data-exit-key');
+                        const sym = cleanSymName(btn.getAttribute('data-ticker') || '');
+                        if (!key || !sym) return;
+                        let set = this.exitSelectedTickers.get(key);
+                        if (!set) {
+                            set = new Set();
+                            this.exitSelectedTickers.set(key, set);
+                        }
+                        if (set.has(sym)) set.delete(sym);
+                        else set.add(sym);
+                        updateExitDrawerInPlace(key);
+                    };
+                });
+                barEl.querySelectorAll('.tv-bp-confirm-cancel').forEach((btn) => {
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        closeExitDrawerSmoothly(this.confirmActionKey);
+                    };
+                });
+                barEl.querySelectorAll('.tv-bp-exit-confirm').forEach((btn) => {
+                    btn.onclick = (e) => {
+                        e.stopPropagation();
+                        const exKey = btn.getAttribute('data-confirm-key') || `exit_acc:${brokerKey}:${btn.getAttribute('data-account')}`;
+                        const selSet = this.exitSelectedTickers.get(exKey);
+                        const selArr = selSet ? Array.from(selSet) : null;
+                        this.confirmActionKey = null;
+                        this.exitSelectedTickers.delete(exKey);
+                        this.executeExitAccountTrades(brokerKey, btn.getAttribute('data-account'), selArr);
+                    };
+                });
+            };
+
+            const updateExitDrawerInPlace = (exKey) => {
+                const snapNow = this.getBrokerSnapshot(brokerKey);
+                const themeNow = this.getTheme();
+                const barEl = slot.querySelector('#tv-bp-exit-ticker-bar');
+                const innerEl = barEl && barEl.querySelector('.tv-bp-exit-bar-inner');
+                if (!barEl || !innerEl) {
+                    this._suppressExitBarEntry = true;
+                    this.renderOrPatch(brokerKey, true);
+                    return;
+                }
+                const leftEl = innerEl.querySelector('.tv-bp-exit-left');
+                const prevScrollLeft = leftEl ? leftEl.scrollLeft : 0;
+                innerEl.innerHTML = this.renderExitDrawerInnerHtml(brokerKey, snapNow, themeNow);
+                const nextLeft = innerEl.querySelector('.tv-bp-exit-left');
+                if (nextLeft && prevScrollLeft > 0) nextLeft.scrollLeft = prevScrollLeft;
+                bindExitBarControls(barEl);
+                syncExitRowDimming(exKey);
+                const activeSubNow = this.subTabs[brokerKey] || 'positions';
+                this.structSigByBroker.set(brokerKey, this.computeStructureSignature(brokerKey, snapNow, activeSubNow));
+            };
+
+            const openExitDrawerSmoothly = (exKey) => {
+                this.confirmActionKey = exKey;
+                if (exKey && exKey.startsWith('exit_acc:')) this.exitSelectedTickers.delete(exKey);
+                const snapNow = this.getBrokerSnapshot(brokerKey);
+                const themeNow = this.getTheme();
+                const barEl = slot.querySelector('#tv-bp-exit-ticker-bar');
+                const innerEl = barEl && barEl.querySelector('.tv-bp-exit-bar-inner');
+                if (!barEl || !innerEl) {
+                    this._suppressExitBarEntry = false;
+                    this.renderOrPatch(brokerKey, true);
+                    return;
+                }
+                const armEl = slot.querySelector('.tv-bp-exit-arm');
+                if (armEl) {
+                    armEl.setAttribute('aria-expanded', 'true');
+                    armEl.classList.add('tv-bp-exit-arm-active');
+                    armEl.style.background = 'rgba(242,54,69,0.18)';
+                    armEl.style.borderColor = '#f23645';
+                    const carets = armEl.querySelectorAll('span');
+                    if (carets.length > 1) carets[carets.length - 1].textContent = '▴';
+                }
+                innerEl.innerHTML = this.renderExitDrawerInnerHtml(brokerKey, snapNow, themeNow);
+                bindExitBarControls(barEl);
+                syncExitRowDimming(exKey);
+                const activeSubNow = this.subTabs[brokerKey] || 'positions';
+                this.structSigByBroker.set(brokerKey, this.computeStructureSignature(brokerKey, snapNow, activeSubNow));
+                barEl.classList.remove('tv-bp-exit-no-anim');
+                barEl.removeAttribute('data-open');
+                barEl.hidden = false;
+                barEl.style.borderTopColor = 'transparent';
+                void barEl.offsetHeight;
+                const openFrame = () => {
+                    if (this.confirmActionKey !== exKey) return;
+                    barEl.setAttribute('data-open', 'true');
+                    barEl.style.borderTopColor = themeNow.border;
+                };
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(openFrame);
+                else openFrame();
+            };
+
             // Inline confirmation arm / cancel / ticker selection / execute (zero browser popups!)
             slot.querySelectorAll('.tv-bp-confirm-arm, .tv-bp-exit-arm').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
                     const key = btn.getAttribute('data-confirm-key');
-                    if (btn.classList.contains('tv-bp-exit-arm') && key && this.confirmActionKey === key) {
-                        closeExitDrawerSmoothly(key);
+                    if (btn.classList.contains('tv-bp-exit-arm') && key && key.startsWith('exit_acc:')) {
+                        if (this.confirmActionKey === key) closeExitDrawerSmoothly(key);
+                        else openExitDrawerSmoothly(key);
                         return;
                     }
                     if (key && key.startsWith('exit_acc:')) this.exitSelectedTickers.delete(key);
@@ -3421,49 +3579,11 @@
                     this.renderOrPatch(brokerKey, true);
                 };
             });
-            slot.querySelectorAll('.tv-bp-exit-tick-all').forEach((btn) => {
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    const key = btn.getAttribute('data-exit-key');
-                    const syms = Array.from(new Set([...snap.positions, ...snap.orders].map(it => cleanSymName(it.symbol || it.ticker || '')).filter(Boolean)));
-                    if (key) this.exitSelectedTickers.set(key, new Set(syms));
-                    this._suppressExitBarEntry = true;
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
-            slot.querySelectorAll('.tv-bp-exit-tick-none').forEach((btn) => {
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    const key = btn.getAttribute('data-exit-key');
-                    if (key) this.exitSelectedTickers.set(key, new Set());
-                    this._suppressExitBarEntry = true;
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
-            slot.querySelectorAll('.tv-bp-exit-tick-chip').forEach((btn) => {
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    const key = btn.getAttribute('data-exit-key');
-                    const sym = cleanSymName(btn.getAttribute('data-ticker') || '');
-                    if (!key || !sym) return;
-                    let set = this.exitSelectedTickers.get(key);
-                    if (!set) {
-                        set = new Set();
-                        this.exitSelectedTickers.set(key, set);
-                    }
-                    if (set.has(sym)) set.delete(sym);
-                    else set.add(sym);
-                    this._suppressExitBarEntry = true;
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
+            bindExitBarControls(slot.querySelector('#tv-bp-exit-ticker-bar'));
             slot.querySelectorAll('.tv-bp-confirm-cancel').forEach((btn) => {
+                if (btn.closest('#tv-bp-exit-ticker-bar')) return;
                 btn.onclick = (e) => {
                     e.stopPropagation();
-                    if (btn.closest('#tv-bp-exit-ticker-bar') && this.confirmActionKey && this.confirmActionKey.startsWith('exit_acc:')) {
-                        closeExitDrawerSmoothly(this.confirmActionKey);
-                        return;
-                    }
                     this.confirmActionKey = null;
                     this.renderOrPatch(brokerKey, true);
                 };
@@ -3474,17 +3594,6 @@
                     closeExitDrawerSmoothly(this.confirmActionKey);
                 }
             };
-            slot.querySelectorAll('.tv-bp-exit-confirm').forEach((btn) => {
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    const exKey = btn.getAttribute('data-confirm-key') || `exit_acc:${brokerKey}:${btn.getAttribute('data-account')}`;
-                    const selSet = this.exitSelectedTickers.get(exKey);
-                    const selArr = selSet ? Array.from(selSet) : null;
-                    this.confirmActionKey = null;
-                    this.exitSelectedTickers.delete(exKey);
-                    this.executeExitAccountTrades(brokerKey, btn.getAttribute('data-account'), selArr);
-                };
-            });
 
             slot.querySelectorAll('.tv-bp-subtab').forEach((btn) => {
                 btn.onclick = () => {
