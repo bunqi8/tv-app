@@ -48,11 +48,10 @@
                     const st = iframeDoc.createElement('style');
                     st.id = 'tv-alerts-toolbar-css';
                     st.textContent = `
-                        #${this._toolbarWrapId} { display: inline-flex; align-items: center; }
-                        #${this._toolbarBtnId} { gap: 2px; padding: 0 8px 0 4px; }
+                        #${this._toolbarWrapId} { display: inline-flex; align-items: center; height: 100%; }
                         #${this._toolbarBtnId} .tv-alerts-btn-text { display: inline-block; }
                         @media (max-width: 767px) {
-                            #${this._toolbarBtnId} { padding: 0 4px !important; gap: 0 !important; }
+                            #${this._toolbarBtnId}.withText-ptpAHg8E { padding-right: 5px !important; padding-left: 5px !important; }
                             #${this._toolbarBtnId} .tv-alerts-btn-text { display: none !important; }
                         }
                     `;
@@ -72,7 +71,7 @@
                     <div class="separatorWrap-MBOVGQRI" id="${this._toolbarWrapId}-sep"><div class="separator-xVhBjD5m separator-MBOVGQRI"></div></div>
                     <div class="group-MBOVGQRI" id="${this._toolbarWrapId}">
                         <div class="wrap-n5bmFxyX">
-                            <button aria-label="Alert Hub (Telegram &amp; Urgent Calls)" data-role="button" data-tv-tooltip="Alert Hub (Telegram &amp; Urgent Calls)" tabindex="-1" type="button"
+                            <button aria-label="Alert Hub (Telegram &amp; Urgent Calls)" data-role="button" data-tooltip="Alert Hub (Telegram &amp; Urgent Calls)" tabindex="-1" type="button"
                                 class="button-OhqNVIYA button-ptpAHg8E withText-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S"
                                 id="${this._toolbarBtnId}">
                                 <span role="img" class="icon-GwQQdU8S" aria-hidden="true">${svgIcon}</span>

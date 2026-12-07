@@ -1722,7 +1722,6 @@
                     : '';
                 controlsRight = `
                     ${algoBtnHtml}
-                    <button type="button" class="tv-bp-btn tv-bp-alerts-hub" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Configure Telegram Bot, Urgent Calls &amp; Alert Hub">🔔 Alerts</button>
                     <button type="button" class="tv-bp-btn tv-bp-refresh" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Refresh positions & orders">↻ Sync</button>
                     ${exitBtnHtml}
                 `;
@@ -1734,10 +1733,7 @@
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'fyers') {
-                controlsRight = `
-                    <button type="button" class="tv-bp-btn tv-bp-alerts-hub" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Configure Telegram Bot, Urgent Calls &amp; Alert Hub">🔔 Alerts</button>
-                    <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;">Manage Fyers Session</button>
-                `;
+                controlsRight = `<button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;">Manage Fyers Session</button>`;
             }
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
@@ -3144,14 +3140,6 @@
                     this._syncInspectQuoteLoop();
                 };
             }
-
-            slot.querySelectorAll('.tv-bp-alerts-hub').forEach((btn) => {
-                btn.onclick = () => {
-                    if (window.TVAlertsHub && typeof window.TVAlertsHub.openModal === 'function') {
-                        window.TVAlertsHub.openModal();
-                    }
-                };
-            });
 
             const refreshBtn = slot.querySelector('.tv-bp-refresh');
             if (refreshBtn && window.MT5API && snap.targetAccount) {
