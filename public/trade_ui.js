@@ -1402,97 +1402,45 @@
                 /* UNIFIED ON-CHART TRADING DOCK & 2-TIER MINI DOM (Exact-Limit Mode) */
                 .tv-dock-card {
                     display: inline-flex !important;
-                    flex-direction: row !important;
-                    align-items: stretch !important;
-                    pointer-events: auto !important;
-                    border-radius: 10px !important;
-                    border: 1px solid rgba(15, 23, 42, 0.10) !important;
-                    background: rgba(255, 255, 255, 0.88) !important;
-                    backdrop-filter: blur(8px) !important;
-                    -webkit-backdrop-filter: blur(8px) !important;
-                    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.07) !important;
-                    opacity: 0.96 !important;
-                    padding: 4px !important;
-                    gap: 5px !important;
-                    box-sizing: border-box !important;
-                    position: relative !important;
-                    font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif !important;
-                    transition: opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
-                }
-                .tv-dock-card:hover,
-                .tv-dock-card:focus-within {
-                    opacity: 1 !important;
-                    background: rgba(255, 255, 255, 0.97) !important;
-                    border-color: rgba(15, 23, 42, 0.15) !important;
-                    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.11) !important;
-                }
-                .tv-dock-card.tv-dock-dark {
-                    border-color: rgba(255, 255, 255, 0.12) !important;
-                    background: rgba(24, 28, 38, 0.88) !important;
-                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
-                }
-                .tv-dock-card.tv-dock-dark:hover,
-                .tv-dock-card.tv-dock-dark:focus-within {
-                    opacity: 1 !important;
-                    background: rgba(28, 33, 44, 0.97) !important;
-                    border-color: rgba(255, 255, 255, 0.18) !important;
-                    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.48) !important;
-                }
-                /* TOOLTIP */
-                .tv-dom-matrix {
-                    display: grid !important;
-                    grid-template-columns: 64px minmax(82px, 1fr) 64px !important;
-                    align-items: stretch !important;
-                    gap: 4px !important;
-                    min-width: 218px !important;
-                }
+flex-direction:row!important;align-items:stretch!important;pointer-events:auto!important;border-radius:10px!important;border:1px solid rgba(15,23,42,.12)!important;background:rgba(255,255,255,.96)!important;box-shadow:0 2px 10px rgba(15,23,42,.08)!important;opacity:1!important;padding:4px!important;gap:5px!important;box-sizing:border-box!important;position:relative!important;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif!important;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease!important}
+.tv-dock-card:hover,.tv-dock-card:focus-within{background:#fff!important;border-color:rgba(15,23,42,.18)!important;box-shadow:0 4px 16px rgba(15,23,42,.12)!important}
+.tv-dock-card.tv-dock-dark{border-color:rgba(255,255,255,.14)!important;background:rgba(24,28,38,.96)!important;box-shadow:0 2px 10px rgba(0,0,0,.32)!important;-webkit-font-smoothing:antialiased!important}
+.tv-dock-card.tv-dock-dark:hover,.tv-dock-card.tv-dock-dark:focus-within{background:#181c26!important;border-color:rgba(255,255,255,.22)!important;box-shadow:0 4px 18px rgba(0,0,0,.52)!important}
+.tv-dom-matrix{display:grid!important;grid-template-columns:64px minmax(84px,1fr) 64px!important;align-items:stretch!important;gap:4px!important;min-width:220px!important}
 .tv-dom-side-col{display:flex!important;flex-direction:column!important;gap:3px!important;height:58px!important;touch-action:none!important}
 .tv-dom-quotes-col{display:flex!important;flex-direction:column!important;justify-content:space-between!important;gap:3px!important;height:58px!important}
 .tv-dom-spread-divider{position:relative!important;z-index:4!important;height:0!important;margin:0!important;display:flex!important;align-items:center!important;justify-content:center!important;pointer-events:none!important}
-.tv-dom-spread-badge{position:relative!important;z-index:2!important;padding:0 6px!important;height:12px!important;line-height:11px!important;border-radius:999px!important;font-size:9px!important;font-weight:700!important;font-feature-settings:'tnum'!important;background:#f8fafc!important;color:#64748b!important;border:1px solid rgba(15,23,42,.10)!important;box-shadow:0 0 0 2px rgba(255,255,255,.94)!important;pointer-events:none!important}
-.tv-dock-dark .tv-dom-spread-badge{background:#1e222d!important;color:#94a3b8!important;border-color:rgba(255,255,255,.14)!important;box-shadow:0 0 0 2px rgba(24,28,38,.94)!important}
+.tv-dom-spread-badge{position:relative!important;z-index:2!important;padding:0 6px!important;height:12px!important;line-height:11px!important;border-radius:999px!important;font-size:9px!important;font-weight:700!important;font-feature-settings:'tnum'!important;background:#f8fafc!important;color:#475569!important;border:1px solid rgba(15,23,42,.12)!important;box-shadow:0 0 0 2px #fff!important;pointer-events:none!important}
+.tv-dock-dark .tv-dom-spread-badge{background:#1e222d!important;color:#cbd5e1!important;border-color:rgba(255,255,255,.16)!important;box-shadow:0 0 0 2px #181c26!important}
 .tv-dom-quote-cell{display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:4px!important;flex:1 1 0!important;min-height:0!important;height:auto!important;padding:0 8px!important;border-radius:6px!important;box-sizing:border-box!important}
-.tv-dom-price{font-size:13px!important;font-weight:800!important;font-feature-settings:'tnum'!important;line-height:16px!important;color:#131722!important;white-space:nowrap!important}
-.tv-dock-card .tv-dom-quote-ask{background:rgba(41,98,255,.13)!important;border:1px solid rgba(41,98,255,.24)!important}
-.tv-dock-card .tv-dom-quote-bid{background:rgba(242,54,69,.13)!important;border:1px solid rgba(242,54,69,.24)!important}
+.tv-dom-price{font-size:13.5px!important;font-weight:700!important;font-variant-numeric:tabular-nums!important;font-feature-settings:'tnum'!important;line-height:16px!important;color:#131722!important;white-space:nowrap!important}
+.tv-dock-card .tv-dom-quote-ask{background:rgba(41,98,255,.12)!important;border:1px solid rgba(41,98,255,.26)!important}
+.tv-dock-card .tv-dom-quote-bid{background:rgba(242,54,69,.12)!important;border:1px solid rgba(242,54,69,.26)!important}
 .tv-dom-price-ask{color:#2962ff!important}
 .tv-dom-price-bid{color:#f23645!important}
-.tv-dock-dark .tv-dom-quote-ask{background:rgba(41,98,255,.22)!important;border-color:rgba(107,155,255,.32)!important}
-.tv-dock-dark .tv-dom-quote-bid{background:rgba(242,54,69,.22)!important;border-color:rgba(255,92,108,.32)!important}
+.tv-dock-dark .tv-dom-quote-ask{background:rgba(41,98,255,.22)!important;border-color:rgba(107,155,255,.34)!important}
+.tv-dock-dark .tv-dom-quote-bid{background:rgba(242,54,69,.22)!important;border-color:rgba(255,92,108,.34)!important}
 .tv-dock-dark .tv-dom-price-ask{color:#7aa7ff!important}
 .tv-dock-dark .tv-dom-price-bid{color:#ff6b7a!important}
 .tv-dock-card .tv-dom-quote-cell:hover .tv-dom-price,.tv-dock-card .tv-dom-quote-cell.tv-dom-touch-focus .tv-dom-price,.tv-dock-card .tv-dom-quote-cell.tv-dom-holding .tv-dom-price{color:#fff!important}
-.tv-dom-action-btn{position:relative!important;overflow:visible!important;box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;height:auto!important;width:100%!important;border-radius:6px!important;font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif!important;font-size:9px!important;font-weight:700!important;letter-spacing:.35px!important;line-height:1!important;text-transform:uppercase!important;cursor:pointer!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;padding:0!important;margin:0!important;white-space:nowrap!important;outline:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;-webkit-user-drag:none!important;touch-action:manipulation!important;transition:flex-grow .24s cubic-bezier(.22,1,.36,1),opacity .2s ease,background .16s ease,border-color .16s ease,color .16s ease,transform .22s cubic-bezier(.22,1,.36,1),box-shadow .2s ease!important}
+.tv-dom-action-btn{position:relative!important;overflow:visible!important;box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;height:auto!important;width:100%!important;border-radius:6px!important;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif!important;font-size:9.5px!important;font-weight:700!important;letter-spacing:.2px!important;line-height:1!important;text-transform:uppercase!important;cursor:pointer!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;padding:0!important;margin:0!important;white-space:nowrap!important;outline:none!important;user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;-webkit-user-drag:none!important;touch-action:manipulation!important;transition:flex-grow .22s cubic-bezier(.22,1,.36,1),background .14s ease,border-color .14s ease,color .14s ease,font-size .16s ease,box-shadow .16s ease!important}
 .tv-dom-action-btn::after{content:''!important;position:absolute!important;inset:-2px 0!important}
-.tv-dom-side-col:hover .tv-dom-action-btn,.tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn,.tv-dom-quotes-col:hover .tv-dom-action-btn,.tv-dom-quotes-col.tv-dom-touch-col .tv-dom-action-btn{flex-grow:.78!important;opacity:.82!important}
-.tv-dom-side-col:hover .tv-dom-action-btn .tv-dom-btn-label,.tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn .tv-dom-btn-label{transform:scale(.92)!important}
-.tv-dom-side-col .tv-dom-action-btn:hover,.tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus,.tv-dom-quotes-col .tv-dom-action-btn:hover,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus{flex-grow:1.48!important;opacity:1!important;z-index:2!important;transform:scale(1.03)!important;box-shadow:0 3px 10px rgba(15,23,42,.18)!important}
-.tv-dom-side-col .tv-dom-action-btn:hover .tv-dom-btn-label,.tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label{transform:scale(1.14)!important}
-.tv-dom-quotes-col .tv-dom-action-btn:hover .tv-dom-btn-label,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-btn-label{transform:scale(1.06)!important}
-.tv-dom-action-btn:active{transform:scale(.97)!important}
-.tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.08)!important;border:1px solid rgba(242,54,69,.18)!important;color:#e11d48!important}
-.tv-dom-btn-sell.tv-dom-btn-limit{background:rgba(15,23,42,.035)!important;border:1px solid rgba(15,23,42,.08)!important;color:rgba(225,29,72,.82)!important}
-.tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.08)!important;border:1px solid rgba(41,98,255,.18)!important;color:#2962ff!important}
-.tv-dom-btn-buy.tv-dom-btn-limit{background:rgba(15,23,42,.035)!important;border:1px solid rgba(15,23,42,.08)!important;color:rgba(41,98,255,.85)!important}
-.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.15)!important;border-color:rgba(255,92,108,.28)!important;color:#ff6b7a!important}
-.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-limit{background:rgba(255,255,255,.05)!important;border-color:rgba(255,255,255,.10)!important;color:rgba(255,107,122,.85)!important}
-.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.15)!important;border-color:rgba(107,155,255,.28)!important;color:#7aa7ff!important}
-.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-limit{background:rgba(255,255,255,.05)!important;border-color:rgba(255,255,255,.10)!important;color:rgba(122,167,255,.88)!important}
+.tv-dom-side-col:hover .tv-dom-action-btn,.tv-dom-side-col.tv-dom-touch-col .tv-dom-action-btn,.tv-dom-quotes-col:hover .tv-dom-action-btn,.tv-dom-quotes-col.tv-dom-touch-col .tv-dom-action-btn{flex-grow:.78!important}
+.tv-dom-side-col .tv-dom-action-btn:hover,.tv-dom-side-col .tv-dom-action-btn.tv-dom-touch-focus,.tv-dom-quotes-col .tv-dom-action-btn:hover,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus{flex-grow:1.48!important;z-index:2!important;font-size:10.5px!important;box-shadow:0 3px 10px rgba(15,23,42,.18)!important}
+.tv-dom-quotes-col .tv-dom-action-btn:hover .tv-dom-price,.tv-dom-quotes-col .tv-dom-action-btn.tv-dom-touch-focus .tv-dom-price{font-size:14px!important}
+.tv-dom-action-btn:active{filter:brightness(.94)!important}
+.tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.08)!important;border:1px solid rgba(242,54,69,.22)!important;color:#dc2626!important}
+.tv-dom-btn-sell.tv-dom-btn-limit{background:#f8fafc!important;border:1px solid rgba(15,23,42,.11)!important;color:#dc2626!important}
+.tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.08)!important;border:1px solid rgba(41,98,255,.22)!important;color:#1d4ed8!important}
+.tv-dom-btn-buy.tv-dom-btn-limit{background:#f8fafc!important;border:1px solid rgba(15,23,42,.11)!important;color:#1d4ed8!important}
+.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-instant{background:rgba(242,54,69,.16)!important;border-color:rgba(255,92,108,.30)!important;color:#ff6b7a!important}
+.tv-dock-dark .tv-dom-btn-sell.tv-dom-btn-limit{background:rgba(255,255,255,.05)!important;border-color:rgba(255,255,255,.12)!important;color:#ff6b7a!important}
+.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-instant{background:rgba(41,98,255,.16)!important;border-color:rgba(107,155,255,.30)!important;color:#7aa7ff!important}
+.tv-dock-dark .tv-dom-btn-buy.tv-dom-btn-limit{background:rgba(255,255,255,.05)!important;border-color:rgba(255,255,255,.12)!important;color:#7aa7ff!important}
 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell:hover,.tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-touch-focus,.tv-dock-card .tv-dom-action-btn.tv-dom-btn-sell.tv-dom-holding{background:#f23645!important;border:1px solid #f23645!important;color:#fff!important;box-shadow:0 3px 10px rgba(242,54,69,.30)!important}
 .tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy:hover,.tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy.tv-dom-touch-focus,.tv-dock-card .tv-dom-action-btn.tv-dom-btn-buy.tv-dom-holding{background:#2962ff!important;border:1px solid #2962ff!important;color:#fff!important;box-shadow:0 3px 10px rgba(41,98,255,.30)!important}
 .tv-dom-hold-fill{position:absolute!important;left:0!important;top:0!important;bottom:0!important;width:0%!important;border-radius:5px!important;background:rgba(255,255,255,.36)!important;pointer-events:none!important;z-index:0!important}
-                .tv-dom-btn-label {
-                    position: relative !important;
-                    z-index: 1 !important;
-                    pointer-events: none !important;
-                    display: inline-flex !important;
-                    align-items: center !important;
-                    gap: 2.5px !important;
-                    line-height: 1 !important;
-                    transform-origin: center !important;
-                    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
-                    will-change: transform;
-                }
+.tv-dom-btn-label{position:relative!important;z-index:1!important;pointer-events:none!important;display:inline-flex!important;align-items:center!important;gap:2.5px!important;line-height:1!important}
                 .tv-dock-divider { width: 1px !important; background: rgba(19, 23, 34, 0.1) !important; margin: 2px 1px !important; flex-shrink: 0 !important; }
                 .tv-dock-dark .tv-dock-divider { background: rgba(255, 255, 255, 0.12) !important; }
                 .tv-dock-controls { display: flex !important; flex-direction: column !important; justify-content: space-between !important; gap: 6px !important; height: 58px !important; width: 158px !important; min-width: 150px !important; }
