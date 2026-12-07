@@ -934,17 +934,17 @@ const _tvAppBootOnLoad = function() {
         setTimeout(() => {
             window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261207dock2', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
-            if (!window.__tvOciGuardStarted) {
-                window.__tvOciGuardStarted = true;
-                window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
-                    .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci24', { immediate: true }))
-                    .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
-                    .catch(() => {});
-            }
         }, 0);
     };
     
     window.TVOnChartReady(() => {
+        if (!window.__tvOciGuardStarted) {
+            window.__tvOciGuardStarted = true;
+            window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci24', { immediate: true }))
+                .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
+                .catch(() => {});
+        }
         const wave2Promise = (typeof window.__tvLoadWave2 === 'function')
             ? window.__tvLoadWave2()
             : Promise.resolve(true);

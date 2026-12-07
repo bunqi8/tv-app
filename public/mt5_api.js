@@ -2065,11 +2065,16 @@
                 this.loadAllSymbolsCache();
             }
 
-            // Preload symbols & history across all accounts for 0ms instant details
-            this.preloadAllAccountsData();
-
-            // Auto-heal accounts that have local browser vault password but missing Bridge DPAPI (after broker verification)
-            this.checkAndAutoHealLocalVaults().catch(() => {});
+            // Chart-First: defer heavy multi-account symbol preload & trading state syncs until chart ready
+            this._afterChartReady(() => {
+                this.preloadAllAccountsData();
+                this.checkAndAutoHealLocalVaults().catch(() => {});
+                if (this.activeAccountId) {
+                    this.fetchPositions(this.activeAccountId);
+                    this.fetchOrders(this.activeAccountId).catch(() => {});
+                    this.fetchDynamicSlRules(this.activeAccountId).catch(() => {});
+                }
+            });
 
             // Sync positions immediately from matched active account cache before network fetch resolves
             const curActiveSync = this.getActiveAccount();
@@ -2077,13 +2082,24 @@
                 this.positions = [...curActiveSync.positions];
                 this.notifyPositionListeners(this.positions);
             }
-            if (this.activeAccountId) {
-                this.fetchPositions(this.activeAccountId);
-                this.fetchOrders(this.activeAccountId).catch(() => {});
-                this.fetchDynamicSlRules(this.activeAccountId).catch(() => {});
-            }
 
             this.notifyAccountListeners();
+        }
+
+        _afterChartReady(fn, maxWaitMs = 2200) {
+            if (typeof window === 'undefined' || window.__tvChartReady) {
+                try { fn(); } catch (_) {}
+                return;
+            }
+            let done = false;
+            const run = () => {
+                if (done) return;
+                done = true;
+                clearTimeout(tid);
+                try { fn(); } catch (_) {}
+            };
+            const tid = setTimeout(run, maxWaitMs);
+            window.addEventListener('tv:chartReady', run, { once: true });
         }
 
         _isChartModelReady(chartArg = null) {
@@ -4558,10 +4574,30 @@
             return [...boosted, ...regular];
         }
 
-        async fetchSymbolInfo(symbol, targetAccountId = null) {
+        _saveSymbolInfoCache(c, s) {
+            if (!c || !s) return;
+            try {
+                const raw = localStorage.getItem('tv_mt5_syminfo_cache_v1');
+                const m = (raw && JSON.parse(raw)) || {};
+                m[c] = { description: s.description || c, type: s.type || '', digits: s.digits, pricescale: s.pricescale, timezone: s.timezone || '', earliest_time: s.earliest_time || 0, earliest_time_ms: s.earliest_time_ms || 0, earliest_date: s.earliest_date || '' };
+                const ks = Object.keys(m);
+                if (ks.length > 40) delete m[ks[0]];
+                localStorage.setItem('tv_mt5_syminfo_cache_v1', JSON.stringify(m));
+            } catch (_) {}
+        }
+        _cacheSymbolInfo(clean, info, skipSave) {
+            if (!info) return;
+            (this._symbolMap || (this._symbolMap = new Map())).set(clean, info);
+            if (info.earliest_time_ms) (window._symbolEarliestTime || (window._symbolEarliestTime = {}))[clean] = info.earliest_time_ms;
+            if (info.earliest_date) (window._symbolEarliestDate || (window._symbolEarliestDate = {}))[clean] = info.earliest_date;
+            if (!skipSave) this._saveSymbolInfoCache(clean, info);
+        }
+
+        async fetchSymbolInfo(symbol, targetAccountId = null, forceRefresh = false) {
             const clean = (symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
-            if (this._symbolMap && this._symbolMap.has(clean)) {
-                return this._symbolMap.get(clean);
+            if (!forceRefresh) {
+                const cached = this.getSymbolInfo(clean);
+                if (cached) return cached;
             }
             try {
                 const acc = targetAccountId 
@@ -4579,16 +4615,7 @@
                         account_id: acc ? acc.id : null
                     }, 3000);
                     if (wsRes && wsRes.symbol_info) {
-                        if (!this._symbolMap) this._symbolMap = new Map();
-                        this._symbolMap.set(clean, wsRes.symbol_info);
-                        if (wsRes.symbol_info.earliest_time_ms) {
-                            if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                            window._symbolEarliestTime[clean] = wsRes.symbol_info.earliest_time_ms;
-                        }
-                        if (wsRes.symbol_info.earliest_date) {
-                            if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                            window._symbolEarliestDate[clean] = wsRes.symbol_info.earliest_date;
-                        }
+                        this._cacheSymbolInfo(clean, wsRes.symbol_info);
                         return wsRes.symbol_info;
                     }
                 } catch (_) {}
@@ -4611,16 +4638,7 @@
                 if (res.ok) {
                     const data = await res.json();
                     if (data.symbol_info) {
-                        if (!this._symbolMap) this._symbolMap = new Map();
-                        this._symbolMap.set(clean, data.symbol_info);
-                        if (data.symbol_info.earliest_time_ms) {
-                            if (!window._symbolEarliestTime) window._symbolEarliestTime = {};
-                            window._symbolEarliestTime[clean] = data.symbol_info.earliest_time_ms;
-                        }
-                        if (data.symbol_info.earliest_date) {
-                            if (!window._symbolEarliestDate) window._symbolEarliestDate = {};
-                            window._symbolEarliestDate[clean] = data.symbol_info.earliest_date;
-                        }
+                        this._cacheSymbolInfo(clean, data.symbol_info);
                         return data.symbol_info;
                     }
                 }
@@ -4630,9 +4648,12 @@
 
         getSymbolInfo(symbol) {
             const clean = (symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
-            if (this._symbolMap && this._symbolMap.has(clean)) {
-                return this._symbolMap.get(clean);
-            }
+            if (this._symbolMap && this._symbolMap.has(clean)) return this._symbolMap.get(clean);
+            try {
+                const m = JSON.parse(localStorage.getItem('tv_mt5_syminfo_cache_v1') || 'null');
+                const hit = m && m[clean];
+                if (hit) { this._cacheSymbolInfo(clean, hit, true); return hit; }
+            } catch (_) {}
             return null;
         }
 
@@ -5371,11 +5392,13 @@
                         }
                         socket._wsAuthed = true;
 
-                        // 3. Immediately sync positions, pending orders, Dynamic SL rules, and Fleet Mirror snapshot on connection
-                        this.fetchPositions().catch(() => {});
-                        this.fetchOrders().catch(() => {});
-                        this.fetchDynamicSlRules().catch(() => {});
-                        this.fetchFleetMirrorSnapshot().catch(() => {});
+                        // 3. Chart-First: defer positions, pending orders, Dynamic SL rules, and Fleet Mirror snapshot until chart ready
+                        this._afterChartReady(() => {
+                            this.fetchPositions().catch(() => {});
+                            this.fetchOrders().catch(() => {});
+                            this.fetchDynamicSlRules().catch(() => {});
+                            this.fetchFleetMirrorSnapshot().catch(() => {});
+                        });
 
                         ep._reconnectAttempts = 0;
                         ep._gistErrBackoff = 3000;

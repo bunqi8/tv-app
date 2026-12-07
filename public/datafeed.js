@@ -1315,14 +1315,25 @@ const Datafeed = {
                 setTimeout(() => onSymbolResolvedCallback(symbolInfo));
             };
 
-            if (!symInfo && window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
-                window.MT5API.fetchSymbolInfo(cleanSym).then(fetched => {
-                    proceedWithSymbol(fetched || symInfo);
-                }).catch(() => {
-                    proceedWithSymbol(symInfo);
-                });
-            } else {
+            if (symInfo) {
                 proceedWithSymbol(symInfo);
+                if (window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
+                    setTimeout(() => { window.MT5API.fetchSymbolInfo(cleanSym, null, true).catch(() => {}); }, 200);
+                }
+            } else if (window.MT5API && typeof window.MT5API.fetchSymbolInfo === 'function') {
+                const isKnownPattern = MT5_POPULAR.some(s => cleanUpper.startsWith(s)) || /^(EUR|GBP|AUD|NZD|USD|CAD|CHF){2}/i.test(cleanSym);
+                const symPromise = window.MT5API.fetchSymbolInfo(cleanSym).catch(() => null);
+                if (isKnownPattern) {
+                    Promise.race([symPromise, new Promise((r) => setTimeout(() => r(null), 400))]).then((fetched) => {
+                        proceedWithSymbol(fetched || null);
+                    });
+                } else {
+                    symPromise.then((fetched) => {
+                        proceedWithSymbol(fetched || null);
+                    });
+                }
+            } else {
+                proceedWithSymbol(null);
             }
             return;
         }
