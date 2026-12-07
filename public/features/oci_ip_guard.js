@@ -17,9 +17,14 @@
     const NETWORK_EVENT_COOLDOWN_MS = 2 * 60 * 1000;
     const MANUAL_CLICK_COOLDOWN_MS = 3000;
     const IP_PROVIDERS = [
-        { url: 'https://api.ipify.org?format=json', type: 'json', key: 'ip' },
-        { url: 'https://api.seeip.org/jsonip', type: 'json', key: 'ip' },
-        { url: 'https://ipv4.icanhazip.com', type: 'text' },
+        { name: '1.1.1.1', url: 'https://1.1.1.1/cdn-cgi/trace', type: 'trace' },
+        { name: 'api4.ipify', url: 'https://api4.ipify.org?format=json', type: 'json', key: 'ip' },
+        { name: 'icanhazip', url: 'https://ipv4.icanhazip.com', type: 'text' },
+        { name: 'ip.sb', url: 'https://api.ip.sb/jsonip', type: 'json', key: 'ip' },
+    ];
+    const STUN_SERVERS = [
+        'stun:stun.l.google.com:19302',
+        'stun:stun.cloudflare.com:3478',
     ];
 
     // ---------------- IPv4 & CIDR Bitwise Math ----------------
@@ -37,6 +42,19 @@
             out = (out * 256) + v;
         }
         return out >>> 0;
+    }
+
+    function isPublicIpv4(ip) {
+        const u = ipToUint32(ip);
+        if (u === null) return false;
+        const a = (u >>> 24) & 255;
+        const b = (u >>> 16) & 255;
+        if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+        if (a === 169 && b === 254) return false;
+        if (a === 172 && b >= 16 && b <= 31) return false;
+        if (a === 192 && b === 168) return false;
+        if (a === 100 && b >= 64 && b <= 127) return false;
+        return true;
     }
 
     function uint32ToIp(n) {
@@ -542,6 +560,11 @@
             newPrefix: 24,
             checkIntervalMin: 30,
             lastIp: '',
+            lastIpSource: '',
+            lastDirectIp: '',
+            lastHttpIp: '',
+            lastObservedIps: [],
+            lastProxyHint: false,
             lastCheckedAt: 0,
             dismissedIp: '',
         };
@@ -606,31 +629,147 @@
             }[c]));
         }
 
-        async _fetchPublicIpv4Once() {
-            for (const prov of IP_PROVIDERS) {
-                const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-                const tid = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+        async _fetchHttpProvider(prov) {
+            const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            const tid = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+            try {
+                const res = await fetch(prov.url, {
+                    cache: 'no-store',
+                    signal: ctrl ? ctrl.signal : undefined,
+                });
+                if (!res || !res.ok) return null;
+                let candidate = '';
+                if (prov.type === 'json') {
+                    const j = await res.json().catch(() => null);
+                    candidate = j && j[prov.key] ? String(j[prov.key]).trim() : '';
+                } else if (prov.type === 'trace') {
+                    const txt = await res.text();
+                    const m = txt.match(/^ip=([^\r\n]+)/m);
+                    candidate = m ? m[1].trim() : '';
+                } else {
+                    candidate = (await res.text()).trim();
+                }
+                return isPublicIpv4(candidate) ? candidate : null;
+            } catch (_) {
+                return null;
+            } finally {
+                if (tid) clearTimeout(tid);
+            }
+        }
+
+        async _fetchStunPublicIpv4(timeoutMs = 1800) {
+            if (typeof RTCPeerConnection !== 'function') return null;
+            return new Promise((resolve) => {
+                let pc = null;
+                let settled = false;
+                const finish = (val) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    try { if (pc) pc.close(); } catch (_) {}
+                    resolve(val || null);
+                };
+                const timer = setTimeout(() => finish(null), timeoutMs);
                 try {
-                    const res = await fetch(prov.url, {
-                        cache: 'no-store',
-                        signal: ctrl ? ctrl.signal : undefined,
-                    });
-                    if (!res || !res.ok) continue;
-                    let candidate = '';
-                    if (prov.type === 'json') {
-                        const j = await res.json().catch(() => null);
-                        candidate = j && j[prov.key] ? String(j[prov.key]).trim() : '';
-                    } else {
-                        candidate = (await res.text()).trim();
-                    }
-                    if (ipToUint32(candidate) !== null) return candidate;
+                    pc = new RTCPeerConnection({ iceServers: [{ urls: STUN_SERVERS }] });
+                    pc.createDataChannel('oci_ip');
+                    pc.onicecandidate = (ev) => {
+                        if (!ev || !ev.candidate) {
+                            finish(null);
+                            return;
+                        }
+                        const cStr = String(ev.candidate.candidate || '');
+                        let candIp = ev.candidate.address ? String(ev.candidate.address).trim() : '';
+                        if (!isPublicIpv4(candIp)) {
+                            const m = cStr.match(/\b(\d{1,3}(?:\.\d{1,3}){3})\b[^]*?\btyp\s+srflx\b/);
+                            candIp = m ? m[1] : '';
+                        }
+                        if (cStr.includes('typ srflx') && isPublicIpv4(candIp)) {
+                            finish(candIp);
+                        }
+                    };
+                    pc.onicegatheringstatechange = () => {
+                        if (pc && pc.iceGatheringState === 'complete') finish(null);
+                    };
+                    pc.createOffer()
+                        .then((offer) => pc.setLocalDescription(offer))
+                        .catch(() => finish(null));
                 } catch (_) {
-                    // try next provider
-                } finally {
-                    if (tid) clearTimeout(tid);
+                    finish(null);
+                }
+            });
+        }
+
+        async _detectPublicIpMultiSource() {
+            const [stunRes, ...httpResList] = await Promise.allSettled([
+                this._fetchStunPublicIpv4(1800),
+                ...IP_PROVIDERS.map((p) => this._fetchHttpProvider(p)),
+            ]);
+
+            const directIp = stunRes.status === 'fulfilled' && isPublicIpv4(stunRes.value) ? stunRes.value : '';
+            const sourceMap = new Map();
+            const addSource = (ip, label) => {
+                if (!ip) return;
+                if (!sourceMap.has(ip)) sourceMap.set(ip, []);
+                sourceMap.get(ip).push(label);
+            };
+
+            if (directIp) addSource(directIp, 'Direct STUN');
+
+            const httpCounts = new Map();
+            let directLiteralOk = false;
+            let httpSuccessCount = 0;
+            for (let i = 0; i < IP_PROVIDERS.length; i++) {
+                const p = IP_PROVIDERS[i];
+                const r = httpResList[i];
+                const ip = (r && r.status === 'fulfilled' && isPublicIpv4(r.value)) ? r.value : '';
+                if (ip) {
+                    httpSuccessCount++;
+                    if (p.name === '1.1.1.1') directLiteralOk = true;
+                    addSource(ip, p.name);
+                    httpCounts.set(ip, (httpCounts.get(ip) || 0) + 1);
                 }
             }
-            return null;
+
+            let httpIp = '';
+            let bestHttpCount = -1;
+            for (const [ip, cnt] of httpCounts.entries()) {
+                if (cnt > bestHttpCount) {
+                    bestHttpCount = cnt;
+                    httpIp = ip;
+                }
+            }
+
+            const observed = Array.from(sourceMap.entries())
+                .map(([ip, sources]) => ({ ip, sources }))
+                .sort((a, b) => {
+                    if (a.ip === directIp && b.ip !== directIp) return -1;
+                    if (b.ip === directIp && a.ip !== directIp) return 1;
+                    return b.sources.length - a.sources.length;
+                });
+
+            // Direct UDP STUN bypasses HTTP proxies/relays, so treat it as authoritative when present.
+            const chosenIp = directIp || httpIp || '';
+            const chosenSource = directIp ? 'Direct UDP (STUN)' : (httpIp ? 'HTTPS IPv4 Quorum' : '');
+            const proxyHint = Boolean(
+                (directIp && httpIp && directIp !== httpIp) ||
+                (!directIp && !directLiteralOk && httpSuccessCount > 0) ||
+                observed.length > 1
+            );
+
+            return {
+                ip: chosenIp || null,
+                source: chosenSource,
+                directIp,
+                httpIp,
+                observed,
+                proxyHint,
+            };
+        }
+
+        async _fetchPublicIpv4Once() {
+            const d = await this._detectPublicIpMultiSource();
+            return d.ip;
         }
 
         async checkCurrentIp({ manual = false } = {}) {
@@ -652,17 +791,27 @@
             this.isChecking = true;
             this.render();
             try {
-                const ip = await this._fetchPublicIpv4Once();
+                const res = await this._detectPublicIpMultiSource();
+                const ip = res.ip;
                 if (ip) {
                     const prev = this.state.lastIp;
                     this.state.lastIp = ip;
+                    this.state.lastIpSource = res.source;
+                    this.state.lastDirectIp = res.directIp;
+                    this.state.lastHttpIp = res.httpIp;
+                    this.state.lastObservedIps = res.observed;
+                    this.state.lastProxyHint = res.proxyHint;
                     this.state.lastCheckedAt = Date.now();
                     if (prev && prev !== ip) {
                         // Clear dismissal only when IP actually changes
                         this.state.dismissedIp = '';
                     }
                     this._saveState();
-                    if (manual) this.lastStatusMsg = `Checked current IP: ${ip}`;
+                    if (manual) {
+                        this.lastStatusMsg = (res.directIp && res.httpIp && res.directIp !== res.httpIp)
+                            ? `Direct STUN: ${res.directIp} (HTTPS proxy/path saw ${res.httpIp})`
+                            : `Checked via ${res.source}: ${ip}`;
+                    }
                 } else if (manual) {
                     this.lastStatusMsg = 'Could not detect public IPv4 (offline or blocked).';
                 }
@@ -978,7 +1127,7 @@
                     <div style="padding:8px;border-radius:6px;background:#1e222d;border:1px solid #2a2e39;margin-bottom:8px;">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
                             <div>
-                                <div style="font-size:11px;color:#8b949e;">Current Public IPv4 (${this._esc(checkedStr)})</div>
+                                <div style="font-size:11px;color:#8b949e;">Current Public IPv4 (${this._esc(checkedStr)}${this.state.lastIpSource ? ' · ' + this._esc(this.state.lastIpSource) : ''})</div>
                                 <div style="font-size:13px;font-weight:700;color:#fff;margin-top:2px;">
                                     <code>${this._esc(this.state.lastIp || 'Not fetched')}</code>
                                     <span style="font-size:11px;margin-left:6px;">${statusBadge}</span>
@@ -986,6 +1135,20 @@
                             </div>
                             <button id="tv-oci-check-now" type="button" style="background:#2962ff;color:#fff;border:none;border-radius:5px;padding:5px 9px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;">${this.isChecking ? 'Checking…' : 'Check IP Now'}</button>
                         </div>
+                        ${this.state.lastProxyHint ? `
+                            <div style="margin-top:6px;padding:6px 8px;border-radius:5px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.32);font-size:10.5px;color:#bae6fd;line-height:1.4;">
+                                ${(this.state.lastDirectIp && this.state.lastHttpIp && this.state.lastDirectIp !== this.state.lastHttpIp)
+                                    ? `<b>Proxy / Multi-NAT Detected:</b> Direct UDP (STUN) is <code>${this._esc(this.state.lastDirectIp)}</code>, while browser HTTPS saw <code>${this._esc(this.state.lastHttpIp)}</code>. OCI SSH/RDP uses your Direct IP.`
+                                    : (!this.state.lastDirectIp
+                                        ? `<b>Note:</b> Browser HTTPS may be going through a proxy/relay (<code>1.1.1.1</code> &amp; Direct STUN unavailable). On macOS/Jio, check in normal Chrome/Safari if IP differs from SSH/RDP.`
+                                        : `<b>Multi-Path CGNAT Detected:</b> Different endpoints observed different carrier IPs.`)}
+                                ${Array.isArray(this.state.lastObservedIps) && this.state.lastObservedIps.length > 0 ? `
+                                    <div style="margin-top:3px;color:#7dd3fc;">
+                                        ${this.state.lastObservedIps.map((o) => `<div><code>${this._esc(o.ip)}</code> ← ${this._esc((o.sources || []).join(', '))}</div>`).join('')}
+                                    </div>
+                                ` : ''}
+                            </div>
+                        ` : ''}
                         ${this.state.lastIp ? `
                             <div style="display:flex;gap:6px;margin-top:7px;flex-wrap:wrap;">
                                 <button id="tv-oci-quick-32" type="button" style="background:#2a2e39;color:#e5e7eb;border:1px solid #363c4e;border-radius:4px;padding:3px 7px;font-size:10.5px;cursor:pointer;">+ Add ${this._esc(this.state.lastIp)}/32</button>
