@@ -859,8 +859,11 @@
             b.style.display = 'flex';
             b.style.animation = 'none';
             b.style.border = 'none';
-            const buildPageUrl = wf.html_url || remote.html_url || live.html_url || `https://github.com/${getRepoSlug(this)}/actions`;
-            const buildLinkLabel = wf.run_number ? `↗ Build #${escapeHtml(wf.run_number)}` : '↗ Build';
+            const wfMatchesRemote = Boolean(wf && wf.head_sha && remote && remote.sha && wf.head_sha === remote.sha);
+            const wfMatchesLive = Boolean(wf && wf.head_sha && live && live.sha && wf.head_sha === live.sha);
+            const showBuildRun = st.kind === 'reload_needed' ? (wfMatchesRemote || wfMatchesLive) : wfMatchesRemote;
+            const buildPageUrl = (showBuildRun && wf.html_url) || remote.html_url || live.html_url || `https://github.com/${getRepoSlug(this)}/actions`;
+            const buildLinkLabel = (showBuildRun && wf.run_number) ? `↗ Build #${escapeHtml(wf.run_number)}` : (showBuildRun ? '↗ Build' : '↗ Actions');
             const buildLinkHtml = `<a id="tv-commit-banner-build-link" href="${escapeHtml(buildPageUrl)}" target="_blank" rel="noopener noreferrer" title="Open build page in new tab" style="background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:4px;padding:2px 7px;font-weight:700;font-size:10.5px;text-decoration:none;white-space:nowrap;">${buildLinkLabel}</a>`;
             const behindBtnHtml = `<button id="tv-commit-banner-layer" type="button" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>`;
             const closeBtnHtml = (t = 'Dismiss') => `<button id="tv-commit-banner-close" type="button" title="${t}" style="background:none;border:none;color:rgba(255,255,255,0.8);cursor:pointer;font-size:13px;padding:0 3px;line-height:1;">✕</button>`;
@@ -885,7 +888,7 @@
             } else if (st.kind === 'deploying_newer' || st.kind === 'pending_newer') {
                 b.style.background = '#451a03';
                 b.style.borderTop = '1px solid #d97706';
-                const runTag = wf.run_number ? `#${escapeHtml(wf.run_number)}` : 'CDN';
+                const runTag = (wfMatchesRemote && wf.run_number) ? `#${escapeHtml(wf.run_number)}` : (wfMatchesRemote ? 'CDN' : 'awaiting run');
                 const actionVerb = st.kind === 'deploying_newer' ? 'Building' : 'Pending';
                 b.innerHTML = `
                     <div class="tv-cb-msg">
@@ -903,7 +906,7 @@
             } else if (st.kind === 'deploying' || st.kind === 'pending_pages') {
                 b.style.background = '#451a03';
                 b.style.borderTop = '1px solid #d97706';
-                const runTag = wf.run_number ? `#${escapeHtml(wf.run_number)}` : 'CDN';
+                const runTag = (wfMatchesRemote && wf.run_number) ? `#${escapeHtml(wf.run_number)}` : (wfMatchesRemote ? 'CDN' : 'awaiting run');
                 b.innerHTML = `
                     <div class="tv-cb-msg">
                         <span style="flex-shrink:0;">⏳</span>
