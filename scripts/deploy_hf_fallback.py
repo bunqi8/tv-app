@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""
+Direct Hugging Face Static Space Deploy Fallback for bunqi8/tv-app.
+Bypasses GitHub Actions completely by running pre-deploy guards, assembling
+main + feat/* previews + build_info.json + SHA-256 asset_manifest.json, and
+force-pushing an orphan commit to https://huggingface.co/spaces/bunqi8/tv-app
+using runtime credentials from ~/.cache/huggingface/token (never stored in Git).
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(SCRIPT_DIR)
+sys.path.insert(0, SCRIPT_DIR)
+from generate_asset_manifest import generate_asset_manifest
+
+
+def git_out(args, cwd=REPO_ROOT):
+    return subprocess.check_output(["git"] + args, cwd=cwd).decode("utf-8", errors="replace").strip()
+
+
+def run_pre_deploy_guards():
+    subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "secret_guard.py"), "--all"], cwd=REPO_ROOT)
+    subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "perf_guard.py"), "--all"], cwd=REPO_ROOT)
+    js_files = sorted(glob.glob(os.path.join(REPO_ROOT, "public", "*.js")) + glob.glob(os.path.join(REPO_ROOT, "public", "features", "*.js")))
+    for jf in js_files:
+        subprocess.check_call(["node", "--check", jf], cwd=REPO_ROOT)
+
+
+def stamp_build_info(repo_dir, out_public, branch_name, repo_slug="bunqi8/tv-app"):
+    meta = git_out(["log", "-1", "--format=%H%n%h%n%cI%n%an%n%s"], cwd=repo_dir).splitlines()
+    payload = {
+        "repo": repo_slug,
+        "branch": branch_name,
+        "sha": meta[0] if len(meta) > 0 else "",
+        "short_sha": meta[1] if len(meta) > 1 else "",
+        "committed_at": meta[2] if len(meta) > 2 else "",
+        "author": meta[3] if len(meta) > 3 else "",
+        "message": meta[4] if len(meta) > 4 else "",
+        "deployed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_number": "hf-direct",
+        "run_id": ""
+    }
+    with open(os.path.join(out_public, "build_info.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    generate_asset_manifest(out_public, build_info=payload)
+    return payload
+
+
+def assemble_site(site_dir, repo_slug="bunqi8/tv-app"):
+    cur_branch = git_out(["rev-parse", "--abbrev-ref", "HEAD"])
+    if cur_branch == "main":
+        shutil.copytree(os.path.join(REPO_ROOT, "public"), site_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store", "Thumbs.db"))
+        root_info = stamp_build_info(REPO_ROOT, site_dir, "main", repo_slug)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.check_call(["git", "worktree", "add", "--detach", tmp, "origin/main"], cwd=REPO_ROOT)
+            try:
+                shutil.copytree(os.path.join(tmp, "public"), site_dir, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".DS_Store", "Thumbs.db"))
+                root_info = stamp_build_info(tmp, site_dir, "main", repo_slug)
+            finally:
+                subprocess.call(["git", "worktree", "remove", "--force", tmp], cwd=REPO_ROOT)
+
+    previews_root = os.path.join(site_dir, "previews")
+    os.makedirs(previews_root, exist_ok=True)
+    refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/feat/*"])
+    branches = [r[len("origin/"):] for r in refs_raw.splitlines() if r.startswith("origin/")]
+    if cur_branch not in ("main", "HEAD") and cur_branch not in branches:
+        branches.append(cur_branch)
+
+    previews_manifest = []
+    for br in branches:
+        slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", br).strip("-")
+        dst = os.path.join(previews_root, slug)
+        if br == cur_branch:
+            shutil.copytree(os.path.join(REPO_ROOT, "public"), dst, ignore=shutil.ignore_patterns(".DS_Store", "Thumbs.db"))
+            info = stamp_build_info(REPO_ROOT, dst, br, repo_slug)
+        else:
+            with tempfile.TemporaryDirectory() as tmp:
+                subprocess.check_call(["git", "worktree", "add", "--detach", tmp, f"origin/{br}"], cwd=REPO_ROOT)
+                try:
+                    shutil.copytree(os.path.join(tmp, "public"), dst, ignore=shutil.ignore_patterns(".DS_Store", "Thumbs.db"))
+                    info = stamp_build_info(tmp, dst, br, repo_slug)
+                finally:
+                    subprocess.call(["git", "worktree", "remove", "--force", tmp], cwd=REPO_ROOT)
+        previews_manifest.append({
+            "branch": br,
+            "slug": slug,
+            "short_sha": info.get("short_sha", ""),
+            "committed_at": info.get("committed_at", "")
+        })
+
+    with open(os.path.join(site_dir, "previews.json"), "w", encoding="utf-8") as mf:
+        json.dump(previews_manifest, mf, indent=2)
+
+    with open(os.path.join(site_dir, ".nojekyll"), "w", encoding="utf-8") as nf:
+        nf.write("")
+    with open(os.path.join(site_dir, "README.md"), "w", encoding="utf-8") as rf:
+        rf.write("---\ntitle: TV App Bundle\nsdk: static\napp_file: index.html\npinned: false\n---\n\nStatic JS bundle mirror for `tv-app`.\n")
+    rows = "".join(f"<li><code>{p['branch']}</code>: <b>{p['short_sha']}</b></li>" for p in previews_manifest)
+    with open(os.path.join(site_dir, "index.html"), "w", encoding="utf-8") as hf:
+        hf.write(
+            "<!doctype html><meta charset='utf-8'><title>tv-app mirror</title>"
+            "<body style='font-family:system-ui;padding:24px'>"
+            f"<h3>tv-app HF Static Mirror</h3><p>main: <b>{root_info.get('short_sha','')}</b></p>"
+            f"<ul>{rows}</ul></body>"
+        )
+    return root_info, previews_manifest
+
+
+def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/huggingface/token"):
+    tok_file = os.path.expanduser(token_path)
+    if not os.path.isfile(tok_file):
+        raise FileNotFoundError(f"HF token file not found: {tok_file}")
+    user = space_id.split("/")[0]
+    remote_url = f"https://huggingface.co/spaces/{space_id}"
+
+    with tempfile.TemporaryDirectory() as helper_dir:
+        askpass = os.path.join(helper_dir, "askpass.sh")
+        with open(askpass, "w", encoding="utf-8") as af:
+            af.write(
+                "#!/bin/sh\n"
+                "case \"$1\" in\n"
+                f"  *Username*) printf '%s' '{user}' ;;\n"
+                f"  *) cat '{tok_file}' | tr -d '\\r\\n' ;;\n"
+                "esac\n"
+            )
+        os.chmod(askpass, stat.S_IRWXU)
+
+        env = os.environ.copy()
+        env["GIT_ASKPASS"] = askpass
+        env["GIT_TERMINAL_PROMPT"] = "0"
+
+        subprocess.check_call(["git", "init", "-b", "main"], cwd=site_dir)
+        subprocess.check_call(["git", "config", "user.name", user], cwd=site_dir)
+        subprocess.check_call(["git", "config", "user.email", f"{user}@users.noreply.huggingface.co"], cwd=site_dir)
+        subprocess.check_call(["git", "add", "-A"], cwd=site_dir)
+        subprocess.check_call(["git", "commit", "-m", "deploy: sync tv-app static bundle"], cwd=site_dir)
+        subprocess.check_call(["git", "push", "--force", remote_url, "HEAD:refs/heads/main"], cwd=site_dir, env=env)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--space", default="bunqi8/tv-app", help="Target HF Space (<owner>/<name>)")
+    ap.add_argument("--token-file", default="~/.cache/huggingface/token", help="Path to HF token file")
+    args = ap.parse_args()
+
+    run_pre_deploy_guards()
+    with tempfile.TemporaryDirectory() as site_dir:
+        root_info, previews = assemble_site(site_dir)
+        push_to_hf_space(site_dir, space_id=args.space, token_path=args.token_file)
+        print("HF_DEPLOY_OK", json.dumps({"space": args.space, "main": root_info.get("short_sha"), "previews": previews}))
+
+
+if __name__ == "__main__":
+    main()
