@@ -256,6 +256,11 @@
             } catch (_) {}
         }
 
+        _isHfAppLocked() {
+            const v = this._hfVisMap && this._hfVisMap['bunqi8/tv-app'];
+            return v === 'private' || v === 'private_or_auth' || (typeof v === 'string' && (v.startsWith('err:401') || v.startsWith('err:403')));
+        }
+
         async probeHfMirrorAvailable() {
             const url = `https://bunqi8-tv-app.static.hf.space/build_info.json?_=${Date.now()}`;
             let timer = null;
@@ -417,11 +422,16 @@
                 </div>
                 <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">CDN:</span>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${(() => {
+                        const locked = this._isHfAppLocked();
+                        const lockOpt = locked && curCdn !== 'hf';
+                        return `
                     <select id="tv-commit-cdn-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:195px;">
                         <option value="gh" ${curCdn === 'gh' ? 'selected' : ''}>GitHub Pages (Primary)</option>
-                        <option value="hf" ${curCdn === 'hf' ? 'selected' : ''}>${(this._hfVisMap && this._hfVisMap['bunqi8/tv-app'] === 'private') ? 'HF Mirror (Private — locked)' : 'HF Mirror (Instant)'}</option>
+                        <option value="hf" ${curCdn === 'hf' ? 'selected' : ''}${lockOpt ? ' disabled' : ''}>${locked ? 'HF Mirror (Private — locked)' : 'HF Mirror (Instant)'}</option>
                     </select>
-                    <button id="tv-commit-cdn-apply" type="button" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Use</button>
+                    <button id="tv-commit-cdn-apply" type="button" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Use</button>`;
+                    })()}
                     ${this._cdnSwitchError ? `<div id="tv-commit-cdn-msg" style="flex-basis:100%;font-size:10px;line-height:1.3;color:var(--p-err,#d93025);font-weight:600;">${esc(this._cdnSwitchError)}</div>` : (typeof window !== 'undefined' && window.TV_APP_CDN_FALLBACK === 'hf_unavailable' ? `<div id="tv-commit-cdn-msg" style="flex-basis:100%;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">HF Mirror was Private/unavailable — auto-switched to GitHub Pages.</div>` : '')}
                 </div>
             `;
@@ -559,13 +569,27 @@
             const hdrs = tok ? { Authorization: `Bearer ${tok}` } : undefined;
             const map = { ...(this._hfVisMap || {}) };
             await Promise.all(['bunqi8/tv-app', 'bunqi8/tv-frontend'].map(async (sp) => {
+                const sub = sp.replace('/', '-');
+                const staticUrl = `https://${sub}.static.hf.space/build_info.json?_=${now}`;
                 try {
-                    const r = await fetch(`https://huggingface.co/api/spaces/${sp}?_=${now}`, { cache: 'no-store', headers: hdrs }).catch(() => null);
-                    if (r && r.ok) {
-                        const j = await r.json().catch(() => null);
-                        if (j && typeof j.private === 'boolean') map[sp] = j.private ? 'private' : 'public';
-                    } else if (r && (r.status === 401 || r.status === 403 || r.status === 404)) {
-                        map[sp] = tok ? `err:${r.status}` : 'private_or_auth';
+                    if (tok) {
+                        const r = await fetch(`https://huggingface.co/api/spaces/${sp}?_=${now}`, { cache: 'no-store', headers: hdrs }).catch(() => null);
+                        if (r && r.ok) {
+                            const j = await r.json().catch(() => null);
+                            if (j && typeof j.private === 'boolean') {
+                                map[sp] = j.private ? 'private' : 'public';
+                                return;
+                            }
+                        } else if (r && (r.status === 401 || r.status === 403 || r.status === 404)) {
+                            map[sp] = `err:${r.status}`;
+                            return;
+                        }
+                    }
+                    const sr = await fetch(staticUrl, { method: 'GET', cache: 'no-store', credentials: 'omit', mode: 'cors' }).catch(() => null);
+                    if (sr && sr.ok) {
+                        map[sp] = 'public';
+                    } else if (sr && (sr.status === 401 || sr.status === 403)) {
+                        map[sp] = 'private';
                     }
                 } catch (_) {}
             }));
@@ -653,9 +677,9 @@
                 : '';
 
             return `
-                <div style="margin-top:8px;padding-top:7px;border-top:1px solid var(--p-bd);font-size:10.5px;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-                        <span style="font-weight:700;color:var(--p-fg);">HF Space Visibility</span>
+                <div style="font-size:10.5px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                        <span style="font-weight:700;color:var(--p-fg);">HF Mirror Visibility</span>
                         <span style="display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--p-mut);">
                             <span>app:${badge('bunqi8/tv-app')}</span>
                             <span>shell:${badge('bunqi8/tv-frontend')}</span>

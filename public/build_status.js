@@ -525,6 +525,14 @@
                 const cdn = getActiveCdn();
                 const hasPat = this._hasAnyGitHubToken();
                 this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
+                if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshHfSpacesVisibility === 'function') {
+                    window.TVBranchSwitcher.refreshHfSpacesVisibility(false).then(() => {
+                        if (this.isPopoverOpen) {
+                            this._lastPopoverSig = '';
+                            this.render();
+                        }
+                    }).catch(() => {});
+                }
             }
         }
 
@@ -1156,6 +1164,10 @@
                         : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}
                 </div>
 
+                <div class="cbs-sec" id="tv-hf-vis-section">
+                    ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderHfControlHtml === 'function' ? window.TVBranchSwitcher.renderHfControlHtml(this, escapeHtml) : ''}
+                </div>
+
                 <details id="tv-commit-settings-det" class="cbs-det"${this.isSettingsExpanded ? ' open' : ''}>
                     <summary>
                         <span>Auto-Refresh &amp; API Quota</span>
@@ -1180,7 +1192,6 @@
                         </div>
                         ${window.TVOciIpGuard && window.TVOciIpGuard.renderBuildStatusToggleHtml ? window.TVOciIpGuard.renderBuildStatusToggleHtml() : ''}
                         <div id="tv-gh-usage-card-slot">${this._renderGitHubQuotaCard()}</div>
-                        ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderHfControlHtml === 'function' ? window.TVBranchSwitcher.renderHfControlHtml(this, escapeHtml) : ''}
                     </div>
                 </details>
             `;
