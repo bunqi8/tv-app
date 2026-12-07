@@ -1283,6 +1283,7 @@
                             <span style="font-size:11px;font-weight:600;">Auto-reload tab when update live</span>
                             <button id="tv-commit-auto-reload-btn" type="button" aria-pressed="${autoReloadOn ? 'true' : 'false'}" class="cbs-btn" style="${autoReloadOn ? 'color:var(--p-ok);border-color:var(--p-ok);' : ''}">${autoReloadOn ? 'ON' : 'OFF'}</button>
                         </div>
+                        ${window.TVOciIpGuard && window.TVOciIpGuard.renderBuildStatusToggleHtml ? window.TVOciIpGuard.renderBuildStatusToggleHtml() : ''}
                         ${this._renderGitHubQuotaCard()}
                     </div>
                 </details>
@@ -1306,6 +1307,7 @@
             if (chkBtn) chkBtn.onclick = () => this.refresh({ checkRemote: true, force: true });
 
             if (window.TVBranchSwitcher) window.TVBranchSwitcher.bindEvents();
+            if (window.TVOciIpGuard && window.TVOciIpGuard.bindBuildStatusToggle) window.TVOciIpGuard.bindBuildStatusToggle(() => this.renderPopover(st));
 
             const relBtn = document.getElementById('tv-commit-reload-btn');
             if (relBtn) relBtn.onclick = () => this._triggerReloadNow(live.sha || '');

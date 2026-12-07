@@ -553,6 +553,7 @@
 
     function defaultState() {
         return {
+            enabled: false,
             mode: 'cidr',
             rules: [],
             targetPorts: '22,3389',
@@ -938,6 +939,7 @@
                 return {
                     ...def,
                     ...parsed,
+                    enabled: Boolean(parsed.enabled),
                     mode: parsed.mode === 'strict' ? 'strict' : 'cidr',
                     rules: consolidateRules(Array.isArray(parsed.rules) ? parsed.rules : [], { preserveStrict32: parsed.mode === 'strict' }),
                     minPrefix: Number(parsed.minPrefix) || 19,
@@ -1133,8 +1135,8 @@
                 if (now - this._lastManualClickAt < MANUAL_CLICK_COOLDOWN_MS) return this.state.lastIp;
                 this._lastManualClickAt = now;
             } else {
-                const hasRulesOrVault = (this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId);
-                if (!this._isBridgeConfigured() || (!allowEmptyRules && !hasRulesOrVault)) return null;
+                const hasRulesOrVault = (this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId) || Boolean(this.state.lastIp);
+                if (!this.isGuardActive() || (!allowEmptyRules && !hasRulesOrVault)) return null;
                 const ttlMs = (Number(this.state.checkIntervalMin) || 0) * 60 * 1000;
                 if (ttlMs <= 0) return this.state.lastIp || null;
                 if (this.state.lastIp && (now - (this.state.lastCheckedAt || 0)) < ttlMs) {
@@ -1333,6 +1335,9 @@
             this.isVaultBusy = true;
             this.render();
             try {
+                if (!this.state.lastIp && this.isGuardActive()) {
+                    await this.checkCurrentIp({ manual: false, allowEmptyRules: true });
+                }
                 if (customToken && String(customToken).trim()) {
                     this.state.vaultToken = String(customToken).trim();
                 }
@@ -1554,9 +1559,53 @@
             return false;
         }
 
+        isGuardActive() {
+            return this._isBridgeConfigured() && Boolean(this.state.enabled);
+        }
+
+        setEnabled(nextBool) {
+            const next = Boolean(nextBool);
+            this.state.enabled = next;
+            if (!next) {
+                this.isPopoverOpen = false;
+                this._unlockedHistory = null;
+            }
+            this._saveState();
+            try {
+                if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+                    window.dispatchEvent(new CustomEvent('tv_oci_enabled_changed', { detail: { enabled: next } }));
+                }
+            } catch (_) {}
+            this.render();
+            if (next && this._isBridgeConfigured()) {
+                this.checkCurrentIp({ manual: false, allowEmptyRules: true });
+                if (this.state.vaultGistId && this.state.vaultRememberDevice) {
+                    this.tryAutoUnlockFromTrustedDevice();
+                }
+            }
+            return next;
+        }
+
+        renderBuildStatusToggleHtml() {
+            if (!this._isBridgeConfigured()) return '';
+            const on = Boolean(this.state.enabled);
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid var(--p-bd);"><span style="font-size:11px;font-weight:600;">OCI Firewall Guard (this browser)</span><button id="tv-commit-oci-guard-btn" type="button" aria-pressed="${on ? 'true' : 'false'}" class="cbs-btn" style="${on ? 'color:var(--p-ok);border-color:var(--p-ok);' : ''}">${on ? 'ON' : 'OFF'}</button></div>`;
+        }
+
+        bindBuildStatusToggle(onUpdated) {
+            if (typeof document === 'undefined') return;
+            const btn = document.getElementById('tv-commit-oci-guard-btn');
+            if (btn) {
+                btn.onclick = () => {
+                    this.setEnabled(!this.state.enabled);
+                    if (typeof onUpdated === 'function') onUpdated();
+                };
+            }
+        }
+
         _onNetworkEvent() {
-            if (!this._isBridgeConfigured()) return;
-            if ((this.state.rules || []).length === 0) return;
+            if (!this.isGuardActive()) return;
+            if ((this.state.rules || []).length === 0 && !this.state.vaultGistId && !this.state.lastIp) return;
             if (Number(this.state.checkIntervalMin) <= 0) return;
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
             const now = Date.now();
@@ -1892,30 +1941,36 @@
                 }
             } catch (_) {}
 
-            // Low-frequency timer (checks TTL; only hits network when bridge & rules configured and stale)
+            // Low-frequency timer (checks TTL; only hits network when enabled + bridge ready and stale)
             this._timer = setInterval(() => {
-                if (this._isBridgeConfigured() && (this.state.rules || []).length > 0 && document.visibilityState !== 'hidden') {
+                if (this.isGuardActive() && ((this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId) || Boolean(this.state.lastIp)) && document.visibilityState !== 'hidden') {
                     this.checkCurrentIp({ manual: false });
                 }
             }, 5 * 60 * 1000);
 
-            // Sync visibility cleanly ONLY when bridge setup state actually changes (prevents hover flicker)
+            // Sync visibility cleanly ONLY when bridge+enabled state actually changes (prevents hover flicker)
             const syncBridge = () => {
-                const ready = this._isBridgeConfigured();
+                const ready = this.isGuardActive();
                 if (ready === this._lastBridgeReady) return;
                 this._lastBridgeReady = ready;
                 this.render();
-                if (ready && (this.state.rules || []).length > 0) {
+                if (ready && ((this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId) || Boolean(this.state.lastIp))) {
                     this.checkCurrentIp({ manual: false });
                 }
             };
             window.addEventListener('mt5_accounts_updated', syncBridge);
             window.addEventListener('mt5_bridge_build_update', syncBridge);
+            window.addEventListener('tv_oci_enabled_changed', syncBridge);
             window.addEventListener('storage', (e) => {
-                if (!e || !e.key || e.key === 'tv_mt5_bridge_config') syncBridge();
+                if (e && e.key === STORAGE_KEY) {
+                    this.state = this._loadState();
+                    syncBridge();
+                } else if (!e || !e.key || e.key === 'tv_mt5_bridge_config') {
+                    syncBridge();
+                }
             });
             window.addEventListener('focus', () => {
-                const ready = this._isBridgeConfigured();
+                const ready = this.isGuardActive();
                 if (!this.isPopoverOpen || ready !== this._lastBridgeReady) {
                     this._lastBridgeReady = ready;
                     this.render();
@@ -1934,8 +1989,8 @@
             } catch (_) {}
 
             this.render();
-            // Respect TTL on boot: if bridge unconfigured, cache is fresh, or rules empty -> 0 HTTP requests
-            if (this._isBridgeConfigured() && (this.state.rules || []).length > 0) {
+            // Respect TTL on boot: if disabled, bridge unconfigured, or fresh cache -> 0 HTTP requests
+            if (this.isGuardActive() && ((this.state.rules || []).length > 0 || Boolean(this.state.vaultGistId) || Boolean(this.state.lastIp))) {
                 this.checkCurrentIp({ manual: false });
             }
         }
@@ -1988,7 +2043,7 @@
 
         render() {
             if (!this._mounted) return;
-            const bridgeReady = this._isBridgeConfigured();
+            const bridgeReady = this.isGuardActive();
             this._lastBridgeReady = bridgeReady;
             if (!bridgeReady) {
                 this.isPopoverOpen = false;
@@ -2452,8 +2507,9 @@
                             </select>
                         </label>
                         <label style="display:inline-flex;align-items:center;gap:4px;min-width:0;">Ports
-                            <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389" style="width:68px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;">
+                            <input id="tv-oci-ports" type="text" value="${this._esc(this.state.targetPorts)}" placeholder="22,3389" style="width:62px;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:1px 5px;font-size:10.5px;">
                         </label>
+                        <button id="tv-oci-disable" type="button" class="oci-btn-link" style="color:var(--oci-muted);padding:0 2px;" title="Hide & disable OCI Firewall on this browser">Disable</button>
                     </div>
 
                     ${this.lastStatusMsg ? `<div style="padding:5px 12px;border-top:1px solid var(--oci-border);font-size:10.5px;color:var(--oci-accent);">${this._esc(this.lastStatusMsg)}</div>` : ''}
@@ -2467,6 +2523,8 @@
             const q = (sel) => this.pop.querySelector(sel);
             const closeBtn = q('#tv-oci-pop-close');
             if (closeBtn) closeBtn.onclick = () => this.togglePopover(false);
+            const disBtn = q('#tv-oci-disable');
+            if (disBtn) disBtn.onclick = () => this.setEnabled(false);
 
             const checkBtn = q('#tv-oci-check-now');
             if (checkBtn) checkBtn.onclick = () => this.checkCurrentIp({ manual: true });
