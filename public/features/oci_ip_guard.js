@@ -2594,7 +2594,7 @@
                         </label>
                         ${!hasTokenReady ? `<input id="tv-oci-vault-pat" type="password" placeholder="GitHub PAT (optional for read/compact)" style="width:100%;box-sizing:border-box;background:var(--oci-bg);color:var(--oci-text);border:1px solid var(--oci-border);border-radius:4px;padding:4px 6px;font-family:monospace;font-size:10.5px;">` : ''}
                         <div style="display:flex;gap:6px;align-items:center;justify-content:space-between;">
-                            ${(pendingRetiredCount > 0 || localArchivedCount > 0) ? `<button id="tv-oci-vault-seal-now" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Seal Retired Now</button>` : '<span></span>'}
+                            ${pendingRetiredCount > 0 ? `<button id="tv-oci-vault-seal-now" type="button" class="oci-btn-flat" ${this.isVaultBusy ? 'disabled' : ''}>Seal Retired Now</button>` : '<span></span>'}
                             <button id="tv-oci-vault-disconnect" type="button" class="oci-btn-link" style="color:var(--oci-err);">Disconnect</button>
                         </div>
                     `;
