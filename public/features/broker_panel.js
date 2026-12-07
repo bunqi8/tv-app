@@ -150,73 +150,135 @@
                 }
                 .tv-bp-header {
                     display: flex;
+                    flex-direction: column;
+                    width: 100%;
+                    flex-shrink: 0;
+                    box-sizing: border-box;
+                }
+                .tv-bp-hdr-bar {
+                    display: flex;
                     align-items: center;
                     justify-content: space-between;
                     gap: 10px;
-                    padding: 7px 14px;
+                    padding: 6px 14px;
+                    min-block-size: 38px;
                     flex-wrap: wrap;
-                    flex-shrink: 0;
                     box-sizing: border-box;
                 }
                 .tv-bp-acc-group {
                     display: flex;
                     align-items: center;
-                    gap: 8px;
+                    gap: 6px;
+                    min-inline-size: 0;
                     flex-wrap: wrap;
+                }
+                .tv-bp-toolbar {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    flex-wrap: wrap;
+                }
+                .tv-bp-sep {
+                    inline-size: 1px;
+                    block-size: 14px;
+                    flex-shrink: 0;
+                    opacity: 0.7;
                 }
                 .tv-bp-select-wrap {
                     display: inline-flex;
                     align-items: center;
-                    gap: 6px;
+                    gap: 7px;
                     height: 28px;
-                    padding: 0 8px;
+                    padding: 0 9px;
                     border-radius: 6px;
                     border: 1px solid #cbd5e1;
                     font-weight: 600;
+                    min-inline-size: 0;
                 }
                 .tv-bp-select {
                     border: none;
                     outline: none;
                     background: transparent;
                     font-size: 12px;
-                    font-weight: 700;
+                    font-weight: 600;
                     cursor: pointer;
-                    max-width: 240px;
+                    max-width: clamp(190px, 30vw, 360px);
+                    text-overflow: ellipsis;
                 }
                 .tv-bp-btn {
                     display: inline-flex;
                     align-items: center;
-                    gap: 4px;
+                    justify-content: center;
+                    gap: 5px;
+                    min-block-size: 26px;
                     height: 26px;
-                    padding: 0 9px;
-                    border-radius: 5px;
+                    padding: 0 10px;
+                    border-radius: 6px;
                     font-size: 11px;
                     font-weight: 600;
                     cursor: pointer;
                     border: 1px solid transparent;
                     white-space: nowrap;
+                    box-sizing: border-box;
+                }
+                .tv-bp-btn svg, .tv-bp-icon-btn svg {
+                    flex-shrink: 0;
+                    display: block;
+                }
+                .tv-bp-btn:focus-visible, .tv-bp-select:focus-visible {
+                    outline: 2px solid #2962ff;
+                    outline-offset: 1px;
+                }
+                @media (hover: hover) {
+                    .tv-bp-btn:not(:disabled):hover {
+                        filter: brightness(0.95);
+                    }
+                }
+                @media (prefers-reduced-motion: no-preference) {
+                    .tv-bp-btn, .tv-bp-select-wrap {
+                        transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.12s ease;
+                    }
+                }
+                @media (pointer: coarse) {
+                    .tv-bp-btn { min-block-size: 30px; }
                 }
                 .tv-bp-kpis {
                     display: flex;
                     align-items: center;
-                    gap: 12px;
-                    flex-wrap: wrap;
+                    gap: 16px;
+                    padding: 6px 14px;
+                    overflow-x: auto;
+                    scrollbar-width: none;
+                    box-sizing: border-box;
                 }
+                .tv-bp-kpis::-webkit-scrollbar { display: none; }
                 .tv-bp-kpi {
                     display: flex;
                     flex-direction: column;
                     gap: 1px;
+                    flex-shrink: 0;
                 }
                 .tv-bp-kpi-lbl {
                     font-size: 10px;
                     font-weight: 500;
-                    line-height: 1.1;
+                    letter-spacing: 0.02em;
+                    line-height: 1.15;
                 }
                 .tv-bp-kpi-val {
                     font-size: 12px;
-                    font-weight: 700;
+                    font-weight: 600;
                     font-variant-numeric: tabular-nums;
-                    line-height: 1.2;
+                    line-height: 1.25;
+                }
+                #tv-bp-exit-ticker-bar {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 8px;
+                    padding: 6px 14px;
+                    flex-wrap: wrap;
+                    box-sizing: border-box;
+                    width: 100%;
                 }
                 .tv-bp-subbar {
                     display: flex;
@@ -420,30 +482,27 @@
                     outline: none;
                     box-sizing: border-box;
                 }
-                .tv-bp-hdr-bar {
-                    display: contents;
-                }
                 .tv-bp-mob-kpis-btn {
                     display: none;
                 }
                 @media (max-width: 720px) {
                     .tv-bp-header {
-                        padding: 4px 8px;
-                        gap: 4px;
+                        padding: 0;
                     }
                     .tv-bp-hdr-bar {
                         display: flex;
                         align-items: center;
-                        gap: 5px;
+                        gap: 6px;
+                        padding: 5px 8px;
+                        min-block-size: 34px;
                         width: 100%;
                         flex-wrap: nowrap;
                         overflow-x: auto;
                         scrollbar-width: none;
                         -webkit-overflow-scrolling: touch;
-                        order: 1;
                     }
                     .tv-bp-hdr-bar::-webkit-scrollbar { display: none; }
-                    .tv-bp-acc-group {
+                    .tv-bp-acc-group, .tv-bp-toolbar {
                         flex-wrap: nowrap;
                         gap: 4px;
                         flex-shrink: 0;
@@ -452,14 +511,15 @@
                         height: 26px;
                         padding: 0 6px;
                         min-width: 118px;
-                        max-width: 162px;
+                        max-width: 168px;
                     }
                     .tv-bp-select {
-                        max-width: 146px;
+                        max-width: 150px;
                         width: 100%;
-                        font-size: 12px;
+                        font-size: 11.5px;
                     }
                     .tv-bp-btn {
+                        min-block-size: 24px;
                         height: 24px;
                         padding: 0 7px;
                         font-size: 10.5px;
@@ -473,14 +533,16 @@
                         gap: 4px;
                         flex-shrink: 0;
                     }
+                    #tv-bp-exit-ticker-bar {
+                        padding: 5px 8px;
+                    }
                     .tv-bp-kpis {
-                        order: 2;
                         display: none;
                         width: 100%;
                         flex-wrap: nowrap;
                         overflow-x: auto;
-                        gap: 10px;
-                        padding: 3px 2px 1px;
+                        gap: 12px;
+                        padding: 5px 8px;
                         scrollbar-width: none;
                         -webkit-overflow-scrolling: touch;
                     }
@@ -1710,40 +1772,48 @@
                 ? allItems.filter(it => exitSelSet.has(cleanSymName(it.symbol || it.ticker || ''))).length
                 : (openCnt + ordCnt);
 
+            const svgSync = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v3h-3"/></svg>';
+            const svgBolt = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8l1-5.5z"/></svg>';
+            const svgClose = '<svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>';
+
             let exitBtnHtml = '';
             if (isExitingAcc) {
                 exitBtnHtml = `
                     <button type="button" class="tv-bp-btn tv-bp-exit-busy" disabled style="background:#f23645;color:#fff;opacity:0.78;cursor:wait;">
-                        ⏳ Exiting (${openCnt + ordCnt})…
+                        Exiting (${openCnt + ordCnt})…
                     </button>
                 `;
             } else if (isConfirmingExit) {
                 exitBtnHtml = `
-                    <span style="display:inline-flex;align-items:center;gap:4px;">
-                        <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.5' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${selTotalCnt > 0 ? `Confirm Exit (${selTotalCnt})` : 'Select Ticker'}</button>
-                        <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Cancel</button>
-                    </span>
+                    <div role="group" aria-label="Confirm Exit" style="display:inline-flex;align-items:center;gap:5px;">
+                        <button type="button" class="tv-bp-btn tv-bp-exit-confirm" data-account="${escHtml(targetId)}" data-confirm-key="${escHtml(exitKey)}" ${selTotalCnt === 0 ? 'disabled' : ''} style="background:#f23645;color:#fff;opacity:${selTotalCnt === 0 ? '0.45' : '1'};cursor:${selTotalCnt === 0 ? 'not-allowed' : 'pointer'};">${selTotalCnt > 0 ? `Confirm Exit (${selTotalCnt})` : 'Select Ticker'}</button>
+                        <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:transparent;color:${theme.text};border-color:${theme.border};">Cancel</button>
+                    </div>
                 `;
             } else {
+                const hasOpen = openCnt > 0 || ordCnt > 0;
                 exitBtnHtml = `
-                    <button type="button" class="tv-bp-btn tv-bp-exit-arm" data-confirm-key="${escHtml(exitKey)}" ${(openCnt > 0 || ordCnt > 0) ? '' : 'disabled'} style="background:${(openCnt > 0 || ordCnt > 0) ? 'rgba(242,54,69,0.12)' : theme.pillBg};color:${(openCnt > 0 || ordCnt > 0) ? '#f23645' : theme.muted};border-color:${(openCnt > 0 || ordCnt > 0) ? 'rgba(242,54,69,0.45)' : theme.border};opacity:${(openCnt > 0 || ordCnt > 0) ? '1' : '0.5'};cursor:${(openCnt > 0 || ordCnt > 0) ? 'pointer' : 'not-allowed'};">
-                        ✕ ${openCnt > 0 ? `Exit All (${openCnt})` : (ordCnt > 0 ? `Cancel Orders (${ordCnt})` : 'Exit All')}
+                    <button type="button" class="tv-bp-btn tv-bp-exit-arm" data-confirm-key="${escHtml(exitKey)}" ${hasOpen ? '' : 'disabled'} style="background:${hasOpen ? 'rgba(242,54,69,0.10)' : 'transparent'};color:${hasOpen ? '#f23645' : theme.muted};border-color:${hasOpen ? 'rgba(242,54,69,0.35)' : theme.border};opacity:${hasOpen ? '1' : '0.45'};cursor:${hasOpen ? 'pointer' : 'not-allowed'};">
+                        ${svgClose}<span>${openCnt > 0 ? `Exit All (${openCnt})` : (ordCnt > 0 ? `Cancel Orders (${ordCnt})` : 'Exit All')}</span>
                     </button>
                 `;
             }
             const exitTickerBarHtml = (isConfirmingExit && allTickers.length > 1) ? (() => {
-                const chipCss = (on, col) => `height:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:700;cursor:pointer;`;
+                const chipCss = (on, col) => `height:22px;min-block-size:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : theme.border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.10)' : 'rgba(242,54,69,0.10)') : theme.bg};color:${on ? col : theme.muted};font-size:11px;font-weight:600;cursor:pointer;`;
                 const chips = allTickers.map((sym) => {
                     const on = exitSelSet.has(sym);
                     const cnt = allItems.filter(it => cleanSymName(it.symbol || it.ticker || '') === sym).length;
-                    return `<button type="button" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} (${cnt})</button>`;
+                    return `<button type="button" aria-pressed="${on ? 'true' : 'false'}" class="tv-bp-btn tv-bp-exit-tick-chip" data-exit-key="${escHtml(exitKey)}" data-ticker="${escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${escHtml(sym)} <span style="opacity:0.75;font-weight:500;">${cnt}</span></button>`;
                 }).join('');
                 return `
-                    <div id="tv-bp-exit-ticker-bar" style="background:${theme.subBg};border-top:1px solid ${theme.border};padding:5px 12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <span style="font-size:11px;font-weight:700;color:${theme.muted};">Exit Tickers (${exitSelSet.size}/${allTickers.length}):</span>
-                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
-                        <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
-                        ${chips}
+                    <div id="tv-bp-exit-ticker-bar" style="background:${theme.subBg};border-top:1px solid ${theme.border};">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span style="font-size:11px;font-weight:600;color:${theme.muted};">Close Tickers (${exitSelSet.size}/${allTickers.length})</span>
+                            <span class="tv-bp-sep" style="background:${theme.border};"></span>
+                            <button type="button" class="tv-bp-btn tv-bp-exit-tick-all" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === allTickers.length, '#2962ff')}">All</button>
+                            <button type="button" class="tv-bp-btn tv-bp-exit-tick-none" data-exit-key="${escHtml(exitKey)}" style="${chipCss(exitSelSet.size === 0, '#f23645')}">None</button>
+                            ${chips}
+                        </div>
                     </div>
                 `;
             })() : '';
@@ -1753,18 +1823,19 @@
                 const isAlgoOn = Boolean(tAcc && tAcc.trade_allowed);
                 const canToggleAlgo = Boolean(tAcc && tAcc.connected !== false && tAcc.is_connected !== false);
                 const algoBtnHtml = canToggleAlgo
-                    ? `<button type="button" class="tv-bp-btn tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? 'MT5 Algo Trading is ON — click to disable' : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}" style="background:${isAlgoOn ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.14)'};color:${isAlgoOn ? '#089981' : '#f23645'};border-color:${isAlgoOn ? 'rgba(8,153,129,0.38)' : 'rgba(242,54,69,0.45)'};">${isAlgoOn ? '🤖 Algo ON' : '⚠ Algo OFF · Enable'}</button>`
+                    ? `<button type="button" aria-pressed="${isAlgoOn ? 'true' : 'false'}" class="tv-bp-btn tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? 'MT5 Algo Trading is ON — click to disable' : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}" style="background:${isAlgoOn ? 'rgba(8,153,129,0.10)' : 'rgba(242,54,69,0.12)'};color:${isAlgoOn ? '#089981' : '#f23645'};border-color:${isAlgoOn ? 'rgba(8,153,129,0.32)' : 'rgba(242,54,69,0.4)'};">${svgBolt}<span>${isAlgoOn ? 'Algo ON' : 'Algo OFF'}</span></button>`
                     : '';
                 controlsRight = `
                     ${algoBtnHtml}
-                    <button type="button" class="tv-bp-btn tv-bp-refresh" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Refresh positions & orders">↻ Sync</button>
+                    <button type="button" class="tv-bp-btn tv-bp-refresh" style="background:transparent;color:${theme.text};border-color:${theme.border};" title="Refresh positions & orders">${svgSync}<span>Sync</span></button>
+                    <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'paper') {
                 controlsRight = `
-                    <input class="tv-bp-paper-dep-in" type="number" min="1" placeholder="+Deposit $" style="width:86px;height:24px;padding:0 6px;border-radius:4px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:11px;">
+                    <input class="tv-bp-paper-dep-in" type="number" min="1" placeholder="+Deposit $" style="width:86px;height:26px;padding:0 7px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:11px;">
                     <button type="button" class="tv-bp-btn tv-bp-paper-dep" style="background:${theme.accent};color:#fff;">Deposit</button>
-                    <button type="button" class="tv-bp-btn tv-bp-paper-reset" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Reset</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-reset" style="background:transparent;color:${theme.text};border-color:${theme.border};">Reset</button>
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'fyers') {
@@ -1776,23 +1847,23 @@
             return `
                 <div class="tv-bp-header" style="background:${theme.bg};border-bottom:1px solid ${theme.border};">
                     <div class="tv-bp-hdr-bar">
-                        <div class="tv-bp-acc-group">
+                        <div class="tv-bp-acc-group" role="group" aria-label="Account Selection">
                             <div class="tv-bp-select-wrap" style="background:${theme.subBg};border-color:${snap.isInspectingOther ? theme.accent : theme.border};">
                                 <span style="width:7px;height:7px;border-radius:50%;background:${dotCol};flex-shrink:0;pointer-events:none;"></span>
                                 ${snap.accounts.length > 0
-                                    ? `<select class="tv-bp-select" style="color:${theme.text};">${accOptions}</select>`
+                                    ? `<select class="tv-bp-select" aria-label="Broker Account" style="color:${theme.text};">${accOptions}</select>`
                                     : `<span style="font-size:11.5px;color:${theme.muted};">No ${escHtml(brokerKey.toUpperCase())} account connected</span>`}
                             </div>
                             ${snap.isInspectingOther ? `
-                                <span class="tv-bp-pill" style="background:rgba(41,98,255,0.12);color:${theme.accent};">Inspecting</span>
-                                <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">↩ Back<span class="tv-bp-mob-hide"> to Active</span></button>
-                                <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">★ Set<span class="tv-bp-mob-hide"> Chart</span> Active</button>
-                            ` : (tAcc && brokerKey === 'mt5' ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.12);color:#089981;">Active Chart Account</span>` : '')}
+                                <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Inspecting</span>
+                                <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${theme.text};border-color:${theme.border};">Back<span class="tv-bp-mob-hide"> to Active</span></button>
+                                <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">Set<span class="tv-bp-mob-hide"> Active</span></button>
+                            ` : (tAcc && brokerKey === 'mt5' ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
                         </div>
 
-                        <div class="tv-bp-acc-group">
+                        <div class="tv-bp-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Account Actions">
                             ${brokerKey !== 'fyers' ? `
-                                <button type="button" class="tv-bp-btn tv-bp-mob-kpis-btn" title="Show / Hide full account details" style="background:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.12)' : theme.pillBg};color:${this.mobileDetailsOpen ? theme.accent : theme.text};border-color:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.4)' : theme.border};">
+                                <button type="button" aria-expanded="${this.mobileDetailsOpen ? 'true' : 'false'}" class="tv-bp-btn tv-bp-mob-kpis-btn" title="Show / Hide full account details" style="background:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.12)' : 'transparent'};color:${this.mobileDetailsOpen ? theme.accent : theme.text};border-color:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.4)' : theme.border};">
                                     <span>Eq <strong data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</strong></span>
                                     <span data-live="upnl" style="color:${pnlColor};font-weight:700;">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span>
                                     <span>${this.mobileDetailsOpen ? '▴' : '▾'}</span>
@@ -1812,7 +1883,7 @@
                         const htComCol = ht && ht.hasHistory ? (ht.commission < 0 ? '#f23645' : theme.text) : theme.muted;
                         const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'Sync history to populate';
                         return `
-                        <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}">
+                        <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-top:1px solid ${theme.border};background:${theme.subBg};">
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
@@ -1820,6 +1891,7 @@
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free Margin</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin Lvl</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
                             ${brokerKey === 'mt5' ? `
+                                <span class="tv-bp-sep" style="background:${theme.border};height:20px;"></span>
                                 <div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>
                                 <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
                                 <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
