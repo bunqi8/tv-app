@@ -879,11 +879,12 @@
                 #tv-oci-ip-pill {
                     position: relative;
                     pointer-events: auto;
+                    margin: 0;
                     display: inline-flex;
                     align-items: center;
-                    gap: 5px;
+                    gap: 4px;
                     height: 22px;
-                    padding: 0 8px;
+                    padding: 0 6px;
                     border-radius: 5px;
                     border: 1px solid var(--oci-border-strong);
                     background: var(--oci-bg);
@@ -1215,24 +1216,34 @@
             if (this.pop) this.pop.setAttribute('data-theme', themeAttr);
             if (this.banner) this.banner.setAttribute('data-theme', themeAttr);
 
-            // 1. Minimal Flat TradingView Pill
+            // 1. Minimal Flat TradingView Pill (icon-only when idle/allowed; text only when action needed)
             if (this.pill) {
                 let dot = 'var(--oci-muted)';
-                let stateGlyph = '';
+                let stateText = '';
+                let tip = 'OCI Firewall (Click to configure)';
                 this.pill.classList.toggle('is-open', Boolean(this.isPopoverOpen));
                 this.pill.classList.toggle('is-warn', Boolean(evalRes.configured && evalRes.allowed === false));
                 if (this.isChecking) {
                     dot = 'var(--oci-accent)';
-                    stateGlyph = '…';
+                    stateText = '…';
+                    tip = 'OCI Firewall: Checking IP...';
                 } else if (evalRes.configured && evalRes.allowed === true) {
                     dot = evalRes.isZeroAll ? 'var(--oci-warn)' : 'var(--oci-ok)';
-                    stateGlyph = evalRes.isZeroAll ? 'Open' : '✓';
+                    stateText = evalRes.isZeroAll ? 'Open' : '';
+                    tip = evalRes.isZeroAll
+                        ? `OCI Firewall: Open 0.0.0.0/0 (${evalRes.currentIp})`
+                        : `OCI Firewall: Allowed (${evalRes.currentIp})`;
                 } else if (evalRes.configured && evalRes.allowed === false) {
                     dot = 'var(--oci-warn)';
-                    stateGlyph = '!';
+                    stateText = 'Fix IP';
+                    tip = `OCI Firewall: ${evalRes.currentIp} not covered`;
+                } else if (this.state.lastIp) {
+                    tip = `OCI Firewall: Idle (${this.state.lastIp})`;
                 }
+                this.pill.title = tip;
+                this.pill.style.padding = stateText ? '0 8px' : '0 6px';
                 const shieldSvg = '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 1.8l4.8 1.9v3.9c0 3.2-2 5.4-4.8 6.3-2.8-.9-4.8-3.1-4.8-6.3V3.7L8 1.8z"/></svg>';
-                this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;"></span>${shieldSvg}<span>OCI${stateGlyph ? ' ' + this._esc(stateGlyph) : ''}</span>`;
+                this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${dot};flex-shrink:0;"></span>${shieldSvg}${stateText ? `<span>${this._esc(stateText)}</span>` : ''}`;
             }
 
             // 2. Non-Intrusive Single-Line Toast (only when configured, disallowed, and not dismissed)

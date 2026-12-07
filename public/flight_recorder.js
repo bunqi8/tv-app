@@ -1314,55 +1314,37 @@
             this.hudPinned = (() => {
                 try { return localStorage.getItem('tv_fr_hud_pinned') === '1'; } catch (_) { return false; }
             })();
-            this.hudPill.style.cssText = `
-                position: relative;
-                pointer-events: auto;
-                background: rgba(19, 23, 34, 0.88);
-                border: 1px solid rgba(255, 255, 255, 0.14);
-                border-radius: 14px;
-                height: 20px;
-                box-sizing: border-box;
-                padding: 2px 7px;
-                display: inline-flex;
-                align-items: center;
-                gap: 5px;
-                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
-                font-size: 11px;
-                color: #d1d5db;
-                backdrop-filter: blur(6px);
-                box-shadow: 0 2px 8px rgba(0,0,0,0.28);
-                cursor: pointer;
-                user-select: none;
-                transition: border-color 0.2s ease, transform 0.15s ease;
-            `;
+            this.hudPill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0;transition:background-color 0.15s ease,border-color 0.15s ease;';
 
-            this.hudPill.title = "Blackbox Diagnostics (Click for details)";
+            this.hudPill.title = "Diagnostics (Click for details)";
             this.hudPill.innerHTML = `
-                <span id="tv-fr-hud-dot" style="width:7px; height:7px; border-radius:50%; background:#10b981; display:inline-block; flex-shrink:0;"></span>
-                <span id="tv-fr-hud-mini-label" style="font-size:10.5px; font-weight:600; color:#d1d5db; line-height:1; white-space:nowrap;">--M</span>
+                <span id="tv-fr-hud-dot" style="width:6px;height:6px;border-radius:50%;background:#089981;display:inline-block;flex-shrink:0;"></span>
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
+                <span id="tv-fr-hud-mini-label" style="display:none;font-size:11px;font-weight:600;line-height:1;white-space:nowrap;"></span>
             `;
 
+            const isDarkTheme = () => Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
             const syncHudExpanded = () => {
-                this.hudPill.style.padding = '2px 8px';
-                this.hudPill.style.height = '20px';
-                this.hudPill.style.gap = '5px';
-                this.hudPill.style.borderColor = document.getElementById('tv-fr-inspector-modal')
-                    ? 'rgba(41, 98, 255, 0.7)'
-                    : 'rgba(255, 255, 255, 0.14)';
+                const dark = isDarkTheme();
+                const open = Boolean(document.getElementById('tv-fr-inspector-modal'));
+                const lbl = document.getElementById('tv-fr-hud-mini-label');
+                const hasLabel = Boolean(lbl && lbl.style.display !== 'none' && lbl.textContent);
+                this.hudPill.style.padding = hasLabel ? '0 8px' : '0 6px';
+                this.hudPill.style.height = '22px';
+                this.hudPill.style.gap = '4px';
+                this.hudPill.style.background = dark ? '#1e222d' : '#ffffff';
+                this.hudPill.style.color = open ? '#2962ff' : (dark ? '#d1d4dc' : '#131722');
+                this.hudPill.style.borderColor = open ? '#2962ff' : (dark ? '#363c4e' : '#d1d4dc');
                 try { window.dispatchEvent(new CustomEvent('tv_hud_resize')); } catch (_) {}
             };
             this._syncHudExpanded = syncHudExpanded;
 
             this.hudPill.onmouseenter = () => {
                 if (typeof window.matchMedia === 'function' && window.matchMedia('(hover: hover)').matches) {
-                    this.hudPill.style.borderColor = 'rgba(41, 98, 255, 0.5)';
+                    this.hudPill.style.background = isDarkTheme() ? '#2a2e39' : '#f0f3fa';
                 }
             };
-            this.hudPill.onmouseleave = () => {
-                this.hudPill.style.borderColor = document.getElementById('tv-fr-inspector-modal')
-                    ? 'rgba(41, 98, 255, 0.7)'
-                    : 'rgba(255, 255, 255, 0.14)';
-            };
+            this.hudPill.onmouseleave = () => syncHudExpanded();
             this.hudPill.onmousedown = (e) => { if (e) e.stopPropagation(); };
             this.hudPill.onclick = (e) => {
                 if (e) e.stopPropagation();
@@ -1444,6 +1426,9 @@
                 if (keepId !== 'fr' && document.getElementById('tv-fr-inspector-modal')) {
                     this.closeInspectorModal();
                 }
+                if (keepId !== 'oci' && window.TVOciIpGuard && window.TVOciIpGuard.isPopoverOpen) {
+                    window.TVOciIpGuard.togglePopover(false);
+                }
             };
 
             document.addEventListener('pointerdown', (e) => closeAllIfOutside(e.target, false), true);
@@ -1491,19 +1476,27 @@
             // DOM count
             if (domEl && snapshot.dom) domEl.textContent = `DOM: ${snapshot.dom.total}`;
 
-            // Memory & Status Dot color
+            // Memory & Status Dot color (only show text when RAM/errors need attention)
             if (snapshot.mem) {
+                const usedMB = Math.round(snapshot.mem.usedMB);
+                const errCount = Array.isArray(this.errors) ? this.errors.length : 0;
+                const isDanger = snapshot.mem.pctOfLimit > 85 || usedMB > 1800;
+                const isWarn = snapshot.mem.pctOfLimit > 70 || usedMB > 1200 || errCount > 0;
                 if (ramEl) ramEl.textContent = `RAM: ${snapshot.mem.usedMB} MB`;
-                if (miniLabelEl) miniLabelEl.textContent = `${Math.round(snapshot.mem.usedMB)}M`;
-                if (dotEl) {
-                    if (snapshot.mem.pctOfLimit > 85 || snapshot.mem.usedMB > 1800) {
-                        dotEl.style.background = '#ef4444'; // Red (Danger)
-                    } else if (snapshot.mem.pctOfLimit > 70 || snapshot.mem.usedMB > 1200) {
-                        dotEl.style.background = '#f59e0b'; // Amber (Elevated)
+                if (miniLabelEl) {
+                    if (isDanger || isWarn) {
+                        miniLabelEl.textContent = isDanger || snapshot.mem.pctOfLimit > 70 || usedMB > 1200 ? `${usedMB}M` : `${errCount} err`;
+                        miniLabelEl.style.display = 'inline';
                     } else {
-                        dotEl.style.background = '#10b981'; // Green (Healthy)
+                        miniLabelEl.textContent = '';
+                        miniLabelEl.style.display = 'none';
                     }
                 }
+                this.hudPill.title = `RAM: ${usedMB} MB (${snapshot.mem.pctOfLimit}%) · Err: ${errCount} (Click for details)`;
+                if (dotEl) {
+                    dotEl.style.background = isDanger ? '#f23645' : (isWarn ? '#d97706' : '#089981');
+                }
+                if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
             }
         }
 

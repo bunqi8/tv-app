@@ -512,28 +512,7 @@
 
             const pill = document.createElement('div');
             pill.id = 'tv-commit-pill';
-            pill.style.cssText = [
-                'position:relative',
-                'pointer-events:auto',
-                'background:rgba(19, 23, 34, 0.9)',
-                'border:1px solid rgba(255, 255, 255, 0.14)',
-                'border-radius:14px',
-                'height:20px',
-                'box-sizing:border-box',
-                'padding:2px 8px',
-                'display:inline-flex',
-                'align-items:center',
-                'gap:5px',
-                'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,monospace',
-                'font-size:11px',
-                'color:#e5e7eb',
-                'backdrop-filter:blur(6px)',
-                'box-shadow:0 2px 8px rgba(0,0,0,0.28)',
-                'cursor:pointer',
-                'user-select:none',
-                'flex-shrink:0',
-                'transition:border-color 0.2s ease'
-            ].join(';');
+            pill.style.cssText = 'position:relative;pointer-events:auto;background:#ffffff;border:1px solid #d1d4dc;border-radius:5px;height:22px;box-sizing:border-box;padding:0 6px;display:inline-flex;align-items:center;gap:4px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11px;font-weight:600;color:#131722;cursor:pointer;user-select:none;flex-shrink:0;transition:background-color 0.15s ease,border-color 0.15s ease';
             pill.title = 'Commit & Deploy Status (Click for details)';
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -930,37 +909,56 @@
             const compactSha = `${brPrefix}${loaded.short_sha || 'dev'}`;
             const isProgressKind = Boolean(st.kind === 'deploying' || st.kind === 'pending_pages' || st.kind === 'deploying_newer' || st.kind === 'pending_newer');
 
-            let pillText = compactSha;
+            let pillText = '';
             if (st.kind === 'reload_needed') {
-                pillText = autoCountdownSec > 0
-                    ? `↻ ${live.short_sha || compactSha} · ${autoCountdownSec}s`
-                    : `↻ ${live.short_sha || compactSha}`;
+                pillText = autoCountdownSec > 0 ? `Update ${autoCountdownSec}s` : 'Update';
             } else if (isProgressKind) {
-                pillText = `⏳ ${remote.short_sha || compactSha}`;
+                pillText = 'Building';
             } else if (st.kind === 'deploy_failed') {
-                pillText = `⚠ ${remote.short_sha || compactSha}`;
+                pillText = 'Failed';
             }
 
             const mm = (bridgeAllowed && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.getMismatchState === 'function')
                 ? window.TVBranchSwitcher.getMismatchState(this, curBranch, loaded, be)
                 : null;
             const hasMm = Boolean(mm && mm.isMismatch);
-            const pillDot = (hasMm && st.kind !== 'reload_needed') ? '#f59e0b' : st.dot;
+            if (!pillText && hasMm) pillText = 'Branch';
+            const pillDot = (hasMm && st.kind !== 'reload_needed') ? '#d97706' : (st.kind === 'current' ? '#089981' : st.dot);
+            const isDark = Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
 
-            this.pill.style.borderColor = hasMm ? '#f59e0b' : st.border;
-            this.pill.style.background = hasMm ? 'rgba(217, 119, 6, 0.28)' : 'rgba(19, 23, 34, 0.9)';
-            this.pill.style.boxShadow = hasMm ? '0 0 10px rgba(245, 158, 11, 0.42)' : '0 2px 8px rgba(0,0,0,0.28)';
-            this.pill.style.padding = '2px 8px';
-            this.pill.style.height = '20px';
-            this.pill.style.gap = '5px';
+            let bg = isDark ? '#1e222d' : '#ffffff';
+            let bd = isDark ? '#363c4e' : '#d1d4dc';
+            let fg = isDark ? '#d1d4dc' : '#131722';
+            if (hasMm || isProgressKind) {
+                bg = isDark ? 'rgba(245,158,11,0.14)' : '#fffbeb';
+                bd = '#f59e0b';
+            } else if (st.kind === 'reload_needed') {
+                bg = isDark ? 'rgba(41,98,255,0.16)' : '#eff6ff';
+                bd = '#2962ff';
+                fg = isDark ? '#93c5fd' : '#2962ff';
+            } else if (st.kind === 'deploy_failed') {
+                bg = isDark ? 'rgba(242,54,69,0.16)' : '#fef2f2';
+                bd = '#f23645';
+                fg = isDark ? '#fca5a5' : '#f23645';
+            } else if (this.isPopoverOpen) {
+                bd = '#2962ff';
+                fg = '#2962ff';
+            }
+
+            this.pill.style.borderRadius = '5px';
+            this.pill.style.height = '22px';
+            this.pill.style.padding = pillText ? '0 8px' : '0 6px';
+            this.pill.style.gap = '4px';
+            this.pill.style.background = bg;
+            this.pill.style.borderColor = bd;
+            this.pill.style.color = fg;
+            this.pill.style.boxShadow = 'none';
+            this.pill.style.backdropFilter = 'none';
             this.pill.style.animation = st.kind === 'reload_needed'
                 ? 'tvCommitPulseBlue 1.6s infinite'
                 : (isProgressKind ? 'tvCommitPulseAmber 1.8s infinite' : 'none');
-            this.pill.title = `${hasMm ? `Branch mismatch: UI ${mm.feBranch} vs Bridge ${mm.beBranch} | ` : ''}${st.headline}${beShort ? ` | Bridge: ${beShort}` : ''} (Click for details)`;
-            this.pill.innerHTML = `
-                <span style="width:7px;height:7px;border-radius:50%;background:${pillDot};box-shadow:0 0 6px ${pillDot};display:inline-block;flex-shrink:0;"></span>
-                <span style="font-size:10.5px;font-weight:700;color:#e5e7eb;white-space:nowrap;">${escapeHtml(pillText)}</span>
-            `;
+            this.pill.title = `${compactSha} · ${hasMm ? `Branch mismatch: UI ${mm.feBranch} vs Bridge ${mm.beBranch} | ` : ''}${st.headline}${beShort ? ` | Bridge: ${beShort}` : ''} (Click for details)`;
+            this.pill.innerHTML = `<span style="width:6px;height:6px;border-radius:50%;background:${pillDot};flex-shrink:0;"></span><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>${pillText ? `<span>${escapeHtml(pillText)}</span>` : ''}`;
 
             this.renderAlertBanner(st, loaded, live, remote, wf, mm);
             this.syncPosition();

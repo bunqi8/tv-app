@@ -20,7 +20,7 @@
     window.TV_APP_BASE = base;
 
     const SCRIPTS = [
-        { src: 'flight_recorder.js?v=20261207notif4' },
+        { src: 'flight_recorder.js?v=20261207pill1' },
         { src: 'duckdb-init.js?v=20261007a', type: 'module' },
         { src: 'dataset_timing.js?v=20261207mob15' },
         { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
@@ -39,13 +39,13 @@
         { src: 'fyers_ui.js?v=20261021zb' },
         { src: 'mt5_api.js?v=20261207alerts1' },
         { src: 'mt5_ui.js?v=20261207notif3' },
-        { src: 'build_status.js?v=20261207branch1' },
+        { src: 'build_status.js?v=20261207pill1' },
         { src: 'paper_trading.js?v=20261207slip1' },
         { src: 'trade_manager.js?v=20261207stealth1' },
         { src: 'fleet_mirror.js?v=20261205dock32' },
         { src: 'trade_ui.js?v=20261207notif3' },
         { src: 'watchlist_ui.js?v=20261125exec1' },
-        { src: 'main.js?v=20261207oci5' }
+        { src: 'main.js?v=20261207oci6' }
     ];
 
     const parent = document.head || document.documentElement;
