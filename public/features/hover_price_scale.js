@@ -24,10 +24,18 @@
             const mainPw = chart._chartWidget && Array.isArray(chart._chartWidget._paneWidgets)
                 ? chart._chartWidget._paneWidgets[0]
                 : null;
-            const canvas = mainPw && (typeof mainPw.canvas === 'function' ? mainPw.canvas() : mainPw._canvas);
-            const h = (canvas && canvas.clientHeight > 0)
-                ? canvas.clientHeight
-                : ((pane._pane && pane._pane._size && Number(pane._pane._size.height)) || 480);
+            let canvas = mainPw && (typeof mainPw.canvas === 'function' ? mainPw.canvas() : mainPw._canvas);
+            let h = (canvas && canvas.clientHeight > 0) ? canvas.clientHeight : 0;
+            if (!(h > 0) && window.TradeUI && typeof window.TradeUI._getMainChartPaneCanvas === 'function') {
+                const iframe = document.querySelector('#tv_chart_container iframe')
+                    || document.querySelector('iframe[id^="tradingview_"]')
+                    || document.querySelector('iframe');
+                const idoc = iframe && (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document));
+                const liveCv = idoc ? window.TradeUI._getMainChartPaneCanvas(idoc) : null;
+                const liveR = liveCv && typeof liveCv.getBoundingClientRect === 'function' ? liveCv.getBoundingClientRect() : null;
+                if (liveR && liveR.height > 0) h = liveR.height;
+            }
+            if (!(h > 0)) h = (pane._pane && pane._pane._size && Number(pane._pane._size.height)) || 480;
             return { psApi, paneHeight: h, isLog: mode === 1 };
         } catch (_) {
             return null;
@@ -206,10 +214,28 @@
             const hSt = ui._hoverScaleState;
             const bFrom = (hSt && Number.isFinite(hSt.baselineFrom)) ? hSt.baselineFrom : cur.from;
             const bTo = (hSt && Number.isFinite(hSt.baselineTo)) ? hSt.baselineTo : cur.to;
+            let anchorY = paneHeight * 0.5;
+            try {
+                const foundA = typeof ui._getAllChartGroupEntries === 'function'
+                    ? ui._getAllChartGroupEntries().find(([t]) => String(t) === String(ticket))
+                    : null;
+                const entA = foundA && foundA[1];
+                const entryAd = entA && (entA.posLine || entA.line);
+                const anchorPx = (entryAd && typeof entryAd.getPrice === 'function') ? Number(entryAd.getPrice()) : Number((entA && entA.pos && entA.pos.open_price) || 0);
+                const uCurLo = toS(Math.min(cur.from, cur.to));
+                const uCurHi = toS(Math.max(cur.from, cur.to));
+                const uA = anchorPx > 0 ? toS(anchorPx) : NaN;
+                if (Number.isFinite(uA) && uCurHi > uCurLo) {
+                    const frac = (uCurHi - uA) / (uCurHi - uCurLo);
+                    anchorY = Math.min(paneHeight * 0.85, Math.max(paneHeight * 0.15, frac * paneHeight));
+                }
+            } catch (_) {}
             ui._dragScaleState = {
                 ticket: String(ticket),
                 baselineFrom: Math.min(bFrom, bTo),
                 baselineTo: Math.max(bFrom, bTo),
+                initialDragPrice: Number(dragPrice),
+                anchorY,
                 lastDragPrice: Number(dragPrice),
                 draggedAdapter: draggedAdapter || null,
                 localY: null,
@@ -266,12 +292,13 @@
             const uBaseHi = toS(st.baselineTo);
             const uBaseSpan = Math.max(1e-9, uBaseHi - uBaseLo);
             const uDrag = toS(st.lastDragPrice);
+            const uInit = toS(st.initialDragPrice || st.lastDragPrice);
             if (!(uSpan > 0) || !Number.isFinite(uDrag)) {
                 st.rafId = null;
                 return;
             }
 
-            // Collect non-dragged order anchor prices so bringing a line back stops cleanly at order + candles
+            // Collect non-dragged order anchor prices so returning toward initial price resets cleanly
             const anchorPrices = [];
             try {
                 const found = typeof ui._getAllChartGroupEntries === 'function'
@@ -304,24 +331,22 @@
             }
 
             const fitSpan = Math.max(uBaseSpan, uFitHi - uFitLo);
-            const uFitMid = (uFitLo + uFitHi) / 2;
-            const tightPad = Math.max(fitSpan * 0.12, Math.abs(uDrag - uFitMid) * 0.14);
-            const uWantHi = Math.max(uFitHi, uDrag + tightPad);
-            const uWantLo = Math.min(uFitLo, uDrag - tightPad);
-
-            const edgePx = 44;
-            const paneH = Math.max(240, st.paneHeight || 500);
+            const paneH = Math.max(120, st.paneHeight || 480);
+            const aY = Math.min(paneH * 0.85, Math.max(paneH * 0.15, Number.isFinite(st.anchorY) ? st.anchorY : paneH * 0.5));
+            // Exact 50% area from anchor toward each edge = Shrink/Reset zone; outer 50% beyond that = Expand scaling zone
+            const expandLineUp = aY * 0.5;
+            const expandLineDn = aY + (paneH - aY) * 0.5;
             const dy = (st.localY != null && st.prevLocalY != null) ? (st.localY - st.prevLocalY) : 0;
             st.prevLocalY = st.localY;
 
             const pushTop = st.localY != null
-                ? (st.localY <= edgePx && !(dy > 2))
-                : (uDrag >= uHi - 0.08 * uSpan);
+                ? (st.localY < expandLineUp && !(dy > 2))
+                : (uDrag >= uHi - 0.12 * uSpan);
             const pushBot = st.localY != null
-                ? (st.localY >= (paneH - edgePx) && !(dy < -2))
-                : (uDrag <= uLo + 0.08 * uSpan);
+                ? (st.localY > expandLineDn && !(dy < -2))
+                : (uDrag <= uLo + 0.12 * uSpan);
 
-            // Prevent runaway negative / cosmic price ranges (middle-click proportional feel)
+            // Prevent runaway negative / extreme price scales
             const maxSpan = fitSpan * 18;
             const minAllowedLo = st.baselineFrom > 0
                 ? Math.max(st.isLog ? toS(Math.max(1e-6, st.baselineFrom * 0.15)) : Math.max(1e-6, st.baselineFrom * 0.15), uFitLo - fitSpan * 16)
@@ -330,31 +355,46 @@
                 ? Math.min(st.isLog ? toS(st.baselineTo * 4) : (st.baselineTo * 4), uFitHi + fitSpan * 16)
                 : (uFitHi + fitSpan * 16);
 
+            const uFitMid = (uFitLo + uFitHi) / 2;
+            const tightPad = Math.max(fitSpan * 0.09, Math.abs(uDrag - uFitMid) * 0.10);
+            const nearInitial = Math.abs(uDrag - uInit) <= fitSpan * 0.05 || (st.localY != null && Math.abs(st.localY - aY) <= 24);
+            const uWantHi = nearInitial ? uFitHi : Math.max(uFitHi, uDrag + tightPad);
+            const uWantLo = nearInitial ? uFitLo : Math.min(uFitLo, uDrag - tightPad);
+
+            // Shrink faster as pointer gets closer to initial price inside the 50% shrink zone
+            let normDist = 0.5;
+            if (st.localY != null) {
+                normDist = st.localY < aY
+                    ? Math.min(1, Math.max(0, (aY - st.localY) / Math.max(24, aY - expandLineUp)))
+                    : Math.min(1, Math.max(0, (st.localY - aY) / Math.max(24, expandLineDn - aY)));
+            }
+            const shrinkAlpha = nearInitial ? 0.18 : (0.045 + 0.115 * (1 - normDist));
+
             let nextLo = uLo;
             let nextHi = uHi;
             if (pushTop && uSpan < maxSpan && uHi < maxAllowedHi) {
-                const depth = st.localY != null ? Math.min(2.2, Math.max(0.08, (edgePx - st.localY) / edgePx)) : 0.45;
-                const stepTop = Math.min(uSpan * 0.016, (0.004 + 0.012 * depth * depth) * Math.max(fitSpan, uSpan * 0.32));
+                const depth = st.localY != null ? Math.min(2.4, Math.max(0.05, (expandLineUp - st.localY) / Math.max(36, expandLineUp))) : 0.45;
+                const stepTop = Math.min(uSpan * 0.016, (0.002 + 0.013 * depth * depth) * Math.max(fitSpan, uSpan * 0.30));
                 nextHi = Math.min(maxAllowedHi, uHi + stepTop);
-            } else if (!pushTop && uHi > uWantHi + 0.003 * uSpan) {
-                nextHi = uHi + (uWantHi - uHi) * 0.08;
+            } else if (!pushTop && uHi > uWantHi + 0.002 * uSpan) {
+                nextHi = uHi + (uWantHi - uHi) * shrinkAlpha;
             }
             if (pushBot && uSpan < maxSpan && uLo > minAllowedLo) {
-                const depth = st.localY != null ? Math.min(2.2, Math.max(0.08, (st.localY - (paneH - edgePx)) / edgePx)) : 0.45;
-                const stepBot = Math.min(uSpan * 0.016, (0.004 + 0.012 * depth * depth) * Math.max(fitSpan, uSpan * 0.32));
+                const depth = st.localY != null ? Math.min(2.4, Math.max(0.05, (st.localY - expandLineDn) / Math.max(36, paneH - expandLineDn))) : 0.45;
+                const stepBot = Math.min(uSpan * 0.016, (0.002 + 0.013 * depth * depth) * Math.max(fitSpan, uSpan * 0.30));
                 nextLo = Math.max(minAllowedLo, uLo - stepBot);
-            } else if (!pushBot && uLo < uWantLo - 0.003 * uSpan) {
-                nextLo = uLo + (uWantLo - uLo) * 0.08;
+            } else if (!pushBot && uLo < uWantLo - 0.002 * uSpan) {
+                nextLo = uLo + (uWantLo - uLo) * shrinkAlpha;
             }
 
             const diff = Math.max(Math.abs(nextHi - uHi), Math.abs(nextLo - uLo));
-            if (diff / Math.max(1e-9, uSpan) > 0.0006 && nextHi > nextLo) {
+            if (diff / Math.max(1e-9, uSpan) > 0.0005 && nextHi > nextLo) {
                 const outFrom = fromS(nextLo);
                 const outTo = fromS(nextHi);
                 if (Number.isFinite(outFrom) && Number.isFinite(outTo) && outTo > outFrom) {
                     st.psApi.setVisiblePriceRange(inv ? { from: outTo, to: outFrom } : { from: outFrom, to: outTo });
                 }
-                if (pushTop || pushBot || diff / uSpan > 0.0012) {
+                if (pushTop || pushBot || diff / uSpan > 0.001) {
                     st.rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : null;
                     return;
                 }
@@ -1525,11 +1565,16 @@
                 const mgrDraw = this._tvGroupMgr || window.TradeUI;
                 const laDraw = this._tvLineAdapter;
                 const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
-                const isLeftLen = (la && typeof la.getLineLength === 'function') ? Number(la.getLineLength()) < 0 : false;
-                let slotW = 0;
-                if (!isLeftLen && closeW > 0 && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
-                    slotW = Math.min(Math.max(0, Number(pendDraw._shiftRightPx) || 0), Math.max(0, availW - (qtyW + bodyW + revW + closeW) - 24));
+                const projSlot = mgrDraw && mgrDraw._hoverProjectionSlot;
+                let targetSlotW = 0;
+                if (pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
+                    targetSlotW = Number(pendDraw._shiftRightPx) || 0;
+                } else if (projSlot && projSlot.width > 0 && laDraw && (projSlot.lineObj === laDraw || (projSlot.lineObj && projSlot.lineObj._line === la))) {
+                    targetSlotW = Number(projSlot.width) || 0;
                 }
+                const slotW = targetSlotW > 0
+                    ? Math.min(targetSlotW, Math.max(0, availW - (qtyW + bodyW + revW + closeW) - 24))
+                    : 0;
                 if (laDraw) laDraw._tvAppliedSlotPx = slotW;
                 const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
@@ -1932,7 +1977,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v2';
+            const cardCssVer = 'v4';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -1958,8 +2003,27 @@
                     #tv-target-confirm-bar select:focus {
                         box-shadow: 0 0 0 1px currentColor;
                     }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-slot-hide-tag,
+                    #tv-line-hover-projection.tv-hover-proj-in-card .tv-slot-hide-tag {
+                        display: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card input,
+                    #tv-target-confirm-bar.tv-confirm-in-card select {
+                        height: 17px !important;
+                        border-radius: 3px !important;
+                        font-size: 10.5px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card button {
+                        height: 17px !important;
+                        border-radius: 3px !important;
+                        font-size: 10px !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-in-card button {
+                        height: 100% !important;
+                        border-radius: 0 !important;
+                    }
                     #tv-target-confirm-bar button:hover {
-                        filter: brightness(0.95);
+                        filter: brightness(0.94);
                     }
                     #tv-target-confirm-actions #tv-target-confirm-edit:hover,
                     #tv-target-confirm-actions #tv-target-confirm-cancel:hover {
@@ -2072,7 +2136,11 @@
             const vw = window.innerWidth || 1200;
             const vh = window.innerHeight || 800;
             bar.classList.remove('tv-confirm-compact');
-            if (actionsEl) actionsEl.classList.remove('tv-confirm-compact');
+            bar.classList.remove('tv-confirm-in-card');
+            if (actionsEl) {
+                actionsEl.classList.remove('tv-confirm-compact');
+                actionsEl.classList.remove('tv-confirm-in-card');
+            }
             bar.style.width = '';
             if (actionsEl) actionsEl.style.width = '';
 
@@ -2148,6 +2216,363 @@
             if (hasActions) {
                 actionsEl.style.top = hasBar ? `${topPos + barH - 1}px` : `${topPos}px`;
             }
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function _resolveShiftLineForPending(pending, opts = {}) {
+        if (!pending) return null;
+        let shiftLine = pending.lineObj;
+        if (shiftLine && shiftLine._line && shiftLine._line._removed) shiftLine = null;
+        if (!shiftLine && pending.data) {
+            const isClosePos = pending.actionType === 'close_position';
+            const isCancelOrder = pending.actionType === 'cancel_order';
+            const isEditBoth = pending.actionType === 'edit_both' || pending.actionType === 'edit_pending_order';
+            const isDynLineEdit = pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn';
+            if (isClosePos || isEditBoth) shiftLine = pending.data.posLine || pending.data.line;
+            else if (isCancelOrder || pending.actionType === 'edit_pending_order') shiftLine = pending.data.line;
+            else if (isDynLineEdit) shiftLine = pending.data.dynSlLine || pending.data.slLine || pending.data.posLine;
+            else shiftLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
+        }
+        return shiftLine;
+    }
+
+    function applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, opts = {}) {
+        if (!ui || !pending || !bar) return false;
+        const clearPrevShift = () => {
+            if (pending._shiftLineObj) {
+                const prevLine = pending._shiftLineObj;
+                pending._shiftRightPx = 0;
+                pending._shiftLineObj = null;
+                ui._forceLineRedraw(prevLine);
+            } else {
+                pending._shiftRightPx = 0;
+            }
+        };
+        const isDestructive = Boolean(opts.isDestructive);
+        const isErr = Boolean(opts.isErr || pending.status === 'error');
+        const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
+        const isWide = (window.innerWidth || 1200) > 680;
+        if (isErr || pending.status === 'sending' || pending.status === 'done' || !isWide || (isLeftCard && isDestructive)) {
+            clearPrevShift();
+            return false;
+        }
+        const shiftLine = _resolveShiftLineForPending(pending, opts);
+        if (!shiftLine) {
+            clearPrevShift();
+            return false;
+        }
+        const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
+        const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
+        const hasBar = Boolean(bar && bar.style.display !== 'none');
+        const hasAct = Boolean(actionsEl && actionsEl.style.display !== 'none');
+        const hadBarInCard = bar.classList.contains('tv-confirm-in-card');
+        const hadActInCard = Boolean(actionsEl && actionsEl.classList.contains('tv-confirm-in-card'));
+        // Measure compact in-card width accurately (hiding duplicate .tv-slot-hide-tag elements)
+        const prevBarW = bar.style.width;
+        const prevBarPad = bar.style.padding;
+        const prevBarGap = bar.style.gap;
+        const prevActW = actionsEl ? actionsEl.style.width : '';
+        if (hasBar) {
+            bar.classList.add('tv-confirm-in-card');
+            bar.style.width = 'auto';
+            bar.style.padding = '0 5px';
+            bar.style.gap = '3px';
+        }
+        if (hasAct && actionsEl) {
+            actionsEl.classList.add('tv-confirm-in-card');
+            actionsEl.style.width = 'auto';
+        }
+        const barW = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().width : 0) || bar.scrollWidth || 0) : 0;
+        const actW = (hasAct && actionsEl) ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || actionsEl.scrollWidth || 0) : 0;
+        if (hasBar && !hadBarInCard) bar.classList.remove('tv-confirm-in-card');
+        if (hasBar) {
+            bar.style.width = prevBarW;
+            bar.style.padding = prevBarPad;
+            bar.style.gap = prevBarGap;
+        }
+        if (actionsEl) {
+            if (!hadActInCard) actionsEl.classList.remove('tv-confirm-in-card');
+            actionsEl.style.width = prevActW;
+        }
+        const rawNeedW = Math.ceil(barW + actW);
+        const needW = (!hasBar && hasAct) ? Math.max(30, rawNeedW) : rawNeedW;
+        // Require comfortable pane width for card body + slot + close/qty (~210px) so controls are never clipped inside the card
+        if (!(needW > 0) || (needW + 210 > paneW)) {
+            clearPrevShift();
+            return false;
+        }
+        if (pending._shiftLineObj && pending._shiftLineObj !== shiftLine) {
+            const prevLine = pending._shiftLineObj;
+            pending._shiftRightPx = 0;
+            pending._shiftLineObj = null;
+            ui._forceLineRedraw(prevLine);
+        }
+        pending._shiftLineObj = shiftLine;
+        pending._shiftRightPx = needW;
+        pending._inCardBarW = barW;
+        pending._inCardActW = actW;
+        ui._forceLineRedraw(shiftLine);
+        return true;
+    }
+
+    function positionDesktopConfirmSlot(ui, bar, actionsEl, pending, coords, hasBar, hasActions) {
+        if (!ui || !coords || !pending) return false;
+        const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
+        const isDarkPos = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+        const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
+        const hasSlot = Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
+        const cardInnerH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
+        const cardH = `${cardInnerH}px`;
+        const cardTop = `${Math.round(coords.boxTop + 1)}px`;
+
+        if (bar) bar.classList.remove('tv-confirm-in-card');
+        if (actionsEl) actionsEl.classList.remove('tv-confirm-in-card');
+        if (bar) setIf(bar, 'width', 'auto');
+        if (actionsEl) setIf(actionsEl, 'width', 'auto');
+
+        if (hasSlot && (hasBar || hasActions)) {
+            const slotTotalW = Math.round(coords.slotRight - coords.slotLeft);
+            if (hasBar) bar.classList.add('tv-confirm-in-card');
+            if (hasActions && actionsEl) actionsEl.classList.add('tv-confirm-in-card');
+            if (hasBar && hasActions && actionsEl) {
+                const measAct = Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || pending._inCardActW || 44);
+                const actW = Math.min(Math.max(24, measAct), Math.max(24, slotTotalW - 40));
+                const barW = Math.max(36, slotTotalW - actW);
+                setIf(bar, 'top', cardTop);
+                setIf(bar, 'left', `${Math.round(coords.slotLeft)}px`);
+                setIf(bar, 'width', `${barW}px`);
+                setIf(bar, 'height', cardH);
+                setIf(bar, 'bottom', 'auto');
+                setIf(bar, 'transform', 'none');
+                setIf(bar, 'padding', '0 5px');
+                setIf(bar, 'gap', '3px');
+                setIf(bar, 'borderRadius', '0px');
+                setIf(bar, 'border', 'none');
+                setIf(bar, 'borderLeft', `1px solid ${hairC}`);
+                setIf(bar, 'background', 'transparent');
+                setIf(bar, 'boxShadow', 'none');
+                setIf(bar, 'flexDirection', 'row');
+
+                setIf(actionsEl, 'top', cardTop);
+                setIf(actionsEl, 'left', `${Math.round(coords.slotLeft + barW)}px`);
+                setIf(actionsEl, 'width', `${slotTotalW - barW}px`);
+                setIf(actionsEl, 'height', cardH);
+                setIf(actionsEl, 'bottom', 'auto');
+                setIf(actionsEl, 'transform', 'none');
+                setIf(actionsEl, 'borderRadius', '0px');
+                setIf(actionsEl, 'border', 'none');
+                setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(actionsEl, 'background', 'transparent');
+                setIf(actionsEl, 'boxShadow', 'none');
+                setIf(actionsEl, 'flexDirection', 'row-reverse');
+                return true;
+            }
+            if (hasBar) {
+                setIf(bar, 'top', cardTop);
+                setIf(bar, 'left', `${Math.round(coords.slotLeft)}px`);
+                setIf(bar, 'width', `${slotTotalW}px`);
+                setIf(bar, 'height', cardH);
+                setIf(bar, 'bottom', 'auto');
+                setIf(bar, 'transform', 'none');
+                setIf(bar, 'padding', '0 5px');
+                setIf(bar, 'gap', '3px');
+                setIf(bar, 'borderRadius', '0px');
+                setIf(bar, 'border', 'none');
+                setIf(bar, 'borderLeft', `1px solid ${hairC}`);
+                setIf(bar, 'background', 'transparent');
+                setIf(bar, 'boxShadow', 'none');
+                setIf(bar, 'flexDirection', 'row');
+                return true;
+            }
+            if (hasActions && actionsEl && !isLeftCard) {
+                setIf(actionsEl, 'top', cardTop);
+                setIf(actionsEl, 'left', `${Math.round(coords.slotLeft)}px`);
+                setIf(actionsEl, 'width', `${slotTotalW}px`);
+                setIf(actionsEl, 'height', cardH);
+                setIf(actionsEl, 'bottom', 'auto');
+                setIf(actionsEl, 'transform', 'none');
+                setIf(actionsEl, 'borderRadius', '0px');
+                setIf(actionsEl, 'border', 'none');
+                setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(actionsEl, 'background', 'transparent');
+                setIf(actionsEl, 'boxShadow', 'none');
+                setIf(actionsEl, 'flexDirection', 'row');
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor) {
+        if (!ui || !el || !hoverTarget || !hoverTarget.pos) return false;
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const hairC = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+        const isWide = (window.innerWidth || 1200) > 680;
+        const pCtx = (lineObj && ui._getLinePaneContext) ? ui._getLinePaneContext(lineObj) : null;
+        const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
+        const clearPrevProjSlot = () => {
+            const prevSlot = ui._hoverProjectionSlot;
+            ui._hoverProjectionSlot = null;
+            if (prevSlot && prevSlot.lineObj) ui._forceLineRedraw(prevSlot.lineObj);
+        };
+        if (!isWide || !lineObj) {
+            el.classList.remove('tv-hover-proj-in-card');
+            clearPrevProjSlot();
+            return false;
+        }
+        el.classList.add('tv-hover-proj-in-card');
+        el.style.width = 'auto';
+        const needW = Math.ceil((typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : 0) || el.scrollWidth || 0) + 4;
+        if (!(needW > 0) || (needW + 220 > paneW)) {
+            el.classList.remove('tv-hover-proj-in-card');
+            clearPrevProjSlot();
+            return false;
+        }
+        const prevSlot = ui._hoverProjectionSlot;
+        const changedSlot = !prevSlot
+            || prevSlot.lineObj !== lineObj
+            || String(prevSlot.ticket) !== String(hoverTarget.pos.ticket)
+            || Math.abs(Number(prevSlot.width || 0) - needW) > 1;
+        if (changedSlot) {
+            if (prevSlot && prevSlot.lineObj && prevSlot.lineObj !== lineObj) {
+                ui._forceLineRedraw(prevSlot.lineObj);
+            }
+            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW };
+            ui._forceLineRedraw(lineObj);
+        }
+        const coords = ui._getConfirmBarAnchor(lineObj, el, { dock: true, dockGap: 5, matchCardHeight: true });
+        if (coords && coords.hidden) {
+            el.style.display = 'none';
+            return true;
+        }
+        if (coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16) {
+            const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
+            el.style.top = `${Math.round(coords.boxTop + 1)}px`;
+            el.style.left = `${Math.round(coords.slotLeft)}px`;
+            el.style.width = `${Math.round(coords.slotRight - coords.slotLeft)}px`;
+            el.style.height = `${cardH}px`;
+            el.style.bottom = 'auto';
+            el.style.transform = 'none';
+            el.style.borderRadius = '0px';
+            el.style.border = 'none';
+            el.style.borderLeft = `1px solid ${hairC}`;
+            el.style.background = 'transparent';
+            el.style.boxShadow = 'none';
+            el.style.fontSize = '10.5px';
+            return true;
+        }
+        // Frame 0: canvas redraw requested via _forceLineRedraw; snap cleanly inside slot on next animation frame
+        el.classList.remove('tv-hover-proj-in-card');
+        if (!ui._hoverProjRaf && typeof requestAnimationFrame === 'function') {
+            ui._hoverProjRaf = requestAnimationFrame(() => {
+                ui._hoverProjRaf = null;
+                if (ui._hoveredLineTarget && String(ui._hoveredLineTarget.pos ? ui._hoveredLineTarget.pos.ticket : '') === String(hoverTarget.pos.ticket)) {
+                    ui._renderLineHoverProjection(ui._hoveredLineTarget);
+                }
+            });
+        }
+        if (coords) {
+            const lineH = coords.lineH || 20;
+            let top = coords.top;
+            let left = coords.left;
+            const dockSide = coords.dockSide || 'left';
+            el.style.height = `${lineH}px`;
+            el.style.fontSize = lineH <= 17 ? '10px' : '11px';
+            if (dockSide === 'left' && Number.isFinite(coords.badgeLeft)) {
+                const mRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+                if (mRect && mRect.width > 0) left = Math.max(coords.minLeft || 6, Math.round(coords.badgeLeft - mRect.width - 5));
+            }
+            const confirmBar = document.getElementById('tv-target-confirm-bar');
+            if (confirmBar && confirmBar.style.display !== 'none') {
+                const cTop = parseInt(confirmBar.style.top, 10);
+                if (Number.isFinite(cTop) && Math.abs(cTop - top) < lineH) {
+                    const boxTop = Number.isFinite(coords.boxTop) ? coords.boxTop : top;
+                    const boxBottom = Number.isFinite(coords.boxBottom) ? coords.boxBottom : (top + lineH);
+                    const minTop = coords.minTop || 6;
+                    top = (boxTop - lineH - 3 >= minTop) ? Math.round(boxTop - lineH - 3) : Math.round(boxBottom + 3);
+                    const elRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+                    const elW = (elRect && elRect.width > 0) ? elRect.width : 220;
+                    const viewRight = coords.viewRight || (window.innerWidth || 1200);
+                    const minLeft = coords.minLeft || 6;
+                    const anchorX = Number.isFinite(coords.badgeLeft) ? coords.badgeLeft : left;
+                    left = Math.round(Math.max(minLeft, Math.min(viewRight - elW - 6, anchorX - elW - 5)));
+                }
+            }
+            el.style.top = `${Math.round(top)}px`;
+            el.style.left = `${Math.round(left)}px`;
+            el.style.bottom = 'auto';
+            el.style.transform = 'none';
+            el.style.borderRadius = '4px';
+            el.style.border = `1px solid ${accentColor}`;
+        } else {
+            el.style.bottom = '96px';
+            el.style.left = '50%';
+            el.style.transform = 'translateX(-50%)';
+            el.style.top = 'auto';
+            el.style.height = '24px';
+            el.style.borderRadius = '3px';
+        }
+        return true;
+    }
+
+    function detectBadgeHit(ui, adapter, localX, localY) {
+        if (!adapter) return { inPill: false, inQty: false };
+        if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false };
+        const m = ui._getLineCanvasHitMetrics(adapter);
+        if (!m || !m.cache) return { inPill: false, inQty: false };
+        const c = m.cache;
+        if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 2 || localY > c.bottom + 2) {
+            return { inPill: false, inQty: false };
+        }
+        const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
+        const inQty = Number.isFinite(c._uiQtyRight)
+            ? (localX >= c.left && localX < c._uiQtyRight)
+            : (Number.isFinite(c.bodyRight) && Number.isFinite(c.quantityRight) && localX >= c.bodyRight && localX < c.quantityRight);
+        return { inPill, inQty };
+    }
+
+    function findQtyTargetAtPoint(ui, localX, localY) {
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return null;
+        for (const [, data] of ui._getAllChartGroupEntries()) {
+            if (!data || data.destroyed) continue;
+            const entryAdapter = data.posLine || data.line;
+            const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+            if (!posLike) continue;
+            if (detectBadgeHit(ui, data.tpLine, localX, localY).inQty) return { kind: 'tp', data, pos: posLike, lineObj: data.tpLine };
+            if (detectBadgeHit(ui, data.slLine, localX, localY).inQty) return { kind: 'sl', data, pos: posLike, lineObj: data.slLine };
+            if (detectBadgeHit(ui, data.dynSlLine, localX, localY).inQty) return { kind: 'dyn', data, pos: posLike, lineObj: data.dynSlLine };
+            if (detectBadgeHit(ui, entryAdapter, localX, localY).inQty) return { kind: 'pos', data, pos: posLike, lineObj: entryAdapter };
+        }
+        return null;
+    }
+
+    function toggleQtyProjectionOnClick(ui, e) {
+        try {
+            if (!ui || !e || !e.target || typeof e.target.getBoundingClientRect !== 'function') return false;
+            const rect = e.target.getBoundingClientRect();
+            const localX = e.clientX - rect.left;
+            const localY = e.clientY - rect.top;
+            const hit = findQtyTargetAtPoint(ui, localX, localY);
+            if (!hit || !hit.pos) return false;
+            if (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(hit.pos.ticket)) return false;
+            const hitKey = `${hit.kind}:${hit.pos.ticket}`;
+            const curPinnedKey = ui._hoverProjPinnedTarget && ui._hoverProjPinnedTarget.pos
+                ? `${ui._hoverProjPinnedTarget.kind}:${ui._hoverProjPinnedTarget.pos.ticket}`
+                : '';
+            const projEl = document.getElementById('tv-line-hover-projection');
+            if (curPinnedKey === hitKey && projEl && projEl.style.display !== 'none') {
+                ui._hoverProjPinnedTarget = null;
+                ui._hoveredLineTarget = null;
+                if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                return true;
+            }
+            ui._hoverProjPinnedTarget = hit;
+            ui._hoveredLineTarget = hit;
+            if (typeof ui._renderLineHoverProjection === 'function') ui._renderLineHoverProjection(hit);
             return true;
         } catch (_) {
             return false;
@@ -2572,28 +2997,12 @@
                 if (!data || data.destroyed) continue;
                 const entryAdapter = data.posLine || data.line;
                 const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
-                const hitBadge = (adapter) => {
-                    if (!adapter) return { inPill: false, inQty: false };
-                    if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false };
-                    const m = ui._getLineCanvasHitMetrics(adapter);
-                    if (!m || !m.cache) return { inPill: false, inQty: false };
-                    const c = m.cache;
-                    if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 2 || localY > c.bottom + 2) {
-                        return { inPill: false, inQty: false };
-                    }
-                    const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
-                    const inQty = Number.isFinite(c._uiQtyRight)
-                        ? (localX >= c.left && localX < c._uiQtyRight)
-                        : (Number.isFinite(c.bodyRight) && Number.isFinite(c.quantityRight) && localX >= c.bodyRight && localX < c.quantityRight);
-                    return { inPill, inQty };
-                };
-
-                const tpHit = hitBadge(data.tpLine);
-                const slHit = hitBadge(data.slLine);
-                const dynSlHit = hitBadge(data.dynSlLine);
-                const posHit = hitBadge(entryAdapter);
-                const tpArmHit = hitBadge(data.tpArmLine);
-                const slArmHit = hitBadge(data.slArmLine);
+                const tpHit = detectBadgeHit(ui, data.tpLine, localX, localY);
+                const slHit = detectBadgeHit(ui, data.slLine, localX, localY);
+                const dynSlHit = detectBadgeHit(ui, data.dynSlLine, localX, localY);
+                const posHit = detectBadgeHit(ui, entryAdapter, localX, localY);
+                const tpArmHit = detectBadgeHit(ui, data.tpArmLine, localX, localY);
+                const slArmHit = detectBadgeHit(ui, data.slArmLine, localX, localY);
 
                 if (tpHit.inPill || slHit.inPill || dynSlHit.inPill || posHit.inPill || tpArmHit.inPill || slArmHit.inPill) {
                     foundTicket = ticket;
@@ -2619,8 +3028,8 @@
                     hoveredQtyTarget = { kind: 'dyn', data, pos: posLike, lineObj: data.dynSlLine };
                     break;
                 }
-                if (posHit.inQty && data.pos) {
-                    hoveredQtyTarget = { kind: 'pos', data, pos: data.pos, lineObj: data.posLine };
+                if (posHit.inQty && posLike) {
+                    hoveredQtyTarget = { kind: 'pos', data, pos: posLike, lineObj: entryAdapter };
                     break;
                 }
                 if (foundTicket !== null) break;
@@ -2660,8 +3069,18 @@
                 String(prevHover.pos ? prevHover.pos.ticket : '') === String(hoveredQtyTarget.pos ? hoveredQtyTarget.pos.ticket : '')
             );
             if (!hoveredQtyTarget) {
-                ui._hideLineHoverProjection();
-                ui._hoveredLineTarget = null;
+                const pinned = ui._hoverProjPinnedTarget;
+                const keepPinned = Boolean(pinned && pinned.pos && foundTicket != null && String(foundTicket) === String(pinned.pos.ticket));
+                if (!keepPinned) {
+                    ui._hoverProjPinnedTarget = null;
+                    ui._hideLineHoverProjection();
+                    ui._hoveredLineTarget = null;
+                } else {
+                    const existingProjEl = document.getElementById('tv-line-hover-projection');
+                    if (existingProjEl && existingProjEl.style.display !== 'none') {
+                        ui._renderLineHoverProjection(pinned);
+                    }
+                }
             } else if (sameQtyHover) {
                 ui._hoveredLineTarget = hoveredQtyTarget;
                 const existingProjEl = document.getElementById('tv-line-hover-projection');
@@ -2923,6 +3342,11 @@
         handleChartTouchTap,
         ensureConfirmCardCss,
         positionCompactConfirmBar,
+        applyConfirmCardExpandSlot,
+        positionDesktopConfirmSlot,
+        positionHoverProjectionInCard,
+        findQtyTargetAtPoint,
+        toggleQtyProjectionOnClick,
         shouldBlockTouchScroll,
         handleTouchDragStart,
         handleTouchDragMove,

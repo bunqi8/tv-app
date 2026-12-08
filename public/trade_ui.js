@@ -2833,6 +2833,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             try {
                 if ((Date.now() - (this._lastTouchInteractAt || 0)) < 250) return;
                 if (!e || e.button !== 0 || !this._isMainChartCanvasTarget(e.target)) return;
+                this._pendingQtyClick = { startX: e.clientX, startY: e.clientY };
                 if (!this.nativeLines || this.nativeLines.size <= 1) return;
                 const rect = e.target.getBoundingClientRect();
                 const localX = e.clientX - rect.left;
@@ -2903,9 +2904,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _onOrderLineClickEnd(e) {
+            const pendingQty = this._pendingQtyClick;
+            this._pendingQtyClick = null;
             const pending = this._pendingLineClick;
             this._pendingLineClick = null;
-            if (!pending || !e || e.button !== 0) return;
+            if (!e || e.button !== 0) return;
+            if (pendingQty) {
+                const qDx = Math.abs((e.clientX || 0) - pendingQty.startX);
+                const qDy = Math.abs((e.clientY || 0) - pendingQty.startY);
+                if (qDx < 6 && qDy < 6 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.toggleQtyProjectionOnClick === 'function') {
+                    window.TVHoverPriceScale.toggleQtyProjectionOnClick(this, e);
+                }
+            }
+            if (!pending) return;
             const dx = Math.abs((e.clientX || 0) - pending.startX);
             const dy = Math.abs((e.clientY || 0) - pending.startY);
             if (dx < 6 && dy < 6 && this.nativeLines && this.nativeLines.size > 1) {
@@ -3158,11 +3169,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (!session.activated || !session.activeTargetType || !(session.latestPrice > 0)) {
                 this._hideRRGuides();
-                if (e && !session.activated && session.pos && this.nativeLines && this.nativeLines.size > 1) {
+                if (e && !session.activated) {
                     const dx = Math.abs((e.clientX || 0) - session.startClientX);
                     const dy = Math.abs((e.clientY || 0) - session.startClientY);
-                    if (dx < 6 && dy < 6 && String(this._focusedOrderTicket) !== String(session.pos.ticket)) {
-                        this.setFocusedOrderTicket(session.pos.ticket);
+                    if (dx < 6 && dy < 6) {
+                        if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.toggleQtyProjectionOnClick === 'function') {
+                            window.TVHoverPriceScale.toggleQtyProjectionOnClick(this, e);
+                        }
+                        if (session.pos && this.nativeLines && this.nativeLines.size > 1 && String(this._focusedOrderTicket) !== String(session.pos.ticket)) {
+                            this.setFocusedOrderTicket(session.pos.ticket);
+                        }
                     }
                 }
                 return;
@@ -6154,9 +6170,20 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 clearTimeout(this._hoverProjTimer);
                 this._hoverProjTimer = null;
             }
+            if (this._hoverProjRaf && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(this._hoverProjRaf);
+                this._hoverProjRaf = null;
+            }
+            const prevSlotLine = this._hoverProjectionSlot && this._hoverProjectionSlot.lineObj;
+            this._hoverProjectionSlot = null;
+            this._hoverProjPinnedTarget = null;
+            if (prevSlotLine) this._forceLineRedraw(prevSlotLine);
             const el = document.getElementById('tv-line-hover-projection');
             const wasVis = Boolean(el && el.style.display !== 'none');
-            if (el) el.style.display = 'none';
+            if (el) {
+                el.classList.remove('tv-hover-proj-in-card');
+                el.style.display = 'none';
+            }
             if (wasVis) this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? null);
         }
 
@@ -6224,7 +6251,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `<span title="Stealth hidden on server" style="color:#0d9488;font-weight:700;">🥷</span>`
                     : (sMode === 'armed' ? `<span title="Stealth armed on MT5" style="color:#0ea5e9;font-weight:700;">🛡️</span>` : '');
                 const leftChip = showTicketChip
-                    ? `<span style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;background:${this._hexWithAlpha(accentColor, isDark ? 0.14 : 0.06)};border-right:1px solid ${this._hexWithAlpha(accentColor, 0.28)};color:${accentColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;">#${shortT}${stealthBadge ? ` ${stealthBadge}` : ''}</span>`
+                    ? `<span class="tv-slot-hide-tag" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;background:${this._hexWithAlpha(accentColor, isDark ? 0.14 : 0.06)};border-right:1px solid ${this._hexWithAlpha(accentColor, 0.28)};color:${accentColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;">#${shortT}${stealthBadge ? ` ${stealthBadge}` : ''}</span>`
                     : '';
 
                 bodyHtml = `
@@ -6248,7 +6275,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
                     : '';
                 const leftChip = showTicketChip
-                    ? `<span style="display:inline-flex;align-items:center;height:100%;padding:0 6px;background:${accentColor};color:#ffffff;font-variant-numeric:tabular-nums;font-weight:700;font-size:10.5px;flex-shrink:0;">#${shortT}</span>`
+                    ? `<span class="tv-slot-hide-tag" style="display:inline-flex;align-items:center;height:100%;padding:0 6px;background:${accentColor};color:#ffffff;font-variant-numeric:tabular-nums;font-weight:700;font-size:10.5px;flex-shrink:0;">#${shortT}</span>`
                     : '';
 
                 bodyHtml = `
@@ -6286,52 +6313,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             el.style.display = 'inline-flex';
             el.innerHTML = bodyHtml;
 
-            const coords = this._getConfirmBarAnchor(lineObj, el, { dock: true, dockGap: 5, matchCardHeight: true });
-            if (coords && coords.hidden) {
-                el.style.display = 'none';
-                return;
-            }
-            if (coords) {
-                const lineH = coords.lineH || 20;
-                let top = coords.top;
-                let left = coords.left;
-                let dockSide = coords.dockSide || 'left';
-                el.style.height = `${lineH}px`;
-                el.style.fontSize = lineH <= 17 ? '10px' : '11px';
-
-                // Re-measure after height/fontSize match so the 5px gap to the card remains exact
-                if (dockSide === 'left' && Number.isFinite(coords.badgeLeft)) {
-                    const mRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-                    if (mRect && mRect.width > 0) {
-                        left = Math.max(coords.minLeft || 6, Math.round(coords.badgeLeft - mRect.width - 5));
-                    }
-                }
-
-                // If an active confirm bar is docked on this same row, step cleanly above/below it
-                const confirmBar = document.getElementById('tv-target-confirm-bar');
-                if (confirmBar && confirmBar.style.display !== 'none') {
-                    const cTop = parseInt(confirmBar.style.top, 10);
-                    if (Number.isFinite(cTop) && Math.abs(cTop - top) < lineH) {
-                        const boxTop = Number.isFinite(coords.boxTop) ? coords.boxTop : top;
-                        const boxBottom = Number.isFinite(coords.boxBottom) ? coords.boxBottom : (top + lineH);
-                        const minTop = coords.minTop || 6;
-                        top = (boxTop - lineH - 3 >= minTop) ? Math.round(boxTop - lineH - 3) : Math.round(boxBottom + 3);
-                        const elRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-                        const elW = (elRect && elRect.width > 0) ? elRect.width : 220;
-                        const viewRight = coords.viewRight || (window.innerWidth || 1200);
-                        const minLeft = coords.minLeft || 6;
-                        const anchorX = Number.isFinite(coords.badgeLeft) ? coords.badgeLeft : left;
-                        left = Math.round(Math.max(minLeft, Math.min(viewRight - elW - 6, anchorX - elW - 5)));
-                        dockSide = 'float';
-                    }
-                }
-
-                el.style.top = `${Math.round(top)}px`;
-                el.style.left = `${Math.round(left)}px`;
-                el.style.bottom = 'auto';
-                el.style.transform = 'none';
-                el.style.borderRadius = '4px';
-                el.style.border = `1px solid ${accentColor}`;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionHoverProjectionInCard === 'function') {
+                window.TVHoverPriceScale.positionHoverProjectionInCard(this, el, hoverTarget, lineObj, accentColor);
             } else {
                 el.style.bottom = '96px';
                 el.style.left = '50%';
@@ -7402,6 +7385,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         dockSide: 'float',
                         badgeLeft,
                         badgeRight,
+                        slotLeft,
+                        slotRight,
                         boxTop,
                         boxBottom,
                         viewRight,
@@ -9299,6 +9284,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _applyNumericEditorConfirm() {
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
+            if (this._hoverProjectionSlot) this._hideLineHoverProjection();
             const bar = document.getElementById('tv-target-confirm-bar');
             const input = bar ? bar.querySelector('#tv-target-price-input') : null;
             const rrInput = bar ? bar.querySelector('#tv-target-rr-input') : null;
@@ -9738,6 +9724,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionCompactConfirmBar === 'function' && window.TVHoverPriceScale.positionCompactConfirmBar(this, bar, actionsEl, coords, hasActions)) {
                 return;
             }
+            if (coords && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionDesktopConfirmSlot === 'function' && window.TVHoverPriceScale.positionDesktopConfirmSlot(this, bar, actionsEl, pending, coords, hasBar, hasActions)) {
+                return;
+            }
+            bar.classList.remove('tv-confirm-in-card');
+            if (actionsEl) actionsEl.classList.remove('tv-confirm-in-card');
+            if (bar.style.width !== 'auto') bar.style.width = 'auto';
+            if (actionsEl && actionsEl.style.width !== 'auto') actionsEl.style.width = 'auto';
 
             const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
             if (coords) {
@@ -9754,28 +9747,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const actW = (actRect && actRect.width > 0) ? actRect.width : 32;
                     const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
                     const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
-                    const hasSlot = !isLeftCard && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
                     const minLeft = coords.minLeft || 6;
                     const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
-
-                    if (hasSlot) {
-                        // Seamlessly sit inside the canvas card between price/PnL body and stationary ×
-                        const slotW = Math.round(coords.slotRight - coords.slotLeft);
-                        const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
-                        setIf(actionsEl, 'top', `${Math.round(coords.boxTop + 1)}px`);
-                        setIf(actionsEl, 'left', `${Math.round(coords.slotLeft)}px`);
-                        setIf(actionsEl, 'width', `${slotW}px`);
-                        setIf(actionsEl, 'height', `${cardH}px`);
-                        setIf(actionsEl, 'bottom', 'auto');
-                        setIf(actionsEl, 'transform', 'none');
-                        setIf(actionsEl, 'borderRadius', '0px');
-                        setIf(actionsEl, 'border', 'none');
-                        setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                        setIf(actionsEl, 'background', 'transparent');
-                        setIf(actionsEl, 'boxShadow', 'none');
-                        setIf(actionsEl, 'flexDirection', 'row');
-                        return;
-                    }
                     setIf(actionsEl, 'width', 'auto');
                     if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
                         // Pre-canvas-frame fallback: anchor right next to stationary × on its left (never shift × away!)
@@ -9923,6 +9896,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _renderTargetConfirmBar(renderOpts = {}) {
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
+            if (this._hoverProjectionSlot) this._hideLineHoverProjection();
             if (!(renderOpts && renderOpts.skipNotifyPanel) && window.TVBrokerPanel && typeof window.TVBrokerPanel.onChartPendingEditChanged === 'function') {
                 try { window.TVBrokerPanel.onChartPendingEditChanged(pending); } catch (_) {}
             }
@@ -10067,34 +10041,21 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : `${baseCss} border-radius: 0 4px 4px 0;`;
             actionsEl.style.display = 'inline-flex';
 
-            const applyCardCloseShift = () => {
-                if (!isCardMatchedClose) return;
-                let shiftLine = pending.lineObj;
-                if (shiftLine && shiftLine._line && shiftLine._line._removed) shiftLine = null;
-                if (!shiftLine && pending.data) {
-                    if (isClosePos) shiftLine = pending.data.posLine;
-                    else if (isCancelOrder) shiftLine = pending.data.line;
-                    else if (isDynLineEdit) shiftLine = pending.data.dynSlLine;
-                    else shiftLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
+            const applyCardExpandSlot = (opts = {}) => {
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.applyConfirmCardExpandSlot === 'function') {
+                    return window.TVHoverPriceScale.applyConfirmCardExpandSlot(this, pending, bar, actionsEl, opts);
                 }
-                const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
-                if (!isLeftCard && shiftLine) {
-                    const mRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
-                    const needW = Math.ceil((mRect && mRect.width > 0) ? mRect.width : 30);
-                    if (pending._shiftLineObj && pending._shiftLineObj !== shiftLine) {
-                        const prevLine = pending._shiftLineObj;
-                        pending._shiftRightPx = 0;
-                        pending._shiftLineObj = null;
-                        this._forceLineRedraw(prevLine);
-                    }
-                    pending._shiftLineObj = shiftLine;
-                    pending._shiftRightPx = needW;
-                    this._forceLineRedraw(shiftLine);
-                } else if (pending._shiftLineObj) {
-                    const prevLine = pending._shiftLineObj;
-                    pending._shiftRightPx = 0;
-                    pending._shiftLineObj = null;
-                    this._forceLineRedraw(prevLine);
+                return false;
+            };
+            const scheduleSlotReposition = () => {
+                this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(() => {
+                        if (this._pendingTargetConfirm === pending) {
+                            this._positionTargetConfirmBar(bar, pending);
+                            this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
+                        }
+                    });
                 }
             };
 
@@ -10112,9 +10073,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const shortTicketStr = rawTicketStr.length > 4 ? rawTicketStr.slice(-4) : rawTicketStr;
             const grpTheme = rawTicketStr && pending.ticket !== '__DRAFT__' ? this._getOrderGroupTheme(pending.ticket) : null;
             const dotCol = (grpTheme && grpTheme.accent) ? grpTheme.accent : badgeColor;
-            const ticketTag = pending.ticket === '__DRAFT__'
+            const rawTicketTag = pending.ticket === '__DRAFT__'
                 ? `<span style="color:${badgeColor};font-weight:800;font-size:10px;letter-spacing:0.3px;">DRAFT</span>`
                 : (shortTicketStr ? `<span title="Order #${rawTicketStr}" style="display:inline-flex;align-items:center;gap:4px;color:${mutedColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10.5px;"><span style="width:6px;height:6px;border-radius:50%;background:${dotCol};flex-shrink:0;"></span>#${shortTicketStr}</span>` : '');
+            const ticketTag = rawTicketTag ? `<span class="tv-slot-hide-tag" style="display:inline-flex;align-items:center;">${rawTicketTag}</span>` : '';
 
             const compactPriceHtml = () => {
                 if (isClosePos || isCancelOrder || isEditBoth) return '';
@@ -10128,9 +10090,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `<button id="tv-target-confirm-rr" type="button" title="Click to type custom ${targetKind} risk-reward multiple" style="color:${badgeColor};font-weight:800;font-size:10px;font-variant-numeric:tabular-nums;cursor:pointer;padding:0 5px;height:18px;display:inline-flex;align-items:center;border:1px solid ${dividerColor};border-radius:5px;background:${rrTintBg};user-select:none;-webkit-user-select:none;line-height:1;outline:none;">${rrInfo.liveRatio.toFixed(1)}x</button>`
                     : '';
                 if (pending.prevPrice > 0) {
-                    return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:600;">${ticketTag}<span style="color:${mutedColor};">&middot;</span><span><span style="color:${mutedColor};">${prevStr}</span> <span style="color:${mutedColor};">&rarr;</span> <strong style="color:${badgeColor};">${nextStr}</strong></span>${rrBadge}</span>`;
+                    return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:600;">${ticketTag}<span class="tv-slot-hide-tag" style="color:${mutedColor};">&middot;</span><span><span style="color:${mutedColor};">${prevStr}</span> <span style="color:${mutedColor};">&rarr;</span> <strong style="color:${badgeColor};">${nextStr}</strong></span>${rrBadge}</span>`;
                 }
-                return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:700;color:${badgeColor};">${ticketTag}<span style="color:${mutedColor};">&middot;</span><span>${nextStr}</span>${rrBadge}</span>`;
+                return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:700;color:${badgeColor};">${ticketTag}<span class="tv-slot-hide-tag" style="color:${mutedColor};">&middot;</span><span>${nextStr}</span>${rrBadge}</span>`;
             };
 
             const targetKindLabel = isEditBoth ? 'SL / TP' : (pending.isTpEdit ? 'TP' : 'SL');
@@ -10196,6 +10158,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     </span>
                     ${compactPriceHtml() || `<span style="padding:0 7px;">${ticketTag}</span>`}
                 `;
+                applyCardExpandSlot({ isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
                 return;
@@ -10213,6 +10176,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 `;
                 const btnClose = queryBoth('#tv-target-confirm-cancel');
                 if (btnClose) btnClose.onclick = () => this._dismissTargetConfirmBar({ revert: false });
+                applyCardExpandSlot({ isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
                 return;
@@ -10244,7 +10208,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     confirmTitle: 'Save SL / TP',
                     undoTitle: 'Discard edit (Esc)'
                 });
+                applyCardExpandSlot({ isDestructive: false, isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
+                scheduleSlotReposition();
                 this._startConfirmAnchorTracker();
                 const btnTpSeed = bar.querySelector('#tv-prot-inline-tp-seed');
                 const btnSlSeed = bar.querySelector('#tv-prot-inline-sl-seed');
@@ -10429,7 +10395,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         : 'Save Qty / Price / TP / SL (Enter)',
                     undoTitle: isDraftMode ? 'Collapse bar (keep draft line)' : 'Discard edit (Esc)'
                 });
+                applyCardExpandSlot({ isDestructive: false, isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
+                scheduleSlotReposition();
                 this._startConfirmAnchorTracker();
 
                 const btnDraftFlip = bar.querySelector('#tv-pend-draft-flip');
@@ -10978,7 +10946,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     confirmTitle: isDynActive ? 'Apply Dynamic SL' : 'Apply target',
                     undoTitle: 'Discard edit (Esc)'
                 });
+                applyCardExpandSlot({ isDestructive: false, isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
+                scheduleSlotReposition();
                 this._startConfirmAnchorTracker();
                 const input = bar.querySelector('#tv-target-price-input');
                 const rrInput = bar.querySelector('#tv-target-rr-input');
@@ -11134,19 +11104,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     hideUndo: !isErr,
                     extraActionHtml: lcActionHtml
                 });
-                applyCardCloseShift();
+                applyCardExpandSlot({ isDestructive: true, isErr });
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
                 this._refreshOrderGroupHighlight();
-                this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
-                if (typeof requestAnimationFrame === 'function') {
-                    requestAnimationFrame(() => {
-                        if (this._pendingTargetConfirm === pending) {
-                            this._positionTargetConfirmBar(bar, pending);
-                            this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
-                        }
-                    });
-                }
+                scheduleSlotReposition();
                 const btnApply = queryBoth('#tv-target-confirm-apply');
                 const btnCancel = queryBoth('#tv-target-confirm-cancel');
                 const btnCloseLastClose = queryBoth('#tv-target-confirm-close-last-close');
@@ -11171,7 +11133,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     undoTitle: 'Discard change (Esc)',
                     showEdit: true
                 });
+                applyCardExpandSlot({ isDestructive: false, isErr });
                 this._positionTargetConfirmBar(bar, pending);
+                scheduleSlotReposition();
                 this._startConfirmAnchorTracker();
                 this._refreshOrderGroupHighlight();
                 this._syncRRGuidesForPending(pending);
@@ -11255,17 +11219,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 hideUndo: isDestructive && !isErr,
                 extraActionHtml: removeBothActionHtml
             });
-            applyCardCloseShift();
+            applyCardExpandSlot({ isDestructive, isErr });
             this._positionTargetConfirmBar(bar, pending);
-            this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
-            if (typeof requestAnimationFrame === 'function') {
-                requestAnimationFrame(() => {
-                    if (this._pendingTargetConfirm === pending) {
-                        this._positionTargetConfirmBar(bar, pending);
-                        this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
-                    }
-                });
-            }
+            scheduleSlotReposition();
             this._startConfirmAnchorTracker();
             this._refreshOrderGroupHighlight();
             if (!isDynActive) {
