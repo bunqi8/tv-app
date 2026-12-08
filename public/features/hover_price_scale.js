@@ -2090,18 +2090,20 @@
                     #tv-target-confirm-bar.tv-confirm-in-card select {
                         border-radius: 3px !important;
                         border-bottom: none !important;
-                        padding: 0 calc(2px * var(--tv-slot-scale, 1)) !important;
-                        max-width: calc(68px * var(--tv-slot-scale, 1)) !important;
+                        padding: 0 calc(3px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(74px * var(--tv-slot-scale, 1)) !important;
                         cursor: pointer !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-tf-select {
-                        max-width: calc(42px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(46px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(56px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-exit-select {
-                        max-width: calc(62px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(54px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(70px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-hardsl-input {
-                        width: calc(46px * var(--tv-slot-scale, 1)) !important;
+                        width: calc(56px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card button {
                         height: var(--tv-slot-ctl-h, 15px) !important;
@@ -2229,18 +2231,20 @@
                         padding: 0 2px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed input {
-                        max-width: calc(52px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(54px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-hardsl-input {
-                        width: calc(42px * var(--tv-slot-scale, 1)) !important;
+                        width: calc(49px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed select {
                         max-width: calc(56px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-tf-select {
-                        max-width: calc(36px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(40px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(42px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-exit-select {
+                        min-width: calc(46px * var(--tv-slot-scale, 1)) !important;
                         max-width: calc(50px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-wick-toggle {
@@ -2511,7 +2515,7 @@
         return shiftLine;
     }
 
-    function _getSlotMetricsFromCard(ui, lineObj, coords) {
+    function _getSlotMetricsFromCard(ui, lineObj, coords, minOuterH = 0) {
         let outerH = 21;
         let boxTop = null;
         let boxBottom = null;
@@ -2528,6 +2532,14 @@
             if (m && m.cache && Number.isFinite(m.cache.top) && Number.isFinite(m.cache.bottom)) {
                 outerH = Math.max(10, Math.round(m.cache.bottom - m.cache.top));
             }
+        }
+        if (minOuterH > outerH) {
+            if (Number.isFinite(boxTop) && Number.isFinite(boxBottom)) {
+                const cy = (boxTop + boxBottom) / 2;
+                boxTop = cy - minOuterH / 2;
+                boxBottom = cy + minOuterH / 2;
+            }
+            outerH = minOuterH;
         }
         const innerH = Math.max(9, outerH - 2);
         const ctlH = Math.max(8, innerH - 3);
@@ -2573,7 +2585,8 @@
         }
         const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
-        const sm = _getSlotMetricsFromCard(ui, shiftLine, null);
+        const editMinH = (!isDestructive && pending.nextPrice !== 0) ? 24 : 0;
+        const sm = _getSlotMetricsFromCard(ui, shiftLine, null, editMinH);
         const hasBar = Boolean(bar && bar.style.display !== 'none');
         const hasAct = Boolean(actionsEl && actionsEl.style.display !== 'none');
         const hadBarInCard = bar.classList.contains('tv-confirm-in-card');
@@ -2660,7 +2673,8 @@
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
         const hasSlot = Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
 
-        const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords);
+        const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
+        const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords, isEditNormalSize ? 24 : 0);
         const cardInnerH = sm.innerH;
         const cardH = `${cardInnerH}px`;
         const bTop = Number.isFinite(sm.boxTop) ? sm.boxTop : coords.boxTop;

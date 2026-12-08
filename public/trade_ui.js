@@ -5954,8 +5954,23 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         if (typeof r._height === 'function' && !r._tvPatchedCompactSize) {
                             const oH = r._height, oB = r._bodyWidth, oQ = r._quantityWidth;
                             const measure = (ctx, f, t) => { ctx.save(); ctx.font = f; const w = ctx.measureText(t).width; ctx.restore(); return w; };
+                            const isEditExpanded = (rndr) => {
+                                const la = rndr && rndr._tvLineAdapter;
+                                const mgr = (rndr && rndr._tvGroupMgr) || window.TradeUI;
+                                const pend = mgr && mgr._pendingTargetConfirm;
+                                return Boolean(
+                                    la && pend &&
+                                    pend.actionType !== 'close_position' &&
+                                    pend.actionType !== 'cancel_order' &&
+                                    pend.nextPrice !== 0 &&
+                                    (pend.lineObj === la || pend._shiftLineObj === la || (pend.data && pend.data.line === la && (pend.actionType === 'edit_both' || pend.actionType === 'edit_pending_order')))
+                                );
+                            };
                             r._tvPatchedCompactSize = true;
                             r._height = function () {
+                                if (isEditExpanded(this)) {
+                                    return Math.max(24, Number(oH.apply(this, arguments)) || 24);
+                                }
                                 const la = this._tvLineAdapter;
                                 const tier = (la && la._tvSqueezeTier) || 0;
                                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -5968,7 +5983,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 const tier = (la && la._tvSqueezeTier) || 0;
                                 const isCmp = Boolean(la && la._tvCompactTarget);
                                 const t = this._adapter?.getText?.() || '';
-                                if ((!isCmp && tier === 0) || !t) return oB.apply(this, arguments);
+                                if (isEditExpanded(this) || (!isCmp && tier === 0) || !t) return oB.apply(this, arguments);
                                 const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 16);
                                 return Math.round(pad + measure(c, this._adapter.getBodyFont(), t));
                             };
@@ -5977,7 +5992,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 const tier = (la && la._tvSqueezeTier) || 0;
                                 const isCmp = Boolean(la && la._tvCompactTarget);
                                 const q = this._getQuantity?.() || '';
-                                if ((!isCmp && tier === 0) || !q) return oQ.apply(this, arguments);
+                                if (isEditExpanded(this) || (!isCmp && tier === 0) || !q) return oQ.apply(this, arguments);
                                 const pad = tier >= 2 ? 5 : (tier === 1 ? 6 : 8);
                                 return Math.round(Math.max(this._height(), pad + measure(c, this._adapter.getQuantityFont(), q)));
                             };
@@ -10706,7 +10721,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `<input id="tv-dyn-exit-input" type="number" step="any" inputmode="decimal" value="${pending.dynExitPrice > 0 ? pending.dynExitPrice.toFixed(pending.decimals) : ''}" placeholder="Exit Px" title="Target exit price after candle closes" style="${inStyle}" />`
                     : '';
                 const dynStealthOn = Boolean(pending.dynStealth);
-                const hardSlReqHtml = `<span class="tv-seg-group tv-seg-sl"><span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag red line or type to custom-lock)" style="padding:0 4px;color:#f23645;font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle('#f23645', 48)}" /><button id="tv-dyn-stealth-toggle" type="button" class="tv-seg-stealth${dynStealthOn ? ' is-on' : ''}" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button></span>`;
+                const hardSlReqHtml = `<span class="tv-seg-group tv-seg-sl"><span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag red line or type to custom-lock)" style="padding:0 4px;color:#f23645;font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle('#f23645', 58)}" /><button id="tv-dyn-stealth-toggle" type="button" class="tv-seg-stealth${dynStealthOn ? ' is-on' : ''}" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button></span>`;
                 const dynErrHtml = (includeErr && pending.statusText) ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10px;font-weight:700;max-width:180px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
                 return `<span class="tv-seg-group tv-seg-dyn-cfg"><select id="tv-dyn-tf-select" title="Candle close timeframe" style="${selStyle}">${tfOpts}</select>${wickBtnHtml}<select id="tv-dyn-exit-select" title="Action once candle closes beyond SL" style="${selStyle}">${exitOpts}</select></span>${customExitHtml}${hardSlReqHtml}${dynErrHtml}`;
             };
@@ -11579,6 +11594,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (unshiftLine) {
                 unshiftLine._tvAppliedShiftPx = 0;
                 this._forceLineRedraw(unshiftLine);
+            }
+            if (pending && pending.lineObj && pending.lineObj !== unshiftLine) {
+                this._forceLineRedraw(pending.lineObj);
             }
             const bar = document.getElementById('tv-target-confirm-bar');
             if (bar) bar.remove();
