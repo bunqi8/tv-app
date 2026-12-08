@@ -783,9 +783,7 @@
                         body.tv-mob-landscape-chrome-hidden .layout__area--center > .chart-container,
                         body.tv-mob-landscape-chrome-hidden .chart-container,
                         body.tv-mob-landscape-chrome-hidden .chart-container > .chart-container-border,
-                        body.tv-mob-landscape-chrome-hidden .chart-widget,
-                        body.tv-mob-landscape-chrome-hidden .chart-widget > table,
-                        body.tv-mob-landscape-chrome-hidden .chart-markup-table {
+                        body.tv-mob-landscape-chrome-hidden .chart-widget {
                             top: 0 !important;
                             bottom: 0 !important;
                             height: 100% !important;
@@ -1172,22 +1170,28 @@
                                 transition: opacity 0.14s ease !important;
                             }
                             .chart-controls-bar {
+                                padding: 0 4px !important;
+                                box-sizing: border-box !important;
+                                overflow: hidden !important;
+                            }
+                            .chart-controls-bar > div {
                                 display: flex !important;
                                 align-items: center !important;
                                 justify-content: space-between !important;
                                 gap: 4px !important;
+                                width: 100% !important;
                                 overflow-x: auto !important;
                                 overflow-y: hidden !important;
                                 scrollbar-width: none !important;
-                                padding: 0 4px !important;
-                                box-sizing: border-box !important;
                             }
-                            .chart-controls-bar::-webkit-scrollbar {
+                            .chart-controls-bar > div::-webkit-scrollbar {
                                 display: none !important;
                             }
-                            .chart-controls-bar > div,
-                            .chart-controls-bar [class*="dateRangeWrapper-"],
-                            .chart-controls-bar [class*="seriesControlWrapper-"] {
+                            .chart-controls-bar [class*="collapsed-"] {
+                                display: none !important;
+                            }
+                            .chart-controls-bar [class*="dateRangeWrapper-"]:not([class*="collapsed-"]),
+                            .chart-controls-bar [class*="seriesControlWrapper-"]:not([class*="collapsed-"]) {
                                 position: static !important;
                                 inset: auto !important;
                                 display: inline-flex !important;
@@ -1349,6 +1353,20 @@
                                     if (liveW >= 160) return liveW;
                                 }
                                 return origWidthFn.apply(this, arguments);
+                            };
+                        }
+                        if (cw && !cw._tvMobHeightHooked && typeof cw._height === 'function') {
+                            cw._tvMobHeightHooked = true;
+                            newlyHooked = true;
+                            const origHeightFn = cw._height;
+                            cw._height = function () {
+                                if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-landscape-chrome-hidden') && isMobileLandscapeEnv()) {
+                                    const centerEl = iframeDoc.querySelector('.layout__area--center');
+                                    const borderEl = iframeDoc.querySelector('.layout__area--center .chart-container-border') || iframeDoc.querySelector('.chart-container-border');
+                                    const liveH = Math.floor((centerEl && centerEl.clientHeight) || (borderEl && borderEl.clientHeight) || 0);
+                                    if (liveH >= 120) return liveH;
+                                }
+                                return origHeightFn.apply(this, arguments);
                             };
                         }
                         return { w, cw, pws, newlyHooked };
