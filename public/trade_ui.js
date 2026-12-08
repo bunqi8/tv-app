@@ -4552,6 +4552,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _sumClusterTargetPnl(b, r, px = null) { return window.TVHoverPriceScale?.sumClusterTargetPnl?.(this, b, r, px) || 0; }
         _fmtClusterLabel(pos, r, px = null) { return window.TVHoverPriceScale?.formatClusterLabel?.(this, pos, r, px) || null; }
         _handleClusterAction(t, r, px, l) { const b = this._getActiveClusterBundle(t, r); if (!b) return false; window.TVHoverPriceScale?.queueClusterActionConfirm?.(this, b, px, l); return true; }
+        _fmtClusterQty(b, lots, isBuy) { return (b && window.TVHoverPriceScale?.formatClusterQty) ? window.TVHoverPriceScale.formatClusterQty(b) : this._formatCardQuantity(lots, isBuy); }
         _formatCardQuantity(lots, isBuy) {
             const raw = Number(lots);
             return `${isBuy ? '+' : '-'}${Number.isFinite(raw) ? raw : (lots || '')}`;
@@ -11967,7 +11968,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastPosTip = bundle ? '' : 'd';
                 try { posLine.setTooltip?.(bundle ? '' : 'Drag up/down to set TP / SL'); } catch (_) {}
             }
-            const posQtyText = this._formatCardQuantity(bundle ? bundle.totalLots : pos.lots, isBuy);
+            const posQtyText = this._fmtClusterQty(bundle, pos.lots, isBuy);
             const dispPnl = bundle ? Number(bundle.totalPnl || 0) : pnl;
             if (data.lastLots !== posQtyText) {
                 data.lastLots = posQtyText;
@@ -12071,7 +12072,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastTpText = tpText;
                 tpLine.setText(tpText);
             }
-            const tpQtyText = this._formatCardQuantity(tpCluster ? tpCluster.totalLots : pos.lots, isBuy);
+            const tpQtyText = this._fmtClusterQty(tpCluster, pos.lots, isBuy);
             if (data.lastTpLots !== tpQtyText) {
                 data.lastTpLots = tpQtyText;
                 tpLine.setQuantity(tpQtyText);
@@ -12183,7 +12184,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastSlText = slText;
                 slLine.setText(slText);
             }
-            const slQtyText = this._formatCardQuantity(slCluster ? slCluster.totalLots : pos.lots, isBuy);
+            const slQtyText = this._fmtClusterQty(slCluster, pos.lots, isBuy);
             if (data.lastSlLots !== slQtyText) {
                 data.lastSlLots = slQtyText;
                 slLine.setQuantity(slQtyText);
@@ -12265,7 +12266,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 dynLine.setText(dynText);
             }
             const dynCluster = this._getActiveClusterBundle(curSubj && curSubj.ticket, 'dyn');
-            const dynQtyText = this._formatCardQuantity(dynCluster ? dynCluster.totalLots : pos.lots, isBuy);
+            const dynQtyText = this._fmtClusterQty(dynCluster, pos.lots, isBuy);
             if (data.lastDynSlLots !== dynQtyText) {
                 data.lastDynSlLots = dynQtyText;
                 dynLine.setQuantity(dynQtyText);
@@ -12754,7 +12755,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : ((activePend && Number(activePend.nextLots) > 0)
                     ? Number(activePend.nextLots)
                     : Number(ord.lots));
-            const ordQtyText = this._formatCardQuantity(desiredLots, isBuy);
+            const ordQtyText = this._fmtClusterQty(ordBundleLots, desiredLots, isBuy);
             if (desiredPrice > 0 && (data.lastPrice == null || data.lastPrice !== desiredPrice)) {
                 data.lastPrice = desiredPrice;
                 line.setPrice(desiredPrice);

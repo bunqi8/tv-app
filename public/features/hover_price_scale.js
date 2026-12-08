@@ -599,7 +599,7 @@
             if (cvRect) {
                 const originLeft = iframeRect.left + cvRect.left;
                 const originTop = iframeRect.top + cvRect.top;
-                const ids = ['tv-line-hover-projection', 'tv-cluster-side-rail'];
+                const ids = ['tv-line-hover-projection', 'tv-cluster-picker'];
                 if (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket)) {
                     ids.push('tv-target-confirm-bar', 'tv-target-confirm-actions');
                 }
@@ -608,7 +608,7 @@
                     if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
                     const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
                     if (!r || !(r.width > 0) || !(r.height > 0)) continue;
-                    const lx = r.left - originLeft;
+                    const lx = Math.max(minLeft - 310, r.left - originLeft);
                     const rx = r.right - originLeft;
                     const ty = r.top - originTop;
                     const by = r.bottom - originTop;
@@ -620,7 +620,7 @@
             }
         } catch (_) {}
 
-        const padX = isLeft ? (isExpanded ? 72 : 56) : (isExpanded ? 320 : 140);
+        const padX = isLeft ? (isExpanded ? 52 : 40) : (isExpanded ? 64 : 44);
         const padY = isExpanded ? 52 : 42;
         const floatPad = 18;
         const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
@@ -678,6 +678,7 @@
 
     function sync(ui, ticketOrNull, hoverOrigRect) {
         if (!ui) return;
+        if (ticketOrNull != null && ui._isPointerInClusterPicker) return;
         const st = ui._hoverScaleState;
         if (st && st.symbol !== ui.currentSymbol) {
             cancel(ui);
@@ -860,7 +861,7 @@
         for (const it of rawItems) {
             if (!it || it.isDraft || !it.adapter) continue;
             if (it.role !== 'pos' && it.role !== 'tp' && it.role !== 'sl' && it.role !== 'dyn') continue;
-            const bKey = `${it.isLeftSide ? 'L' : 'R'}:${it.role}:${it.isBuy ? 'B' : 'S'}`;
+            const bKey = `${it.isLeftSide ? 'L' : 'R'}:${it.role}`;
             if (!buckets.has(bKey)) buckets.set(bKey, []);
             buckets.get(bKey).push(it);
         }
@@ -891,9 +892,21 @@
 
                 const isLeftSide = Boolean(g[0].isLeftSide);
                 const role = String(g[0].role || 'pos');
-                const isBuy = Boolean(g[0].isBuy);
+                let buyLots = 0;
+                let sellLots = 0;
+                let buyCount = 0;
+                let sellCount = 0;
+                for (const m of g) {
+                    const l = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
+                    if (m.isBuy) { buyLots += l; buyCount++; }
+                    else { sellLots += l; sellCount++; }
+                }
+                buyLots = Number(buyLots.toFixed(4));
+                sellLots = Number(sellLots.toFixed(4));
+                const isMixed = buyLots > 0 && sellLots > 0;
+                const isBuy = buyLots >= sellLots;
                 const ticketList = g.map(m => String(m.ticket)).sort();
-                const key = `${isLeftSide ? 'L' : 'R'}:${role}:${isBuy ? 'B' : 'S'}:${ticketList.join(',')}`;
+                const key = `${isLeftSide ? 'L' : 'R'}:${role}:${ticketList.join(',')}`;
 
                 let leader = g[0];
                 let bestScore = -1;
@@ -908,15 +921,24 @@
                     }
                 }
 
-                const totalLots = Number(g.reduce((s, m) => s + Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0), 0).toFixed(4));
+                const totalLots = Number((buyLots + sellLots).toFixed(4));
                 const totalPnl = Number(g.reduce((s, m) => s + Number((m.pos && m.pos.profit) || 0), 0).toFixed(2));
-                const accent = role === 'tp' ? '#089981' : (role === 'sl' ? '#f97316' : (role === 'dyn' ? '#8b5cf6' : (isBuy ? '#2962ff' : '#f23645')));
+                const accent = role === 'tp' ? '#089981' : (role === 'sl' ? '#f97316' : (role === 'dyn' ? '#8b5cf6' : (isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645'))));
+                const mixedMeta = isMixed
+                    ? { buyLots, sellLots, ratio: Math.min(0.76, Math.max(0.24, String('+' + buyLots).length / Math.max(1, String(`+${buyLots}/-${sellLots}`).length))) }
+                    : null;
                 const bundle = {
                     key,
                     role,
                     accent,
                     isLeftSide,
                     isBuy,
+                    isMixed,
+                    buyLots,
+                    sellLots,
+                    buyCount,
+                    sellCount,
+                    mixedMeta,
                     isPending: isLeftSide && role === 'pos',
                     leaderTicket: String(leader.ticket),
                     leaderAdapter: leader.adapter,
@@ -926,6 +948,7 @@
                     tickets: ticketList,
                     members: g.map(m => ({
                         ticket: String(m.ticket),
+                        isBuy: Boolean(m.isBuy),
                         data: m.data,
                         pos: m.pos,
                         adapter: m.adapter,
@@ -987,6 +1010,12 @@
                 window.FyersAPI.showToast(`Cluster action failed: ${String((err && err.message) || err)}`, 'error');
             }
         }
+    }
+
+    function formatClusterQty(bundle) {
+        if (!bundle) return '';
+        if (bundle.isMixed) return `+${bundle.buyLots}/-${bundle.sellLots}`;
+        return `${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}`;
     }
 
     function formatClusterLabel(ui, subj, role, overridePx = null) {
@@ -1170,6 +1199,8 @@
         if (picker) picker.style.display = 'none';
         if (ui) {
             ui._hoveredClusterKey = null;
+            ui._isPointerInClusterPicker = false;
+            ui._clusterPickerLockPos = null;
             if (ui._clusterHoverDwellTimer) {
                 clearTimeout(ui._clusterHoverDwellTimer);
                 ui._clusterHoverDwellTimer = null;
@@ -1244,11 +1275,15 @@
         const rail = document.getElementById('tv-cluster-side-rail');
         if (rail) rail.style.display = 'none';
         if (ui && ui._hoveredOrderTicket == null && !ui._pendingTargetConfirm) {
+            const hadSel = Boolean(ui._activeClusterSelection);
             ui._activeClusterSelection = null;
+            if (hadSel && !ui._hoveredClusterKey) hideDesktopClusterPicker(ui);
         }
     }
 
     function syncClusterSideRail(ui, iframeDocOverride = null) {
+        const oldRail = document.getElementById('tv-cluster-side-rail');
+        if (oldRail) oldRail.style.display = 'none';
         const sel = ui && ui._activeClusterSelection;
         const activeT = ui && (ui._hoveredOrderTicket ?? (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket));
         if (!sel || !sel.bundle || activeT == null || _getMobileViewportMetrics(ui).isMobileLayout) {
@@ -1266,174 +1301,21 @@
             hideClusterSideRail(ui);
             return;
         }
-
-        const docRef = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
-        const zb = typeof getOrderCorridorBounds === 'function' ? getOrderCorridorBounds(ui, activeT) : null;
-        const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
-            ? ui._getMainChartPaneCanvas(docRef)
-            : (docRef ? docRef.querySelector('canvas') : null);
-        const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
-        const iframeEl = ui.widget && ui.widget._iFrame;
-        const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
-        if (!cvRect) {
-            hideClusterSideRail(ui);
-            return;
-        }
-
-        let rail = document.getElementById('tv-cluster-side-rail');
-        if (!rail) {
-            rail = document.createElement('div');
-            rail.id = 'tv-cluster-side-rail';
-            rail.setAttribute('role', 'region');
-            rail.setAttribute('aria-label', 'Clustered order switcher');
-            document.body.appendChild(rail);
-        }
-        rail.onmouseenter = () => {
-            if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
-            clearCloseAutoCancel(ui);
+        const actD = entryMap.get(String(activeT));
+        const r = String(sel.bundle.role || 'pos');
+        const anchorAd = actD
+            ? (r === 'tp' ? actD.tpLine : (r === 'sl' ? actD.slLine : (r === 'dyn' ? actD.dynSlLine : (actD.posLine || actD.line)))) || actD.posLine || actD.line
+            : sel.bundle.leaderAdapter;
+        const liveBundle = {
+            ...sel.bundle,
+            count: liveMembers.length,
+            members: liveMembers.map(m => {
+                const d = entryMap.get(String(m.ticket)) || m.data;
+                const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : m.pos);
+                return { ...m, data: d, pos: p };
+            }),
         };
-        rail.onmouseleave = (ev) => {
-            const rel = ev && ev.relatedTarget;
-            if (rel && rel.closest && rel.closest('#tv-cluster-side-rail, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
-            if (!ui._orderHoverExitTimer && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
-                ui._orderHoverExitTimer = setTimeout(() => {
-                    ui._orderHoverExitTimer = null;
-                    if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
-                    ui._activeClusterSelection = null;
-                    hideClusterSideRail(ui);
-                    if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, docRef, null);
-                }, 260);
-            }
-        };
-
-        const bundle = sel.bundle;
-        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-        const accent = bundle.accent || (bundle.isBuy ? '#2962ff' : '#f23645');
-        const bgCol = isDark ? '#1e222d' : '#ffffff';
-        const panelBg = isDark ? 'rgba(26,30,40,0.92)' : 'rgba(255,255,255,0.94)';
-        const textCol = isDark ? '#d1d4dc' : '#131722';
-        const mutedCol = isDark ? '#787b86' : '#6a6d78';
-        const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
-        const sym = (liveMembers[0] && liveMembers[0].pos && liveMembers[0].pos.symbol) || ui.currentSymbol;
-        const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
-        const roleTag = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isBuy ? 'BUY' : 'SELL')));
-
-        const rowsHtml = liveMembers.map((mem) => {
-            const d = entryMap.get(String(mem.ticket)) || mem.data;
-            const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : mem.pos) || {};
-            const isSel = String(mem.ticket) === String(activeT);
-            const rawT = String(mem.ticket || '');
-            const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
-            const mLots = `${bundle.isBuy ? '+' : '-'}${Number(p.lots || 0)}`;
-            const meta = _getClusterRoleMeta(ui, bundle, { ...mem, data: d, pos: p }, dec);
-            const brd = isSel ? `1.5px solid ${accent}` : `1px solid ${accent}55`;
-            const rowBg = isSel ? (isDark ? 'rgba(41,98,255,0.12)' : 'rgba(41,98,255,0.06)') : bgCol;
-            return `
-                <div class="tv-csr-row" data-ticket="${rawT}" style="height:22px;display:flex;align-items:stretch;border:${brd};border-radius:4px;background:${rowBg};overflow:hidden;box-shadow:${isSel ? `0 0 0 1px ${accent}44` : 'none'};">
-                    <button type="button" class="tv-csr-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;">
-                        <span style="height:100%;padding:0 5px;background:${isSel ? accent : `${accent}cc`};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
-                        <span style="font-weight:${isSel ? 800 : 700};font-variant-numeric:tabular-nums;">#${shortT}</span>
-                        <span style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
-                        <span style="margin-left:auto;padding-right:4px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
-                    </button>
-                    <button type="button" class="tv-csr-x" data-ticket="${rawT}" title="Close / Remove #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:${mutedCol};font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">&#10005;</button>
-                </div>
-            `;
-        }).join('');
-
-        rail.style.cssText = `
-            position: fixed;
-            left: -9999px;
-            top: -9999px;
-            min-width: 212px;
-            max-width: 268px;
-            z-index: 10045;
-            display: flex;
-            flex-direction: column;
-            gap: 3px;
-            padding: 4px;
-            background: ${panelBg};
-            border: 1px solid ${accent}66;
-            border-radius: 5px;
-            box-shadow: ${isDark ? '0 4px 14px rgba(0,0,0,0.45)' : '0 3px 10px rgba(19,23,34,0.12)'};
-            font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
-            backdrop-filter: blur(8px);
-        `;
-        rail.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:1px 3px 2px;font-size:10.5px;color:${mutedCol};font-weight:700;">
-                <span>&#215;${liveMembers.length} ${roleTag}</span>
-                <span style="display:inline-flex;align-items:center;gap:4px;">
-                    <button id="tv-csr-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Edit</button>
-                    <button id="tv-csr-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${bundle.role === 'pos' ? (bundle.isPending ? `Cancel &#215;${liveMembers.length}` : `Close &#215;${liveMembers.length}`) : `Clear &#215;${liveMembers.length}`}</button>
-                </span>
-            </div>
-            <div style="display:flex;flex-direction:column;gap:3px;max-height:190px;overflow-y:auto;">${rowsHtml}</div>
-        `;
-
-        const originLeft = ifRect.left + cvRect.left;
-        const originTop = ifRect.top + cvRect.top;
-        const rw = rail.offsetWidth || 226;
-        const rh = rail.offsetHeight || 130;
-        const vw = window.innerWidth || 1280;
-        const vh = window.innerHeight || 800;
-        const zoneLeft = zb ? (originLeft + zb.corrLeft) : (originLeft + cvRect.width - 280);
-        const zoneRight = zb ? (originLeft + zb.corrRight) : (originLeft + cvRect.width);
-        const leadY = (liveMembers[0] && Number.isFinite(liveMembers[0].y)) ? (originTop + liveMembers[0].y) : (originTop + cvRect.height * 0.4);
-        let left = bundle.isLeftSide ? (zoneRight + 8) : (zoneLeft - rw - 8);
-        if (left < originLeft + 6) left = originLeft + 6;
-        if (left + rw > vw - 8) left = Math.max(8, vw - rw - 8);
-        let top = Math.max(originTop + 8, Math.min(vh - rh - 12, leadY - Math.round(rh * 0.35)));
-        rail.style.left = `${Math.round(left)}px`;
-        rail.style.top = `${Math.round(top)}px`;
-
-        rail.querySelectorAll('.tv-csr-sel').forEach((btn) => {
-            btn.onclick = () => {
-                const memTicket = btn.getAttribute('data-ticket');
-                const mem = liveMembers.find(x => String(x.ticket) === String(memTicket));
-                if (!mem) return;
-                const d = entryMap.get(String(mem.ticket)) || mem.data;
-                ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
-                if (typeof ui._applyChartHoverState === 'function') {
-                    ui._applyChartHoverState(mem.ticket, null, docRef, (d && (d.posLine || d.line)) || mem.adapter);
-                }
-                syncClusterSideRail(ui, docRef);
-            };
-        });
-        rail.querySelectorAll('.tv-csr-x').forEach((xBtn) => {
-            xBtn.onclick = () => {
-                const memTicket = xBtn.getAttribute('data-ticket');
-                const mem = liveMembers.find(x => String(x.ticket) === String(memTicket));
-                if (!mem) return;
-                const d = entryMap.get(String(mem.ticket)) || mem.data;
-                _removeSingleClusterMember(ui, bundle, { ...mem, data: d });
-            };
-        });
-        const btnEditCur = rail.querySelector('#tv-csr-edit-cur');
-        if (btnEditCur) {
-            btnEditCur.onclick = () => {
-                const d = entryMap.get(String(activeT));
-                if (!d) return;
-                const r = String(bundle.role || 'pos');
-                if (d.pos) {
-                    if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openTargetPriceEditor(d, d.pos, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? d.tpLine : (r === 'sl' ? d.slLine : d.dynSlLine));
-                    else ui._openProtectionModalSafe(d.pos, d, d.posLine);
-                } else if (d.ord) {
-                    if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(d, d.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? d.tpLine : (r === 'sl' ? d.slLine : d.dynSlLine));
-                    else ui.openPendingOrderInlineEditor(d.ord, d, d.line, { force: true });
-                }
-            };
-        }
-        const btnCloseAll = rail.querySelector('#tv-csr-closeall');
-        if (btnCloseAll) {
-            btnCloseAll.onclick = () => {
-                hideClusterSideRail(ui);
-                if (typeof ui._queueClusterActionConfirm === 'function') {
-                    ui._queueClusterActionConfirm(bundle, 0, bundle.leaderAdapter);
-                } else {
-                    _closeClusterOrders(ui, bundle);
-                }
-            };
-        }
+        renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT);
     }
 
     function syncExpandedClusterBar(ui) {
@@ -1491,7 +1373,7 @@
         }
     }
 
-    function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null) {
+    function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null) {
         if (!ui || !bundle || !adapter) {
             hideDesktopClusterPicker(ui);
             return;
@@ -1533,12 +1415,26 @@
             document.body.appendChild(picker);
         }
         picker.onmouseenter = () => {
+            ui._isPointerInClusterPicker = true;
             if (ui._clusterHoverExitTimer) {
                 clearTimeout(ui._clusterHoverExitTimer);
                 ui._clusterHoverExitTimer = null;
             }
+            if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+            clearCloseAutoCancel(ui);
         };
-        picker.onmouseleave = () => {
+        picker.onmouseleave = (ev) => {
+            ui._isPointerInClusterPicker = false;
+            ui._clusterPickerLockPos = null;
+            const rel = ev && ev.relatedTarget;
+            if (rel && rel.closest && rel.closest('#tv-cluster-picker, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
+            const activeSelT = activeTicketOverride ?? ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
+            if (ui._activeClusterSelection && activeSelT != null) {
+                const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
+                sync(ui, activeSelT, origR);
+                requestAnimationFrame(() => syncClusterSideRail(ui, docRef));
+                return;
+            }
             if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
             ui._clusterHoverExitTimer = setTimeout(() => {
                 ui._clusterHoverExitTimer = null;
@@ -1555,8 +1451,13 @@
         const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
         const sym = (bundle.members[0] && bundle.members[0].pos && bundle.members[0].pos.symbol) || ui.currentSymbol;
         const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
-        const signedLots = `${bundle.isBuy ? '+' : '-'}${bundle.totalLots}`;
-        const roleTag = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isPending ? 'ORD' : (bundle.isBuy ? 'BUY' : 'SELL'))));
+        const roleTag = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isPending ? 'ORD' : '')));
+        const activeRowT = activeTicketOverride != null ? String(activeTicketOverride) : (ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null);
+
+        const volHtml = bundle.isMixed
+            ? `<span style="display:inline-flex;border-radius:3px;overflow:hidden;font-size:10px;font-weight:700;"><span style="padding:1px 4px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:1px 4px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
+            : `<span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}</span>`;
+
         const headerSum = (bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn')
             ? (() => {
                 const tot = ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(bundle, bundle.role) : 0;
@@ -1566,17 +1467,22 @@
 
         const rowsHtml = bundle.members.map((mem) => {
             const p = mem.pos || {};
+            const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
+            const memColor = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
             const rawT = String(mem.ticket || '');
             const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
-            const mLots = `${bundle.isBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+            const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const symDot = bundle.role === 'pos' ? '●' : '◇';
+            const isActiveRow = activeRowT != null && rawT === activeRowT;
+            const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
+            const rowBg = isActiveRow ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
             return `
-                <div class="tv-cp-row" data-ticket="${rawT}" style="height:22px;display:flex;align-items:stretch;border:1px solid ${accent}99;border-radius:4px;background:${cardBg};overflow:hidden;">
+                <div class="tv-cp-row" data-ticket="${rawT}" style="height:22px;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                     <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;">
-                        <span style="height:100%;padding:0 5px;background:${accent};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
-                        <span style="font-size:9px;color:${accent};line-height:1;">${symDot}</span>
-                        <span style="font-weight:700;font-variant-numeric:tabular-nums;">#${shortT}</span>
+                        <span style="height:100%;padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
+                        <span style="font-size:9px;color:${memColor};line-height:1;">${symDot}</span>
+                        <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;">#${shortT}</span>
                         <span style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
                         <span style="margin-left:auto;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
                     </button>
@@ -1585,12 +1491,16 @@
             `;
         }).join('');
 
+        const editBtnHtml = activeRowT
+            ? `<button id="tv-cp-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Edit</button>`
+            : `<button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Fan Out</button>`;
+
         picker.style.cssText = `
             position: fixed;
             left: -9999px;
             top: -9999px;
-            min-width: 242px;
-            max-width: 296px;
+            min-width: 244px;
+            max-width: 300px;
             z-index: 10046;
             display: flex;
             flex-direction: column;
@@ -1607,13 +1517,13 @@
         picker.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;">
                 <span style="display:flex;align-items:center;gap:5px;font-weight:700;">
-                    <span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${signedLots}</span>
-                    <span>&#215;${bundle.count} ${roleTag}</span>
+                    ${volHtml}
+                    <span>&#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}</span>
                     <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
                 </span>
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;">
-                    <button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Fan Out</button>
-                    <button id="tv-cp-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${bundle.role === 'pos' ? (bundle.isPending ? `Cancel &#215;${bundle.count}` : `Close All &#215;${bundle.count}`) : `Clear &#215;${bundle.count}`}</button>
+                    ${editBtnHtml}
+                    <button id="tv-cp-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${bundle.role === 'pos' ? (bundle.isPending ? `Cancel &#215;${bundle.count}` : `Close &#215;${bundle.count}`) : `Clear &#215;${bundle.count}`}</button>
                 </span>
             </div>
             <div style="display:flex;flex-direction:column;gap:3px;max-height:208px;overflow-y:auto;">${rowsHtml}</div>
@@ -1623,28 +1533,67 @@
         const vh = window.innerHeight || 800;
         const pw = picker.offsetWidth || 256;
         const ph = picker.offsetHeight || 160;
-        let left = bundle.isLeftSide ? (pillRight + 8) : (pillLeft - pw - 8);
-        if (left < 8) left = pillRight + 8;
-        if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
-        let top = pillTop - 6;
-        if (top + ph > vh - 12) top = Math.max(8, vh - ph - 12);
-        if (top < 8) top = 8;
+        let left;
+        let top;
+        if (ui._isPointerInClusterPicker && ui._clusterPickerLockPos) {
+            left = ui._clusterPickerLockPos.left;
+            top = ui._clusterPickerLockPos.top;
+        } else {
+            left = bundle.isLeftSide ? (pillRight + 8) : (pillLeft - pw - 8);
+            if (left < originLeft + 8) left = Math.min(vw - pw - 8, pillRight + 8);
+            if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
+            top = pillTop - 6;
+            if (top + ph > vh - 12) top = Math.max(8, vh - ph - 12);
+            if (top < 8) top = 8;
+            if (ui._isPointerInClusterPicker) ui._clusterPickerLockPos = { left, top };
+        }
         picker.style.left = `${Math.round(left)}px`;
         picker.style.top = `${Math.round(top)}px`;
 
-        picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
-            rowBtn.onmouseenter = () => { rowBtn.style.background = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(19,23,34,0.04)'; };
-            rowBtn.onmouseleave = () => { rowBtn.style.background = 'transparent'; };
-            rowBtn.onclick = () => {
-                const memTicket = rowBtn.getAttribute('data-ticket');
-                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
-                hideDesktopClusterPicker(ui);
-                if (!mem || !mem.data) return;
-                ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
+        const activateMember = (mem, { openEditor = false } = {}) => {
+            if (!mem || !mem.data) return;
+            ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
+            if (ui._isPointerInClusterPicker && !ui._clusterPickerLockPos) {
+                ui._clusterPickerLockPos = { left: Math.round(left), top: Math.round(top) };
+            }
+            if (String(ui._hoveredOrderTicket || '') !== String(mem.ticket)) {
                 if (typeof ui._applyChartHoverState === 'function') {
                     ui._applyChartHoverState(mem.ticket, null, docRef, mem.entryAdapter || mem.adapter);
                 }
                 syncClusterSideRail(ui, docRef);
+            } else {
+                refreshOrderGroupHighlight(ui, docRef);
+            }
+            if (openEditor) {
+                ui._isPointerInClusterPicker = false;
+                ui._clusterPickerLockPos = null;
+                hideDesktopClusterPicker(ui);
+                const r = String(bundle.role || 'pos');
+                if (mem.data.pos) {
+                    if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openTargetPriceEditor(mem.data, mem.data.pos, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
+                    else ui._openProtectionModalSafe(mem.data.pos, mem.data, mem.data.posLine);
+                } else if (mem.data.ord) {
+                    if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(mem.data, mem.data.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
+                    else ui.openPendingOrderInlineEditor(mem.data.ord, mem.data, mem.data.line, { force: true });
+                }
+            }
+        };
+
+        picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
+            rowBtn.onmouseenter = () => {
+                ui._isPointerInClusterPicker = true;
+                const memTicket = rowBtn.getAttribute('data-ticket');
+                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                if (mem) activateMember(mem, { openEditor: false });
+            };
+            rowBtn.onclick = () => {
+                const memTicket = rowBtn.getAttribute('data-ticket');
+                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                if (!mem) return;
+                const alreadySel = String(ui._hoveredOrderTicket || '') === String(mem.ticket);
+                ui._isPointerInClusterPicker = false;
+                ui._clusterPickerLockPos = null;
+                activateMember(mem, { openEditor: alreadySel });
             };
         });
         picker.querySelectorAll('.tv-cp-x').forEach((xBtn) => {
@@ -1656,6 +1605,13 @@
             };
         });
 
+        const btnEditCur = picker.querySelector('#tv-cp-edit-cur');
+        if (btnEditCur && activeRowT) {
+            btnEditCur.onclick = () => {
+                const mem = bundle.members.find(x => String(x.ticket) === activeRowT);
+                if (mem) activateMember(mem, { openEditor: true });
+            };
+        }
         const btnFan = picker.querySelector('#tv-cp-fanout');
         if (btnFan) {
             btnFan.onclick = () => {
@@ -2605,14 +2561,31 @@
                     ctx.fillStyle = bodyBg;
                     ctx.fill();
                     if (qtyW > 0) {
-                        if (isDraftMktOrDisc) {
+                        const mixOrd = laDraw && laDraw._tvMixedBuySell;
+                        if (isDraftMktOrDisc || mixOrd) {
                             ctx.save();
                             buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
                             ctx.clip();
-                            ctx.fillStyle = la.getQuantityBackgroundColor();
-                            ctx.fillRect(xQty, by, qtyW - 0.5, bh);
-                            ctx.restore();
-                            this._drawQuantityText(ctx, xQty, top);
+                            if (mixOrd) {
+                                const splitW = Math.round(qtyW * Number(mixOrd.ratio || 0.5));
+                                ctx.fillStyle = '#2962ff';
+                                ctx.fillRect(xQty, by, splitW, bh);
+                                ctx.fillStyle = '#f23645';
+                                ctx.fillRect(xQty + splitW, by, Math.max(0, qtyW - splitW), bh);
+                                ctx.restore();
+                                ctx.save();
+                                ctx.textAlign = 'center';
+                                ctx.textBaseline = 'middle';
+                                ctx.font = la.getQuantityFont();
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillText(String(this._getQuantity()), xQty + qtyW / 2, top + h / 2);
+                                ctx.restore();
+                            } else {
+                                ctx.fillStyle = la.getQuantityBackgroundColor();
+                                ctx.fillRect(xQty, by, qtyW - 0.5, bh);
+                                ctx.restore();
+                                this._drawQuantityText(ctx, xQty, top);
+                            }
                         } else {
                             // Draw Qty using crisp accent text & soft hairline divider matching ss2
                             ctx.save();
@@ -2678,11 +2651,20 @@
                     ctx.fillStyle = la.getBodyBackgroundColor();
                     ctx.fill();
                     if (qtyW > 0) {
+                        const mixPos = laDraw && laDraw._tvMixedBuySell;
                         ctx.save();
                         buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
                         ctx.clip();
-                        ctx.fillStyle = la.getQuantityBackgroundColor();
-                        ctx.fillRect(xQty, by, qtyW - (slotSide === 'left_of_qty' ? 0 : 0.5), bh);
+                        if (mixPos) {
+                            const splitW = Math.round(qtyW * Number(mixPos.ratio || 0.5));
+                            ctx.fillStyle = '#2962ff';
+                            ctx.fillRect(xQty, by, splitW, bh);
+                            ctx.fillStyle = '#f23645';
+                            ctx.fillRect(xQty + splitW, by, Math.max(0, qtyW - splitW), bh);
+                        } else {
+                            ctx.fillStyle = la.getQuantityBackgroundColor();
+                            ctx.fillRect(xQty, by, qtyW - (slotSide === 'left_of_qty' ? 0 : 0.5), bh);
+                        }
                         ctx.restore();
                         this._drawQuantityText(ctx, xQty, top);
                     }
@@ -3392,17 +3374,19 @@
 
         const rowsHtml = bundle.members.map((mem) => {
             const p = mem.pos || {};
+            const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
+            const memCol = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
             const rawT = String(mem.ticket || '');
             const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
-            const mLots = `${bundle.isBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+            const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const prot = bundle.role === 'pos' && ui._getOrderProtectionTag ? ui._getOrderProtectionTag(p) : '';
             return `
                 <button type="button" class="tv-mob-cluster-row" data-ticket="${rawT}" style="width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
                     <span style="display:flex;align-items:center;gap:7px;min-width:0;">
-                        <span style="width:8px;height:8px;border-radius:999px;background:${sideColor};flex-shrink:0;"></span>
+                        <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
                         <span style="font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
-                        <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${mLots}</span>
+                        <span style="color:${memCol};font-weight:700;font-variant-numeric:tabular-nums;">${mLots}</span>
                         <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${meta.sub}</span>
                         ${prot ? `<span style="font-size:11px;opacity:0.9;">${prot}</span>` : ''}
                     </span>
@@ -3411,11 +3395,15 @@
             `;
         }).join('');
 
+        const mobBadgeHtml = bundle.isMixed
+            ? `<span style="display:inline-flex;border-radius:6px;overflow:hidden;font-size:11px;font-weight:800;"><span style="padding:2px 6px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:2px 6px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
+            : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span>`;
+
         hud.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span>
+                        ${mobBadgeHtml}
                         <span style="font-size:12.5px;font-weight:800;">&#215;${bundle.count} Clustered</span>
                         <span style="font-size:12.5px;font-weight:800;color:${totPnlCol};font-variant-numeric:tabular-nums;">${totPnlStr}</span>
                     </div>
@@ -5330,7 +5318,7 @@
                 clearTimeout(ui._clusterHoverDwellTimer);
                 ui._clusterHoverDwellTimer = null;
             }
-            if (ui._hoveredClusterKey != null) {
+            if (ui._hoveredClusterKey != null && activeHoverTicket == null) {
                 const ar = ui._hoveredClusterAnchorRect;
                 const inAnchor = Boolean(ar && ar.key === ui._hoveredClusterKey && localX >= ar.left - 8 && localX <= ar.right + 8 && localY >= ar.top - 8 && localY <= ar.bottom + 8);
                 if (inAnchor) {
@@ -5554,11 +5542,12 @@
         const isolateTarget = hoverTicket ?? dragActiveTicket ?? null;
         const isolateExists = isolateTarget != null && entries.some(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget));
         if (isolateExists) {
-            hideDesktopClusterPicker(ui);
+            if (!ui._activeClusterSelection) hideDesktopClusterPicker(ui);
             ui._mobileClusterKey = null;
         } else {
+            const hadSel = Boolean(ui._activeClusterSelection);
             ui._activeClusterSelection = null;
-            hideClusterSideRail(ui);
+            if (hadSel) hideDesktopClusterPicker(ui);
         }
         const expKey = (!isolateExists && ui._tvExpandedClusterKey) ? String(ui._tvExpandedClusterKey) : '';
         const expCluster = (expKey && ui._tvAllEntryClustersByKey) ? ui._tvAllEntryClustersByKey.get(expKey) : null;
@@ -5629,23 +5618,29 @@
                 const entryHideAxis = Boolean(hiddenByHover || isClusterPeer || dimByExpCluster || entryOp <= 0.01);
                 try {
                     if (data.posLine) {
+                        data.posLine._tvMixedBuySell = (clusterBundle && clusterBundle.isMixed && !isolateExists) ? clusterBundle.mixedMeta : null;
                         data.posLine._tvHideAxisLabel = entryHideAxis;
                         if (data.pos && typeof ui.applyPositionLineProperties === 'function') {
                             ui.applyPositionLineProperties(data.posLine, data.pos, data);
                         }
                         if (typeof data.posLine.setLineWidth === 'function') data.posLine.setLineWidth(width);
                         ui._stylePositionLine(data.posLine, isBuy, entryOp);
+                        if (data.posLine._tvMixedBuySell && entryOp > 0.01) {
+                            const mixBrd = '#475569';
+                            data.posLine.setBodyBorderColor?.(mixBrd).setQuantityBorderColor?.(mixBrd);
+                        }
                         ui._patchLineOrderIdCanvasRenderer(data.posLine, ticket, entryOp, 'main');
                         ui._forceLineRedraw(data.posLine);
                     }
                     if (data.line && !isDraft) {
                         data.line._tvIsEntryLine = true;
+                        data.line._tvMixedBuySell = (clusterBundle && clusterBundle.isMixed && !isolateExists) ? clusterBundle.mixedMeta : null;
                         data.line._tvHideAxisLabel = entryHideAxis;
                         if (data.ord && typeof ui.applyPendingOrderLineProperties === 'function') {
                             ui.applyPendingOrderLineProperties(data.line, data.ord, data);
                         }
                         if (typeof data.line.setLineWidth === 'function') data.line.setLineWidth(width);
-                        ui._styleOrderTargetLine(data.line, isBuy ? '#2962ff' : '#f23645', entryOp);
+                        ui._styleOrderTargetLine(data.line, (data.line._tvMixedBuySell && entryOp > 0.01) ? '#475569' : (isBuy ? '#2962ff' : '#f23645'), entryOp);
                         const pendPillBg = entryOp <= 0.01
                             ? 'rgba(0, 0, 0, 0)'
                             : (isDark
@@ -5655,6 +5650,7 @@
                         ui._patchLineOrderIdCanvasRenderer(data.line, ticket, entryOp, 'main');
                         ui._forceLineRedraw(data.line);
                     } else if (data.line && isDraft && (!data.line._tvOrderRendererPatched || String(data.line._tvGroupTicket || '') !== String(ticket))) {
+                        data.line._tvMixedBuySell = null;
                         data.line._tvHideAxisLabel = false;
                         ui._patchLineOrderIdCanvasRenderer(data.line, ticket, 1, 'main');
                         ui._forceLineRedraw(data.line);
@@ -5663,6 +5659,7 @@
                     const slOp = (hiddenByHover || slPeer) ? 0 : (dimByExpCluster ? opacity : (slClusterL ? 1 : (slNear ? 1 : (slNext ? 0.95 : opacity))));
                     if (data.tpLine) {
                         const tpW = tpNear ? 2 : width;
+                        data.tpLine._tvMixedBuySell = (tpClusterL && tpClusterL.isMixed && !isolateExists) ? tpClusterL.mixedMeta : null;
                         data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOp <= 0.01);
                         if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
                             ui.applyTpOrderProperties(data.tpLine, data.pos, data);
@@ -5674,6 +5671,7 @@
                     }
                     if (data.slLine) {
                         const slW = slNear ? 2 : width;
+                        data.slLine._tvMixedBuySell = (slClusterL && slClusterL.isMixed && !isolateExists) ? slClusterL.mixedMeta : null;
                         data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOp <= 0.01);
                         if (data.pos && typeof ui.applySlOrderProperties === 'function') {
                             ui.applySlOrderProperties(data.slLine, data.pos, data);
@@ -5686,6 +5684,7 @@
                     if (data.dynSlLine) {
                         const dynW = dynNear ? 2 : width;
                         const dynOp = (hiddenByHover || dynPeer) ? 0 : (dimByExpCluster ? opacity : (dynClusterL ? 1 : (dynNear ? 1 : (dynNext ? 0.95 : opacity))));
+                        data.dynSlLine._tvMixedBuySell = (dynClusterL && dynClusterL.isMixed && !isolateExists) ? dynClusterL.mixedMeta : null;
                         data.dynSlLine._tvHideAxisLabel = Boolean(hiddenByHover || dynPeer || dimByExpCluster || dynOp <= 0.01);
                         if (posLike && typeof ui.applyDynSlOrderProperties === 'function') {
                             ui.applyDynSlOrderProperties(data.dynSlLine, posLike, data);
@@ -5771,6 +5770,7 @@
         hideClusterSideRail,
         sumClusterTargetPnl,
         formatClusterLabel,
+        formatClusterQty,
         queueClusterActionConfirm,
         executeClusterConfirm,
         syncMobileOrderHud,
