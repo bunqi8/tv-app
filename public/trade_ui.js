@@ -9308,6 +9308,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
+            if ((this._hoveredClusterKey || (this._activeClusterSelection && this._activeClusterSelection.bundle)) && !pending.clusterBundle) {
+                this._reopenClusterAfterEdit = {
+                    key: String(this._hoveredClusterKey || this._activeClusterSelection.bundle.key || ''),
+                    ticket: String(pending.ticket || ''),
+                };
+            }
             this._activeClusterSelection = null;
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
                 window.TVHoverPriceScale.hideDesktopClusterPicker(this);
@@ -9823,6 +9829,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
+            if ((this._hoveredClusterKey || (this._activeClusterSelection && this._activeClusterSelection.bundle)) && !pending.clusterBundle) {
+                this._reopenClusterAfterEdit = {
+                    key: String(this._hoveredClusterKey || this._activeClusterSelection.bundle.key || ''),
+                    ticket: String(pending.ticket || ''),
+                };
+            }
             this._activeClusterSelection = null;
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
                 window.TVHoverPriceScale.hideDesktopClusterPicker(this);
@@ -11662,7 +11674,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }
                 this.syncNativeChartLines();
+                this._layoutOverlappingChartLines();
                 this._refreshOrderGroupHighlight();
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.restoreClusterPickerAfterEdit === 'function') {
+                    window.TVHoverPriceScale.restoreClusterPickerAfterEdit(this, pending, revert);
+                }
                 return;
             }
 
@@ -11734,7 +11750,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }
             }
+            this._layoutOverlappingChartLines();
             this._refreshOrderGroupHighlight();
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.restoreClusterPickerAfterEdit === 'function') {
+                window.TVHoverPriceScale.restoreClusterPickerAfterEdit(this, pending, revert);
+            }
             if (this._hoveredOrderTicket == null && window.TVHoverPriceScale && this._hoverScaleState && this._hoverScaleState.isExpanded) {
                 setTimeout(() => {
                     if (this._hoveredOrderTicket == null && !this._pendingTargetConfirm && !this._isDraggingTargetLine && window.TVHoverPriceScale) {

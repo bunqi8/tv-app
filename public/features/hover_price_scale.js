@@ -878,7 +878,7 @@
             const groups = [];
             let cur = [items[0]];
             for (let i = 1; i < items.length; i++) {
-                if (Math.abs(items[i].y - items[i - 1].y) <= 22 && Math.abs(items[i].y - cur[0].y) <= 28) {
+                if (Math.abs(items[i].y - items[i - 1].y) <= 25 && Math.abs(items[i].y - cur[0].y) <= 36) {
                     cur.push(items[i]);
                 } else {
                     groups.push(cur);
@@ -886,6 +886,28 @@
                 }
             }
             groups.push(cur);
+            const pickGroupLeaderY = (grp) => {
+                let best = grp[0];
+                let bestScore = -1;
+                for (const m of grp) {
+                    const isFoc = focusedT && String(m.ticket) === focusedT ? 1 : 0;
+                    const lots = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
+                    const score = isFoc * 1e15 + lots * 1e9 + (Number(m.ticket) || 0);
+                    if (score > bestScore) { bestScore = score; best = m; }
+                }
+                return best.y;
+            };
+            for (let gi = 0; gi < groups.length - 1;) {
+                const ga = groups[gi];
+                const gb = groups[gi + 1];
+                const span = Math.max(...gb.map(x => x.y), ...ga.map(x => x.y)) - Math.min(...gb.map(x => x.y), ...ga.map(x => x.y));
+                if (Math.abs(pickGroupLeaderY(gb) - pickGroupLeaderY(ga)) <= 24 && span <= 44) {
+                    ga.push(...gb);
+                    groups.splice(gi + 1, 1);
+                } else {
+                    gi++;
+                }
+            }
 
             for (const g of groups) {
                 if (g.length < 2) continue;
@@ -1309,6 +1331,148 @@
         }
     }
 
+    function _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark) {
+        const d = mem && mem.data;
+        const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (mem && mem.pos)) || {};
+        const role = String((bundle && bundle.role) || 'pos');
+        const checkHidden = (field) => {
+            if (ui && typeof ui._getTargetStealthMode === 'function') {
+                const m = ui._getTargetStealthMode(p, field);
+                if (m && m !== 'mt5') return true;
+            }
+            const sr = ui && typeof ui._getStealthRuleForPos === 'function' ? ui._getStealthRuleForPos(p) : null;
+            return Boolean(sr && (field === 'tp' ? sr.hide_tp : sr.hide_sl));
+        };
+        const effTp = Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'tp') : p.tp)) || 0);
+        const effSl = Number((d && d.pendingSlPrice != null ? d.pendingSlPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'sl') : p.sl)) || 0);
+        const dynRule = ui && typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(p) : null;
+        const effDyn = Number((d && d.pendingDynSlPrice != null ? d.pendingDynSlPrice : (dynRule && dynRule.trigger_price)) || 0);
+        const hasDyn = Boolean(effDyn > 0 || (dynRule && dynRule.enabled !== false));
+        const tpHid = effTp > 0 && checkHidden('tp');
+        const slHid = effSl > 0 && checkHidden('sl');
+        const dynHid = hasDyn && checkHidden('sl');
+
+        if (role === 'tp' || role === 'sl' || role === 'dyn') {
+            const tags = [];
+            if (role === 'tp' && tpHid) tags.push('<span style="padding:0 4px;border-radius:3px;background:rgba(8,153,129,0.13);color:#089981;font-size:9.5px;font-weight:700;">Hid</span>');
+            if (role === 'sl' && slHid) tags.push('<span style="padding:0 4px;border-radius:3px;background:rgba(249,115,22,0.14);color:#f97316;font-size:9.5px;font-weight:700;">Hid</span>');
+            if (role === 'dyn') {
+                tags.push(`<span style="padding:0 4px;border-radius:3px;background:rgba(139,92,246,0.14);color:#8b5cf6;font-size:9.5px;font-weight:700;">${dynHid ? '⚡Hid' : '⚡Dyn'}</span>`);
+            }
+            if (role === 'sl' && hasDyn) {
+                tags.push(`<span style="padding:0 4px;border-radius:3px;background:rgba(139,92,246,0.14);color:#8b5cf6;font-size:9.5px;font-weight:700;">⚡Dyn${effDyn > 0 ? ' ' + effDyn.toFixed(dec) : ''}</span>`);
+            }
+            return tags.join('');
+        }
+        const chips = [];
+        const chipBase = 'display:inline-flex;align-items:center;gap:2px;padding:1px 4px;border-radius:3px;font-size:9.5px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.15;white-space:nowrap;';
+        if (effTp > 0) {
+            const hidTag = tpHid ? ' Hid' : '';
+            chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(8,153,129,0.18)' : 'rgba(8,153,129,0.11)'};color:#089981;">TP ${effTp.toFixed(dec)}${hidTag}</span>`);
+        }
+        if (effSl > 0) {
+            const hidTag = slHid ? ' Hid' : '';
+            chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(249,115,22,0.18)' : 'rgba(249,115,22,0.11)'};color:#f97316;">SL ${effSl.toFixed(dec)}${hidTag}</span>`);
+        }
+        if (hasDyn) {
+            const hidTag = dynHid ? ' Hid' : '';
+            chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(139,92,246,0.20)' : 'rgba(139,92,246,0.12)'};color:#8b5cf6;">⚡Dyn${effDyn > 0 ? ' ' + effDyn.toFixed(dec) : ''}${hidTag}</span>`);
+        }
+        return chips.join('');
+    }
+
+    function _computeClusterPickerPosition(picker, bundle, pillRect) {
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const pillLeft = pillRect.left;
+        const pillRight = pillRect.right;
+        const pillTop = pillRect.top;
+        const pillBottom = pillRect.bottom;
+        const overlapsPill = (l, t, w, h) => !(l + w <= pillLeft - 6 || l >= pillRight + 6 || t + h <= pillTop - 2 || t >= pillBottom + 2);
+        const clampTop = (prefT, h) => Math.max(8, Math.min(vh - h - 12, prefT));
+
+        picker.style.maxWidth = `${Math.min(340, Math.max(210, vw - 16))}px`;
+        let r = picker.getBoundingClientRect();
+        let pw = (r && r.width > 0) ? Math.round(r.width) : (picker.offsetWidth || 260);
+        let ph = (r && r.height > 0) ? Math.round(r.height) : (picker.offsetHeight || 140);
+
+        const tryLeft = () => {
+            const avail = pillLeft - 16;
+            if (avail < 210) return null;
+            if (avail < pw) {
+                picker.style.maxWidth = `${Math.floor(avail)}px`;
+                r = picker.getBoundingClientRect();
+                pw = (r && r.width > 0) ? Math.round(r.width) : Math.floor(avail);
+                ph = (r && r.height > 0) ? Math.round(r.height) : ph;
+            }
+            const l = Math.max(8, pillLeft - pw - 8);
+            const t = clampTop(pillTop - 6, ph);
+            return !overlapsPill(l, t, pw, ph) ? { left: l, top: t } : null;
+        };
+        const tryRight = () => {
+            const avail = (vw - 8) - (pillRight + 8);
+            if (avail < 210) return null;
+            if (avail < pw) {
+                picker.style.maxWidth = `${Math.floor(avail)}px`;
+                r = picker.getBoundingClientRect();
+                pw = (r && r.width > 0) ? Math.round(r.width) : Math.floor(avail);
+                ph = (r && r.height > 0) ? Math.round(r.height) : ph;
+            }
+            const l = pillRight + 8;
+            const t = clampTop(pillTop - 6, ph);
+            return !overlapsPill(l, t, pw, ph) ? { left: l, top: t } : null;
+        };
+
+        const sideHit = bundle && bundle.isLeftSide ? (tryRight() || tryLeft()) : (tryLeft() || tryRight());
+        if (sideHit) return sideHit;
+
+        // Narrow pane fallback: place completely below or above the pill so it NEVER covers the order card
+        picker.style.maxWidth = `${Math.min(340, vw - 16)}px`;
+        r = picker.getBoundingClientRect();
+        pw = (r && r.width > 0) ? Math.round(r.width) : (picker.offsetWidth || 260);
+        ph = (r && r.height > 0) ? Math.round(r.height) : (picker.offsetHeight || 140);
+        const lVert = Math.max(8, Math.min(vw - pw - 8, pillRight - pw));
+        if (pillBottom + 8 + ph <= vh - 12) return { left: lVert, top: Math.round(pillBottom + 8) };
+        if (pillTop - 8 - ph >= 8) return { left: lVert, top: Math.round(pillTop - ph - 8) };
+        const spaceBelow = vh - 12 - pillBottom;
+        const spaceAbove = pillTop - 8;
+        const tVert = spaceBelow >= spaceAbove ? Math.round(pillBottom + 8) : Math.max(8, Math.round(pillTop - ph - 8));
+        return { left: lVert, top: tVert };
+    }
+
+    function restoreClusterPickerAfterEdit(ui, pending, revert) {
+        if (!ui || ui._pendingTargetConfirm || !pending) return;
+        const saved = ui._reopenClusterAfterEdit || null;
+        ui._reopenClusterAfterEdit = null;
+        const tStr = pending.ticket != null ? String(pending.ticket) : '';
+        if (!revert) return;
+        if (_getMobileViewportMetrics(ui).isMobileLayout) return;
+
+        if (ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === tStr) {
+            ui._hoveredOrderTicket = null;
+        }
+        layoutOverlappingChartLines(ui);
+        refreshOrderGroupHighlight(ui);
+
+        let liveBundle = (saved && saved.key && ui._tvClusterByKey) ? ui._tvClusterByKey.get(saved.key) : null;
+        if (!liveBundle && tStr && ui._tvClusterActiveByTicket) {
+            liveBundle = ui._tvClusterActiveByTicket.get(tStr) || null;
+        }
+        if (!liveBundle && tStr && ui._tvClusterByTicketRole) {
+            for (const r of ['pos', 'tp', 'sl', 'dyn']) {
+                const cand = ui._tvClusterByTicketRole.get(`${tStr}:${r}`);
+                if (cand) { liveBundle = cand; break; }
+            }
+        }
+        if (!liveBundle || !liveBundle.leaderAdapter) return;
+        const pm = ui._lastParentMouse;
+        const pointerKnownChart = Boolean(ui.isMouseOverChart || (pm && (Date.now() - pm.at) < 2000));
+        if (!saved && !pointerKnownChart) return;
+        ui.isMouseOverChart = true;
+        ui._hoveredClusterKey = liveBundle.key;
+        renderDesktopClusterPicker(ui, liveBundle, liveBundle.leaderAdapter);
+    }
+
     function _getClusterRoleMeta(ui, bundle, mem, dec) {
         const d = mem && mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (mem && mem.pos)) || {};
@@ -1546,6 +1710,8 @@
         const pillLeft = originLeft + c.left;
         const pillRight = originLeft + c.right;
         const pillTop = originTop + c.top;
+        const pillBottom = originTop + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22));
+        const curPillRect = { left: pillLeft, right: pillRight, top: pillTop, bottom: pillBottom };
         if (String(ui._hoveredClusterKey || '') !== String(bundle.key)) {
             ui._clusterSideFilter = 'all';
         }
@@ -1659,12 +1825,10 @@
             }, 240);
         };
 
-        const structKey = `${bundle.key}:${curFilter}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}`;
+        const structKey = `${bundle.key}:${curFilter}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
         if (picker.style.display !== 'none' && picker._tvStructKey === structKey) {
             const sumEl = picker.querySelector('#tv-cp-sum');
             if (sumEl) sumEl.textContent = headerSum;
-            const editBtn = picker.querySelector('#tv-cp-edit-cur');
-            if (editBtn) editBtn.style.display = activeRowT ? 'inline-flex' : 'none';
             picker.querySelectorAll('.tv-cp-row').forEach((rEl) => {
                 const rt = String(rEl.getAttribute('data-ticket') || '');
                 const mem = filteredMembers.find(x => String(x.ticket) === rt);
@@ -1681,25 +1845,39 @@
                 if (subEl) subEl.textContent = meta.sub;
                 if (valEl) { valEl.textContent = meta.val; valEl.style.color = meta.valCol; }
             });
+            // Keep popup clear if newly hovered individual card extends into current picker position
+            const cr = picker.getBoundingClientRect();
+            const hitsCard = !(cr.right <= pillLeft - 4 || cr.left >= pillRight + 4 || cr.bottom <= pillTop - 2 || cr.top >= pillBottom + 2);
+            if (hitsCard) {
+                const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect);
+                picker.style.left = `${Math.round(nextPos.left)}px`;
+                picker.style.top = `${Math.round(nextPos.top)}px`;
+                ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
+            }
             return;
         }
         picker._tvStructKey = structKey;
 
         const volHtml = bundle.isMixed
-            ? `<span style="display:inline-flex;border-radius:3px;overflow:hidden;font-size:10px;font-weight:700;"><span style="padding:1px 4px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:1px 4px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
+            ? ''
             : `<span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}</span>`;
 
         const tabStyle = (k, col) => {
             const on = curFilter === k;
-            return `height:17px;padding:0 5px;border:1px solid ${on ? col : hairCol};border-radius:3px;background:${on ? `${col}1f` : 'transparent'};color:${on ? col : mutedCol};font-size:10px;font-weight:${on ? 800 : 600};cursor:pointer;`;
+            return `height:18px;padding:0 5px;border:1px solid ${on ? col : hairCol};border-radius:3px;background:${on ? `${col}1f` : 'transparent'};color:${on ? col : mutedCol};font-size:10px;font-weight:${on ? 800 : 700};cursor:pointer;white-space:nowrap;`;
         };
-        const filterTabsHtml = bundle.isMixed
-            ? `<div style="display:flex;align-items:center;gap:3px;padding:1px 2px 2px;">
-                <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">All &#215;${bundle.count}</button>
-                <button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">Buy +${bundle.buyLots}</button>
-                <button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">Sell -${bundle.sellLots}</button>
-            </div>`
-            : '';
+        const leftHeaderHtml = bundle.isMixed
+            ? `<span style="display:flex;align-items:center;gap:3px;flex-wrap:wrap;">
+                <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">All &#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}</button>
+                <button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>
+                <button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>
+                <span id="tv-cp-sum" style="margin-left:2px;color:${mutedCol};font-weight:700;font-variant-numeric:tabular-nums;">${headerSum}</span>
+            </span>`
+            : `<span style="display:flex;align-items:center;gap:5px;font-weight:700;">
+                ${volHtml}
+                <span>&#215;${dispBundle.count}${roleTag ? ' ' + roleTag : ''}</span>
+                <span id="tv-cp-sum" style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
+            </span>`;
 
         const rowsHtml = filteredMembers.map((mem) => {
             const p = mem.pos || {};
@@ -1710,17 +1888,29 @@
             const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const symDot = bundle.role === 'pos' ? '●' : '◇';
+            const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
             const isActiveRow = activeRowT != null && rawT === activeRowT;
             const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
             const rowBg = isActiveRow ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
+            const isTargetRole = bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn';
+            const subLineHtml = (!isTargetRole && protHtml)
+                ? `<div class="tv-cp-prot-row" style="display:flex;align-items:center;flex-wrap:wrap;gap:3px;padding:1px 5px 3px 6px;">${protHtml}</div>`
+                : '';
+            const inlineTagHtml = (isTargetRole && protHtml) ? protHtml : '';
             return `
-                <div class="tv-cp-row" data-ticket="${rawT}" style="height:22px;min-height:22px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
-                    <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;">
-                        <span style="height:100%;padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
-                        <span style="font-size:9px;color:${memColor};line-height:1;">${symDot}</span>
-                        <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;">#${shortT}</span>
-                        <span class="tv-cp-sub" style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
-                        <span class="tv-cp-val" style="margin-left:auto;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
+                <div class="tv-cp-row" data-ticket="${rawT}" style="min-height:22px;height:auto;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
+                    <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;">
+                        <span style="padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
+                        <span style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;">
+                            <span style="height:22px;display:flex;align-items:center;gap:5px;padding-left:6px;">
+                                <span style="font-size:9px;color:${memColor};line-height:1;">${symDot}</span>
+                                <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;">#${shortT}</span>
+                                <span class="tv-cp-sub" style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
+                                ${inlineTagHtml}
+                                <span class="tv-cp-val" style="margin-left:auto;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
+                            </span>
+                            ${subLineHtml}
+                        </span>
                     </button>
                     <button type="button" class="tv-cp-x" data-ticket="${rawT}" title="Close / Remove #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:${mutedCol};font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">&#10005;</button>
                 </div>
@@ -1733,17 +1923,12 @@
             : (curFilter === 'sell' ? `${closeVerb} Sell &#215;${actionBundle.count}` : `${closeVerb} &#215;${bundle.count}${bundle.isMixed ? ' &#9662;' : ''}`);
 
         const closeMenuHtml = bundle.isMixed
-            ? `<div id="tv-cp-close-menu" style="display:none;flex-direction:column;gap:2px;position:absolute;right:0;top:100%;margin-top:2px;padding:3px;min-width:128px;background:${cardBg};border:1px solid ${hairCol};border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.22);z-index:10050;">
+            ? `<div id="tv-cp-close-menu" style="display:none;flex-direction:column;gap:2px;position:absolute;right:0;top:100%;margin-top:2px;padding:3px;min-width:136px;background:${cardBg};border:1px solid ${hairCol};border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.22);z-index:10050;">
                 <button type="button" class="tv-cp-close-scope" data-dir="all" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:${textCol};font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} All (&#215;${bundle.count})</button>
-                <button type="button" class="tv-cp-close-scope" data-dir="buy" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#2962ff;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Buy (+${bundle.buyLots})</button>
-                <button type="button" class="tv-cp-close-scope" data-dir="sell" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#f23645;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Sell (-${bundle.sellLots})</button>
+                <button type="button" class="tv-cp-close-scope" data-dir="buy" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#2962ff;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Buy (+${bundle.buyLots} &#215;${bundle.buyCount})</button>
+                <button type="button" class="tv-cp-close-scope" data-dir="sell" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#f23645;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Sell (-${bundle.sellLots} &#215;${bundle.sellCount})</button>
             </div>`
             : '';
-
-        const editBtnHtml = `
-            <button id="tv-cp-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${activeRowT ? 'inline-flex' : 'none'};align-items:center;">Edit</button>
-            <button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Fan Out</button>
-        `;
 
         const prevLeft = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.left)) ? ui._clusterPickerLockPos.left : -9999;
         const prevTop = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.top)) ? ui._clusterPickerLockPos.top : -9999;
@@ -1752,8 +1937,8 @@
             left: ${prevLeft}px;
             top: ${prevTop}px;
             width: max-content;
-            min-width: 276px;
-            max-width: 348px;
+            min-width: 232px;
+            max-width: 340px;
             box-sizing: border-box;
             z-index: 10046;
             display: flex;
@@ -1770,21 +1955,16 @@
         `;
         picker.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;">
-                <span style="display:flex;align-items:center;gap:5px;font-weight:700;">
-                    ${volHtml}
-                    <span>&#215;${dispBundle.count}${roleTag ? ' ' + roleTag : ''}</span>
-                    <span id="tv-cp-sum" style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
-                </span>
-                <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;">
-                    ${editBtnHtml}
+                ${leftHeaderHtml}
+                <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                    <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Fan Out</button>
                     <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
-                        <button id="tv-cp-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${closeMainLabel}</button>
+                        <button id="tv-cp-closeall" type="button" style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${closeMainLabel}</button>
                         ${closeMenuHtml}
                     </span>
                 </span>
             </div>
-            ${filterTabsHtml}
-            <div id="tv-cp-list" style="display:flex;flex-direction:column;gap:3px;max-height:196px;overflow-y:auto;overscroll-behavior:contain;">${rowsHtml}</div>
+            <div id="tv-cp-list" style="display:flex;flex-direction:column;gap:3px;max-height:210px;overflow-y:auto;overscroll-behavior:contain;">${rowsHtml}</div>
         `;
         const cpList = picker.querySelector('#tv-cp-list');
         if (cpList) cpList.onwheel = (ev) => { if (ev) ev.stopPropagation(); };
@@ -1820,21 +2000,28 @@
 
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
-        const pRectMeas = picker.getBoundingClientRect();
-        const pw = (pRectMeas && pRectMeas.width > 0) ? Math.round(pRectMeas.width) : (picker.offsetWidth || 276);
-        const ph = (pRectMeas && pRectMeas.height > 0) ? Math.round(pRectMeas.height) : (picker.offsetHeight || 160);
         let left;
         let top;
         if (ui._clusterPickerLockPos) {
-            left = Math.max(8, Math.min(vw - pw - 8, ui._clusterPickerLockPos.left));
-            top = Math.max(8, Math.min(vh - ph - 12, ui._clusterPickerLockPos.top));
+            const pR = picker.getBoundingClientRect();
+            const curPw = (pR && pR.width > 0) ? Math.round(pR.width) : (picker.offsetWidth || 260);
+            const curPh = (pR && pR.height > 0) ? Math.round(pR.height) : (picker.offsetHeight || 140);
+            const lCand = Math.max(8, Math.min(vw - curPw - 8, ui._clusterPickerLockPos.left));
+            const tCand = Math.max(8, Math.min(vh - curPh - 12, ui._clusterPickerLockPos.top));
+            const hitsCard = !(lCand + curPw <= pillLeft - 4 || lCand >= pillRight + 4 || tCand + curPh <= pillTop - 2 || tCand >= pillBottom + 2);
+            if (hitsCard) {
+                const pos = _computeClusterPickerPosition(picker, bundle, curPillRect);
+                left = pos.left;
+                top = pos.top;
+                ui._clusterPickerLockPos = { left, top };
+            } else {
+                left = lCand;
+                top = tCand;
+            }
         } else {
-            left = bundle.isLeftSide ? (pillRight + 8) : (pillLeft - pw - 8);
-            if (left < originLeft + 8) left = Math.min(vw - pw - 8, pillRight + 8);
-            if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
-            top = pillTop - 6;
-            if (top + ph > vh - 12) top = Math.max(8, vh - ph - 12);
-            if (top < 8) top = 8;
+            const pos = _computeClusterPickerPosition(picker, bundle, curPillRect);
+            left = pos.left;
+            top = pos.top;
             if (ui._isPointerInClusterPicker || ui._activeClusterSelection) ui._clusterPickerLockPos = { left, top };
         }
         picker.style.left = `${Math.round(left)}px`;
@@ -1855,6 +2042,7 @@
                 refreshOrderGroupHighlight(ui, docRef);
             }
             if (openEditor) {
+                ui._reopenClusterAfterEdit = { key: bundle.key, ticket: String(mem.ticket) };
                 ui._isPointerInClusterPicker = false;
                 ui._activeClusterSelection = null;
                 ui._clusterPickerLockPos = null;
@@ -1881,9 +2069,8 @@
                 const memTicket = rowBtn.getAttribute('data-ticket');
                 const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
                 if (!mem) return;
-                const alreadySel = String(ui._hoveredOrderTicket || '') === String(mem.ticket);
                 ui._isPointerInClusterPicker = false;
-                activateMember(mem, { openEditor: alreadySel });
+                activateMember(mem, { openEditor: true });
             };
         });
         picker.querySelectorAll('.tv-cp-x').forEach((xBtn) => {
@@ -1896,14 +2083,6 @@
             };
         });
 
-        const btnEditCur = picker.querySelector('#tv-cp-edit-cur');
-        if (btnEditCur) {
-            btnEditCur.onclick = () => {
-                const curAct = picker._tvActiveRowT != null ? String(picker._tvActiveRowT) : (ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '');
-                const mem = curAct ? bundle.members.find(x => String(x.ticket) === curAct) : null;
-                if (mem) activateMember(mem, { openEditor: true });
-            };
-        }
         const btnFan = picker.querySelector('#tv-cp-fanout');
         if (btnFan) {
             btnFan.onclick = () => {
@@ -2028,7 +2207,7 @@
                         const prevTier = Number(it.adapter._tvSqueezeTier || 0);
                         if (setCardSqueezeTier(ui, it.adapter, tier)) layoutChanged = true;
                         const isCmp = Boolean(it.adapter._tvCompactTarget);
-                        it.h = tier >= 2 ? 14 : (tier === 1 ? 15 : (isCmp ? 16 : 22));
+                        it.h = tier >= 2 ? 14 : (tier === 1 ? 15 : (isCmp ? 16 : 20));
                         if (prevTier !== tier) {
                             const scale = tier >= 2 ? (prevTier === 0 ? 0.78 : 0.92) : (tier === 1 ? (prevTier === 0 ? 0.84 : 1.08) : 1.18);
                             it.width = Math.max(44, Math.round(it.width * scale));
@@ -3727,15 +3906,23 @@
             const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
             const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
-            const prot = bundle.role === 'pos' && ui._getOrderProtectionTag ? ui._getOrderProtectionTag(p) : '';
+            const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
+            const isTgtRole = bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn';
+            const subLineMob = (!isTgtRole && protHtml)
+                ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding-left:15px;">${protHtml}</div>`
+                : '';
+            const inlineTagMob = (isTgtRole && protHtml) ? protHtml : '';
             return `
                 <button type="button" class="tv-mob-cluster-row" data-ticket="${rawT}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
-                    <span style="display:flex;align-items:center;gap:7px;min-width:0;">
-                        <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
-                        <span style="font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
-                        <span style="color:${memCol};font-weight:700;font-variant-numeric:tabular-nums;">${mLots}</span>
-                        <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${meta.sub}</span>
-                        ${prot ? `<span style="font-size:11px;opacity:0.9;">${prot}</span>` : ''}
+                    <span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto;">
+                        <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                            <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
+                            <span style="font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
+                            <span style="color:${memCol};font-weight:700;font-variant-numeric:tabular-nums;">${mLots}</span>
+                            <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${meta.sub}</span>
+                            ${inlineTagMob}
+                        </span>
+                        ${subLineMob}
                     </span>
                     <span style="font-weight:800;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val} &#8250;</span>
                 </button>
@@ -3744,19 +3931,19 @@
 
         const mobTabStyle = (k, col) => {
             const on = mobFilter === k;
-            return `flex:1 1 0;min-height:36px;border:1px solid ${on ? col : hairCol};border-radius:8px;background:${on ? `${col}1e` : 'transparent'};color:${on ? col : mutedCol};font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;`;
+            return `flex:1 1 0;min-height:36px;border:1px solid ${on ? col : hairCol};border-radius:8px;background:${on ? `${col}1e` : 'transparent'};color:${on ? col : mutedCol};font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;white-space:nowrap;`;
         };
         const mobTabsHtml = bundle.isMixed
             ? `<div style="display:flex;align-items:center;gap:6px;padding:0 10px 8px;">
                 <button type="button" class="tv-mob-cluster-tab" data-filter="all" style="${mobTabStyle('all', textCol)}">All &#215;${bundle.count}</button>
-                <button type="button" class="tv-mob-cluster-tab" data-filter="buy" style="${mobTabStyle('buy', '#2962ff')}">Buy +${bundle.buyLots}</button>
-                <button type="button" class="tv-mob-cluster-tab" data-filter="sell" style="${mobTabStyle('sell', '#f23645')}">Sell -${bundle.sellLots}</button>
+                <button type="button" class="tv-mob-cluster-tab" data-filter="buy" style="${mobTabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>
+                <button type="button" class="tv-mob-cluster-tab" data-filter="sell" style="${mobTabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>
             </div>`
             : '';
 
         const mobBadgeHtml = bundle.isMixed
-            ? `<span style="display:inline-flex;border-radius:6px;overflow:hidden;font-size:11px;font-weight:800;"><span style="padding:2px 6px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:2px 6px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
-            : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span>`;
+            ? `<span style="font-size:12.5px;font-weight:800;">Grouped${bundle.role !== 'pos' ? ' ' + sideLbl : ''}</span>`
+            : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span><span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count}</span>`;
 
         const mobCloseVerb = bundle.role === 'pos' ? (bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
         const mobCloseBtnText = mobFilter === 'buy'
@@ -3768,7 +3955,6 @@
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         ${mobBadgeHtml}
-                        <span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count} Clustered</span>
                         <span style="font-size:12.5px;font-weight:800;color:${totPnlCol};font-variant-numeric:tabular-nums;">${totPnlStr}</span>
                     </div>
                     <span style="color:${mutedCol};font-size:11px;">Tap an order to edit, or unpack all onto chart</span>
@@ -6164,6 +6350,7 @@
         syncClusterSideRail,
         hideClusterSideRail,
         hideDesktopClusterPicker,
+        restoreClusterPickerAfterEdit,
         shouldKeepHoverAlive,
         sumClusterTargetPnl,
         formatClusterLabel,
