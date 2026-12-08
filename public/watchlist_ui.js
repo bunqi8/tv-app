@@ -826,19 +826,21 @@
                 const symbolSearch = targetDoc.getElementById('header-toolbar-symbol-search') || targetEl;
 
                 const btnHtml = `
-                <div class="group-MBOVGQRI" id="${this.wrapperId}" style="margin: 0 4px; display: inline-flex; align-items: center;">
-                    <button aria-label="Watchlist (W)" data-role="button" data-tooltip="Watchlist (W)" tabindex="-1" type="button" 
-                        class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-watchlist-toolbar-btn" 
-                        id="${this.btnId}" style="padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; height: 100%; border: none; background: transparent; position: relative;">
-                        <span role="img" class="icon-GwQQdU8S" aria-hidden="true" style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;">
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
-                                <path stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M9 8.5h12M9 14h12M9 19.5h12"/>
-                                <circle cx="5.5" cy="8.5" r="1.3" fill="currentColor"/>
-                                <circle cx="5.5" cy="14" r="1.3" fill="currentColor"/>
-                                <circle cx="5.5" cy="19.5" r="1.3" fill="currentColor"/>
-                            </svg>
-                        </span>
-                    </button>
+                <div class="group-MBOVGQRI" id="${this.wrapperId}" style="display: inline-flex; align-items: center; height: 100%;">
+                    <div class="wrap-n5bmFxyX">
+                        <button aria-label="Watchlist (W)" data-role="button" data-tooltip="Watchlist (W)" tabindex="-1" type="button" 
+                            class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-watchlist-toolbar-btn" 
+                            id="${this.btnId}">
+                            <span role="img" class="icon-GwQQdU8S" aria-hidden="true">
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                    <path stroke="currentColor" stroke-width="1.3" stroke-linecap="round" d="M9 8.5h12M9 14h12M9 19.5h12"/>
+                                    <circle cx="5.5" cy="8.5" r="1.3" fill="currentColor"/>
+                                    <circle cx="5.5" cy="14" r="1.3" fill="currentColor"/>
+                                    <circle cx="5.5" cy="19.5" r="1.3" fill="currentColor"/>
+                                </svg>
+                            </span>
+                        </button>
+                    </div>
                 </div>
                 `;
 
@@ -860,13 +862,6 @@
                         e.stopPropagation();
                         this.toggle();
                     });
-
-                    btn.addEventListener('mouseenter', () => {
-                        btn.setAttribute('title', 'Watchlist (W)');
-                    });
-                    btn.addEventListener('mouseleave', () => {
-                        btn.removeAttribute('title');
-                    });
                 }
 
                 this.updateButtonActiveState();
@@ -881,13 +876,8 @@
             if (!btn) return;
 
             const iconSpan = btn.querySelector('.icon-GwQQdU8S');
-            if (this.isOpen) {
-                btn.style.backgroundColor = '#eef3fe';
-                if (iconSpan) iconSpan.style.color = '#2962ff';
-            } else {
-                btn.style.backgroundColor = 'transparent';
-                if (iconSpan) iconSpan.style.color = '';
-            }
+            btn.classList.toggle('isActive-GwQQdU8S', Boolean(this.isOpen));
+            if (iconSpan) iconSpan.style.color = this.isOpen ? '#2962ff' : '';
         }
 
         ensureButtonPosition(targetDoc, targetEl = null) {

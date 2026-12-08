@@ -1138,15 +1138,17 @@
             const btnContainer = targetDoc.createElement('div');
             btnContainer.id = this.wrapperId;
             btnContainer.className = 'group-MBOVGQRI';
-            btnContainer.style.cssText = 'margin: 0 4px; display: inline-flex; align-items: center; vertical-align: middle; height: 100%;';
+            btnContainer.style.cssText = 'display: inline-flex; align-items: center; height: 100%;';
 
             btnContainer.innerHTML = `
-                <button aria-label="Historical Candle Limit (${limitShort})" data-role="button" data-tooltip="Historical Candle Limit (${limitShort})" tabindex="-1" type="button" 
-                    class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-bar-limit-toolbar-btn" 
-                    id="${this.btnId}" 
-                    style="padding: 0 8px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; height: 28px; border: none; background: transparent; border-radius: 4px; transition: background-color 0.15s ease, transform 0.08s ease, color 0.15s ease; color: #2962ff; position: relative; user-select: none;">
-                    <span id="bar-limit-badge-text" style="font-size: 13px; font-weight: 700; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; letter-spacing: -0.2px; line-height: 28px; color: inherit;">${limitShort}</span>
-                </button>
+                <div class="wrap-n5bmFxyX">
+                    <button aria-label="Historical Candle Limit (${limitShort})" data-role="button" data-tooltip="Historical Candle Limit (${limitShort})" tabindex="-1" type="button" 
+                        class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-bar-limit-toolbar-btn" 
+                        id="${this.btnId}" 
+                        style="padding: 0 8px; color: #2962ff;">
+                        <span id="bar-limit-badge-text" style="font-size: 13px; font-weight: 700; font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif; letter-spacing: -0.2px; color: inherit;">${limitShort}</span>
+                    </button>
+                </div>
             `;
 
             const btn = btnContainer.querySelector('button');
@@ -1156,30 +1158,6 @@
                     e.stopPropagation();
                     this.openSettingsModal();
                 };
-
-                btn.addEventListener('mouseenter', () => {
-                    const isDark = this.isDarkTheme();
-                    btn.style.backgroundColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(41, 98, 255, 0.08)';
-                    btn.setAttribute('title', `Historical Candle Limit (${this.formatLimitShort(this.getLimit())})`);
-                });
-
-                btn.addEventListener('mouseleave', () => {
-                    if (!this._isModalOpen) {
-                        btn.style.backgroundColor = 'transparent';
-                        btn.style.transform = 'scale(1)';
-                    }
-                    btn.removeAttribute('title');
-                });
-
-                btn.addEventListener('mousedown', () => {
-                    btn.style.transform = 'scale(0.94)';
-                    btn.style.backgroundColor = 'rgba(41, 98, 255, 0.16)';
-                });
-
-                btn.addEventListener('mouseup', () => {
-                    btn.style.transform = 'scale(1)';
-                    btn.style.backgroundColor = 'rgba(41, 98, 255, 0.08)';
-                });
             }
 
             if (refTarget.nextSibling) {
@@ -1424,13 +1402,8 @@
         updateButtonActiveState() {
             const updateBtn = (btn) => {
                 if (!btn) return;
-                if (this._isModalOpen) {
-                    btn.style.backgroundColor = this.isDarkTheme() ? 'rgba(255, 255, 255, 0.12)' : '#eef3fe';
-                    btn.style.color = '#2962ff';
-                } else {
-                    btn.style.backgroundColor = 'transparent';
-                    btn.style.color = '#2962ff';
-                }
+                btn.classList.toggle('isActive-GwQQdU8S', Boolean(this._isModalOpen));
+                btn.style.color = '#2962ff';
             };
             const iframes = document.querySelectorAll('iframe');
             iframes.forEach(ifr => {
@@ -1452,6 +1425,7 @@
                 if (btn) {
                     btn.setAttribute('aria-label', `Historical Candle Limit (${text})`);
                     btn.setAttribute('data-tooltip', `Historical Candle Limit (${text})`);
+                    try { btn.dispatchEvent(new CustomEvent('common-tooltip-update')); } catch (_) {}
                 }
             };
             const iframes = document.querySelectorAll('iframe');

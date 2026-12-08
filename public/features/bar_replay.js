@@ -11,34 +11,31 @@
     window.__tvBarReplayLoaded = true;
 
     const SPEED_STEPS = [
-        { val: 0.5, label: '0.5x', intervalMs: 1400, batch: 1 },
-        { val: 1, label: '1x', intervalMs: 850, batch: 1 },
-        { val: 2, label: '2x', intervalMs: 450, batch: 1 },
-        { val: 3, label: '3x', intervalMs: 280, batch: 1 },
-        { val: 5, label: '5x', intervalMs: 160, batch: 1 },
-        { val: 10, label: '10x', intervalMs: 95, batch: 2 },
-        { val: 25, label: '25x', intervalMs: 70, batch: 5 },
-        { val: 60, label: '60x', intervalMs: 50, batch: 12 }
+        { val: 10,  label: '10x',  desc: '10 upd per 1 sec', intervalMs: 100,   batch: 1 },
+        { val: 7,   label: '7x',   desc: '7 upd per 1 sec',  intervalMs: 143,   batch: 1 },
+        { val: 5,   label: '5x',   desc: '5 upd per 1 sec',  intervalMs: 200,   batch: 1 },
+        { val: 3,   label: '3x',   desc: '3 upd per 1 sec',  intervalMs: 333,   batch: 1 },
+        { val: 1,   label: '1x',   desc: '1 upd per 1 sec',  intervalMs: 1000,  batch: 1 },
+        { val: 0.5, label: '0.5x', desc: '1 upd per 2 sec',  intervalMs: 2000,  batch: 1 },
+        { val: 0.3, label: '0.3x', desc: '1 upd per 3 sec',  intervalMs: 3000,  batch: 1 },
+        { val: 0.2, label: '0.2x', desc: '1 upd per 5 sec',  intervalMs: 5000,  batch: 1 },
+        { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec', intervalMs: 10000, batch: 1 }
     ];
 
-    const INTERVAL_OPTIONS = [
-        { val: 'auto', label: 'Auto (1m)' },
-        { val: '1', label: '1m' },
-        { val: '5', label: '5m' },
-        { val: '15', label: '15m' },
-        { val: '60', label: '1h' },
-        { val: '1D', label: '1D' }
-    ];
+    const DEFAULT_SUPPORTED_INTERVALS = ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
 
     const SVG = {
         headerReplay: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="none" stroke="currentColor" d="M13.5 20V9l-6 5.5 6 5.5zM21.5 20V9l-6 5.5 6 5.5z"></path></svg>',
         selectBar: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M10 6H8v16h2V6ZM8 5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8Zm15 9.5h-6V19l-5-5 5-5v4.5h6v1Zm-9.586-.5L16 11.414v5.172L13.414 14Z"></path></svg>',
+        dateCalendar: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><rect x="6.5" y="7.5" width="15" height="14" rx="2" stroke="currentColor" stroke-width="1.2"></rect><path stroke="currentColor" stroke-width="1.2" stroke-linecap="round" d="M10 5.5v3M18 5.5v3M6.5 11.5h15M18 16.5h-7.5M13.2 13.8 10.2 16.5l3 2.7"></path></svg>',
+        firstDate: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><circle cx="9.5" cy="20.5" r="2" stroke="currentColor" stroke-width="1.2"></circle><path stroke="currentColor" stroke-width="1.2" stroke-linecap="round" d="M11.5 20.5h9M9.5 18.5V6.5"></path><path stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" d="M9.5 7.5c2.2-1 4.2.8 6.4 0 .9-.3 1.8-.3 2.6.2v6c-.8-.5-1.7-.5-2.6-.2-2.2.8-4.2-1-6.4 0"></path></svg>',
+        randomBar: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><rect x="6.5" y="8.5" width="13" height="13" rx="2.5" stroke="currentColor" stroke-width="1.2"></rect><circle cx="10.2" cy="12.2" r="1" fill="currentColor"></circle><circle cx="13" cy="15" r="1" fill="currentColor"></circle><circle cx="15.8" cy="17.8" r="1" fill="currentColor"></circle><path stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" d="m20.5 4.5.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></svg>',
         caret: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8" width="12" height="6"><path fill="currentColor" d="M0 1.475l7.396 6.04.596.485.593-.49L16 1.39 14.807 0 7.393 6.122 8.58 6.12 1.186.08z"></path></svg>',
         play: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="m10.997 6.93 7.834 6.628a.58.58 0 0 1 0 .88l-7.834 6.627c-.359.303-.897.04-.897-.44V7.37c0-.48.538-.743.897-.44Zm8.53 5.749a1.741 1.741 0 0 1 0 2.637l-7.834 6.628c-1.076.91-2.692.119-2.692-1.319V7.37c0-1.438 1.616-2.23 2.692-1.319l7.834 6.628Z"></path></svg>',
         pause: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M9 7h3v14H9V7Zm7 0h3v14h-3V7Z"></path></svg>',
         forward: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M20 6v16h1V6h-1Zm-3.908 7.628L9.834 7.996A.5.5 0 0 0 9 8.368v11.264a.5.5 0 0 0 .834.372l6.258-5.632a.5.5 0 0 0 0-.744Zm.67 1.487a1.5 1.5 0 0 0 0-2.23l-6.259-5.632C9.538 6.384 8 7.07 8 8.368v11.264c0 1.299 1.538 1.984 2.503 1.115l6.258-5.632Z"></path></svg>',
         realtime: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M18 22V6h1v16h-1ZM8.834 7.996l6.258 5.632a.5.5 0 0 1 0 .744l-6.258 5.632A.5.5 0 0 1 8 19.632V8.368a.5.5 0 0 1 .834-.372Zm6.927 4.89a1.5 1.5 0 0 1 0 2.229l-6.258 5.632C8.538 21.616 7 20.93 7 19.632V8.368C7 7.07 8.538 6.384 9.503 7.253l6.258 5.632ZM21 6v16h1V6h-1Z"></path></svg>',
-        close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 17 17" width="14" height="14" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg>',
+        close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 17 17" width="15" height="15" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg>',
         scissors: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>'
     };
 
@@ -64,10 +61,11 @@
 
     function resolutionLabel(res) {
         const s = String(res || '60').toUpperCase().trim();
-        if (s === 'AUTO') return '1m';
+        if (s === 'AUTO') return 'Auto';
         if (s === 'D' || s === '1D') return '1D';
         if (s === 'W' || s === '1W') return '1W';
         if (s === 'M' || s === '1M') return '1M';
+        if (s.endsWith('S')) return `${parseInt(s, 10) || 1}s`;
         const m = parseInt(s, 10);
         if (!isNaN(m) && m >= 60 && m % 60 === 0) return `${m / 60}h`;
         if (!isNaN(m)) return `${m}m`;
@@ -117,12 +115,13 @@
             this.selectingBar = false;
             this.playing = false;
             this.cutoffSec = 0;
-            this.speedIdx = 1;            // default 1x matching TradingView
-            this.updateInterval = 'auto'; // 'auto' | '1' | '5' | '15' | '60' | '1D'
+            this.speedIdx = 4;            // default 1x (1 upd per 1 sec)
+            this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
+            this.startMode = 'bar';       // 'bar' | 'date' | 'first' | 'random'
             this.intrabarTicks = true;
             this.symbol = '';
             this.chartRes = '60';
-            this.sourceRes = '5';
+            this.sourceRes = '60';
             this.openMenu = null;         // 'start_point' | 'speed' | 'interval' | null
 
             this.subscribers = new Map();
@@ -143,6 +142,10 @@
 
             this._barEl = null;
             this._menuEl = null;
+            this._tipEl = null;
+            this._tipTimer = null;
+            this._tipOwner = null;
+            this._intervalSubBound = false;
             this._headerBtn = null;
             this._outsideMenuClick = null;
             this._installBridge();
@@ -249,6 +252,7 @@
         // =========================================================
         injectButton(targetEl, iframeDoc) {
             if (!iframeDoc) return;
+            this._ensureIntervalSync();
             const exist = iframeDoc.getElementById('tv-header-bar-replay-btn');
             if (exist) {
                 this._headerBtn = exist;
@@ -265,19 +269,11 @@
                 const st = iframeDoc.createElement('style');
                 st.id = 'tv-header-replay-style';
                 st.textContent = `
-                    #tv-header-bar-replay-btn {
-                        gap: 4px; padding: 0 7px !important; height: 28px !important;
-                        border-radius: 4px !important; transition: background-color .15s ease, color .15s ease !important;
-                    }
-                    #tv-header-bar-replay-btn.tv-rp-hdr-on {
-                        background: #131722 !important; color: #ffffff !important;
-                    }
-                    html.theme-dark #tv-header-bar-replay-btn.tv-rp-hdr-on {
-                        background: #2962ff !important; color: #ffffff !important;
-                    }
-                    @media (max-width: 680px) {
+                    #header-toolbar-bar-replay { display: inline-flex; align-items: center; height: 100%; }
+                    #tv-header-bar-replay-btn .tv-rp-hdr-lbl { display: inline-block; }
+                    @media (max-width: 767px) {
+                        #tv-header-bar-replay-btn.withText-ptpAHg8E { padding-right: 5px !important; padding-left: 5px !important; }
                         #tv-header-bar-replay-btn .tv-rp-hdr-lbl { display: none !important; }
-                        #tv-header-bar-replay-btn { padding: 0 4px !important; }
                     }
                 `;
                 (iframeDoc.head || iframeDoc.documentElement).appendChild(st);
@@ -286,14 +282,15 @@
             const wrap = iframeDoc.createElement('div');
             wrap.className = 'group-MBOVGQRI';
             wrap.id = 'header-toolbar-bar-replay';
-            wrap.style.cssText = 'margin: 0 2px; display: inline-flex; align-items: center; vertical-align: middle; height: 100%;';
             wrap.innerHTML = `
-                <button id="tv-header-bar-replay-btn" type="button" tabindex="-1"
-                    aria-label="Bar Replay" data-role="button" data-tooltip="Bar Replay"
-                    class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S">
-                    <span role="img" class="icon-GwQQdU8S" aria-hidden="true">${SVG.headerReplay}</span>
-                    <span class="js-button-text text-GwQQdU8S tv-rp-hdr-lbl" style="font-size:13px;font-weight:500;">Replay</span>
-                </button>
+                <div class="wrap-n5bmFxyX">
+                    <button id="tv-header-bar-replay-btn" type="button" tabindex="-1"
+                        aria-label="Bar Replay" data-role="button" data-tooltip="Bar Replay"
+                        class="button-OhqNVIYA button-ptpAHg8E withText-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S">
+                        <span role="img" class="icon-GwQQdU8S" aria-hidden="true">${SVG.headerReplay}</span>
+                        <div class="js-button-text text-GwQQdU8S tv-rp-hdr-lbl">Replay</div>
+                    </button>
+                </div>
             `;
             anchor.parentNode.insertBefore(wrap, anchor.nextSibling);
 
@@ -305,10 +302,6 @@
                     if (this.panelOpen) this.closePanel();
                     else this.openPanel();
                 };
-                btn.addEventListener('mouseenter', () => {
-                    btn.setAttribute('title', this.active ? `Bar Replay Active (${fmtUtcClock(this.cutoffSec * 1000)} UTC)` : 'Bar Replay');
-                });
-                btn.addEventListener('mouseleave', () => btn.removeAttribute('title'));
                 this._headerBtn = btn;
                 this._updateHeaderBtnState();
             }
@@ -318,12 +311,66 @@
             const btn = this._headerBtn;
             if (!btn) return;
             const on = Boolean(this.panelOpen || this.active);
-            btn.classList.toggle('tv-rp-hdr-on', on);
             btn.classList.toggle('isActive-GwQQdU8S', on);
+            btn.classList.toggle('pressed-GwQQdU8S', on);
+            const tip = this.active ? `Bar Replay (${fmtUtcClock(this.cutoffSec * 1000)} UTC)` : 'Bar Replay';
+            btn.setAttribute('data-tooltip', tip);
+            btn.setAttribute('aria-label', tip);
+            try { btn.dispatchEvent(new CustomEvent('common-tooltip-update')); } catch (_) {}
+        }
+
+        _ensureIntervalSync() {
+            if (this._intervalSubBound) return;
+            const { chart } = this._getChartAndIframe();
+            if (!chart || typeof chart.onIntervalChanged !== 'function') return;
+            this._intervalSubBound = true;
+            try {
+                this.chartRes = String(chart.resolution() || this.chartRes || '60');
+                chart.onIntervalChanged().subscribe(null, (interval) => {
+                    const nextRes = String(interval || chart.resolution() || this.chartRes || '60');
+                    this.chartRes = nextRes;
+                    if (this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
+                        this.updateInterval = 'auto';
+                    }
+                    if (this.panelOpen) this._renderBar();
+                });
+            } catch (_) {}
+        }
+
+        getUpdateIntervalOptions() {
+            const chartSec = resolutionToSec(this.chartRes);
+            const sub = Array.from(this.subscribers.values())[0];
+            const rawSymRes = (sub && sub.symbolInfo && Array.isArray(sub.symbolInfo.supported_resolutions))
+                ? sub.symbolInfo.supported_resolutions
+                : (window._tvLastResolvedSymbolInfo && Array.isArray(window._tvLastResolvedSymbolInfo.supported_resolutions)
+                    ? window._tvLastResolvedSymbolInfo.supported_resolutions
+                    : DEFAULT_SUPPORTED_INTERVALS);
+            const bySec = new Map();
+            const addRes = (r) => {
+                const raw = String(r || '').trim();
+                if (!raw) return;
+                const up = raw.toUpperCase();
+                const norm = (up === 'D' || up === '1D') ? '1D'
+                    : (up === 'W' || up === '1W') ? '1W'
+                    : (up === 'M' || up === '1M') ? '1M'
+                    : raw;
+                const sec = resolutionToSec(norm);
+                if (sec <= chartSec && !bySec.has(sec)) {
+                    bySec.set(sec, { val: norm, label: resolutionLabel(norm), sec });
+                }
+            };
+            for (const r of rawSymRes) addRes(r);
+            addRes(this.chartRes);
+            const items = Array.from(bySec.values()).sort((a, b) => a.sec - b.sec);
+            return [
+                { val: 'auto', label: 'Auto', desc: resolutionLabel(this.chartRes) },
+                ...items.map(it => ({ val: it.val, label: it.label, desc: '' }))
+            ];
         }
 
         openPanel() {
             this.panelOpen = true;
+            this._ensureIntervalSync();
             const { chart } = this._getChartAndIframe();
             if (chart) {
                 try {
@@ -347,6 +394,7 @@
             }
             this.stopSelectBar();
             this._closeMenus();
+            this._hideBarTooltip();
             this.panelOpen = false;
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
@@ -402,6 +450,7 @@
             this.stopSelectBar();
             const { chart, doc } = this._getChartAndIframe();
             if (!chart || !doc) return;
+            this.startMode = 'bar';
             this.selectingBar = true;
             this._hoverSec = 0;
             this._closeMenus();
@@ -590,6 +639,7 @@
         }
 
         async jumpToFirstAvailable() {
+            this.startMode = 'first';
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
             let earliestSec = 0;
@@ -604,6 +654,7 @@
         }
 
         async jumpToRandomBar() {
+            this.startMode = 'random';
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
             const list = this._preloadedAllChartBars;
@@ -762,9 +813,26 @@
 
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
             const chartSec = resolutionToSec(this.chartRes);
-            const prefTf = this.updateInterval && this.updateInterval !== 'auto' ? String(this.updateInterval) : null;
-            const autoTfs = chartSec <= 60 ? ['1'] : (chartSec <= 300 ? ['1', '5'] : (chartSec < 86400 ? ['1', '5', '15', '60'] : ['5', '60', '1D']));
-            const candidateTfs = Array.from(new Set([...(prefTf ? [prefTf] : []), ...autoTfs, String(this.chartRes)]));
+            const effTf = (this.updateInterval && this.updateInterval !== 'auto')
+                ? String(this.updateInterval)
+                : String(this.chartRes || '60');
+            const effSec = resolutionToSec(effTf);
+            const isAtChartTf = (effSec >= chartSec || effTf === String(this.chartRes));
+            // When Auto or same-as-chart TF is active, play directly at chart TF;
+            // only fall back to finer/chart TFs if a chosen lower TF is unavailable.
+            const autoTfs = isAtChartTf
+                ? [String(this.chartRes)]
+                : [effTf, String(this.chartRes)];
+            const candidateTfs = Array.from(new Set(autoTfs));
+
+            // Instant captured future chart bars when playing at current chart resolution
+            if (isAtChartTf && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
+                const rem = this._preloadedFutureChartBars.filter(b => Number(b.time) > fromSec * 1000);
+                if (rem.length > 0) {
+                    this.sourceRes = String(this.chartRes);
+                    return rem;
+                }
+            }
 
             // 1. Archival Parquet chunks via MT5ParquetIndex (supports 1m back to 1990 when enabled)
             if (window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
@@ -1056,56 +1124,148 @@
         // 4. Native TradingView Menus, Date Picker & Bottom Replay Bar
         // =========================================================
         _closeMenus() {
+            const hadMenu = Boolean(this.openMenu);
             this.openMenu = null;
             if (this._menuEl) { try { this._menuEl.remove(); } catch (_) {} this._menuEl = null; }
             if (this._outsideMenuClick) {
                 document.removeEventListener('mousedown', this._outsideMenuClick, true);
                 this._outsideMenuClick = null;
             }
+            if (hadMenu && this.panelOpen) this._renderBar();
+        }
+
+        _hideBarTooltip() {
+            if (this._tipTimer) { clearTimeout(this._tipTimer); this._tipTimer = null; }
+            this._tipOwner = null;
+            if (this._tipEl) this._tipEl.style.display = 'none';
+        }
+
+        _showBarTooltip(el) {
+            const msg = el && el.getAttribute ? (el.getAttribute('data-tooltip') || '') : '';
+            if (!msg || !el.isConnected) { this._hideBarTooltip(); return; }
+            const { isDark } = this.getTheme();
+            if (!this._tipEl) {
+                const tip = document.createElement('div');
+                tip.id = 'tv-rp-common-tooltip';
+                tip.setAttribute('role', 'tooltip');
+                document.body.appendChild(tip);
+                this._tipEl = tip;
+            }
+            const tip = this._tipEl;
+            const bg = isDark ? '#363a45' : '#2e323d';
+            tip.style.cssText = `position:fixed;z-index:100095;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;font-size:13px;line-height:18px;font-weight:400;color:#f0f3fa;display:inline-flex;flex-direction:column;align-items:center;opacity:1;transition:opacity 80ms linear;`;
+            tip.innerHTML = `<div style="background:${bg};color:#f0f3fa;padding:4px 10px;border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,0.28);white-space:nowrap;">${escHtml(msg)}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:4px solid ${bg};margin-top:-0.5px;"></div>`;
+            const tr = el.getBoundingClientRect();
+            const rr = tip.getBoundingClientRect();
+            const left = Math.round(Math.min(Math.max(6, tr.left + tr.width / 2 - rr.width / 2), Math.max(6, window.innerWidth - rr.width - 6)));
+            const top = Math.round(Math.max(6, tr.top - rr.height - 4));
+            tip.style.left = left + 'px';
+            tip.style.top = top + 'px';
+        }
+
+        _bindBarTooltips() {
+            if (!this._barEl || this._barEl.__tvRpTipsBound) return;
+            this._barEl.__tvRpTipsBound = true;
+            this._barEl.addEventListener('pointerover', (e) => {
+                if (!e || e.pointerType === 'touch') return;
+                const btn = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
+                if (!btn || btn.disabled) return;
+                if (this._tipOwner === btn) return;
+                const hadTipOpen = Boolean(this._tipEl && this._tipEl.style.display !== 'none');
+                if (this._tipTimer) { clearTimeout(this._tipTimer); this._tipTimer = null; }
+                this._tipOwner = btn;
+                if (hadTipOpen) {
+                    this._showBarTooltip(btn);
+                } else {
+                    this._tipTimer = setTimeout(() => {
+                        this._tipTimer = null;
+                        if (this._tipOwner === btn && !this.openMenu) this._showBarTooltip(btn);
+                    }, 300);
+                }
+            });
+            this._barEl.addEventListener('pointerout', (e) => {
+                if (!this._tipOwner) return;
+                if (e.relatedTarget && this._tipOwner.contains(e.relatedTarget)) return;
+                const fromBtn = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
+                if (fromBtn === this._tipOwner) this._hideBarTooltip();
+            });
+            this._barEl.addEventListener('pointerdown', () => this._hideBarTooltip());
         }
 
         _openPopoverMenu(kind, anchorEl) {
             if (this.openMenu === kind) { this._closeMenus(); return; }
             this._closeMenus();
+            this._hideBarTooltip();
             this.openMenu = kind;
+            this._renderBar();
 
             const { isDark } = this.getTheme();
             const bg = isDark ? '#1e222d' : '#ffffff';
             const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
-            const activeBg = isDark ? '#2a2e39' : '#131722';
+            const activeBg = isDark ? '#2962ff' : '#2e2e2e';
             const border = isDark ? '#2a2e39' : '#e0e3eb';
             const fg = isDark ? '#d1d4dc' : '#131722';
-            const muted = isDark ? '#787b86' : '#787b86';
+            const muted = '#787b86';
 
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = anchorEl.getBoundingClientRect();
+            const estW = kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168);
             menu.style.cssText = `
-                position:fixed;left:${Math.max(8, Math.min(window.innerWidth - 210, Math.round(rect.left)))}px;
-                bottom:${Math.max(48, Math.round(window.innerHeight - rect.top + 6))}px;
-                min-width:190px;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
-                padding:6px;box-shadow:0 12px 32px rgba(0,0,0,0.28);z-index:100090;
-                font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:12.5px;
+                position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
+                bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
+                min-width:${estW}px;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
+                padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
+                font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
             `;
 
-            const itemCss = `width:100%;display:flex;align-items:center;gap:8px;padding:7px 9px;border:none;border-radius:6px;background:transparent;color:${fg};font-size:12.5px;font-weight:500;cursor:pointer;text-align:left;`;
+            const rowCss = `width:100%;display:flex;align-items:center;border:none;border-radius:6px;cursor:pointer;text-align:left;font-family:inherit;font-size:13.5px;font-weight:400;transition:background-color 60ms ease,color 60ms ease;box-sizing:border-box;`;
             if (kind === 'start_point') {
+                const startOpts = [
+                    { act: 'bar',    label: 'Bar',                  svg: SVG.selectBar },
+                    { act: 'date',   label: 'Date...',              svg: SVG.dateCalendar },
+                    { act: 'first',  label: 'First available date', svg: SVG.firstDate },
+                    { act: 'random', label: 'Random bar',           svg: SVG.randomBar }
+                ];
                 menu.innerHTML = `
-                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">SELECT STARTING POINT</div>
-                    <button type="button" class="tv-rm-item" data-act="bar" style="${itemCss}">${SVG.selectBar.replace('width="28" height="28"', 'width="18" height="18"')}<span>Bar</span></button>
-                    <button type="button" class="tv-rm-item" data-act="date" style="${itemCss}"><span style="width:18px;text-align:center;">📅</span><span>Date...</span></button>
-                    <button type="button" class="tv-rm-item" data-act="first" style="${itemCss}"><span style="width:18px;text-align:center;">⚑</span><span>First available date</span></button>
-                    <button type="button" class="tv-rm-item" data-act="random" style="${itemCss}"><span style="width:18px;text-align:center;">✦</span><span>Random bar</span></button>
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; gap:8px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                        #tv-replay-popup-menu .tv-rm-ico { width:24px; height:24px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
+                        #tv-replay-popup-menu .tv-rm-ico svg { width:22px; height:22px; display:block; }
+                    </style>
+                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">SELECT STARTING POINT</div>
+                    ${startOpts.map(o => `<button type="button" class="tv-rm-item${this.startMode === o.act ? ' tv-rm-act' : ''}" data-act="${o.act}" style="${rowCss}"><span class="tv-rm-ico">${o.svg}</span><span>${o.label}</span></button>`).join('')}
                 `;
             } else if (kind === 'speed') {
                 menu.innerHTML = `
-                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
-                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item" data-spd="${idx}" style="${itemCss}${idx === this.speedIdx ? `background:${activeBg};color:#fff;` : ''}">${s.label}</button>`).join('')}
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:18px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12.5px; white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                    </style>
+                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
+                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${idx === this.speedIdx ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
                 `;
             } else if (kind === 'interval') {
+                const ivOpts = this.getUpdateIntervalOptions();
                 menu.innerHTML = `
-                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
-                    ${INTERVAL_OPTIONS.map((o) => `<button type="button" class="tv-rm-item" data-iv="${o.val}" style="${itemCss}${o.val === this.updateInterval ? `background:${activeBg};color:#fff;` : ''}">${o.label}</button>`).join('')}
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                    </style>
+                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
+                    ${ivOpts.map((o) => {
+                        const isCur = o.val === this.updateInterval;
+                        return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-iv="${o.val}" style="${rowCss}"><span>${escHtml(o.label)}</span>${o.desc ? `<span class="tv-rm-sub">${escHtml(o.desc)}</span>` : ''}</button>`;
+                    }).join('')}
                 `;
             }
 
@@ -1113,8 +1273,6 @@
             this._menuEl = menu;
 
             menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
-                btn.onmouseenter = () => { if (!btn.style.background || btn.style.background === 'transparent') btn.style.background = hoverBg; };
-                btn.onmouseleave = () => { if (btn.style.color !== 'rgb(255, 255, 255)' && btn.style.color !== '#fff') btn.style.background = 'transparent'; };
                 btn.onclick = async () => {
                     const act = btn.getAttribute('data-act');
                     const spd = btn.getAttribute('data-spd');
@@ -1147,6 +1305,7 @@
         }
 
         openDateJumpModal() {
+            this.startMode = 'date';
             const ex = document.getElementById('tv-replay-date-modal');
             if (ex) ex.remove();
             const { isDark } = this.getTheme();
@@ -1237,6 +1396,7 @@
 
         _renderBar() {
             if (!this.panelOpen) {
+                this._hideBarTooltip();
                 if (this._barEl) this._barEl.style.display = 'none';
                 return;
             }
@@ -1246,19 +1406,22 @@
                 document.body.appendChild(el);
                 this._barEl = el;
             }
+            this._bindBarTooltips();
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const bg = isDark ? '#131722' : '#ffffff';
             const border = isDark ? '#2a2e39' : '#e0e3eb';
             const fg = isDark ? '#d1d4dc' : '#131722';
-            const muted = isDark ? '#787b86' : '#787b86';
+            const muted = '#787b86';
             const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
-            const selActBg = isDark ? '#2962ff' : '#f0f3fa';
-            const selActCol = isDark ? '#ffffff' : '#2962ff';
+            const activeBg = isDark ? '#2962ff' : '#f0f3fa';
+            const activeCol = isDark ? '#ffffff' : '#2962ff';
+            const openBg = isDark ? '#2a2e39' : '#e0e3eb';
 
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[1];
+            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[4];
+            const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto'
-                ? resolutionLabel(this.sourceRes || this.chartRes)
+                ? chartTfLabel
                 : resolutionLabel(this.updateInterval);
 
             const isPaper = Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(this.symbol) === 'paper');
@@ -1270,57 +1433,67 @@
             const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
 
             this._barEl.style.cssText = isMobile
-                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100038;height:40px;display:flex;align-items:center;justify-content:space-between;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;transition:opacity .15s ease;`
-                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100038;height:40px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 4px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;transition:opacity .15s ease;`;
-
-            const btnBase = `height:32px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:${fg};cursor:pointer;padding:0 6px;font-size:12.5px;font-weight:500;font-family:inherit;white-space:nowrap;`;
-            const disCss = this.active ? '' : 'opacity:0.38;cursor:default;';
+                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100038;height:38px;display:flex;align-items:center;justify-content:space-between;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
+                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100038;height:38px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
             const statusBadge = isPaper
                 ? (repAllowed
-                    ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(124,58,237,0.18);color:${isDark ? '#c4b5fd' : '#6d28d9'};font-size:9.5px;font-weight:800;margin-right:3px;">PAPER</span>`
-                    : `<span title="Enable Replay Permission on this Paper account" style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.14);color:#f23645;font-size:9.5px;font-weight:800;margin-right:3px;">FWD</span>`)
+                    ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(124,58,237,0.18);color:${isDark ? '#c4b5fd' : '#6d28d9'};font-size:9.5px;font-weight:800;margin:0 4px;">PAPER</span>`
+                    : `<span data-tooltip="Enable Replay Permission on this Paper account" style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.14);color:#f23645;font-size:9.5px;font-weight:800;margin:0 4px;">FWD</span>`)
                 : '';
 
             this._barEl.innerHTML = `
                 <style>
-                    #tv-bar-replay-toolbar .tv-rp-b:hover:not(:disabled) { background:${hoverBg} !important; }
-                    #tv-bar-replay-toolbar .tv-rp-scroll { display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;padding:0 4px;flex:1; }
+                    #tv-bar-replay-toolbar .tv-rp-scroll { display:flex;align-items:center;height:100%;overflow-x:auto;scrollbar-width:none;padding:0 2px;flex:1; }
                     #tv-bar-replay-toolbar .tv-rp-scroll::-webkit-scrollbar { display:none; }
                     #tv-bar-replay-toolbar .tv-rp-div { width:1px;height:18px;background:${border};margin:0 4px;flex-shrink:0; }
+                    #tv-bar-replay-toolbar .tv-rp-b {
+                        all:unset;position:relative;z-index:0;box-sizing:border-box;height:100%;display:inline-flex;align-items:center;justify-content:center;
+                        cursor:default;color:${fg};padding:0 7px;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;
+                        transition:background-color 60ms ease,opacity 60ms ease,color 60ms ease;
+                    }
+                    #tv-bar-replay-toolbar .tv-rp-b:before {
+                        content:"";position:absolute;inset:2px;border-radius:6px;z-index:-1;transition:background-color 60ms ease;
+                    }
+                    #tv-bar-replay-toolbar .tv-rp-b:hover:not(:disabled):before { background-color:${hoverBg}; }
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act { color:${activeCol}; }
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act:before { background-color:${activeBg}; }
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-open:before { background-color:${openBg}; }
+                    #tv-bar-replay-toolbar .tv-rp-b:disabled { opacity:0.38;cursor:default; }
+                    #tv-bar-replay-toolbar .tv-rp-b svg { display:block; }
                 </style>
                 <div class="tv-rp-scroll">
                     ${statusBadge}
-                    <div style="display:inline-flex;align-items:center;border-radius:6px;overflow:hidden;${this.selectingBar ? `background:${selActBg};color:${selActCol};` : ''}">
-                        <button type="button" id="tv-rp-cut" class="tv-rp-b" title="Select bar on chart" style="${btnBase}gap:4px;padding:0 ${isMobile ? '6px' : '8px'};${this.selectingBar ? `color:${selActCol};font-weight:700;` : ''}">
+                    <div style="display:inline-flex;align-items:center;height:100%;">
+                        <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip${this.selectingBar ? ' tv-rp-act' : ''}" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
                             ${isMobile ? '' : '<span>Select bar</span>'}
                         </button>
-                        <button type="button" id="tv-rp-caret" class="tv-rp-b" title="Select starting point" style="${btnBase}padding:0 5px;width:20px;">
+                        <button type="button" id="tv-rp-caret" class="tv-rp-b apply-common-tooltip${this.openMenu === 'start_point' ? ' tv-rp-open' : ''}" data-tooltip="Select starting point" style="padding:0 5px;min-width:22px;">
                             ${SVG.caret}
                         </button>
                     </div>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-play" class="tv-rp-b" title="${this.playing ? 'Pause' : 'Play'}" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}${this.playing ? 'color:#2962ff;' : ''}">
+                    <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip${this.playing ? ' tv-rp-act' : ''}" data-tooltip="${this.playing ? 'Pause' : 'Play'}" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
                         ${this.playing ? SVG.pause : SVG.play}
                     </button>
-                    <button type="button" id="tv-rp-step" class="tv-rp-b" title="Forward (Step 1 bar)" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}">
+                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
                         ${SVG.forward}
                     </button>
-                    <button type="button" id="tv-rp-speed" class="tv-rp-b" title="Replay speed" style="${btnBase}min-width:34px;font-variant-numeric:tabular-nums;">
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip${this.openMenu === 'speed' ? ' tv-rp-open' : ''}" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;">
                         ${sp.label}
                     </button>
-                    <button type="button" id="tv-rp-interval" class="tv-rp-b" title="Update interval (${escHtml(this.updateInterval === 'auto' ? 'Auto smallest TF' : ivLabel)})" style="${btnBase}min-width:34px;">
+                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip${this.openMenu === 'interval' ? ' tv-rp-open' : ''}" data-tooltip="Update interval (${escHtml(this.updateInterval === 'auto' ? `Auto (${chartTfLabel})` : ivLabel)})" style="min-width:34px;">
                         ${escHtml(ivLabel)}
                     </button>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-realtime" class="tv-rp-b" title="Jump to real-time chart" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}">
+                    <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
                         ${SVG.realtime}
                     </button>
-                    ${this.active && !isMobile ? `<span id="tv-rp-clock" title="Replay UTC Clock (click to jump date)" style="margin:0 4px;padding:2px 6px;border-radius:4px;background:${hoverBg};color:${muted};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">${fmtUtcClock(this.cutoffSec * 1000)}</span>` : ''}
+                    ${this.active && !isMobile ? `<button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (UTC)" style="margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;">${fmtUtcClock(this.cutoffSec * 1000)}</button>` : ''}
                 </div>
-                <div style="display:flex;align-items:center;border-left:1px solid ${border};padding:0 4px;flex-shrink:0;">
-                    <button type="button" id="tv-rp-exit" class="tv-rp-b" title="Exit Bar Replay" style="${btnBase}width:32px;color:${muted};">${SVG.close}</button>
+                <div style="display:flex;align-items:center;height:100%;border-left:1px solid ${border};padding:0 2px;flex-shrink:0;">
+                    <button type="button" id="tv-rp-exit" class="tv-rp-b apply-common-tooltip" data-tooltip="Exit Bar Replay" style="min-width:34px;padding:0 6px;color:${muted};">${SVG.close}</button>
                 </div>
             `;
 

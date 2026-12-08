@@ -605,15 +605,17 @@ function bootWidget() {
                     }
                     
                     const ocBtnHtml = `
-                        <div class="group-MBOVGQRI" id="header-toolbar-option-chain" style="margin: 0 4px;">
-                            <button aria-label="Options Chain" data-role="button" data-tooltip-hotkey='{"keys":["O"],"text":"{0}"}' data-tooltip="Options Chain" tabindex="-1" type="button" class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S" id="btn-option-chain-real">
-                                <span role="img" class="icon-GwQQdU8S" aria-hidden="true">
-                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
-                                        <rect x="5.5" y="7.5" width="17" height="13" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect>
-                                        <path stroke="currentColor" stroke-width="1.2" d="M5.5 12.5h17M14 7.5v13"></path>
-                                    </svg>
-                                </span>
-                            </button>
+                        <div class="group-MBOVGQRI" id="header-toolbar-option-chain" style="display: inline-flex; align-items: center; height: 100%;">
+                            <div class="wrap-n5bmFxyX">
+                                <button aria-label="Options Chain" data-role="button" data-tooltip-hotkey='{"keys":["O"],"text":"{0}"}' data-tooltip="Options Chain" tabindex="-1" type="button" class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S" id="btn-option-chain-real">
+                                    <span role="img" class="icon-GwQQdU8S" aria-hidden="true">
+                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                            <rect x="5.5" y="7.5" width="17" height="13" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect>
+                                            <path stroke="currentColor" stroke-width="1.2" d="M5.5 12.5h17M14 7.5v13"></path>
+                                        </svg>
+                                    </span>
+                                </button>
+                            </div>
                         </div>
                     `;
                     
@@ -623,14 +625,6 @@ function bootWidget() {
                     if (realBtn) {
                         realBtn.addEventListener('click', () => {
                             if (window.openOptionsChainModal) window.openOptionsChainModal();
-                        });
-                        
-                        // Override TV's internal tooltip listener since we injected raw HTML
-                        realBtn.addEventListener('mouseenter', () => {
-                            realBtn.setAttribute('title', 'Options Chain  O');
-                        });
-                        realBtn.addEventListener('mouseleave', () => {
-                            realBtn.removeAttribute('title');
                         });
                         
                         // Explicitly check golden period and inject available toolbar buttons
@@ -1006,14 +1000,14 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261208qty10'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209tip1'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261208dock5', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209pa1', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261209rp2', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261209rp3', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),

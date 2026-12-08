@@ -13,7 +13,7 @@
 
   const WAVE1_SCRIPTS = [
     { src: 'flight_recorder.js?v=20261208cdn1' },
-    { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
+    { src: 'bar_limit_ui.js?v=20261209tip1' },
     { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
     { src: 'datafeed.js?v=20261209p2' },
     { src: 'cache.js?v=20261207fastboot3' },
@@ -21,25 +21,25 @@
     { src: 'custom_indicators.js?v=20261021b' },
     { src: 'fyers_api.js?v=20261207notif3' },
     { src: 'mt5_api.js?v=20261207fastboot5' },
-    { src: 'main.js?v=20261209p1' }
+    { src: 'main.js?v=20261209tip1' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
-    { src: 'dataset_timing.js?v=20261207mob15' },
+    { src: 'dataset_timing.js?v=20261209tip1' },
     { src: 'options_chain.js?v=20261207fastboot3', type: 'module' },
     { src: 'preseeded_indicators.js?v=20261021a' },
     { src: 'custom_indicators_ui.js?v=20261207mob15' },
     { src: 'strategy_engine.js?v=20261125exec1' },
     { src: 'strategy_tester_ui.js?v=20261207smart1' },
     { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
-    { src: 'fyers_ui.js?v=20261021zb' },
-    { src: 'mt5_ui.js?v=20261207notif3' },
+    { src: 'fyers_ui.js?v=20261209tip1' },
+    { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261208cdn1' },
     { src: 'paper_trading.js?v=20261209p1' },
     { src: 'trade_manager.js?v=20261209p1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
     { src: 'trade_ui.js?v=20261209p1' },
-    { src: 'watchlist_ui.js?v=20261125exec1' }
+    { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {
     const i = WAVE2_SCRIPTS.findIndex((s) => s.src.startsWith('preseeded_indicators.js'));

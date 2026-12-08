@@ -412,11 +412,13 @@
             const fyersWrapper = targetDoc.getElementById('header-toolbar-broker-manager');
             const symbolSearch = targetDoc.getElementById('header-toolbar-symbol-search') || targetEl;
 
+            const initTip = this.getTooltipText().replace(/"/g, '&quot;');
             const btnHtml = `
-            <div class="group-MBOVGQRI" id="${this.wrapperId}" style="margin: 0 4px; display: inline-flex; align-items: center;">
-                <button aria-label="MetaTrader 5 Fleet" data-role="button" tabindex="-1" type="button" 
-                    class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-broker-btn" 
-                    id="${this.btnId}" style="padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; height: 100%; border: none; background: transparent;">
+            <div class="group-MBOVGQRI" id="${this.wrapperId}" style="display: inline-flex; align-items: center; height: 100%;">
+                <div class="wrap-n5bmFxyX">
+                    <button aria-label="MetaTrader 5 Fleet" data-role="button" data-tooltip="${initTip}" tabindex="-1" type="button" 
+                        class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S tv-broker-btn" 
+                        id="${this.btnId}">
                     <span role="img" class="icon-GwQQdU8S" aria-hidden="true" style="position: relative; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;">
                         <span class="tv-broker-avatar tv-mt5-avatar" style="
                             width: 22px; 
@@ -448,6 +450,7 @@
                         "></span>
                     </span>
                 </button>
+                </div>
             </div>
             `;
 
@@ -471,16 +474,6 @@
                     e.preventDefault();
                     e.stopPropagation();
                     this.openModal();
-                });
-
-                btn.addEventListener('mouseenter', () => {
-                    const tooltipText = this.getTooltipText();
-                    btn.setAttribute('title', tooltipText);
-                    btn.setAttribute('data-tooltip', tooltipText);
-                });
-
-                btn.addEventListener('mouseleave', () => {
-                    btn.removeAttribute('title');
                 });
             }
 
@@ -598,7 +591,8 @@
             const tooltipText = this.switchingAccountId
                 ? `Switching MT5 Account (${this.switchProgress ? this.switchProgress.pct : 15}%): ${this.switchProgress ? this.switchProgress.title : 'in progress...'}`
                 : this.getTooltipText();
-            btn.setAttribute('title', tooltipText);
+            btn.setAttribute('data-tooltip', tooltipText);
+            try { btn.dispatchEvent(new CustomEvent('common-tooltip-update')); } catch (_) {}
         }
 
         isLocalVmBridge(ep) {

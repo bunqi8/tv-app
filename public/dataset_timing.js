@@ -539,19 +539,22 @@
             const settings = this.getSettingsForSymbol(normSym, isMcx);
             const isActive = !!settings.enabled;
 
+            const tipText = this.getTooltipText();
             const btnHtml = `
-            <div class="group-MBOVGQRI" id="header-toolbar-dataset-timing" style="margin: 0 4px;">
-                <button aria-label="Dataset Timing" data-role="button" data-tooltip="Dataset Timing" tabindex="-1" type="button" 
-                    class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S" 
-                    id="${this.btnId}" style="${isActive ? 'color: #2962FF;' : ''}">
-                    <span role="img" class="icon-GwQQdU8S" aria-hidden="true" style="position: relative;">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
-                            <circle cx="14" cy="14" r="7.5" stroke="currentColor" stroke-width="1.2"></circle>
-                            <path stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" d="M14 10v4.5l3 2"></path>
-                        </svg>
-                        <span id="dt-btn-dot" style="position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #2962FF; pointer-events: none; display: ${isActive ? 'block' : 'none'};"></span>
-                    </span>
-                </button>
+            <div class="group-MBOVGQRI" id="header-toolbar-dataset-timing" style="display: inline-flex; align-items: center; height: 100%;">
+                <div class="wrap-n5bmFxyX">
+                    <button aria-label="Dataset Timing" data-role="button" data-tooltip="${tipText.replace(/"/g, '&quot;')}" tabindex="-1" type="button" 
+                        class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S${isActive ? ' isActive-GwQQdU8S' : ''}" 
+                        id="${this.btnId}" style="${isActive ? 'color: #2962FF;' : ''}">
+                        <span role="img" class="icon-GwQQdU8S" aria-hidden="true" style="position: relative;">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none">
+                                <circle cx="14" cy="14" r="7.5" stroke="currentColor" stroke-width="1.2"></circle>
+                                <path stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" d="M14 10v4.5l3 2"></path>
+                            </svg>
+                            <span id="dt-btn-dot" style="position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #2962FF; pointer-events: none; display: ${isActive ? 'block' : 'none'};"></span>
+                        </span>
+                    </button>
+                </div>
             </div>
             `;
             targetEl.insertAdjacentHTML('afterend', btnHtml);
@@ -559,14 +562,6 @@
             const btn = iframeDoc.getElementById(this.btnId);
             if (btn) {
                 btn.addEventListener('click', () => this.showModal());
-
-                // Match Option Chain tooltip listener behavior
-                btn.addEventListener('mouseenter', () => {
-                    btn.setAttribute('title', this.getTooltipText());
-                });
-                btn.addEventListener('mouseleave', () => {
-                    btn.removeAttribute('title');
-                });
             }
 
             // Sync with symbol changes on active chart
@@ -611,7 +606,9 @@
             const isActive = !!settings.enabled;
 
             btn.setAttribute('data-tooltip', this.getTooltipText());
+            btn.classList.toggle('isActive-GwQQdU8S', isActive);
             btn.style.color = isActive ? '#2962FF' : '';
+            try { btn.dispatchEvent(new CustomEvent('common-tooltip-update')); } catch (_) {}
             if (dot) dot.style.display = isActive ? 'block' : 'none';
         }
 
