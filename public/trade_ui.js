@@ -7754,6 +7754,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     sl: pend.nextSl >= 0 ? pend.nextSl : Number(ord.sl || 0)
                 }
                 : {};
+            const cl = !pend && ord && !ord.isDraft && this._fmtClusterLabel(ord, field, price);
+            if (cl) return cl;
             const posLike = this._asPositionLikeForOrd(ord, overrides);
             const pnl = this._estimatePositionPnlAtPrice(posLike, price);
             const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
@@ -11602,6 +11604,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const hadDynPreview = Boolean(pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn');
             const hadPendOrderPreview = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target');
+            if (revert && pending._onRevert) pending._onRevert();
             this._removeTargetDecoyLine(data, (pending.actionType === 'edit_both' || hadDynPreview) ? null : (isTpEdit ? 'tp' : 'sl'));
             if (hadDynPreview) {
                 data.pendingDynSlPrice = null;
@@ -12823,8 +12826,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     })
                     .onMove(() => {
                         const newPrice = targetLine.getPrice();
+                        const curOrd = data.ord || ord;
                         if (newPrice && newPrice > 0) {
-                            this._queuePendingTargetConfirm(data, data.ord || ord, isTp ? { tp: newPrice } : { sl: newPrice }, targetLine);
+                            if (curOrd && this._handleClusterAction(curOrd.ticket, field, newPrice, targetLine)) return;
+                            this._queuePendingTargetConfirm(data, curOrd, isTp ? { tp: newPrice } : { sl: newPrice }, targetLine);
                         }
                     })
                     .onCancel(() => {
@@ -12868,6 +12873,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         const liveVal = isTp ? Number(curOrd.tp || 0) : Number(curOrd.sl || 0);
                         const pendVal = isTp ? data.pendingTpPrice : data.pendingSlPrice;
+                        if (curOrd && this._handleClusterAction(curOrd.ticket, field, 0, targetLine)) return;
                         if (!(liveVal > 0) && pendVal != null) {
                             this._dismissTargetConfirmBar({ revert: true });
                         } else {
@@ -12880,9 +12886,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data[lastStyleKey] = desiredStyle;
                 try { targetLine.setLineStyle(desiredStyle); } catch (_) {}
             }
-            if (data[lastTipKey] !== tip) {
-                data[lastTipKey] = tip;
-                try { if (typeof targetLine.setModifyTooltip === 'function') targetLine.setModifyTooltip(tip); } catch (_) {}
+            const clB = !ord.isDraft && this._getActiveClusterBundle(ord.ticket, field);
+            if (data[lastTipKey] !== (clB ? '' : tip)) {
+                data[lastTipKey] = clB ? '' : tip;
+                try { targetLine.setModifyTooltip?.(data[lastTipKey]); } catch (_) {}
             }
             const isDark = Boolean(this.getTheme && this.getTheme().isDark);
             const themeKey = `${isDark}:${targetMode}`;
@@ -12904,7 +12911,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data[lastTxtKey] = targetText;
                 try { targetLine.setText(targetText); } catch (_) {}
             }
-            const pendTargetQty = this._formatCardQuantity(ord.lots, isBuy);
+            const pendTargetQty = this._fmtClusterQty(clB, ord.lots, isBuy);
             if (data[lastLotsKey] !== pendTargetQty) {
                 data[lastLotsKey] = pendTargetQty;
                 try { targetLine.setQuantity(pendTargetQty); } catch (_) {}

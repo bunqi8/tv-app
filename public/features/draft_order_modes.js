@@ -529,6 +529,27 @@
         const dec = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         const p = ui._roundTargetPrice(np, curOrd.symbol || ui.currentSymbol) || Number(np.toFixed(dec));
         data.lastPrice = p;
+        const bundle = (!curOrd.isDraft && typeof ui._getActiveClusterBundle === 'function')
+            ? ui._getActiveClusterBundle(curOrd.ticket, 'pos')
+            : null;
+        const membersToMove = (bundle && bundle.count > 1)
+            ? bundle.members.map(m => (m.data && m.data.ord) || m.ord || m.pos).filter(Boolean)
+            : [curOrd];
+        const hps = window.TVHoverPriceScale;
+        const crossesMkt = Boolean(hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, Number(curOrd.price || 0)));
+        if (bundle && bundle.count > 1) {
+            const nextTxt = crossesMkt ? `⚡ EXEC MKT? ×${bundle.count}` : `×${bundle.count} ${String(curOrd.orderType || 'LIMIT').toUpperCase()}`;
+            if (data.lastText !== nextTxt) {
+                data.lastText = nextTxt;
+                try { line.setText(nextTxt); } catch (_) {}
+            }
+        } else if (crossesMkt) {
+            const nextTxt = `⚡ EXEC MKT? ${p.toFixed(dec)}`;
+            if (data.lastText !== nextTxt) {
+                data.lastText = nextTxt;
+                try { line.setText(nextTxt); } catch (_) {}
+            }
+        }
         const activePend = ui._pendingTargetConfirm;
         if (activePend && activePend.actionType === 'edit_pending_order' && String(activePend.ticket) === String(curOrd.ticket)) {
             activePend.nextPrice = p;
@@ -538,7 +559,7 @@
         }
     }
 
-    async function commitEntryDragMove(ui, data, line, fallbackOrd, fallbackPrice = 0, explicitNewPrice = null, explicitPrevPrice = null) {
+    async function commitEntryDragMove(ui, data, line, fallbackOrd, fallbackPrice = 0, explicitNewPrice = null, explicitPrevPrice = null, explicitForceConfirm = false) {
         const curOrd = data.ord || fallbackOrd;
         if (!curOrd || !line) return;
         if (curOrd.isDraft) {
@@ -551,7 +572,43 @@
             const sym = curOrd.symbol || ui.currentSymbol;
             const dec = ui._getSymbolDecimals(sym);
             const p = ui._roundTargetPrice(newPrice, sym) || Number(newPrice.toFixed(dec));
-            if (window.TradingEngine) {
+            const bundle = typeof ui._getActiveClusterBundle === 'function'
+                ? ui._getActiveClusterBundle(curOrd.ticket, 'pos')
+                : null;
+            const membersToMove = (bundle && bundle.count > 1)
+                ? bundle.members.map(m => (m.data && m.data.ord) || m.ord || m.pos).filter(Boolean)
+                : [curOrd];
+            const hps = window.TVHoverPriceScale;
+
+            if (!explicitForceConfirm && hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, prevOrdPx)) {
+                if (typeof hps.queuePendingMarketCrossConfirm === 'function') {
+                    hps.queuePendingMarketCrossConfirm(ui, {
+                        data,
+                        line,
+                        curOrd,
+                        members: membersToMove,
+                        prevPrice: prevOrdPx,
+                        nextPrice: p,
+                        decimals: dec
+                    });
+                    return;
+                }
+            }
+
+            if (membersToMove.length > 1 && hps && typeof hps.batchMovePendingOrders === 'function') {
+                const batchRes = await hps.batchMovePendingOrders(ui, membersToMove, p);
+                if (batchRes.okCount === 0 && batchRes.failMsg) {
+                    if (window.FyersAPI && window.FyersAPI.showToast) {
+                        window.FyersAPI.showToast(`Modify ${membersToMove.length} orders failed: ${batchRes.failMsg}`, 'error');
+                    }
+                    data.lastPrice = prevOrdPx;
+                    try { line.setPrice(prevOrdPx); } catch (_) {}
+                } else {
+                    data.lastPrice = p;
+                    if (data.ord) data.ord = { ...curOrd, price: p };
+                    ui.syncNativeChartLines();
+                }
+            } else if (window.TradingEngine) {
                 const res = await window.TradingEngine.modifyOrder({ ticket: curOrd.ticket, price: p, accountId: curOrd.account_id });
                 if (res && res.success === false) {
                     if (window.FyersAPI && window.FyersAPI.showToast) {
@@ -572,6 +629,9 @@
                 }
             } else if (window.PaperTrading) {
                 window.PaperTrading.modifyOrder({ ticket: curOrd.ticket, price: p });
+                data.lastPrice = p;
+                if (data.ord) data.ord = { ...curOrd, price: p };
+                ui.syncNativeChartLines();
             }
             if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
         }
