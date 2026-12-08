@@ -1809,8 +1809,9 @@
             ui._applyChartHoverState(null, null, docRef, null);
         } else {
             sync(ui, null, null);
-            refreshOrderGroupHighlight(ui, docRef);
         }
+        layoutOverlappingChartLines(ui);
+        refreshOrderGroupHighlight(ui, docRef);
     }
 
     function ensureParentCorridorBridge(ui) {
@@ -1879,22 +1880,12 @@
             if (ui.isMouseOverChart && corrT != null && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
                 if (isInOrderCorridor(ui, corrT, ui._lastChartLocalX, ui._lastChartLocalY)) return true;
             }
-            const pm = ui._lastParentMouse;
-            const freshMouse = Boolean(pm && (Date.now() - pm.at) < 480);
-            if (freshMouse && corrT != null) {
-                if (pkVisible) {
+            if (!ui.isMouseOverChart && pkVisible) {
+                const pm = ui._lastParentMouse;
+                const freshMouse = Boolean(pm && (Date.now() - pm.at) < 350);
+                if (freshMouse && corrT != null) {
                     const pr = pk.getBoundingClientRect();
-                    if (pm.clientX >= pr.left - 8 && pm.clientX <= pr.right + 12 && pm.clientY >= pr.top - 8 && pm.clientY <= pr.bottom + 8) return true;
-                }
-                const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
-                const cv0 = docRef && (typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : docRef.querySelector('canvas'));
-                const cvRect = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
-                const ifEl = ui.widget && ui.widget._iFrame;
-                const ifRect = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
-                if (cvRect) {
-                    const lx = pm.clientX - (ifRect.left + cvRect.left);
-                    const ly = pm.clientY - (ifRect.top + cvRect.top);
-                    if (lx >= 0 && lx <= cvRect.width + 90 && ly >= 0 && ly <= cvRect.height && isInOrderCorridor(ui, corrT, lx, ly)) return true;
+                    if (pm.clientX >= pr.left - 6 && pm.clientX <= pr.right + 6 && pm.clientY >= pr.top - 6 && pm.clientY <= pr.bottom + 6) return true;
                 }
             }
         } catch (_) {}
@@ -2455,7 +2446,6 @@
             ui._isPointerInClusterPicker = false;
             const rel = ev && ev.relatedTarget;
             if (rel && rel.closest && rel.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
-            const curB = picker._tvBundle || bundle;
             const activeSelT = picker._tvActiveRowT ?? activeTicketOverride ?? ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
             if (ui._activeClusterSelection && activeSelT != null) {
                 const docNow = picker._tvDocRef || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
@@ -2464,36 +2454,25 @@
                 const ifN = ui.widget && ui.widget._iFrame;
                 const ifR = ifN && ifN.getBoundingClientRect ? ifN.getBoundingClientRect() : { left: 0, top: 0 };
                 if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY) && cvR) {
-                    ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
                     const lx = ev.clientX - (ifR.left + cvR.left);
                     const ly = ev.clientY - (ifR.top + cvR.top);
-                    if (isInOrderCorridor(ui, activeSelT, lx, ly)) {
+                    ui._lastChartLocalX = lx;
+                    ui._lastChartLocalY = ly;
+                    if (lx >= 0 && lx <= cvR.width + 90 && ly >= 0 && ly <= cvR.height && isInOrderCorridor(ui, activeSelT, lx, ly)) {
                         ui.isMouseOverChart = true;
-                        ui._latchedGraceUntil = Date.now() + 500;
+                        ui._latchedGraceUntil = Date.now() + 400;
                         if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                         if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
-                        const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
-                        sync(ui, activeSelT, origR);
                         return;
                     }
                 }
-                const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
-                sync(ui, activeSelT, origR);
-                if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
-                ui._clusterHoverExitTimer = setTimeout(() => {
-                    ui._clusterHoverExitTimer = null;
-                    if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
-                    if (ui._hoveredOrderTicket != null && ui._hoveredClusterKey === curB.key) return;
-                    hideDesktopClusterPicker(ui);
-                }, 260);
-                return;
             }
             if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
             ui._clusterHoverExitTimer = setTimeout(() => {
                 ui._clusterHoverExitTimer = null;
-                if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
-                hideDesktopClusterPicker(ui);
-            }, 240);
+                if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
+                dismissClusterAndHover(ui, picker._tvDocRef);
+            }, 220);
         };
 
         const pendingRowT = picker._tvPendingRowCloseTicket != null ? String(picker._tvPendingRowCloseTicket) : '';
@@ -2766,10 +2745,16 @@
         bindFooterControls();
         picker.querySelectorAll('.tv-cp-tab').forEach((tb) => {
             tb.onclick = () => {
-                ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
+                const nextFilter = tb.getAttribute('data-filter') || 'all';
+                ui._clusterSideFilter = nextFilter;
                 ui._isPointerInClusterPicker = true;
                 picker._tvPendingRowCloseTicket = null;
-                renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
+                picker._tvActiveRowT = null;
+                if (ui._activeClusterSelection || ui._hoveredOrderTicket != null) {
+                    ui._activeClusterSelection = null;
+                    if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, docRef, null);
+                }
+                renderDesktopClusterPicker(ui, bundle, adapter, docRef, null, picker._tvAnchorRect || anchorRectOverride);
             };
         });
         picker.querySelectorAll('.tv-cp-pnl-tab').forEach((ptb) => {
@@ -3836,6 +3821,28 @@
         return Boolean(mgr && mgr._hoveredLineAdapter === la);
     }
 
+    function _formatConsolidatedPnl(val) {
+        const n = Number(val || 0);
+        const abs = Math.abs(n);
+        const sign = n >= 0 ? '+' : '-';
+        let numStr;
+        if (abs >= 100) {
+            numStr = Math.round(abs).toString();
+        } else if (abs >= 10) {
+            const r1 = Math.round(abs * 10) / 10;
+            numStr = (Math.abs(r1 - Math.round(r1)) < 1e-6) ? Math.round(r1).toString() : r1.toFixed(1);
+        } else {
+            numStr = abs.toFixed(2);
+        }
+        return `${sign}$${numStr}`;
+    }
+
+    function _extractFontFamily(fontStr) {
+        const s = String(fontStr || '').trim();
+        const stripped = s.replace(/^(?:(?:bold|bolder|lighter|italic|oblique|normal|\d{3})\s+)*\d+(?:\.\d+)?(?:px|pt|em|rem)\s*/i, '').trim();
+        return stripped || "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+    }
+
     function _getMixedCardRowLabels(mix) {
         if (!mix) return null;
         const bQty = `+${mix.buyLots}`;
@@ -3843,7 +3850,7 @@
         const bCnt = mix.buyCount || 0;
         const sCnt = mix.sellCount || 0;
         const totCnt = mix.count || (bCnt + sCnt);
-        const fmtM = (v) => `${Number(v || 0) >= 0 ? '+' : '-'}$${Math.abs(Number(v || 0)).toFixed(2)}`;
+        const fmtM = _formatConsolidatedPnl;
         const showBuyPnl = !mix.isPending && (mix.buyExec == null || mix.buyExec > 0);
         const showSellPnl = !mix.isPending && (mix.sellExec == null || mix.sellExec > 0);
         const totVal = mix.totalPnl != null ? Number(mix.totalPnl) : (Number(mix.buyPnl || 0) + Number(mix.sellPnl || 0));
@@ -3859,17 +3866,19 @@
             sPnlCol: Number(mix.sellPnl || 0) >= 0 ? '#089981' : '#f23645',
             sumCount: `×${totCnt}`,
             sumPnl: showTotal ? fmtM(totVal) : 'LIMIT',
-            sumPnlCol: showTotal ? (totVal >= 0 ? '#089981' : '#f23645') : '#64748b',
+            sumPnlCol: showTotal ? (totVal >= 0 ? '#089981' : '#f23645') : '#787b86',
             showTotal,
         };
     }
 
-    function _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder, isDark, mix, baseFont }) {
+    function _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder, isDark, mix, baseFont, qtyFont }) {
         const ml = _getMixedCardRowLabels(mix);
         if (!ml) return;
         const halfH = Math.round(bh / 2);
         const row1Cy = by + halfH / 2;
         const row2Cy = by + halfH + (bh - halfH) / 2;
+        const famBody = _extractFontFamily(baseFont);
+        const famQty = _extractFontFamily(qtyFont || baseFont);
         const clipPath = () => isOrder ? buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW) : buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
 
         if (qtyW > 0) {
@@ -3880,14 +3889,14 @@
             ctx.fillRect(xQty, by, qtyW, halfH);
             ctx.fillStyle = '#f23645';
             ctx.fillRect(xQty, by + halfH, qtyW, Math.max(0, bh - halfH));
-            ctx.fillStyle = 'rgba(255,255,255,0.28)';
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
             ctx.fillRect(xQty + 1, by + halfH - 0.5, Math.max(0, qtyW - 2), 1);
             ctx.restore();
 
             ctx.save();
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.font = `700 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+            ctx.font = `700 10.5px ${famQty}`;
             ctx.fillStyle = '#ffffff';
             ctx.fillText(ml.bQty, xQty + qtyW / 2, row1Cy + 0.5);
             ctx.fillText(ml.sQty, xQty + qtyW / 2, row2Cy + 0.5);
@@ -3895,20 +3904,16 @@
         }
         if (bodyW > 0) {
             const xPad = isOrder ? (xBody + 4) : (xBody + 6);
-            const cntFont = `700 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
-            const valFont = `700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
-            const sumCntFont = `700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
-            const lblBuyCol = isDark ? '#60a5fa' : '#2563eb';
-            const lblSellCol = isDark ? '#fb7185' : '#e11d48';
-            const mutedCol = isDark ? '#94a3b8' : '#64748b';
-            const sepCol = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.09)';
+            const cntFont = `700 10px ${famBody}`;
+            const valFont = `700 11px ${famBody}`;
+            const totFont = `700 12px ${famBody}`;
+            const cntCol = isDark ? '#94a3b8' : '#787b86';
+            const sepCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
 
             ctx.save();
-            ctx.font = valFont;
-            const swCnt = (() => { ctx.font = sumCntFont; return ctx.measureText(ml.sumCount).width; })();
-            ctx.font = valFont;
+            ctx.font = totFont;
             const swPnl = ctx.measureText(ml.sumPnl).width;
-            const sumColW = Math.round(Math.max(swCnt, swPnl) + 12);
+            const sumColW = Math.round(swPnl + 14);
             const rightReserve = (tipW || 0) + sumColW;
             const midRightX = xBody + Math.max(24, bodyW - rightReserve);
 
@@ -3919,7 +3924,7 @@
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
             ctx.font = cntFont;
-            ctx.fillStyle = lblBuyCol;
+            ctx.fillStyle = cntCol;
             ctx.fillText(ml.bTitle, xPad, row1Cy + 0.5);
             const bw1 = ctx.measureText(ml.bTitle).width;
             if (ml.bPnl) {
@@ -3929,7 +3934,7 @@
             }
 
             ctx.font = cntFont;
-            ctx.fillStyle = lblSellCol;
+            ctx.fillStyle = cntCol;
             ctx.fillText(ml.sTitle, xPad, row2Cy + 0.5);
             const bw2 = ctx.measureText(ml.sTitle).width;
             if (ml.sPnl) {
@@ -3940,12 +3945,9 @@
 
             const sumRightX = xBody + bodyW - (tipW ? tipW + 3 : 6);
             ctx.textAlign = 'right';
-            ctx.font = sumCntFont;
-            ctx.fillStyle = mutedCol;
-            ctx.fillText(ml.sumCount, sumRightX, row1Cy + 0.5);
-            ctx.font = valFont;
+            ctx.font = totFont;
             ctx.fillStyle = ml.sumPnlCol;
-            ctx.fillText(ml.sumPnl, sumRightX, row2Cy + 0.5);
+            ctx.fillText(ml.sumPnl, sumRightX, by + bh / 2 + 0.5);
             ctx.restore();
         }
     }
@@ -3973,7 +3975,7 @@
                 const la = this._tvLineAdapter;
                 if (la && la._tvMixedBuySell) {
                     const tierM = (la._tvSqueezeTier || 0);
-                    return tierM >= 1 ? 28 : 30;
+                    return tierM >= 1 ? 28 : 32;
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -3985,12 +3987,14 @@
                 const la = this._tvLineAdapter;
                 if (la && la._tvMixedBuySell) {
                     const ml = _getMixedCardRowLabels(la._tvMixedBuySell);
-                    const f = '700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
-                    const fSub = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
-                    const w1 = measure(c, f, ml.bPnl ? `${ml.bTitle} ${ml.bPnl}` : ml.bTitle);
-                    const w2 = measure(c, f, ml.sPnl ? `${ml.sTitle} ${ml.sPnl}` : ml.sTitle);
+                    const fam = _extractFontFamily(this._adapter?.getBodyFont?.());
+                    const f = `700 11px ${fam}`;
+                    const fCnt = `700 10px ${fam}`;
+                    const fTot = `700 12px ${fam}`;
+                    const w1 = measure(c, fCnt, ml.bTitle) + (ml.bPnl ? 5 + measure(c, f, ml.bPnl) : 0);
+                    const w2 = measure(c, fCnt, ml.sTitle) + (ml.sPnl ? 5 + measure(c, f, ml.sPnl) : 0);
                     const midW = Math.max(w1, w2);
-                    const sumW = Math.max(measure(c, fSub, ml.sumCount), measure(c, f, ml.sumPnl)) + 12;
+                    const sumW = measure(c, fTot, ml.sumPnl) + 14;
                     return Math.round(midW + 14 + sumW + (isOrder ? 4 : 0));
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
@@ -4003,10 +4007,11 @@
             if (oQ) r._quantityWidth = function (c) {
                 const la = this._tvLineAdapter;
                 if (la && la._tvMixedBuySell) {
-                    const f = '700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
+                    const fam = _extractFontFamily(this._adapter?.getQuantityFont?.() || this._adapter?.getBodyFont?.());
+                    const f = `700 10.5px ${fam}`;
                     const wB = measure(c, f, `+${la._tvMixedBuySell.buyLots}`);
                     const wS = measure(c, f, `-${la._tvMixedBuySell.sellLots}`);
-                    return Math.round(Math.max(36, Math.max(wB, wS) + 12));
+                    return Math.round(Math.max(38, Math.max(wB, wS) + 12));
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -4240,7 +4245,7 @@
                     const mixOrd = laDraw && laDraw._tvMixedBuySell;
                     if (mixOrd && !isEditExpanded(this)) {
                         const isDarkCard = Boolean(mgrDraw && mgrDraw.getTheme && mgrDraw.getTheme().isDark);
-                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder: true, isDark: isDarkCard, mix: mixOrd });
+                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder: true, isDark: isDarkCard, mix: mixOrd, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.() });
                     } else {
                         if (qtyW > 0) {
                             if (isDraftMktOrDisc) {
@@ -4355,7 +4360,7 @@
                     const mixPos = laDraw && laDraw._tvMixedBuySell;
                     if (mixPos && !isEditExpanded(this)) {
                         const isDarkCard = Boolean(mgrDraw && mgrDraw.getTheme && mgrDraw.getTheme().isDark);
-                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW: 0, isOrder: false, isDark: isDarkCard, mix: mixPos });
+                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW: 0, isOrder: false, isDark: isDarkCard, mix: mixPos, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.() });
                     } else {
                         if (qtyW > 0) {
                             ctx.save();
@@ -5304,7 +5309,7 @@
             const textCol = isDark ? '#d1d4dc' : '#131722';
             const brdCol = bundle.isMixed ? '#475569' : (bundle.isBuy ? '#2962ff' : '#f23645');
             const pnlVal = Number(bundle.totalPnl || 0);
-            const pnlStr = `${pnlVal >= 0 ? '+' : '-'}$${Math.abs(pnlVal).toFixed(2)}`;
+            const pnlStr = _formatConsolidatedPnl(pnlVal);
             const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
 
             if (!pill) {
@@ -5339,7 +5344,7 @@
                 return Math.min(maxTop, Math.max(minTop, Math.round(ifRect.top + legendBot)));
             })();
             const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + (m.isMobileLayout ? 6 : 8)));
-            const hPx = bundle.isMixed ? (m.isMobileLayout ? 36 : 34) : (m.isMobileLayout ? 24 : 23);
+            const hPx = bundle.isMixed ? (m.isMobileLayout ? 36 : 36) : (m.isMobileLayout ? 24 : 23);
             const maxMobW = m.isMobileLayout ? `max-width:${Math.max(120, Math.round(cvRect.width - 12))}px;` : '';
             pill.style.cssText = `
                 position: fixed;
@@ -5357,7 +5362,7 @@
                 background: ${bgCol};
                 color: ${textCol};
                 font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
-                font-size: ${m.isMobileLayout ? '10.5px' : '11px'};
+                font-size: ${m.isMobileLayout ? '11px' : '11.5px'};
                 font-weight: 700;
                 cursor: pointer;
                 overflow: hidden;
@@ -5368,46 +5373,47 @@
             `;
             const buyPnlVal = Number(bundle.buyPnl || 0);
             const sellPnlVal = Number(bundle.sellPnl || 0);
-            const buyPnlStr = `${buyPnlVal >= 0 ? '+' : '-'}$${Math.abs(buyPnlVal).toFixed(2)}`;
-            const sellPnlStr = `${sellPnlVal >= 0 ? '+' : '-'}$${Math.abs(sellPnlVal).toFixed(2)}`;
+            const buyPnlStr = _formatConsolidatedPnl(buyPnlVal);
+            const sellPnlStr = _formatConsolidatedPnl(sellPnlVal);
             const buyPnlCol = buyPnlVal >= 0 ? '#089981' : '#f23645';
             const sellPnlCol = sellPnlVal >= 0 ? '#089981' : '#f23645';
+            const mutedNeutralCol = isDark ? '#94a3b8' : '#787b86';
             const pendBadge = bundle.pendingCount > 0
-                ? `<span style="font-size:9.5px;font-weight:800;color:#6366f1;font-variant-numeric:tabular-nums;">${bundle.execCount > 0 ? `· ${bundle.pendingCount}P` : 'Pend'}</span>`
+                ? `<span style="color:#6366f1;font-variant-numeric:tabular-nums;">${bundle.execCount > 0 ? `·${bundle.pendingCount}P` : 'Pend'}</span>`
                 : '';
+            const totFontSz = bundle.isMixed ? (m.isMobileLayout ? '11.5px' : '12.5px') : (m.isMobileLayout ? '11px' : '11.5px');
             const valHtml = bundle.execCount > 0
-                ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-variant-numeric:tabular-nums;">${pnlStr}</span>`
+                ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-size:${totFontSz};font-weight:700;font-variant-numeric:tabular-nums;">${pnlStr}</span>`
                 : '';
             const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
             if (pill._tvBodySig !== bodySig) {
                 pill._tvBodySig = bodySig;
                 if (bundle.isMixed) {
-                    const divCol = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.10)';
-                    const buyLblCol = isDark ? '#60a5fa' : '#2563eb';
-                    const sellLblCol = isDark ? '#fb7185' : '#e11d48';
-                    const lotW = m.isMobileLayout ? '34px' : '40px';
-                    const padSide = m.isMobileLayout ? '4px' : '6px';
+                    const divCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+                    const lotW = m.isMobileLayout ? '36px' : '42px';
+                    const padSide = m.isMobileLayout ? '5px' : '7px';
+                    const rowFontSz = m.isMobileLayout ? '10px' : '11px';
                     pill.innerHTML = `
                         <span style="display:inline-flex;flex-direction:column;font-variant-numeric:tabular-nums;line-height:1.15;min-width:0;">
-                            <span style="display:flex;align-items:center;gap:4px;padding:2px ${padSide} 2px 0;border-bottom:1px solid ${divCol};">
-                                <span style="min-width:${lotW};padding:1px 4px;background:#2962ff;color:#fff;text-align:center;font-size:${m.isMobileLayout ? '9.5px' : '10px'};border-radius:0 2px 2px 0;">+${bundle.buyLots}</span>
-                                <span style="color:${buyLblCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:800;white-space:nowrap;">&#215;${bundle.buyCount}</span>
-                                ${bundle.buyExec > 0 ? `<span id="tv-uop-buypnl" style="color:${buyPnlCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};white-space:nowrap;">${buyPnlStr}</span>` : ''}
+                            <span style="display:flex;align-items:center;gap:5px;padding:2px ${padSide} 2px 0;border-bottom:1px solid ${divCol};">
+                                <span style="min-width:${lotW};padding:1px 4px;background:#2962ff;color:#fff;text-align:center;font-size:${rowFontSz};font-weight:700;border-radius:0 2px 2px 0;">+${bundle.buyLots}</span>
+                                <span style="color:${mutedNeutralCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;white-space:nowrap;">&#215;${bundle.buyCount}</span>
+                                ${bundle.buyExec > 0 ? `<span id="tv-uop-buypnl" style="color:${buyPnlCol};font-size:${rowFontSz};font-weight:700;white-space:nowrap;">${buyPnlStr}</span>` : ''}
                             </span>
-                            <span style="display:flex;align-items:center;gap:4px;padding:2px ${padSide} 2px 0;">
-                                <span style="min-width:${lotW};padding:1px 4px;background:#f23645;color:#fff;text-align:center;font-size:${m.isMobileLayout ? '9.5px' : '10px'};border-radius:0 2px 2px 0;">-${bundle.sellLots}</span>
-                                <span style="color:${sellLblCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:800;white-space:nowrap;">&#215;${bundle.sellCount}</span>
-                                ${bundle.sellExec > 0 ? `<span id="tv-uop-sellpnl" style="color:${sellPnlCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};white-space:nowrap;">${sellPnlStr}</span>` : ''}
+                            <span style="display:flex;align-items:center;gap:5px;padding:2px ${padSide} 2px 0;">
+                                <span style="min-width:${lotW};padding:1px 4px;background:#f23645;color:#fff;text-align:center;font-size:${rowFontSz};font-weight:700;border-radius:0 2px 2px 0;">-${bundle.sellLots}</span>
+                                <span style="color:${mutedNeutralCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;white-space:nowrap;">&#215;${bundle.sellCount}</span>
+                                ${bundle.sellExec > 0 ? `<span id="tv-uop-sellpnl" style="color:${sellPnlCol};font-size:${rowFontSz};font-weight:700;white-space:nowrap;">${sellPnlStr}</span>` : ''}
                             </span>
                         </span>
-                        <span style="display:inline-flex;flex-direction:column;justify-content:center;align-items:flex-end;gap:1px;padding:2px ${m.isMobileLayout ? '5px' : '7px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.15;flex-shrink:0;">
-                            <span style="display:inline-flex;align-items:center;gap:3px;font-size:${m.isMobileLayout ? '9.5px' : '10.5px'};font-weight:800;"><span>&#215;${bundle.count}</span>${pendBadge}</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;padding:0 ${m.isMobileLayout ? '6px' : '8px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0;">
                             ${valHtml}
+                            <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9px' : '9.5px'};font-weight:700;color:${mutedNeutralCol};"><span>&#215;${bundle.count}</span>${pendBadge}</span>
                         </span>
                     `;
                 } else {
                     const singleBadge = `<span style="padding:0 7px;background:${brdCol};color:#fff;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums;">${bundle.isBuy ? '+' : '-'}${bundle.totalLots}</span>`;
-                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span>&#215;${bundle.count}</span>${valHtml}${pendBadge}</span>`;
+                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span style="color:${mutedNeutralCol};">&#215;${bundle.count}</span>${valHtml}${pendBadge}</span>`;
                 }
             } else if (bundle.execCount > 0) {
                 const pnlEl = pill.querySelector('#tv-uop-pnl');
@@ -7217,6 +7223,7 @@
                 }
                 return;
             }
+            ui._lastParentMouse = null;
             if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
                 ui._hoveredOrderTicket = null;
                 ui._hoveredClusterKey = null;
@@ -7544,11 +7551,11 @@
                 }
                 if (curTicketStr !== '' || curStealthKey !== '') {
                     if (!ui._orderHoverExitTimer) {
-                        const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 380 : 260;
+                        const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 340 : 240;
                         ui._orderHoverExitTimer = setTimeout(() => {
                             ui._orderHoverExitTimer = null;
                             if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
-                            ui._applyChartHoverState(null, null, iframeDoc, null);
+                            dismissClusterAndHover(ui, iframeDoc);
                         }, exitGraceMs);
                     }
                 }
@@ -8713,6 +8720,11 @@
         iframeDoc.addEventListener('wheel', () => {
             ui._lastWheelAt = Date.now();
             notifyChartScroll(ui, false);
+            if (!ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !ui._isPointerInClusterPicker) {
+                if (ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection) {
+                    dismissClusterAndHover(ui, iframeDoc);
+                }
+            }
         }, { passive: true, capture: true });
         iframeDoc.addEventListener('touchmove', () => {
             if (!shouldBlockTouchScroll(ui)) notifyChartScroll(ui, true);
