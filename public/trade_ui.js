@@ -1711,6 +1711,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this._applyChartHoverState(null, null, iframeDoc);
                 });
                 iframeDoc.addEventListener('mousemove', (e) => {
+                    if (e && Number.isFinite(e.clientY)) window._lastPointerClientY = e.clientY;
                     if (isRecentTouch(e)) return;
                     if (this._touchHoverPinned) {
                         if ((Date.now() - (this._lastTouchInteractAt || 0)) < 1200) return;
@@ -1725,6 +1726,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }, true);
                 const clearDragGuard = () => {
                     this._mouseIsDownInChart = false;
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                        window.TVHoverPriceScale.stopDragPriceRange(this);
+                    }
                     if (this._isDraggingTargetLine) {
                         setTimeout(() => {
                             this._isDraggingTargetLine = false;
@@ -7349,6 +7353,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const dockGap = Number.isFinite(opts.dockGap) ? opts.dockGap : 5;
 
                     // Dock with clean breathing gap next to ss2 rounded/chevron card corners
+                    const slotLeft = Number.isFinite(metrics.cache._uiSlotLeft) ? (paneLeft + metrics.cache._uiSlotLeft) : null;
+                    const slotRight = Number.isFinite(metrics.cache._uiSlotRight) ? (paneLeft + metrics.cache._uiSlotRight) : null;
                     if (badgeLeft - barW - dockGap >= minLeft) {
                         return {
                             top: dockedTop,
@@ -7357,6 +7363,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             dockSide: 'left',
                             badgeLeft,
                             badgeRight,
+                            slotLeft,
+                            slotRight,
                             boxTop,
                             boxBottom,
                             viewRight,
@@ -7373,6 +7381,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             dockSide: 'right',
                             badgeLeft,
                             badgeRight,
+                            slotLeft,
+                            slotRight,
                             boxTop,
                             boxBottom,
                             viewRight,
@@ -7622,6 +7632,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (targetType !== 'dyn_sl' && !skipRrForDyn) {
                         this._renderRRGuides(data, curPos, targetType, nextPrice, { lineObj, clickable: false });
                     }
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.syncDragPriceRange === 'function') {
+                        window.TVHoverPriceScale.syncDragPriceRange(this, curPos.ticket, nextPrice, window._lastPointerClientY, lineObj);
+                    }
                 }
             }
 
@@ -7650,8 +7663,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._dismissTargetConfirmBar({ revert: true });
             }
 
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             this._pendingTargetConfirm = {
                 actionType: 'close_position',
+                _openedAt: Date.now(),
                 key,
                 ticket: curPos.ticket,
                 data,
@@ -7687,8 +7704,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._dismissTargetConfirmBar({ revert: true });
             }
 
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             this._pendingTargetConfirm = {
                 actionType: 'cancel_order',
+                _openedAt: Date.now(),
                 key,
                 ticket: ord.ticket,
                 ord,
@@ -7838,6 +7859,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             : {});
                         this._renderRRGuides(data, ordPosLike, targetType, nextPrice, { lineObj, clickable: false });
                     }
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.syncDragPriceRange === 'function') {
+                        window.TVHoverPriceScale.syncDragPriceRange(this, curOrd.ticket, nextPrice, window._lastPointerClientY, lineObj);
+                    }
                 }
             }
 
@@ -7923,8 +7947,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const initHide = this._resolveInitialPendingStealth(curOrd, targetType);
 
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             this._pendingTargetConfirm = {
                 actionType: 'modify_pending_target',
+                _openedAt: Date.now(),
                 key,
                 ticket: curOrd.ticket,
                 ord: curOrd,
@@ -8112,8 +8140,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const hardSlLocked = this._isCustomHardSlLocked(curPosLike);
             const initDynStealth = this._resolveInitialPendingStealth(curOrd, 'sl');
 
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             this._pendingTargetConfirm = {
                 actionType: 'modify_pending_target',
+                _openedAt: Date.now(),
                 key,
                 ticket: curOrd.ticket,
                 ord: curOrd,
@@ -9519,8 +9551,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 dynHardSl: (!isTpEdit && nextPrice > 0)
                     ? this._resolveSafetyHardSlForDyn(curPos, nextPrice, null)
                     : (existingHardSl > 0 ? existingHardSl : 0),
-                _hardSlUserEdited: !isTpEdit && hardSlLocked
+                _hardSlUserEdited: !isTpEdit && hardSlLocked,
+                _openedAt: Date.now()
             };
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
 
             this._renderTargetConfirmBar();
         }
@@ -9588,8 +9624,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? this._resolveInitialPendingStealth(data.ord, 'sl')
                     : ((existingRule && existingRule.hide_sl) || this._isGlobalStealthEnabled()));
 
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
+                window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
             this._pendingTargetConfirm = {
                 actionType: 'modify_dyn_sl',
+                _openedAt: Date.now(),
                 key,
                 ticket: curPos.ticket,
                 ord: isPendingOrd ? data.ord : undefined,
@@ -9713,24 +9753,51 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
                     const actW = (actRect && actRect.width > 0) ? actRect.width : 32;
                     const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
+                    const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
+                    const hasSlot = !isLeftCard && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
                     const minLeft = coords.minLeft || 6;
                     const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
-                    const shiftPx = Number(pending._shiftRightPx || 0);
-                    const appliedShift = Number((anchorLine && anchorLine._tvAppliedShiftPx) || 0);
-                    // Place confirm buttons right next to × (in the opened gap between × and the Y-axis price)
-                    const effBadgeRight = (shiftPx > 0 && appliedShift !== shiftPx)
-                        ? (coords.badgeRight - shiftPx)
-                        : coords.badgeRight;
-                    const targetRightX = Math.round(effBadgeRight + 4);
-                    const fitsRightOfCross = hasBadge && ((targetRightX + actW) <= winRight);
-                    const fitsLeft = hasBadge && !fitsRightOfCross && ((coords.badgeLeft - actW - 5) >= minLeft);
+
+                    if (hasSlot) {
+                        // Seamlessly sit inside the canvas card between price/PnL body and stationary ×
+                        const slotW = Math.round(coords.slotRight - coords.slotLeft);
+                        const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
+                        setIf(actionsEl, 'top', `${Math.round(coords.boxTop + 1)}px`);
+                        setIf(actionsEl, 'left', `${Math.round(coords.slotLeft)}px`);
+                        setIf(actionsEl, 'width', `${slotW}px`);
+                        setIf(actionsEl, 'height', `${cardH}px`);
+                        setIf(actionsEl, 'bottom', 'auto');
+                        setIf(actionsEl, 'transform', 'none');
+                        setIf(actionsEl, 'borderRadius', '0px');
+                        setIf(actionsEl, 'border', 'none');
+                        setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                        setIf(actionsEl, 'background', 'transparent');
+                        setIf(actionsEl, 'boxShadow', 'none');
+                        setIf(actionsEl, 'flexDirection', 'row');
+                        return;
+                    }
+                    setIf(actionsEl, 'width', 'auto');
+                    if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
+                        // Pre-canvas-frame fallback: anchor right next to stationary × on its left (never shift × away!)
+                        const closeBtnEstW = 22;
+                        const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
+                        const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
+                        const actLeft = Math.max(minLeft, Math.round(coords.badgeRight - closeBtnEstW - actW));
+                        setIf(actionsEl, 'top', `${actTop}px`);
+                        setIf(actionsEl, 'left', `${actLeft}px`);
+                        setIf(actionsEl, 'height', `${cardH}px`);
+                        setIf(actionsEl, 'bottom', 'auto');
+                        setIf(actionsEl, 'transform', 'none');
+                        setIf(actionsEl, 'borderRadius', '0px');
+                        setIf(actionsEl, 'border', 'none');
+                        setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                        setIf(actionsEl, 'flexDirection', 'row');
+                        return;
+                    }
+                    // Left-side pending orders near left edge: dock cleanly immediately right of stationary ×
                     const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
                     const actLeft = hasBadge
-                        ? (fitsRightOfCross
-                            ? targetRightX
-                            : (fitsLeft
-                                ? Math.round(coords.badgeLeft - actW - 5)
-                                : Math.round(Math.max(minLeft, winRight - actW))))
+                        ? Math.round(Math.min(winRight - actW, coords.badgeRight + 4))
                         : coords.left;
                     setIf(actionsEl, 'top', `${actTop}px`);
                     setIf(actionsEl, 'left', `${actLeft}px`);
@@ -9738,9 +9805,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'bottom', 'auto');
                     setIf(actionsEl, 'transform', 'none');
                     setIf(actionsEl, 'borderRadius', '4px');
-                    setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
-                    setIf(actionsEl, 'borderLeft', `1px solid ${actBorderC}`);
-                    setIf(actionsEl, 'flexDirection', fitsRightOfCross ? 'row-reverse' : 'row');
+                    setIf(actionsEl, 'border', `1px solid ${actBorderC}`);
+                    setIf(actionsEl, 'flexDirection', 'row-reverse');
                     return;
                 }
 
@@ -10024,7 +10090,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
                 if (!isLeftCard && shiftLine) {
                     const mRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
-                    const needW = Math.ceil((mRect && mRect.width > 0) ? mRect.width : 30) + 4;
+                    const needW = Math.ceil((mRect && mRect.width > 0) ? mRect.width : 30);
                     if (pending._shiftLineObj && pending._shiftLineObj !== shiftLine) {
                         const prevLine = pending._shiftLineObj;
                         pending._shiftRightPx = 0;
@@ -11328,6 +11394,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _confirmPendingTarget(opts = {}) {
             const pending = this._pendingTargetConfirm;
             if (!pending || pending.status === 'sending') return;
+            // Anti-accidental double-click safety: ignore rapid click within 280ms of opening destructive close confirmation
+            if (pending.status === 'idle' && (pending.actionType === 'close_position' || pending.actionType === 'cancel_order' || pending.nextPrice === 0)) {
+                if ((Date.now() - Number(pending._openedAt || 0)) < 280) return;
+            }
             pending._lastConfirmKind = 'standard';
             pending._lastForceMarketConfirm = Boolean(opts.forceMarketConfirm);
             if (pending.status === 'error') {
@@ -11586,8 +11656,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             this._isDraggingTargetLine = false;
             this._draggingTargetTicket = null;
             this._hoveringCloseActions = false;
-            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.clearCloseAutoCancel === 'function') {
-                window.TVHoverPriceScale.clearCloseAutoCancel(this);
+            if (window.TVHoverPriceScale) {
+                if (typeof window.TVHoverPriceScale.clearCloseAutoCancel === 'function') window.TVHoverPriceScale.clearCloseAutoCancel(this);
+                if (typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') window.TVHoverPriceScale.stopDragPriceRange(this);
+            }
+            if (revert) {
+                this._latchedGraceUntil = Date.now() + 900;
             }
             this._stopConfirmAnchorTracker();
             this._hideRRGuides();

@@ -111,7 +111,7 @@
         return prices;
     }
 
-    function computeExpandedPriceRange(baseRange, orderPrices, paneHeight, isLog) {
+    function computeExpandedPriceRange(baseRange, orderPrices, paneHeight, isLog, anchorPrice = null) {
         if (!baseRange || !Number.isFinite(baseRange.from) || !Number.isFinite(baseRange.to) || !orderPrices || orderPrices.length === 0) {
             return null;
         }
@@ -138,7 +138,35 @@
             return null;
         }
 
-        // Fixed-point expansion: never crop existing visible candles, while ensuring both min & max keep padFrac headroom
+        const anchorN = Number(anchorPrice);
+        if (Number.isFinite(anchorN) && anchorN > 0 && (!isLog || anchorN > 0)) {
+            const uAnchor = toS(anchorN);
+            const rawF = (uHi - uAnchor) / uSpan;
+            if (Number.isFinite(rawF) && rawF >= 0.04 && rawF <= 0.96) {
+                let fEff = Math.min(0.88, Math.max(0.12, rawF));
+                const topNeed = Math.max(0, uOrdMax - uAnchor);
+                const botNeed = Math.max(0, uAnchor - uOrdMin);
+                const minRoom = padFrac + 0.04;
+                if (topNeed > 0 && fEff < minRoom) fEff = Math.max(fEff, minRoom);
+                if (botNeed > 0 && (1 - fEff) < minRoom) fEff = Math.min(fEff, 1 - minRoom);
+                let spanTop = topNeed > 0 ? (topNeed / Math.max(0.04, fEff - padFrac)) : 0;
+                let spanBot = botNeed > 0 ? (botNeed / Math.max(0.04, 1 - fEff - padFrac)) : 0;
+                let reqSpan = Math.max(uSpan, spanTop, spanBot);
+                if (reqSpan > uSpan * 5 && (fEff < 0.25 || fEff > 0.75)) {
+                    fEff = Math.min(0.75, Math.max(0.25, fEff));
+                    spanTop = topNeed > 0 ? (topNeed / Math.max(0.04, fEff - padFrac)) : 0;
+                    spanBot = botNeed > 0 ? (botNeed / Math.max(0.04, 1 - fEff - padFrac)) : 0;
+                    reqSpan = Math.max(uSpan, spanTop, spanBot);
+                }
+                const outLo = fromS(uAnchor - (1 - fEff) * reqSpan);
+                const outHi = fromS(uAnchor + fEff * reqSpan);
+                if (Number.isFinite(outLo) && Number.isFinite(outHi) && outHi > outLo) {
+                    return inverted ? { from: outHi, to: outLo } : { from: outLo, to: outHi };
+                }
+            }
+        }
+
+        // Fallback fixed-point expansion when anchor isn't available
         let a = uLo;
         let b = uHi;
         for (let i = 0; i < 10; i++) {
@@ -150,6 +178,163 @@
         const outHi = fromS(b);
         if (!Number.isFinite(outLo) || !Number.isFinite(outHi) || !(outHi > outLo)) return null;
         return inverted ? { from: outHi, to: outLo } : { from: outLo, to: outHi };
+    }
+
+    function stopDragPriceRange(ui) {
+        if (!ui || !ui._dragScaleState) return;
+        const st = ui._dragScaleState;
+        if (st.rafId != null && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(st.rafId);
+        }
+        ui._dragScaleState = null;
+    }
+
+    function syncDragPriceRange(ui, ticket, dragPrice, clientY = null, draggedAdapter = null) {
+        if (!ui || ticket == null || !(dragPrice > 0)) return;
+        const psCtx = getMainPriceScaleApi();
+        if (!psCtx) return;
+        if (ui._hoverScaleState && ui._hoverScaleState.userModifiedScale) return;
+
+        const { psApi, paneHeight, isLog } = psCtx;
+        const toS = (v) => (isLog ? Math.log(v) : v);
+        const fromS = (u) => (isLog ? Math.exp(u) : u);
+
+        if (!ui._dragScaleState || String(ui._dragScaleState.ticket) !== String(ticket)) {
+            stopDragPriceRange(ui);
+            const cur = psApi.getVisiblePriceRange();
+            if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to)) return;
+            const hSt = ui._hoverScaleState;
+            const bFrom = (hSt && Number.isFinite(hSt.baselineFrom)) ? hSt.baselineFrom : cur.from;
+            const bTo = (hSt && Number.isFinite(hSt.baselineTo)) ? hSt.baselineTo : cur.to;
+            ui._dragScaleState = {
+                ticket: String(ticket),
+                baselineFrom: Math.min(bFrom, bTo),
+                baselineTo: Math.max(bFrom, bTo),
+                lastDragPrice: Number(dragPrice),
+                draggedAdapter: draggedAdapter || null,
+                localY: null,
+                rafId: null,
+                psApi,
+                paneHeight,
+                isLog,
+            };
+        }
+
+        const st = ui._dragScaleState;
+        st.lastDragPrice = Number(dragPrice);
+        if (draggedAdapter) st.draggedAdapter = draggedAdapter;
+        st.psApi = psApi;
+        st.paneHeight = paneHeight;
+        st.isLog = isLog;
+
+        if (clientY != null && Number.isFinite(clientY)) {
+            try {
+                const iframe = document.querySelector('#tv_chart_container iframe')
+                    || document.querySelector('iframe[id^="tradingview_"]')
+                    || document.querySelector('iframe');
+                const iframeRect = iframe ? iframe.getBoundingClientRect() : { top: 0 };
+                const iframeDoc = iframe && (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document));
+                const cv = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+                const cvRect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
+                if (cvRect) st.localY = clientY - (iframeRect.top + cvRect.top);
+            } catch (_) {}
+        }
+
+        if (st.rafId != null) return;
+        const tick = () => {
+            if (!ui._dragScaleState || ui._dragScaleState !== st || !(ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated))) {
+                st.rafId = null;
+                return;
+            }
+            const cur = st.psApi.getVisiblePriceRange();
+            if (!cur || !Number.isFinite(cur.from) || !Number.isFinite(cur.to) || (st.isLog && cur.from <= 0)) {
+                st.rafId = null;
+                return;
+            }
+            const inv = cur.to < cur.from;
+            const curLo = Math.min(cur.from, cur.to);
+            const curHi = Math.max(cur.from, cur.to);
+            const uLo = toS(curLo);
+            const uHi = toS(curHi);
+            const uSpan = uHi - uLo;
+            const uBaseLo = toS(st.baselineFrom);
+            const uBaseHi = toS(st.baselineTo);
+            const uBaseSpan = Math.max(1e-9, uBaseHi - uBaseLo);
+            const uDrag = toS(st.lastDragPrice);
+            if (!(uSpan > 0) || !Number.isFinite(uDrag)) {
+                st.rafId = null;
+                return;
+            }
+
+            // Collect non-dragged order anchor prices so bringing a line back stops cleanly at order + candles
+            const anchorPrices = [];
+            try {
+                const found = typeof ui._getAllChartGroupEntries === 'function'
+                    ? ui._getAllChartGroupEntries().find(([t]) => String(t) === String(st.ticket))
+                    : null;
+                const ent = found && found[1];
+                if (ent) {
+                    const addIfNotDragged = (ad, fallback) => {
+                        if (ad && ad === st.draggedAdapter) return;
+                        const px = ad && typeof ad.getPrice === 'function' ? Number(ad.getPrice()) : Number(fallback || 0);
+                        if (Number.isFinite(px) && px > 0) anchorPrices.push(px);
+                    };
+                    addIfNotDragged(ent.posLine, ent.pos && ent.pos.open_price);
+                    addIfNotDragged(ent.line, ent.ord && ent.ord.price);
+                    addIfNotDragged(ent.tpLine, ent.pos && ent.pos.tp);
+                    addIfNotDragged(ent.slLine, ent.pos && ent.pos.sl);
+                    addIfNotDragged(ent.dynSlLine, 0);
+                }
+            } catch (_) {}
+
+            const padFrac = Math.min(0.11, Math.max(0.065, 30 / Math.max(240, st.paneHeight || 500)));
+            let uFitLo = uBaseLo;
+            let uFitHi = uBaseHi;
+            for (const p of anchorPrices) {
+                const up = toS(p);
+                if (!Number.isFinite(up)) continue;
+                const fSpan = Math.max(uBaseSpan, uFitHi - uFitLo);
+                if (up < uFitLo + padFrac * fSpan) uFitLo = Math.min(uFitLo, up - padFrac * fSpan);
+                if (up > uFitHi - padFrac * fSpan) uFitHi = Math.max(uFitHi, up + padFrac * fSpan);
+            }
+
+            const pushTop = uDrag >= uHi - 0.14 * uSpan || (st.localY != null && st.localY <= 54);
+            const pushBot = uDrag <= uLo + 0.14 * uSpan || (st.localY != null && st.localY >= (st.paneHeight - 54));
+
+            const dragMargin = Math.max(uFitHi - uFitLo, uSpan) * 0.20;
+            const uWantHi = Math.max(uFitHi, uDrag + dragMargin);
+            const uWantLo = Math.min(uFitLo, uDrag - dragMargin);
+
+            let nextLo = uLo;
+            let nextHi = uHi;
+            if (pushTop) {
+                const stepTop = Math.max(0.015 * uSpan, (uDrag + 0.24 * uSpan - uHi) * 0.22);
+                nextHi = Math.max(uHi, uHi + stepTop);
+            } else if (uHi > uWantHi + 0.004 * uSpan) {
+                nextHi = uHi + (uWantHi - uHi) * 0.15;
+            }
+            if (pushBot) {
+                const stepBot = Math.max(0.015 * uSpan, (uLo - (uDrag - 0.24 * uSpan)) * 0.22);
+                nextLo = Math.min(uLo, uLo - stepBot);
+            } else if (uLo < uWantLo - 0.004 * uSpan) {
+                nextLo = uLo + (uWantLo - uLo) * 0.15;
+            }
+
+            const diff = Math.max(Math.abs(nextHi - uHi), Math.abs(nextLo - uLo));
+            if (diff / uSpan > 0.0008 && nextHi > nextLo) {
+                const outFrom = fromS(nextLo);
+                const outTo = fromS(nextHi);
+                if (Number.isFinite(outFrom) && Number.isFinite(outTo) && outTo > outFrom) {
+                    st.psApi.setVisiblePriceRange(inv ? { from: outTo, to: outFrom } : { from: outFrom, to: outTo });
+                }
+                if (pushTop || pushBot || diff / uSpan > 0.002) {
+                    st.rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : null;
+                    return;
+                }
+            }
+            st.rafId = null;
+        };
+        st.rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : null;
     }
 
     function cancel(ui) {
@@ -379,13 +564,43 @@
         const corrRight = Number.isFinite(floatMaxRight)
             ? (isLeft ? Math.min(paneW, Math.max(baseRight, floatMaxRight + floatPad)) : Math.max(baseRight, floatMaxRight + floatPad))
             : baseRight;
-        const corrTop = Number.isFinite(floatMinTop)
+        const corrTopRaw = Number.isFinite(floatMinTop)
             ? Math.min(minTop - padY, floatMinTop - floatPad)
             : (minTop - padY);
-        const corrBottom = Number.isFinite(floatMaxBottom)
+        const corrBottomRaw = Number.isFinite(floatMaxBottom)
             ? Math.max(maxBottom + padY, floatMaxBottom + floatPad)
             : (maxBottom + padY);
-        return { corrLeft, corrRight, corrTop, corrBottom, paneW, paneH, isLeft, isExpanded };
+
+        let outLeft = corrLeft;
+        let outRight = corrRight;
+        let outTop = corrTopRaw;
+        let outBottom = corrBottomRaw;
+        const latch = ui._latchedHoverZone;
+        if (latch && String(latch.ticket) === String(ticket)) {
+            const curX = Number.isFinite(ui._lastChartLocalX) ? ui._lastChartLocalX : null;
+            const curY = Number.isFinite(ui._lastChartLocalY) ? ui._lastChartLocalY : null;
+            const inGrace = Date.now() < Number(ui._latchedGraceUntil || 0);
+            if (latch.corrTop < outTop && (inGrace || (curY != null && curY >= latch.corrTop && curY < outTop))) {
+                outTop = latch.corrTop;
+            }
+            if (latch.corrBottom > outBottom && (inGrace || (curY != null && curY <= latch.corrBottom && curY > outBottom))) {
+                outBottom = latch.corrBottom;
+            }
+            if (latch.corrLeft < outLeft && (inGrace || (curX != null && curX >= latch.corrLeft && curX < outLeft))) {
+                outLeft = latch.corrLeft;
+            }
+            if (latch.corrRight > outRight && (inGrace || (curX != null && curX <= latch.corrRight && curX > outRight))) {
+                outRight = latch.corrRight;
+            }
+        }
+        ui._latchedHoverZone = {
+            ticket: String(ticket),
+            corrLeft: outLeft,
+            corrRight: outRight,
+            corrTop: outTop,
+            corrBottom: outBottom,
+        };
+        return { corrLeft: outLeft, corrRight: outRight, corrTop: outTop, corrBottom: outBottom, paneW, paneH, isLeft, isExpanded };
     }
 
     function isInOrderCorridor(ui, ticket, localX, localY) {
@@ -413,6 +628,7 @@
         }
         if (ticketOrNull == null) {
             if (hasActiveInteractionLock(ui)) return;
+            ui._latchedHoverZone = null;
             if (!ui._hoverScaleState || !ui._hoverScaleState.isExpanded || ui._hoverScaleState.userModifiedScale) {
                 cancel(ui);
                 ui._hoverScaleState = null;
@@ -460,17 +676,35 @@
         if (hoverOrigRect && (!curState.hoverOrigRect || !curState.isExpanded)) {
             curState.hoverOrigRect = hoverOrigRect;
         }
+        let anchorPrice = curState.anchorPrice || null;
+        if (hoverOrigRect && hoverOrigRect.adapter && typeof hoverOrigRect.adapter.getPrice === 'function') {
+            const p = Number(hoverOrigRect.adapter.getPrice());
+            if (Number.isFinite(p) && p > 0) anchorPrice = p;
+        }
+        if (!(anchorPrice > 0) && typeof ui._getAllChartGroupEntries === 'function') {
+            const foundE = ui._getAllChartGroupEntries().find(([t]) => String(t) === String(ticketOrNull));
+            const ent = foundE && foundE[1];
+            const entryLine = ent && (ent.posLine || ent.line);
+            const p = entryLine && typeof entryLine.getPrice === 'function' ? Number(entryLine.getPrice()) : NaN;
+            if (Number.isFinite(p) && p > 0) anchorPrice = p;
+        }
+        if (anchorPrice > 0) curState.anchorPrice = anchorPrice;
 
         const prices = collectOrderScalePrices(ui, ticketOrNull);
         const target = computeExpandedPriceRange(
             { from: curState.baselineFrom, to: curState.baselineTo },
             prices,
             psCtx.paneHeight,
-            psCtx.isLog
+            psCtx.isLog,
+            anchorPrice
         );
 
         if (!target) {
             if (curState.isExpanded) {
+                // Keep price scale latched while user canceled a draft TP/SL and is still inside the latched hover session
+                if (ui.isMouseOverChart && (Date.now() < Number(ui._latchedGraceUntil || 0) || (ui._latchedHoverZone && String(ui._latchedHoverZone.ticket) === String(ticketOrNull)))) {
+                    return;
+                }
                 curState.restoring = true;
                 curState.hoverOrigRect = null;
                 renderOrderGroupBrackets(ui, null, null);
@@ -1146,30 +1380,20 @@
         }, delayMs);
     }
 
-    function computeOrderLineLoc(adapter, availW, totalW, renderer = null) {
-        const mgr = (renderer && renderer._tvGroupMgr) || window.TradeUI;
-        const lineAd = renderer && renderer._tvLineAdapter;
-        const pend = mgr && mgr._pendingTargetConfirm;
-        let rightGapShift = 0;
-        if (pend && pend._shiftRightPx > 0 && lineAd && (pend._shiftLineObj === lineAd || (pend._shiftLineObj && pend._shiftLineObj._line === adapter))) {
-            rightGapShift = Number(pend._shiftRightPx) || 0;
-        }
+    function computeOrderLineLoc(adapter, availW, totalW) {
         const rem = availW - totalW;
         const unit = adapter && typeof adapter.getLineLengthUnit === 'function' ? adapter.getLineLengthUnit() : 'pixel';
         const len = adapter && typeof adapter.getLineLength === 'function' ? Number(adapter.getLineLength()) : 16;
         if (unit === 'percentage') {
-            const dist = Math.max((len / 100) * availW, 1) + rightGapShift;
+            const dist = Math.max((len / 100) * availW, 1);
             const right = Math.round(availW - Math.min(rem, dist));
-            if (lineAd) lineAd._tvAppliedShiftPx = rightGapShift;
             return { left: right - totalW, right };
         }
         if (len < 0) {
             const left = Math.round(Math.min(rem, -len));
-            if (lineAd) lineAd._tvAppliedShiftPx = 0;
             return { left, right: left + totalW };
         }
-        const right = Math.round(availW - Math.min(rem, len + rightGapShift));
-        if (lineAd) lineAd._tvAppliedShiftPx = rightGapShift;
+        const right = Math.round(availW - Math.min(rem, len));
         return { left: right - totalW, right };
     }
 
@@ -1269,9 +1493,18 @@
                 const bodyW = this._bodyWidth(ctx);
                 const revW = (typeof this._reverseButtonWidth === 'function') ? this._reverseButtonWidth(ctx) : 0;
                 const closeW = isOrder ? this._cancelButtonWidth() : this._closeButtonWidth();
-                const totalW = qtyW + bodyW + revW + closeW;
+                const mgrDraw = this._tvGroupMgr || window.TradeUI;
+                const laDraw = this._tvLineAdapter;
+                const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
+                const isLeftLen = (la && typeof la.getLineLength === 'function') ? Number(la.getLineLength()) < 0 : false;
+                let slotW = 0;
+                if (!isLeftLen && closeW > 0 && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
+                    slotW = Math.min(Math.max(0, Number(pendDraw._shiftRightPx) || 0), Math.max(0, availW - (qtyW + bodyW + revW + closeW) - 24));
+                }
+                if (laDraw) laDraw._tvAppliedSlotPx = slotW;
+                const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
-                const { left, right } = computeOrderLineLoc(la, availW, totalW, this);
+                const { left, right } = computeOrderLineLoc(la, availW, totalW);
                 const centerY = Math.round(this._data.points[0].y);
                 const top = Math.round(centerY - (h + 1) / 2);
                 const rad = Math.min(4, Math.floor((h - 1) / 2));
@@ -1289,15 +1522,59 @@
                 this._cache._uiBodyW = bodyW;
                 this._cache._uiQtyW = qtyW;
                 this._cache._uiHasClose = closeW > 0;
+                this._cache._uiSlotLeft = slotW > 0 ? (left + qtyW + bodyW) : null;
+                this._cache._uiSlotRight = slotW > 0 ? (left + qtyW + bodyW + slotW) : null;
                 this._cache.bodyRight = left + bodyW;
                 this._cache.quantityRight = left + bodyW + qtyW;
-                this._cache.reverseButtonRight = left + bodyW + qtyW + revW;
+                this._cache.reverseButtonRight = left + qtyW + bodyW + slotW + revW;
 
-                this._drawLines(ctx, left, right, centerY, availW);
+                // Ensure Quantity and Price/PnL pills always stay on top of other order/target horizontal lines
+                const paneHDraw = (target.mediaSize && Number.isFinite(target.mediaSize.height)) ? target.mediaSize.height : 2000;
+                let clippedLines = false;
+                if (mgrDraw && typeof mgrDraw._getAllChartGroupEntries === 'function') {
+                    const lineClipRects = [];
+                    for (const [, grpData] of mgrDraw._getAllChartGroupEntries()) {
+                        if (!grpData || grpData.destroyed) continue;
+                        const ads = [grpData.posLine, grpData.line, grpData.tpLine, grpData.slLine, grpData.dynSlLine, grpData.projTpLine, grpData.tpArmLine, grpData.slArmLine];
+                        for (const ad of ads) {
+                            if (!ad || ad === laDraw || Number(ad._tvGroupOpacity ?? 1) <= 0.01) continue;
+                            try {
+                                const pvs = ad._line && typeof ad._line.paneViews === 'function' ? ad._line.paneViews() : null;
+                                const pv = pvs && pvs[0];
+                                const rr = pv && (pv._orderRenderer || pv._renderer);
+                                const rc = rr && rr._cache;
+                                if (rc && Number.isFinite(rc.left) && Number.isFinite(rc.right) && rc.right > rc.left) {
+                                    const rh = (rc.bottom - rc.top) > 0 ? (rc.bottom - rc.top) : 21;
+                                    const livePtY = rr._data && rr._data.points && rr._data.points[0] && Number(rr._data.points[0].y);
+                                    const bTop = Number.isFinite(livePtY) ? Math.round(livePtY - (rh + 1) / 2) : rc.top;
+                                    const bBot = bTop + rh;
+                                    if (Number.isFinite(bTop) && (bBot + 1.5 >= centerY && bTop - 1.5 <= centerY)) {
+                                        lineClipRects.push({ l: rc.left, t: bTop, r: rc.right, b: bBot });
+                                    }
+                                }
+                            } catch (_) {}
+                        }
+                    }
+                    if (lineClipRects.length > 0) {
+                        clippedLines = true;
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.rect(0, 0, availW, paneHDraw);
+                        for (const cr of lineClipRects) {
+                            ctx.rect(cr.l + 0.5, cr.t + 0.5, Math.max(0, cr.r - cr.l - 1), Math.max(0, cr.b - cr.t - 1));
+                        }
+                        ctx.clip('evenodd');
+                        this._drawLines(ctx, left, right, centerY, availW);
+                        ctx.restore();
+                    }
+                }
+                if (!clippedLines) {
+                    this._drawLines(ctx, left, right, centerY, availW);
+                }
 
                 const xQty = left;
                 const xBody = left + qtyW;
-                const xRev = left + qtyW + bodyW;
+                const xRev = left + qtyW + bodyW + slotW;
                 const xClose = xRev + revW;
 
                 if (isOrder) {
@@ -1487,6 +1764,8 @@
             const rect = e.target.getBoundingClientRect();
             const localX = e.clientX - rect.left;
             const localY = e.clientY - rect.top;
+            ui._lastChartLocalX = localX;
+            ui._lastChartLocalY = localY;
             if (!Number.isFinite(localX) || !Number.isFinite(localY)) return null;
 
             const activeHoverTicket = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null;
@@ -1911,6 +2190,8 @@
             const rect = e.target.getBoundingClientRect();
             const localX = e.clientX - rect.left;
             const localY = e.clientY - rect.top;
+            ui._lastChartLocalX = localX;
+            ui._lastChartLocalY = localY;
             if (!Number.isFinite(localX) || !Number.isFinite(localY)) return false;
 
             const hit = _findTouchDragCandidate(ui, e.target, localX, localY);
@@ -2012,6 +2293,7 @@
 
         const rect = sess.canvas.getBoundingClientRect();
         const localY = e.clientY - rect.top;
+        if (Number.isFinite(e.clientY)) window._lastPointerClientY = e.clientY;
         const rawPrice = typeof ui._coordinateToChartPrice === 'function' ? ui._coordinateToChartPrice(sess.adapter, localY) : 0;
         if (!(rawPrice > 0)) return true;
 
@@ -2046,6 +2328,7 @@
         if (!sess || (e && e.pointerId != null && e.pointerId !== sess.pointerId)) return false;
         _clearTouchHoldTimer(sess);
         ui._touchDragSession = null;
+        stopDragPriceRange(ui);
 
         if (!sess.activated) {
             if (sess.kind === 'pos') ui._posDragSession = null;
@@ -2155,6 +2438,8 @@
             const rect = e.target.getBoundingClientRect();
             const localX = e.clientX - rect.left;
             const localY = e.clientY - rect.top;
+            ui._lastChartLocalX = localX;
+            ui._lastChartLocalY = localY;
             let foundTicket = null;
             let foundAdapter = null;
             let hoverSource = null;
@@ -2518,6 +2803,8 @@
         layoutOverlappingChartLines,
         renderOrderGroupBrackets,
         computeExpandedPriceRange,
+        syncDragPriceRange,
+        stopDragPriceRange,
         patchRoundedCardRenderer,
         isCardHoveredForClose,
         isAutoCancelCloseConfirm,
