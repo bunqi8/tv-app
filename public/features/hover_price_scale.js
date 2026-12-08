@@ -3467,7 +3467,7 @@
             const paneH = Math.max(0, Math.round(cRect.height));
             const hSt = ui._hoverScaleState;
             let zoneCfg = null;
-            if (hoverTicketForZone != null && !ui._touchHoverPinned && !(hSt && hSt.restoring) && !(hSt && hSt.userModifiedScale)) {
+            if (hoverTicketForZone != null && !ui._hoverFromDock && !ui._touchHoverPinned && !(hSt && hSt.restoring) && !(hSt && hSt.userModifiedScale)) {
                 const zb = getOrderCorridorBounds(ui, hoverTicketForZone);
                 if (zb && paneW > 40 && paneH > 40) {
                     const bx = Math.max(2, Math.round(zb.corrLeft));
@@ -5125,13 +5125,38 @@
                 pill.setAttribute('aria-label', 'All chart orders');
                 document.body.appendChild(pill);
             }
-            const topPx = Math.round(ifRect.top + cvRect.top + 8);
-            const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + 8));
-            const hPx = m.isMobileLayout ? 28 : 23;
+            const topPx = (() => {
+                if (!m.isMobileLayout) return Math.round(ifRect.top + cvRect.top + 8);
+                let legendBot = cvRect.top + 42;
+                try {
+                    const seriesLegend = docRef && (docRef.querySelector('[data-qa-id="legend-series-item"]') || docRef.querySelector('[data-qa-id="legend-sources-wrapper"]'));
+                    if (seriesLegend && typeof seriesLegend.getBoundingClientRect === 'function') {
+                        const lr = seriesLegend.getBoundingClientRect();
+                        if (lr && lr.height > 0 && lr.height <= 92) {
+                            legendBot = Math.max(legendBot, lr.bottom + 4);
+                        }
+                    }
+                    const tradeHud = docRef && docRef.getElementById('tv-native-onchart-trade-widget');
+                    if (tradeHud && typeof tradeHud.getBoundingClientRect === 'function') {
+                        const cs = (docRef.defaultView || window).getComputedStyle(tradeHud);
+                        const wr = tradeHud.getBoundingClientRect();
+                        if (cs && cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity || 1) > 0.1 && wr && wr.height > 8) {
+                            legendBot = Math.max(legendBot, wr.bottom + 4);
+                        }
+                    }
+                } catch (_) {}
+                const minTop = Math.round(ifRect.top + cvRect.top + 28);
+                const maxTop = Math.max(minTop, Math.round(ifRect.top + cvRect.bottom - 94));
+                return Math.min(maxTop, Math.max(minTop, Math.round(ifRect.top + legendBot)));
+            })();
+            const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + (m.isMobileLayout ? 6 : 8)));
+            const hPx = m.isMobileLayout ? 24 : 23;
+            const maxMobW = m.isMobileLayout ? `max-width:${Math.max(120, Math.round(cvRect.width - 12))}px;` : '';
             pill.style.cssText = `
                 position: fixed;
                 top: ${topPx}px;
                 right: ${rightPx}px;
+                ${maxMobW}
                 z-index: 10040;
                 height: ${hPx}px;
                 padding: 0;
@@ -5142,7 +5167,7 @@
                 background: ${bgCol};
                 color: ${textCol};
                 font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
-                font-size: ${m.isMobileLayout ? '11.5px' : '11px'};
+                font-size: ${m.isMobileLayout ? '10.5px' : '11px'};
                 font-weight: 700;
                 cursor: pointer;
                 overflow: hidden;
@@ -7056,6 +7081,7 @@
             }
 
             if (foundCluster && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
+                ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
                 ui._hideLineHoverProjection();
@@ -7249,10 +7275,12 @@
                     }
                 }
             } else if (curTicketStr === nextTicketStr && (curTicketStr !== '' || curStealthKey === nextStealthKey)) {
+                ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
                 ui._applyChartHoverState(foundTicket, foundStealthTarget, iframeDoc, foundAdapter);
             } else {
+                ui._hoverFromDock = false;
                 ui._clearOrderHoverExit();
                 const effSource = hoverSource || 'pill';
                 const dwellMs = 150;
@@ -7309,7 +7337,11 @@
         const isolateTarget = editTicket ?? hoverTicket ?? dragActiveTicket ?? null;
         const isolateExists = isolateTarget != null && entries.some(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget));
         if (isolateExists) {
-            if (!ui._activeClusterSelection && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
+            if (ui._hoverFromDock) {
+                ui._activeClusterSelection = null;
+                ui._hoveredClusterKey = null;
+                hideDesktopClusterPicker(ui);
+            } else if (!ui._activeClusterSelection && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
                 const autoCluster = _findLiveClusterForTicket(ui, ui._hoveredOrderTicket, ui._hoveredClusterKey || null);
                 if (autoCluster && String(ui._tvExpandedClusterKey || '') !== String(autoCluster.key)) {
                     ui._activeClusterSelection = { bundle: autoCluster, selectedTicket: String(ui._hoveredOrderTicket) };

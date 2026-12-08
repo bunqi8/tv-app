@@ -424,7 +424,7 @@
                     }
                     #tv-dock-strip { padding: 0 4px; gap: 3px; }
                     .tv-dock-tab-btn { padding: 0 6px; gap: 4px; font-size: 11px; }
-                    .tv-dock-tab-live { min-width: 0; max-width: 114px; padding-left: 4px; margin-left: 1px; font-size: 10px; }
+                    .tv-dock-tab-live { min-width: 0; max-width: none; padding-left: 4px; margin-left: 1px; font-size: 10px; }
                     .tv-dock-quick-jumps { padding: 0 4px; margin: 0 1px; gap: 2px; }
                     .tv-dock-qjump-btn { min-width: 22px; padding: 0 5px; font-size: 10px; height: 22px; }
                     .tv-dock-win-btn { width: 24px; height: 24px; }
@@ -433,7 +433,7 @@
                     #tv-dock-strip { padding: 0 3px; gap: 2px; }
                     #tv-dock-right { gap: 2px; }
                     .tv-dock-tab-btn { padding: 0 5px; gap: 3px; font-size: 10.5px; }
-                    .tv-dock-tab-live { max-width: 102px; padding-left: 3px; margin-left: 1px; font-size: 9.5px; }
+                    .tv-dock-tab-live { max-width: none; padding-left: 3px; margin-left: 1px; font-size: 9.5px; gap: 3px; }
                     .tv-dock-tab-badge { min-width: 15px; padding: 1px 4px; font-size: 9.5px; }
                     .tv-dock-quick-jumps { padding: 0 2px; margin: 0 1px; gap: 2px; }
                     .tv-dock-qjump-btn { min-width: 19px; padding: 0 4px; gap: 2px; font-size: 9.5px; height: 21px; }
@@ -943,8 +943,30 @@
                 : (tab.closedLiveText || tab.liveText);
 
             if (activeLiveText) {
-                if (refs.liveEl.textContent !== activeLiveText) refs.liveEl.textContent = activeLiveText;
-                refs.liveEl.style.color = tab.liveColor || theme.text;
+                const parenIdx = activeLiveText.indexOf(' (');
+                if (parenIdx > 0 && activeLiveText.endsWith(')') && tab.liveColor && tab.liveColor !== theme.text && tab.liveColor !== theme.textMuted) {
+                    const mainPart = activeLiveText.slice(0, parenIdx);
+                    const deltaPart = activeLiveText.slice(parenIdx + 1);
+                    if (refs.liveEl._tvSplitText !== activeLiveText || refs.liveEl._tvSplitColor !== tab.liveColor || refs.liveEl._tvSplitBase !== theme.text) {
+                        refs.liveEl._tvSplitText = activeLiveText;
+                        refs.liveEl._tvSplitColor = tab.liveColor;
+                        refs.liveEl._tvSplitBase = theme.text;
+                        refs.liveEl.textContent = '';
+                        const baseSpan = document.createElement('span');
+                        baseSpan.style.color = theme.text;
+                        baseSpan.textContent = mainPart;
+                        const deltaSpan = document.createElement('span');
+                        deltaSpan.style.color = tab.liveColor;
+                        deltaSpan.textContent = deltaPart;
+                        refs.liveEl.appendChild(baseSpan);
+                        refs.liveEl.appendChild(deltaSpan);
+                    }
+                    refs.liveEl.style.color = theme.text;
+                } else {
+                    refs.liveEl._tvSplitText = null;
+                    if (refs.liveEl.textContent !== activeLiveText) refs.liveEl.textContent = activeLiveText;
+                    refs.liveEl.style.color = tab.liveColor || theme.text;
+                }
                 refs.liveEl.style.display = 'inline-flex';
             } else {
                 refs.liveEl.style.display = 'none';

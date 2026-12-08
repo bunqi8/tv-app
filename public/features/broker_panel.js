@@ -80,6 +80,15 @@
             };
             this.inspectedMt5AccountId = null;
             this.symbolFilter = '';
+            this.selectedSymbols = new Set();
+            this.symbolPickerOpen = false;
+            this._symSuggestEl = null;
+            this._symAnchorEl = null;
+            this._symSuggestBroker = 'mt5';
+            this._symOutsideBound = false;
+            this._prevLivePxByKey = new Map();
+            this._livePxFlashTimers = new Map();
+            this._livePxFlashColors = new Map();
             this.historyCache = new Map();
             this.historyViewMode = 'paired';
             this.historyTzMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_hist_tz')) || 'ist';
@@ -456,6 +465,60 @@
                 .tv-bp-icon-btn:hover {
                     background: rgba(100, 116, 139, 0.14);
                 }
+                .tv-bp-sym-filter-wrap {
+                    position: relative;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    flex-wrap: nowrap;
+                }
+                .tv-bp-sym-chip {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 3px;
+                    height: 20px;
+                    padding: 0 6px;
+                    border-radius: 4px;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    cursor: pointer;
+                    border: 1px solid rgba(41, 98, 255, 0.38);
+                    background: rgba(41, 98, 255, 0.12);
+                    color: #2962ff;
+                    white-space: nowrap;
+                    flex-shrink: 0;
+                }
+                .tv-bp-sym-chip:hover {
+                    background: rgba(41, 98, 255, 0.20);
+                }
+                #tv-bp-sym-suggest {
+                    position: fixed;
+                    z-index: 10095;
+                    min-width: 224px;
+                    max-width: min(310px, calc(100vw - 16px));
+                    max-height: min(260px, 46vh);
+                    display: flex;
+                    flex-direction: column;
+                    border-radius: 8px;
+                    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.24);
+                    overflow: hidden;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+                    font-size: 11.5px;
+                }
+                .tv-bp-sym-opt {
+                    display: flex;
+                    align-items: center;
+                    gap: 7px;
+                    padding: 5px 9px;
+                    cursor: pointer;
+                    user-select: none;
+                }
+                .tv-bp-sym-opt:hover {
+                    background: rgba(100, 116, 139, 0.10);
+                }
+                .tv-bp-live-px {
+                    transition: none;
+                }
                 .tv-bp-inline-editor {
                     display: flex;
                     align-items: center;
@@ -709,10 +772,10 @@
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(4) { order: 10; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(4)::before { content: 'Ent '; opacity: 0.6; }
                     .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(4)::before { content: 'Px '; opacity: 0.6; }
-                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5) { order: 11; color: #089981; }
-                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5)::before { content: 'TP '; opacity: 0.65; }
-                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6) { order: 12; color: #d97706; }
-                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6)::before { content: 'SL '; opacity: 0.65; }
+                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5) { order: 11; }
+                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5)::before { content: 'TP '; opacity: 0.65; color: #089981; font-weight: 700; }
+                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6) { order: 12; }
+                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6)::before { content: 'SL '; opacity: 0.65; color: #d97706; font-weight: 700; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(7) { order: 13; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(7)::before { content: 'Now '; opacity: 0.6; }
                     .tv-bp-table.tv-bp-mob-cards.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) {
@@ -904,6 +967,14 @@
                 if (itemSym && ui.currentSymbol && cleanSymName(itemSym) !== cleanSymName(ui.currentSymbol)) return;
             }
             const parsed = ticketOrNull == null ? null : ((Number.isFinite(Number(ticketOrNull)) && String(Number(ticketOrNull)) === String(ticketOrNull)) ? Number(ticketOrNull) : ticketOrNull);
+            ui._hoverFromDock = parsed != null;
+            if (parsed != null) {
+                ui._activeClusterSelection = null;
+                ui._hoveredClusterKey = null;
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
+                    window.TVHoverPriceScale.hideDesktopClusterPicker(ui);
+                }
+            }
             const iframeDoc = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc(null) : (document.querySelector('iframe')?.contentDocument || null);
             if (typeof ui._applyChartHoverState === 'function' && (ui._getChartGroupCount() >= 1 || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0))) {
                 ui._applyChartHoverState(parsed, null, iframeDoc);
@@ -1528,9 +1599,216 @@
             return pa.evaluateAccountRules(snap.targetAccount, snap, snap.history || [], snap.positions || []);
         }
 
+        getActiveFilterSymbols(snap) {
+            const counts = new Map();
+            const add = (rawSym, kind) => {
+                const s = cleanSymName(rawSym);
+                if (!s) return;
+                let entry = counts.get(s);
+                if (!entry) {
+                    entry = { sym: s, posCount: 0, ordCount: 0, histCount: 0 };
+                    counts.set(s, entry);
+                }
+                if (kind === 'pos') entry.posCount++;
+                else if (kind === 'ord') entry.ordCount++;
+                else entry.histCount++;
+            };
+            const positions = (snap && Array.isArray(snap.positions)) ? snap.positions : [];
+            const orders = (snap && Array.isArray(snap.orders)) ? snap.orders : [];
+            const history = (snap && Array.isArray(snap.history)) ? snap.history : [];
+            positions.forEach((p) => add(p && (p.symbol || p.ticker), 'pos'));
+            orders.forEach((o) => add(o && (o.symbol || o.ticker), 'ord'));
+            history.forEach((h) => add(h && (h.symbol || h.ticker), 'hist'));
+            if (this.selectedSymbols && this.selectedSymbols.size > 0) {
+                for (const s of this.selectedSymbols) {
+                    if (!counts.has(s)) counts.set(s, { sym: s, posCount: 0, ordCount: 0, histCount: 0 });
+                }
+            }
+            return Array.from(counts.values()).sort((a, b) => {
+                const aLive = a.posCount + a.ordCount;
+                const bLive = b.posCount + b.ordCount;
+                if ((aLive > 0) !== (bLive > 0)) return aLive > 0 ? -1 : 1;
+                if (aLive !== bLive) return bLive - aLive;
+                if (a.histCount !== b.histCount) return b.histCount - a.histCount;
+                return a.sym.localeCompare(b.sym);
+            });
+        }
+
+        matchesSymbolFilter(rawSym) {
+            const s = cleanSymName(rawSym);
+            if (!s) return false;
+            if (this.selectedSymbols && this.selectedSymbols.size > 0) {
+                return this.selectedSymbols.has(s);
+            }
+            const symQ = this.symbolFilter.trim().toUpperCase();
+            return !symQ || s.includes(symQ);
+        }
+
+        closeSymbolSuggestDropdown() {
+            this.symbolPickerOpen = false;
+            this._symAnchorEl = null;
+            if (this._symSuggestEl) {
+                this._symSuggestEl.style.display = 'none';
+            }
+        }
+
+        renderSymbolSuggestDropdown(brokerKey, anchorEl, snap) {
+            if (!anchorEl || !document.body) {
+                this.closeSymbolSuggestDropdown();
+                return;
+            }
+            this.symbolPickerOpen = true;
+            this._symAnchorEl = anchorEl;
+            this._symSuggestBroker = brokerKey;
+            const theme = this.getTheme();
+            const q = this.symbolFilter.trim().toUpperCase();
+            const allSyms = this.getActiveFilterSymbols(snap);
+            const activeSub = this.subTabs[brokerKey] || 'positions';
+            const filteredList = allSyms.filter((item) => {
+                const hasLive = (item.posCount + item.ordCount) > 0;
+                const isSel = this.selectedSymbols.has(item.sym);
+                if (!q && !hasLive && !isSel && activeSub !== 'history') return false;
+                if (q) return item.sym.includes(q);
+                return true;
+            });
+
+            let pop = this._symSuggestEl;
+            if (!pop || !document.body.contains(pop)) {
+                pop = document.createElement('div');
+                pop.id = 'tv-bp-sym-suggest';
+                document.body.appendChild(pop);
+                this._symSuggestEl = pop;
+            }
+            if (!this._symOutsideBound) {
+                this._symOutsideBound = true;
+                document.addEventListener('pointerdown', (ev) => {
+                    if (!this.symbolPickerOpen) return;
+                    const t = ev.target;
+                    if (this._symSuggestEl && this._symSuggestEl.contains(t)) return;
+                    if (t && t.closest && t.closest('.tv-bp-sym-filter-wrap')) return;
+                    this.closeSymbolSuggestDropdown();
+                }, true);
+            }
+
+            const rect = anchorEl.getBoundingClientRect();
+            if (!anchorEl.isConnected || rect.width <= 0 || rect.height <= 0) {
+                this.closeSymbolSuggestDropdown();
+                return;
+            }
+            const vw = window.innerWidth || 1200;
+            const vh = window.innerHeight || 800;
+            const popW = Math.min(280, Math.max(210, vw - 16));
+            const left = Math.max(8, Math.min(vw - popW - 8, Math.round(rect.right - popW)));
+            const spaceAbove = rect.top - 8;
+            const spaceBelow = vh - rect.bottom - 8;
+            const openAbove = spaceAbove >= 140 || spaceAbove >= spaceBelow;
+
+            pop.style.background = theme.bg;
+            pop.style.color = theme.text;
+            pop.style.border = `1px solid ${theme.border}`;
+            pop.style.width = `${popW}px`;
+            pop.style.left = `${left}px`;
+            if (openAbove) {
+                pop.style.top = 'auto';
+                pop.style.bottom = `${Math.max(8, Math.round(vh - rect.top + 4))}px`;
+                pop.style.maxHeight = `${Math.min(270, Math.max(110, Math.floor(spaceAbove)))}px`;
+            } else {
+                pop.style.bottom = 'auto';
+                pop.style.top = `${Math.max(8, Math.round(rect.bottom + 4))}px`;
+                pop.style.maxHeight = `${Math.min(270, Math.max(110, Math.floor(spaceBelow)))}px`;
+            }
+            pop.style.display = 'flex';
+
+            const rowsHtml = filteredList.length
+                ? filteredList.map((item) => {
+                    const checked = this.selectedSymbols.has(item.sym);
+                    const badges = [];
+                    if (item.posCount > 0) badges.push(`${item.posCount}P`);
+                    if (item.ordCount > 0) badges.push(`${item.ordCount}O`);
+                    if (!badges.length && item.histCount > 0) badges.push(`${item.histCount}H`);
+                    const badgeTxt = badges.join(' · ') || '0';
+                    return `
+                        <div class="tv-bp-sym-opt" data-sym="${escHtml(item.sym)}" style="border-bottom:1px solid ${theme.border};${checked ? 'background:rgba(41,98,255,0.08);' : ''}">
+                            <input type="checkbox" ${checked ? 'checked' : ''} tabindex="-1" style="margin:0;accent-color:${theme.accent};cursor:pointer;">
+                            <span style="font-weight:700;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;">${escHtml(item.sym)}</span>
+                            <span style="font-size:10px;font-weight:600;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(badgeTxt)}</span>
+                            <button type="button" class="tv-bp-sym-only" data-sym="${escHtml(item.sym)}" title="Filter only ${escHtml(item.sym)}" style="height:18px;padding:0 5px;border-radius:3px;border:1px solid ${theme.border};background:${theme.pillBg};color:${theme.text};font-size:9.5px;font-weight:600;cursor:pointer;">Only</button>
+                        </div>
+                    `;
+                }).join('')
+                : `<div style="padding:14px 10px;text-align:center;color:${theme.muted};font-size:11px;">No active symbols match "${escHtml(q)}".</div>`;
+
+            pop.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 9px;background:${theme.subBg};border-bottom:1px solid ${theme.border};flex-shrink:0;">
+                    <span style="font-size:10.5px;font-weight:700;color:${theme.muted};text-transform:uppercase;letter-spacing:0.3px;">Active Symbols${this.selectedSymbols.size ? ` (${this.selectedSymbols.size})` : ''}</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
+                        <button type="button" class="tv-bp-sym-all" style="height:19px;padding:0 6px;border-radius:4px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:10px;font-weight:600;cursor:pointer;">All</button>
+                        ${(this.selectedSymbols.size > 0 || this.symbolFilter) ? `<button type="button" class="tv-bp-sym-reset" style="height:19px;padding:0 6px;border-radius:4px;border:1px solid rgba(242,54,69,0.35);background:rgba(242,54,69,0.10);color:#f23645;font-size:10px;font-weight:600;cursor:pointer;">Clear</button>` : ''}
+                    </span>
+                </div>
+                <div style="overflow-y:auto;overscroll-behavior:contain;flex:1 1 auto;">
+                    ${rowsHtml}
+                </div>
+            `;
+
+            const syncAfterSelect = () => {
+                const slotNow = this.slots.get(brokerKey);
+                const snapNow = this.getBrokerSnapshot(brokerKey);
+                this.renderOrPatch(brokerKey, true);
+                const newWrap = slotNow ? slotNow.querySelector('.tv-bp-sym-filter-wrap') : null;
+                if (this.symbolPickerOpen && newWrap) {
+                    this.renderSymbolSuggestDropdown(brokerKey, newWrap, snapNow);
+                }
+            };
+
+            pop.querySelectorAll('.tv-bp-sym-only').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const s = btn.getAttribute('data-sym');
+                    if (!s) return;
+                    this.selectedSymbols = new Set([s]);
+                    this.symbolFilter = '';
+                    this.closeSymbolSuggestDropdown();
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            pop.querySelectorAll('.tv-bp-sym-opt').forEach((row) => {
+                row.onclick = (e) => {
+                    if (e.target && e.target.closest('.tv-bp-sym-only')) return;
+                    e.stopPropagation();
+                    const s = row.getAttribute('data-sym');
+                    if (!s) return;
+                    if (this.selectedSymbols.has(s)) this.selectedSymbols.delete(s);
+                    else this.selectedSymbols.add(s);
+                    syncAfterSelect();
+                };
+            });
+            const allBtn = pop.querySelector('.tv-bp-sym-all');
+            if (allBtn) {
+                allBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    const liveItems = allSyms.filter((it) => (it.posCount + it.ordCount) > 0 || activeSub === 'history');
+                    this.selectedSymbols = new Set(liveItems.map((it) => it.sym));
+                    syncAfterSelect();
+                };
+            }
+            const rstBtn = pop.querySelector('.tv-bp-sym-reset');
+            if (rstBtn) {
+                rstBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    this.selectedSymbols.clear();
+                    this.symbolFilter = '';
+                    syncAfterSelect();
+                };
+            }
+        }
+
         computeStructureSignature(brokerKey, snap, activeSub) {
             const targetId = snap.targetAccount ? String(snap.targetAccount.id || snap.targetAccount.fy_id || '') : '';
             const symQ = this.symbolFilter.trim().toUpperCase();
+            const symSelSig = this.selectedSymbols && this.selectedSymbols.size > 0
+                ? Array.from(this.selectedSymbols).sort().join(',')
+                : '';
             const posSig = snap.positions.map((p) => {
                 const accId = p.account_id ? String(p.account_id) : targetId;
                 const tpEff = this.getEffectiveTarget(p, 'tp', accId);
@@ -1589,7 +1867,7 @@
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
-                activeSub, symQ, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
+                activeSub, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
                 algoStateVal, this.confirmActionKey || '', exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, this.getTheme().isDark
             ].join('|');
         }
@@ -1703,9 +1981,8 @@
             const bodyEl = slot.querySelector('.tv-bp-body');
             const prevScrollTop = bodyEl ? bodyEl.scrollTop : 0;
 
-            const symQ = this.symbolFilter.trim().toUpperCase();
-            const filteredPos = symQ ? snap.positions.filter((p) => cleanSymName(p.symbol).includes(symQ)) : snap.positions;
-            const filteredOrd = symQ ? snap.orders.filter((o) => cleanSymName(o.symbol).includes(symQ)) : snap.orders;
+            const filteredPos = snap.positions.filter((p) => this.matchesSymbolFilter(p.symbol));
+            const filteredOrd = snap.orders.filter((o) => this.matchesSymbolFilter(o.symbol));
 
             slot.innerHTML = `
                 <div class="tv-bp-wrap" style="background:${theme.bg};color:${theme.text};">
@@ -1722,6 +1999,11 @@
 
             this.bindSlotEvents(brokerKey, slot, snap);
             this._suppressExitBarEntry = false;
+            if (this.symbolPickerOpen && this._symSuggestBroker === brokerKey) {
+                const newWrap = slot.querySelector('.tv-bp-sym-filter-wrap');
+                if (newWrap) this.renderSymbolSuggestDropdown(brokerKey, newWrap, snap);
+                else this.closeSymbolSuggestDropdown();
+            }
         }
 
         patchLiveNumbers(brokerKey, slot, snap, activeSub) {
@@ -1767,7 +2049,33 @@
                     const est = brokerKey === 'mt5'
                         ? this.estimateMt5PosLivePnl(p, targetId)
                         : { pnl: Number(p.profit || 0), livePx: Number(p.current_price || p.open_price || 0) };
-                    setText(`[data-live="pos-px-${p.ticket}"]`, est.livePx ? fmtNum(est.livePx, 3) : '—');
+                    const pxKey = `${brokerKey}:${p.ticket}`;
+                    const nextPx = Number(est.livePx || 0);
+                    const prevPx = this._prevLivePxByKey.get(pxKey);
+                    let pxCol = theme.text;
+                    if (nextPx > 0) {
+                        if (prevPx !== undefined && Math.abs(nextPx - prevPx) > 1e-9) {
+                            pxCol = nextPx > prevPx ? '#089981' : '#f23645';
+                            this._livePxFlashColors.set(pxKey, pxCol);
+                            const prevTimer = this._livePxFlashTimers.get(pxKey);
+                            if (prevTimer) clearTimeout(prevTimer);
+                            this._livePxFlashTimers.set(pxKey, setTimeout(() => {
+                                this._livePxFlashTimers.delete(pxKey);
+                                this._livePxFlashColors.delete(pxKey);
+                                const curSlot = this.slots.get(brokerKey);
+                                if (curSlot) {
+                                    const restCol = this.getTheme().text;
+                                    curSlot.querySelectorAll(`[data-live="pos-px-${p.ticket}"]`).forEach((el) => {
+                                        el.style.color = restCol;
+                                    });
+                                }
+                            }, 650));
+                        } else if (this._livePxFlashColors.has(pxKey)) {
+                            pxCol = this._livePxFlashColors.get(pxKey);
+                        }
+                        this._prevLivePxByKey.set(pxKey, nextPx);
+                    }
+                    setText(`[data-live="pos-px-${p.ticket}"]`, nextPx ? fmtNum(nextPx, 3) : '—', pxCol);
                     setText(`[data-live="pos-pnl-${p.ticket}"]`, fmtSignedMoney(est.pnl, snap.currencySym), est.pnl >= 0 ? '#089981' : '#f23645');
                 }
             } else if (activeSub === 'all_accounts' && brokerKey === 'mt5') {
@@ -2139,13 +2447,32 @@
                 `;
             }
 
+            const selSyms = this.selectedSymbols ? Array.from(this.selectedSymbols) : [];
+            const isNarrow = (window.innerWidth || 1200) <= 720;
+            let symChipsHtml = '';
+            if (selSyms.length > 0) {
+                if (isNarrow && selSyms.length > 1) {
+                    symChipsHtml = `<button type="button" class="tv-bp-sym-chip tv-bp-sym-chip-all" title="${escHtml(selSyms.join(', '))} (click to clear)">${escHtml(selSyms[0])} +${selSyms.length - 1} ×</button>`;
+                } else {
+                    const shown = selSyms.slice(0, 2);
+                    const rest = selSyms.length - shown.length;
+                    symChipsHtml = shown.map((s) => `<button type="button" class="tv-bp-sym-chip" data-sym="${escHtml(s)}" title="Remove ${escHtml(s)} filter">${escHtml(s)} ×</button>`).join('')
+                        + (rest > 0 ? `<span class="tv-bp-sym-chip tv-bp-sym-chip-more" title="${escHtml(selSyms.slice(2).join(', '))}">+${rest}</span>` : '');
+                }
+            }
+            const hasFilterActive = selSyms.length > 0 || Boolean(this.symbolFilter);
+
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
                     <div class="tv-bp-subtabs">${tabsHtml}</div>
                     ${brokerKey !== 'fyers' ? `
-                        <div style="display:flex;align-items:center;gap:6px;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
                             ${historyControlsHtml}
-                            <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="Filter symbol..." style="height:24px;width:120px;padding:0 8px;border-radius:4px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;">
+                            <div class="tv-bp-sym-filter-wrap">
+                                ${symChipsHtml}
+                                <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...'}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
+                                ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};font-size:12px;line-height:1;padding:0 2px;cursor:pointer;">×</button>` : ''}
+                            </div>
                             <button type="button" class="tv-bp-btn tv-bp-export-csv" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
                         </div>
                     ` : ''}
@@ -2247,6 +2574,14 @@
 
             if (activeSub === 'positions') {
                 if (!positions.length) {
+                    if (snap.positions.length > 0 && ((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim())) {
+                        return `
+                            <div style="padding:28px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;color:${theme.muted};">
+                                <span>No open positions matching the active symbol filter.</span>
+                                <button type="button" class="tv-bp-btn tv-bp-filter-clear" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:26px;padding:0 12px;">Clear Filter</button>
+                            </div>
+                        `;
+                    }
                     return `
                         <div style="padding:32px 16px;display:flex;flex-direction:column;align-items:center;gap:10px;color:${theme.muted};">
                             <span>No open positions on <strong>${escHtml((snap.targetAccount && (snap.targetAccount.nickname || snap.targetAccount.id)) || brokerKey.toUpperCase())}</strong></span>
@@ -2341,7 +2676,7 @@
                                         <td style="border-bottom:${cellBorder};">${fmtNum(p.open_price, 3)}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="tp" title="Double-click to edit TP"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineTpCellHtml(theme) : tpCellHtml}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="${slDblField}" title="Double-click to edit SL / Dyn SL"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineSlCellHtml(theme) : `${slCellHtml}${dynTag}`}</td>
-                                        <td style="border-bottom:${cellBorder};" data-live="pos-px-${escHtml(p.ticket)}">${est.livePx ? fmtNum(est.livePx, 3) : '—'}</td>
+                                        <td class="tv-bp-live-px" style="border-bottom:${cellBorder};color:${this._livePxFlashColors.get(`${brokerKey}:${p.ticket}`) || theme.text};" data-live="pos-px-${escHtml(p.ticket)}">${est.livePx ? fmtNum(est.livePx, 3) : '—'}</td>
                                         <td style="border-bottom:${cellBorder};font-weight:700;color:${pnlCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${fmtSignedMoney(est.pnl, snap.currencySym)}</td>
                                         <td style="border-bottom:${cellBorder};text-align:center;">${actionsHtml}</td>
                                     </tr>
@@ -2354,6 +2689,14 @@
 
             if (activeSub === 'orders') {
                 if (!orders.length) {
+                    if (snap.orders.length > 0 && ((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim())) {
+                        return `
+                            <div style="padding:28px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;color:${theme.muted};">
+                                <span>No working orders matching the active symbol filter.</span>
+                                <button type="button" class="tv-bp-btn tv-bp-filter-clear" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:26px;padding:0 12px;">Clear Filter</button>
+                            </div>
+                        `;
+                    }
                     return `<div style="padding:32px;text-align:center;color:${theme.muted};">No working or pending orders on this account.</div>`;
                 }
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id || '') : '';
@@ -2561,15 +2904,15 @@
                         </div>
                     `;
                 }
-                const symQ = this.symbolFilter.trim().toUpperCase();
                 const paMod = window.TVPropAudit;
                 const pairedAll = (brokerKey === 'mt5' && paMod && typeof paMod.buildPairedTradeHistory === 'function')
                     ? paMod.buildPairedTradeHistory(snap.history, snap.positions)
                     : null;
                 const usePaired = Boolean(pairedAll && this.historyViewMode !== 'raw');
+                const hasSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
                 const rowsList = usePaired
-                    ? (symQ ? pairedAll.filter((r) => cleanSymName(r.symbol).includes(symQ)) : pairedAll)
-                    : (symQ ? snap.history.filter((h) => cleanSymName(h.symbol).includes(symQ)) : snap.history);
+                    ? (hasSymFilter ? pairedAll.filter((r) => this.matchesSymbolFilter(r.symbol)) : pairedAll)
+                    : (hasSymFilter ? snap.history.filter((h) => this.matchesSymbolFilter(h.symbol)) : snap.history);
 
                 const tzLabel = this.getHistoryTzLabel(snap);
                 const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;">Time (${escHtml(tzLabel)} ↻)</button>`;
@@ -3608,9 +3951,18 @@
             });
 
             const symIn = slot.querySelector('.tv-bp-filter-sym');
+            const symWrap = slot.querySelector('.tv-bp-sym-filter-wrap');
             if (symIn) {
+                symIn.onfocus = () => {
+                    if (symWrap) this.renderSymbolSuggestDropdown(brokerKey, symWrap, this.getBrokerSnapshot(brokerKey));
+                };
+                symIn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (symWrap) this.renderSymbolSuggestDropdown(brokerKey, symWrap, this.getBrokerSnapshot(brokerKey));
+                };
                 symIn.oninput = (e) => {
                     this.symbolFilter = e.target.value || '';
+                    this.symbolPickerOpen = true;
                     this.renderOrPatch(brokerKey, true);
                     const restored = slot.querySelector('.tv-bp-filter-sym');
                     if (restored) {
@@ -3618,7 +3970,31 @@
                         restored.setSelectionRange(restored.value.length, restored.value.length);
                     }
                 };
+                symIn.onkeydown = (e) => {
+                    if (e.key === 'Escape') {
+                        this.closeSymbolSuggestDropdown();
+                        symIn.blur();
+                    }
+                };
             }
+            slot.querySelectorAll('.tv-bp-sym-chip').forEach((chip) => {
+                chip.onclick = (e) => {
+                    e.stopPropagation();
+                    const s = chip.getAttribute('data-sym');
+                    if (s) this.selectedSymbols.delete(s);
+                    else this.selectedSymbols.clear();
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-sym-clear-btn, .tv-bp-filter-clear').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    this.selectedSymbols.clear();
+                    this.symbolFilter = '';
+                    this.closeSymbolSuggestDropdown();
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
 
             const exportBtn = slot.querySelector('.tv-bp-export-csv');
             if (exportBtn) exportBtn.onclick = () => this.exportCsv(brokerKey, snap);
