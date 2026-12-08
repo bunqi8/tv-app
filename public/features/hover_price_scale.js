@@ -608,7 +608,7 @@
                     if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
                     const r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
                     if (!r || !(r.width > 0) || !(r.height > 0)) continue;
-                    const lx = Math.max(minLeft - 310, r.left - originLeft);
+                    const lx = Math.max(0, r.left - originLeft);
                     const rx = r.right - originLeft;
                     const ty = r.top - originTop;
                     const by = r.bottom - originTop;
@@ -1231,6 +1231,66 @@
         }
     }
 
+    function ensureParentCorridorBridge(ui) {
+        if (!ui || ui._tvParentBridgeBound || typeof document === 'undefined') return;
+        ui._tvParentBridgeBound = true;
+        document.addEventListener('mousemove', (ev) => {
+            if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return;
+            ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
+            if (ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection) return;
+            const tgt = ev.target;
+            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions')) {
+                if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                return;
+            }
+            const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
+            if (corrT == null) return;
+            const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+            const cv0 = docRef && (typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : docRef.querySelector('canvas'));
+            const cvRect = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+            const ifEl = ui.widget && ui.widget._iFrame;
+            const ifRect = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+            if (!cvRect) return;
+            const lx = ev.clientX - (ifRect.left + cvRect.left);
+            const ly = ev.clientY - (ifRect.top + cvRect.top);
+            if (isInOrderCorridor(ui, corrT, lx, ly)) {
+                if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+            }
+        }, true);
+    }
+
+    function shouldKeepHoverAlive(ui) {
+        if (!ui) return false;
+        if (ui._isPointerInClusterPicker) return true;
+        try {
+            if (document.querySelector('#tv-cluster-picker:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover')) {
+                return true;
+            }
+            const pm = ui._lastParentMouse;
+            const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
+            if (pm && (Date.now() - pm.at) < 700 && corrT != null) {
+                const pk = document.getElementById('tv-cluster-picker');
+                if (pk && pk.style.display !== 'none') {
+                    const pr = pk.getBoundingClientRect();
+                    if (pm.clientX >= pr.left - 8 && pm.clientX <= pr.right + 12 && pm.clientY >= pr.top - 8 && pm.clientY <= pr.bottom + 8) return true;
+                }
+                const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                const cv0 = docRef && (typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : docRef.querySelector('canvas'));
+                const cvRect = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                const ifEl = ui.widget && ui.widget._iFrame;
+                const ifRect = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                if (cvRect) {
+                    const lx = pm.clientX - (ifRect.left + cvRect.left);
+                    const ly = pm.clientY - (ifRect.top + cvRect.top);
+                    if (isInOrderCorridor(ui, corrT, lx, ly)) return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
     function hideDesktopClusterPicker(ui) {
         const picker = document.getElementById('tv-cluster-picker');
         if (picker) picker.style.display = 'none';
@@ -1323,6 +1383,11 @@
         if (oldRail) oldRail.style.display = 'none';
         const sel = ui && ui._activeClusterSelection;
         const activeT = ui && (ui._hoveredOrderTicket ?? (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket));
+        if (ui && ui._pendingTargetConfirm) {
+            ui._activeClusterSelection = null;
+            hideDesktopClusterPicker(ui);
+            return;
+        }
         if (!sel || !sel.bundle || activeT == null || _getMobileViewportMetrics(ui).isMobileLayout) {
             hideClusterSideRail(ui);
             return;
@@ -1456,10 +1521,12 @@
     }
 
     function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null) {
-        if (!ui || !bundle || !adapter) {
+        if (!ui || !bundle || !adapter || ui._pendingTargetConfirm) {
+            if (ui && ui._pendingTargetConfirm) ui._activeClusterSelection = null;
             hideDesktopClusterPicker(ui);
             return;
         }
+        ensureParentCorridorBridge(ui);
         const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(adapter) : null;
         const c = m && m.cache;
         const docRef = iframeDoc || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
@@ -1512,33 +1579,6 @@
             picker.setAttribute('aria-label', 'Clustered orders');
             document.body.appendChild(picker);
         }
-        picker.onmouseenter = () => {
-            ui._isPointerInClusterPicker = true;
-            if (ui._clusterHoverExitTimer) {
-                clearTimeout(ui._clusterHoverExitTimer);
-                ui._clusterHoverExitTimer = null;
-            }
-            if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
-            clearCloseAutoCancel(ui);
-        };
-        picker.onmouseleave = (ev) => {
-            ui._isPointerInClusterPicker = false;
-            ui._clusterPickerLockPos = null;
-            const rel = ev && ev.relatedTarget;
-            if (rel && rel.closest && rel.closest('#tv-cluster-picker, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
-            const activeSelT = activeTicketOverride ?? ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
-            if (ui._activeClusterSelection && activeSelT != null) {
-                const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
-                sync(ui, activeSelT, origR);
-                requestAnimationFrame(() => syncClusterSideRail(ui, docRef));
-                return;
-            }
-            if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
-            ui._clusterHoverExitTimer = setTimeout(() => {
-                ui._clusterHoverExitTimer = null;
-                hideDesktopClusterPicker(ui);
-            }, 220);
-        };
 
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
         const accent = bundle.accent || (bundle.isBuy ? '#2962ff' : '#f23645');
@@ -1552,10 +1592,6 @@
         const roleTag = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isPending ? 'ORD' : '')));
         const activeRowT = activeTicketOverride != null ? String(activeTicketOverride) : (ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null);
 
-        const volHtml = bundle.isMixed
-            ? `<span style="display:inline-flex;border-radius:3px;overflow:hidden;font-size:10px;font-weight:700;"><span style="padding:1px 4px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:1px 4px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
-            : `<span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}</span>`;
-
         const dispBundle = actionBundle;
         const headerSum = (dispBundle.role === 'tp' || dispBundle.role === 'sl' || dispBundle.role === 'dyn')
             ? (() => {
@@ -1563,6 +1599,95 @@
                 return `${tot >= 0 ? '+' : '-'}$${Math.abs(tot).toFixed(2)}`;
             })()
             : (dispBundle.isPending ? `${dispBundle.count} Pending` : `${dispBundle.totalPnl >= 0 ? '+' : '-'}$${Math.abs(dispBundle.totalPnl).toFixed(2)}`);
+
+        picker._tvBundle = bundle;
+        picker._tvActionBundle = actionBundle;
+        picker._tvDocRef = docRef;
+        picker._tvActiveRowT = activeRowT;
+
+        picker.onmouseenter = () => {
+            ui._isPointerInClusterPicker = true;
+            if (ui._clusterHoverExitTimer) {
+                clearTimeout(ui._clusterHoverExitTimer);
+                ui._clusterHoverExitTimer = null;
+            }
+            if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+            clearCloseAutoCancel(ui);
+        };
+        picker.onmouseleave = (ev) => {
+            ui._isPointerInClusterPicker = false;
+            const rel = ev && ev.relatedTarget;
+            if (rel && rel.closest && rel.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
+            const curB = picker._tvBundle || bundle;
+            const activeSelT = picker._tvActiveRowT ?? activeTicketOverride ?? ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
+            if (ui._activeClusterSelection && activeSelT != null) {
+                const docNow = picker._tvDocRef || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+                const cvNow = (docNow && typeof ui._getMainChartPaneCanvas === 'function') ? ui._getMainChartPaneCanvas(docNow) : (docNow ? docNow.querySelector('canvas') : null);
+                const cvR = cvNow && cvNow.getBoundingClientRect ? cvNow.getBoundingClientRect() : null;
+                const ifN = ui.widget && ui.widget._iFrame;
+                const ifR = ifN && ifN.getBoundingClientRect ? ifN.getBoundingClientRect() : { left: 0, top: 0 };
+                if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY) && cvR) {
+                    ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
+                    const lx = ev.clientX - (ifR.left + cvR.left);
+                    const ly = ev.clientY - (ifR.top + cvR.top);
+                    if (isInOrderCorridor(ui, activeSelT, lx, ly)) {
+                        ui.isMouseOverChart = true;
+                        ui._latchedGraceUntil = Date.now() + 500;
+                        if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                        if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                        const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
+                        sync(ui, activeSelT, origR);
+                        return;
+                    }
+                }
+                const origR = ui._hoveredOrderOrigRect || ui._hoveredClusterAnchorRect;
+                sync(ui, activeSelT, origR);
+                if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
+                ui._clusterHoverExitTimer = setTimeout(() => {
+                    ui._clusterHoverExitTimer = null;
+                    if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
+                    if (ui._hoveredOrderTicket != null && ui._hoveredClusterKey === curB.key) return;
+                    hideDesktopClusterPicker(ui);
+                }, 260);
+                return;
+            }
+            if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
+            ui._clusterHoverExitTimer = setTimeout(() => {
+                ui._clusterHoverExitTimer = null;
+                if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
+                hideDesktopClusterPicker(ui);
+            }, 240);
+        };
+
+        const structKey = `${bundle.key}:${curFilter}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}`;
+        if (picker.style.display !== 'none' && picker._tvStructKey === structKey) {
+            const sumEl = picker.querySelector('#tv-cp-sum');
+            if (sumEl) sumEl.textContent = headerSum;
+            const editBtn = picker.querySelector('#tv-cp-edit-cur');
+            if (editBtn) editBtn.style.display = activeRowT ? 'inline-flex' : 'none';
+            picker.querySelectorAll('.tv-cp-row').forEach((rEl) => {
+                const rt = String(rEl.getAttribute('data-ticket') || '');
+                const mem = filteredMembers.find(x => String(x.ticket) === rt);
+                if (!mem) return;
+                const p = mem.pos || {};
+                const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
+                const memColor = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
+                const isAct = activeRowT != null && rt === activeRowT;
+                rEl.style.border = isAct ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
+                rEl.style.background = isAct ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
+                const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
+                const subEl = rEl.querySelector('.tv-cp-sub');
+                const valEl = rEl.querySelector('.tv-cp-val');
+                if (subEl) subEl.textContent = meta.sub;
+                if (valEl) { valEl.textContent = meta.val; valEl.style.color = meta.valCol; }
+            });
+            return;
+        }
+        picker._tvStructKey = structKey;
+
+        const volHtml = bundle.isMixed
+            ? `<span style="display:inline-flex;border-radius:3px;overflow:hidden;font-size:10px;font-weight:700;"><span style="padding:1px 4px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:1px 4px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
+            : `<span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}</span>`;
 
         const tabStyle = (k, col) => {
             const on = curFilter === k;
@@ -1594,8 +1719,8 @@
                         <span style="height:100%;padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                         <span style="font-size:9px;color:${memColor};line-height:1;">${symDot}</span>
                         <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;">#${shortT}</span>
-                        <span style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
-                        <span style="margin-left:auto;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
+                        <span class="tv-cp-sub" style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.sub}</span>
+                        <span class="tv-cp-val" style="margin-left:auto;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val}</span>
                     </button>
                     <button type="button" class="tv-cp-x" data-ticket="${rawT}" title="Close / Remove #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:${mutedCol};font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">&#10005;</button>
                 </div>
@@ -1615,16 +1740,21 @@
             </div>`
             : '';
 
-        const editBtnHtml = activeRowT
-            ? `<button id="tv-cp-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Edit</button>`
-            : `<button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Fan Out</button>`;
+        const editBtnHtml = `
+            <button id="tv-cp-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${activeRowT ? 'inline-flex' : 'none'};align-items:center;">Edit</button>
+            <button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Fan Out</button>
+        `;
 
+        const prevLeft = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.left)) ? ui._clusterPickerLockPos.left : -9999;
+        const prevTop = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.top)) ? ui._clusterPickerLockPos.top : -9999;
         picker.style.cssText = `
             position: fixed;
-            left: -9999px;
-            top: -9999px;
-            min-width: 256px;
-            max-width: 310px;
+            left: ${prevLeft}px;
+            top: ${prevTop}px;
+            width: max-content;
+            min-width: 276px;
+            max-width: 348px;
+            box-sizing: border-box;
             z-index: 10046;
             display: flex;
             flex-direction: column;
@@ -1643,7 +1773,7 @@
                 <span style="display:flex;align-items:center;gap:5px;font-weight:700;">
                     ${volHtml}
                     <span>&#215;${dispBundle.count}${roleTag ? ' ' + roleTag : ''}</span>
-                    <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
+                    <span id="tv-cp-sum" style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
                 </span>
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;">
                     ${editBtnHtml}
@@ -1670,6 +1800,7 @@
                 sb.onclick = () => {
                     const dir = sb.getAttribute('data-dir') || 'all';
                     const subB = subsetClusterBundle(bundle, dir) || bundle;
+                    ui._activeClusterSelection = null;
                     hideDesktopClusterPicker(ui);
                     if (typeof ui._queueClusterActionConfirm === 'function') {
                         ui._queueClusterActionConfirm(subB, 0, subB.leaderAdapter);
@@ -1683,19 +1814,20 @@
             tb.onclick = () => {
                 ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
                 ui._isPointerInClusterPicker = true;
-                renderDesktopClusterPicker(ui, bundle, adapter, docRef, activeTicketOverride);
+                renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride);
             };
         });
 
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
-        const pw = picker.offsetWidth || 256;
-        const ph = picker.offsetHeight || 160;
+        const pRectMeas = picker.getBoundingClientRect();
+        const pw = (pRectMeas && pRectMeas.width > 0) ? Math.round(pRectMeas.width) : (picker.offsetWidth || 276);
+        const ph = (pRectMeas && pRectMeas.height > 0) ? Math.round(pRectMeas.height) : (picker.offsetHeight || 160);
         let left;
         let top;
-        if (ui._isPointerInClusterPicker && ui._clusterPickerLockPos) {
-            left = ui._clusterPickerLockPos.left;
-            top = ui._clusterPickerLockPos.top;
+        if (ui._clusterPickerLockPos) {
+            left = Math.max(8, Math.min(vw - pw - 8, ui._clusterPickerLockPos.left));
+            top = Math.max(8, Math.min(vh - ph - 12, ui._clusterPickerLockPos.top));
         } else {
             left = bundle.isLeftSide ? (pillRight + 8) : (pillLeft - pw - 8);
             if (left < originLeft + 8) left = Math.min(vw - pw - 8, pillRight + 8);
@@ -1703,7 +1835,7 @@
             top = pillTop - 6;
             if (top + ph > vh - 12) top = Math.max(8, vh - ph - 12);
             if (top < 8) top = 8;
-            if (ui._isPointerInClusterPicker) ui._clusterPickerLockPos = { left, top };
+            if (ui._isPointerInClusterPicker || ui._activeClusterSelection) ui._clusterPickerLockPos = { left, top };
         }
         picker.style.left = `${Math.round(left)}px`;
         picker.style.top = `${Math.round(top)}px`;
@@ -1711,7 +1843,7 @@
         const activateMember = (mem, { openEditor = false } = {}) => {
             if (!mem || !mem.data) return;
             ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
-            if (ui._isPointerInClusterPicker && !ui._clusterPickerLockPos) {
+            if (!ui._clusterPickerLockPos) {
                 ui._clusterPickerLockPos = { left: Math.round(left), top: Math.round(top) };
             }
             if (String(ui._hoveredOrderTicket || '') !== String(mem.ticket)) {
@@ -1724,6 +1856,7 @@
             }
             if (openEditor) {
                 ui._isPointerInClusterPicker = false;
+                ui._activeClusterSelection = null;
                 ui._clusterPickerLockPos = null;
                 hideDesktopClusterPicker(ui);
                 const r = String(bundle.role || 'pos');
@@ -1750,7 +1883,6 @@
                 if (!mem) return;
                 const alreadySel = String(ui._hoveredOrderTicket || '') === String(mem.ticket);
                 ui._isPointerInClusterPicker = false;
-                ui._clusterPickerLockPos = null;
                 activateMember(mem, { openEditor: alreadySel });
             };
         });
@@ -1758,15 +1890,17 @@
             xBtn.onclick = () => {
                 const memTicket = xBtn.getAttribute('data-ticket');
                 const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                ui._activeClusterSelection = null;
                 hideDesktopClusterPicker(ui);
                 if (mem) _removeSingleClusterMember(ui, bundle, mem);
             };
         });
 
         const btnEditCur = picker.querySelector('#tv-cp-edit-cur');
-        if (btnEditCur && activeRowT) {
+        if (btnEditCur) {
             btnEditCur.onclick = () => {
-                const mem = bundle.members.find(x => String(x.ticket) === activeRowT);
+                const curAct = picker._tvActiveRowT != null ? String(picker._tvActiveRowT) : (ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '');
+                const mem = curAct ? bundle.members.find(x => String(x.ticket) === curAct) : null;
                 if (mem) activateMember(mem, { openEditor: true });
             };
         }
@@ -1774,7 +1908,11 @@
         if (btnFan) {
             btnFan.onclick = () => {
                 ui._tvExpandedClusterKey = bundle.key;
+                ui._activeClusterSelection = null;
                 hideDesktopClusterPicker(ui);
+                if (typeof ui._applyChartHoverState === 'function' && ui._hoveredOrderTicket != null) {
+                    ui._applyChartHoverState(null, null, docRef, null);
+                }
                 layoutOverlappingChartLines(ui);
                 refreshOrderGroupHighlight(ui, docRef);
             };
@@ -1782,6 +1920,7 @@
         const btnCloseAll = picker.querySelector('#tv-cp-closeall');
         if (btnCloseAll) {
             btnCloseAll.onclick = () => {
+                ui._activeClusterSelection = null;
                 hideDesktopClusterPicker(ui);
                 if (typeof ui._queueClusterActionConfirm === 'function') {
                     ui._queueClusterActionConfirm(actionBundle, 0, actionBundle.leaderAdapter);
@@ -2218,7 +2357,8 @@
                 if (rail) rail.style.display = 'none';
                 return;
             }
-            const isolateTarget = ui._hoveredOrderTicket ?? ((ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket) || ui._draggingTargetTicket || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket) || null);
+            const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
+            const isolateTarget = editTicket ?? ui._hoveredOrderTicket ?? ((ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket) || ui._draggingTargetTicket || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.ticket) || null);
             const entries = isolateTarget != null
                 ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || ui._isDraftGroupEntry(d))
                 : allEntries;
@@ -5410,9 +5550,15 @@
                 }
                 return;
             }
+            const autoClosePend = isAutoCancelCloseConfirm(ui);
+            if (ui._pendingTargetConfirm && !autoClosePend) {
+                ui._clearOrderHoverDwell();
+                hideDesktopClusterPicker(ui);
+                return;
+            }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
-                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-cluster-side-rail, #tv-expanded-cluster-bar'));
+                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-cp-close-menu, #tv-cluster-side-rail, #tv-expanded-cluster-bar'));
                 if (overFloating) {
                     clearCloseAutoCancel(ui);
                     if (ui._clusterHoverExitTimer) {
@@ -5421,13 +5567,7 @@
                     }
                     return;
                 }
-                if (ui._hoveredClusterKey != null && !ui._clusterHoverExitTimer) {
-                    ui._clusterHoverExitTimer = setTimeout(() => {
-                        ui._clusterHoverExitTimer = null;
-                        hideDesktopClusterPicker(ui);
-                    }, 240);
-                }
-                const autoClose = isAutoCancelCloseConfirm(ui);
+                const autoClose = autoClosePend;
                 if (ui._pendingTargetConfirm && !autoClose) {
                     return;
                 }
@@ -5441,9 +5581,17 @@
                     if (corrTicket != null && r0 && e.clientX >= r0.left && e.clientX <= r0.right + rightAllow && e.clientY >= r0.top && e.clientY <= r0.bottom && isInOrderCorridor(ui, corrTicket, e.clientX - r0.left, e.clientY - r0.top)) {
                         clearCloseAutoCancel(ui);
                         ui._clearOrderHoverExit();
+                        if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
                         return;
                     }
                 } catch (_) {}
+                if (ui._hoveredClusterKey != null && !ui._isPointerInClusterPicker && !ui._clusterHoverExitTimer) {
+                    ui._clusterHoverExitTimer = setTimeout(() => {
+                        ui._clusterHoverExitTimer = null;
+                        if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
+                        hideDesktopClusterPicker(ui);
+                    }, 240);
+                }
                 if (autoClose) {
                     scheduleCloseAutoCancel(ui, 180);
                 }
@@ -5576,6 +5724,7 @@
                 if (!ui._clusterHoverExitTimer) {
                     ui._clusterHoverExitTimer = setTimeout(() => {
                         ui._clusterHoverExitTimer = null;
+                        if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
                         hideDesktopClusterPicker(ui);
                     }, 240);
                 }
@@ -5722,7 +5871,7 @@
                         const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 380 : 260;
                         ui._orderHoverExitTimer = setTimeout(() => {
                             ui._orderHoverExitTimer = null;
-                            if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
+                            if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
                             ui._applyChartHoverState(null, null, iframeDoc, null);
                         }, exitGraceMs);
                     }
@@ -5784,7 +5933,8 @@
         const hoverTicket = ui._hoveredOrderTicket != null ? ui._hoveredOrderTicket : null;
         const focusedTicket = multi ? ui._focusedOrderTicket : null;
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-        const isolateTarget = hoverTicket ?? dragActiveTicket ?? null;
+        const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
+        const isolateTarget = editTicket ?? hoverTicket ?? dragActiveTicket ?? null;
         const isolateExists = isolateTarget != null && entries.some(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget));
         if (isolateExists) {
             if (!ui._activeClusterSelection) hideDesktopClusterPicker(ui);
@@ -6013,6 +6163,8 @@
         ensureConfirmCardCss,
         syncClusterSideRail,
         hideClusterSideRail,
+        hideDesktopClusterPicker,
+        shouldKeepHoverAlive,
         sumClusterTargetPnl,
         formatClusterLabel,
         formatClusterQty,

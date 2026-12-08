@@ -1692,16 +1692,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         window.TVHoverPriceScale.scheduleCloseAutoCancel(this, 180);
                         return;
                     }
-                    if (this._isDraggingTargetLine || (this._posDragSession && this._posDragSession.activated) || this._pendingTargetConfirm) return;
-                    if (this._hoverScaleState && this._hoverScaleState.isExpanded) {
+                    if (this._isPointerInClusterPicker || this._isDraggingTargetLine || (this._posDragSession && this._posDragSession.activated) || this._pendingTargetConfirm) return;
+                    if ((this._hoverScaleState && this._hoverScaleState.isExpanded) || this._hoveredOrderTicket != null || this._activeClusterSelection || this._hoveredClusterKey != null) {
                         if (!this._orderHoverExitTimer) {
+                            const exitDelay = (this._hoverScaleState && this._hoverScaleState.isExpanded) ? 380 : 280;
                             this._orderHoverExitTimer = setTimeout(() => {
                                 this._orderHoverExitTimer = null;
-                                if (this.isMouseOverChart || this._touchHoverPinned || this._pendingTargetConfirm || this._isDraggingTargetLine || (this._posDragSession && this._posDragSession.activated)) return;
+                                const keepAlive = Boolean(window.TVHoverPriceScale && typeof window.TVHoverPriceScale.shouldKeepHoverAlive === 'function' && window.TVHoverPriceScale.shouldKeepHoverAlive(this));
+                                if (this.isMouseOverChart || this._isPointerInClusterPicker || keepAlive || this._touchHoverPinned || this._pendingTargetConfirm || this._isDraggingTargetLine || (this._posDragSession && this._posDragSession.activated)) return;
+                                this._activeClusterSelection = null;
                                 this._hoveredLineTarget = null;
                                 this._hideLineHoverProjection();
                                 this._applyChartHoverState(null, null, iframeDoc);
-                            }, 380);
+                            }, exitDelay);
                         }
                         return;
                     }
@@ -9305,6 +9308,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
+            this._activeClusterSelection = null;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
+                window.TVHoverPriceScale.hideDesktopClusterPicker(this);
+            }
             const bar = document.getElementById('tv-target-confirm-bar');
             const input = bar ? bar.querySelector('#tv-target-price-input') : null;
             const rrInput = bar ? bar.querySelector('#tv-target-rr-input') : null;
@@ -9816,6 +9823,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
+            this._activeClusterSelection = null;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
+                window.TVHoverPriceScale.hideDesktopClusterPicker(this);
+            }
             if (!(renderOpts && renderOpts.skipNotifyPanel) && window.TVBrokerPanel && typeof window.TVBrokerPanel.onChartPendingEditChanged === 'function') {
                 try { window.TVBrokerPanel.onChartPendingEditChanged(pending); } catch (_) {}
             }
