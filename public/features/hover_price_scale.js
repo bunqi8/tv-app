@@ -1106,20 +1106,70 @@
         return false;
     }
 
-    function computeOrderLineLoc(adapter, availW, totalW) {
+    function isAutoCancelCloseConfirm(ui) {
+        const p = ui && ui._pendingTargetConfirm;
+        if (!p || p.status !== 'idle') return false;
+        return Boolean(
+            p.actionType === 'close_position' ||
+            p.actionType === 'cancel_order' ||
+            (p.actionType !== 'edit_both' && p.actionType !== 'edit_pending_order' && p.mode === 'confirm' && p.nextPrice === 0)
+        );
+    }
+
+    function clearCloseAutoCancel(ui) {
+        if (ui && ui._closeConfirmAutoCancelTimer) {
+            clearTimeout(ui._closeConfirmAutoCancelTimer);
+            ui._closeConfirmAutoCancelTimer = null;
+        }
+    }
+
+    function scheduleCloseAutoCancel(ui, delayMs = 180) {
+        if (!ui || !isAutoCancelCloseConfirm(ui)) {
+            clearCloseAutoCancel(ui);
+            return;
+        }
+        if (ui._hoveringCloseActions || ui._touchHoverPinned) return;
+        if (ui._closeConfirmAutoCancelTimer) return;
+        ui._closeConfirmAutoCancelTimer = setTimeout(() => {
+            ui._closeConfirmAutoCancelTimer = null;
+            if (!ui || ui._hoveringCloseActions || ui._touchHoverPinned || !isAutoCancelCloseConfirm(ui)) return;
+            const cur = ui._pendingTargetConfirm;
+            const isCloseOrCancel = cur && (cur.actionType === 'close_position' || cur.actionType === 'cancel_order');
+            if (typeof ui._dismissTargetConfirmBar === 'function') {
+                ui._dismissTargetConfirmBar({ revert: !isCloseOrCancel });
+            }
+            if (!ui.isMouseOverChart && typeof ui._applyChartHoverState === 'function') {
+                ui._hoveredLineTarget = null;
+                if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                ui._applyChartHoverState(null, null, null, null);
+            }
+        }, delayMs);
+    }
+
+    function computeOrderLineLoc(adapter, availW, totalW, renderer = null) {
+        const mgr = (renderer && renderer._tvGroupMgr) || window.TradeUI;
+        const lineAd = renderer && renderer._tvLineAdapter;
+        const pend = mgr && mgr._pendingTargetConfirm;
+        let rightGapShift = 0;
+        if (pend && pend._shiftRightPx > 0 && lineAd && (pend._shiftLineObj === lineAd || (pend._shiftLineObj && pend._shiftLineObj._line === adapter))) {
+            rightGapShift = Number(pend._shiftRightPx) || 0;
+        }
         const rem = availW - totalW;
         const unit = adapter && typeof adapter.getLineLengthUnit === 'function' ? adapter.getLineLengthUnit() : 'pixel';
         const len = adapter && typeof adapter.getLineLength === 'function' ? Number(adapter.getLineLength()) : 16;
         if (unit === 'percentage') {
-            const dist = Math.max((len / 100) * availW, 1);
+            const dist = Math.max((len / 100) * availW, 1) + rightGapShift;
             const right = Math.round(availW - Math.min(rem, dist));
+            if (lineAd) lineAd._tvAppliedShiftPx = rightGapShift;
             return { left: right - totalW, right };
         }
         if (len < 0) {
             const left = Math.round(Math.min(rem, -len));
+            if (lineAd) lineAd._tvAppliedShiftPx = 0;
             return { left, right: left + totalW };
         }
-        const right = Math.round(availW - Math.min(rem, len));
+        const right = Math.round(availW - Math.min(rem, len + rightGapShift));
+        if (lineAd) lineAd._tvAppliedShiftPx = rightGapShift;
         return { left: right - totalW, right };
     }
 
@@ -1221,7 +1271,7 @@
                 const closeW = isOrder ? this._cancelButtonWidth() : this._closeButtonWidth();
                 const totalW = qtyW + bodyW + revW + closeW;
                 if (!(totalW > 0)) return;
-                const { left, right } = computeOrderLineLoc(la, availW, totalW);
+                const { left, right } = computeOrderLineLoc(la, availW, totalW, this);
                 const centerY = Math.round(this._data.points[0].y);
                 const top = Math.round(centerY - (h + 1) / 2);
                 const rad = Math.min(4, Math.floor((h - 1) / 2));
@@ -2070,7 +2120,13 @@
             }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
-                if (ui._pendingTargetConfirm || (e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection'))) {
+                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection'));
+                if (overFloating) {
+                    clearCloseAutoCancel(ui);
+                    return;
+                }
+                const autoClose = isAutoCancelCloseConfirm(ui);
+                if (ui._pendingTargetConfirm && !autoClose) {
                     return;
                 }
                 try {
@@ -2079,11 +2135,16 @@
                         : (iframeDoc ? iframeDoc.querySelector('canvas') : null);
                     const r0 = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
                     const rightAllow = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 90 : 0;
-                    if (ui._hoveredOrderTicket != null && r0 && e.clientX >= r0.left && e.clientX <= r0.right + rightAllow && e.clientY >= r0.top && e.clientY <= r0.bottom && isInOrderCorridor(ui, ui._hoveredOrderTicket, e.clientX - r0.left, e.clientY - r0.top)) {
+                    const corrTicket = autoClose ? ui._pendingTargetConfirm.ticket : ui._hoveredOrderTicket;
+                    if (corrTicket != null && r0 && e.clientX >= r0.left && e.clientX <= r0.right + rightAllow && e.clientY >= r0.top && e.clientY <= r0.bottom && isInOrderCorridor(ui, corrTicket, e.clientX - r0.left, e.clientY - r0.top)) {
+                        clearCloseAutoCancel(ui);
                         ui._clearOrderHoverExit();
                         return;
                     }
                 } catch (_) {}
+                if (autoClose) {
+                    scheduleCloseAutoCancel(ui, 180);
+                }
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
                 ui._hoveredLineTarget = null;
@@ -2230,9 +2291,20 @@
             const nextStealthKey = foundStealthTarget ? `${foundStealthTarget.ticket}:${foundStealthTarget.field}` : '';
             const curStealthKey = ui._hoveredStealthTarget ? `${ui._hoveredStealthTarget.ticket}:${ui._hoveredStealthTarget.field}` : '';
 
+            if (isAutoCancelCloseConfirm(ui)) {
+                const closeTicket = ui._pendingTargetConfirm.ticket;
+                if (String(foundTicket) === String(closeTicket) || isInOrderCorridor(ui, closeTicket, localX, localY)) {
+                    clearCloseAutoCancel(ui);
+                } else {
+                    scheduleCloseAutoCancel(ui, 180);
+                }
+            } else {
+                clearCloseAutoCancel(ui);
+            }
+
             if (foundTicket == null && foundStealthTarget == null) {
                 ui._clearOrderHoverDwell();
-                if (ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) {
+                if ((ui._pendingTargetConfirm && !isAutoCancelCloseConfirm(ui)) || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) {
                     ui._clearOrderHoverExit();
                     return;
                 }
@@ -2448,6 +2520,9 @@
         computeExpandedPriceRange,
         patchRoundedCardRenderer,
         isCardHoveredForClose,
+        isAutoCancelCloseConfirm,
+        scheduleCloseAutoCancel,
+        clearCloseAutoCancel,
         collectOrderScalePrices,
         handleChartTouchTap,
         positionCompactConfirmBar,

@@ -442,12 +442,16 @@
         if (!(info.lastClosePx > 0)) return '';
         const dec = ui._getSymbolDecimals(pos.symbol);
         const pxStr = info.lastClosePx.toFixed(dec);
-        const bg = info.isFavored ? '#d97706' : '#0284c7';
+        const isDark = Boolean(ui && ui.getTheme && ui.getTheme().isDark);
+        const fg = info.isFavored ? (isDark ? '#fbbf24' : '#d97706') : (isDark ? '#38bdf8' : '#0284c7');
+        const bg = info.isFavored
+            ? (isDark ? 'rgba(217,119,6,0.16)' : 'rgba(217,119,6,0.10)')
+            : (isDark ? 'rgba(2,132,199,0.16)' : 'rgba(2,132,199,0.08)');
         const label = info.isFavored ? `${ICON_MKT_SVG}Last` : `${ICON_CANDLE_SVG}Last Close`;
         const title = info.isFavored
             ? `Favored Market (${info.exitRef.toFixed(dec)} vs Last Close ${pxStr}): click to close instantly at discount/favored Market`
             : `Exit via Limit TP at Last Close (${pxStr})`;
-        return `<button id="tv-target-confirm-close-last-close" type="button" title="${title}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 8px;background:${bg};color:#fff;font-size:10px;font-weight:800;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
+        return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
     }
 
     function syncDraftEntryLine(ui, data, line, fallbackOrd, commitMove = false) {

@@ -1688,6 +1688,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (isRecentTouch(e) || this._touchHoverPinned) return;
                     this.isMouseOverChart = false;
                     this._clearOrderHoverDwell();
+                    if (this._pendingTargetConfirm && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.isAutoCancelCloseConfirm === 'function' && window.TVHoverPriceScale.isAutoCancelCloseConfirm(this)) {
+                        window.TVHoverPriceScale.scheduleCloseAutoCancel(this, 180);
+                        return;
+                    }
                     if (this._isDraggingTargetLine || (this._posDragSession && this._posDragSession.activated) || this._pendingTargetConfirm) return;
                     if (this._hoverScaleState && this._hoverScaleState.isExpanded) {
                         if (!this._orderHoverExitTimer) {
@@ -9683,7 +9687,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if ((pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') && pending.data && pending.data.dynSlLine) {
                 anchorLine = pending.data.dynSlLine;
             }
-            const coords = this._getConfirmBarAnchor(anchorLine, hasBar ? bar : actionsEl, { dock: true, dockGap: 5 });
+            const coords = this._getConfirmBarAnchor(anchorLine, hasBar ? bar : actionsEl, { dock: true, dockGap: hasBar ? 5 : 4, matchCardHeight: !hasBar });
             if (coords && coords.hidden) {
                 if (bar.style.visibility !== 'hidden') bar.style.visibility = 'hidden';
                 if (actionsEl && actionsEl.style.visibility !== 'hidden') actionsEl.style.visibility = 'hidden';
@@ -9697,7 +9701,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
             if (coords) {
-                const hPx = `${Math.max(25, coords.lineH || 26)}px`;
+                const hPx = `${hasBar ? Math.max(25, coords.lineH || 26) : Math.max(18, Math.round(coords.lineH || 21))}px`;
                 const isDarkPos = Boolean(this.getTheme && this.getTheme().isDark);
                 const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
                 const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
@@ -9707,17 +9711,23 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
                 if (hasActions && !hasBar) {
                     const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
-                    const actW = (actRect && actRect.width > 0) ? actRect.width : 48;
+                    const actW = (actRect && actRect.width > 0) ? actRect.width : 32;
                     const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
                     const minLeft = coords.minLeft || 6;
                     const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
-                    // Dock directly next to the card's right-side × button unless off-viewport on the right
-                    const fitsRightOfCross = hasBadge && ((coords.badgeRight + 5 + actW) <= winRight);
+                    const shiftPx = Number(pending._shiftRightPx || 0);
+                    const appliedShift = Number((anchorLine && anchorLine._tvAppliedShiftPx) || 0);
+                    // Place confirm buttons right next to × (in the opened gap between × and the Y-axis price)
+                    const effBadgeRight = (shiftPx > 0 && appliedShift !== shiftPx)
+                        ? (coords.badgeRight - shiftPx)
+                        : coords.badgeRight;
+                    const targetRightX = Math.round(effBadgeRight + 4);
+                    const fitsRightOfCross = hasBadge && ((targetRightX + actW) <= winRight);
                     const fitsLeft = hasBadge && !fitsRightOfCross && ((coords.badgeLeft - actW - 5) >= minLeft);
                     const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
                     const actLeft = hasBadge
                         ? (fitsRightOfCross
-                            ? Math.round(coords.badgeRight + 5)
+                            ? targetRightX
                             : (fitsLeft
                                 ? Math.round(coords.badgeLeft - actW - 5)
                                 : Math.round(Math.max(minLeft, winRight - actW))))
@@ -9727,7 +9737,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'height', hPx);
                     setIf(actionsEl, 'bottom', 'auto');
                     setIf(actionsEl, 'transform', 'none');
-                    setIf(actionsEl, 'borderRadius', '8px');
+                    setIf(actionsEl, 'borderRadius', '4px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
                     setIf(actionsEl, 'borderLeft', `1px solid ${actBorderC}`);
                     setIf(actionsEl, 'flexDirection', fitsRightOfCross ? 'row-reverse' : 'row');
@@ -9928,13 +9938,46 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 bar.dataset.borderColor = activeBorderColor;
                 bar.dataset.draftIndKey = '';
             }
-            if (actionsEl.dataset) actionsEl.dataset.borderColor = activeBorderColor;
+            if (!document.getElementById('tv-confirm-card-css')) {
+                const cardCss = document.createElement('style');
+                cardCss.id = 'tv-confirm-card-css';
+                cardCss.textContent = `
+                    #tv-target-confirm-actions.tv-confirm-card-ui button { transition: background 0.14s ease, color 0.14s ease; }
+                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-apply:hover { background: #f23645 !important; color: #ffffff !important; }
+                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-close-last-close[data-card-tone="sky"]:hover { background: #0284c7 !important; color: #ffffff !important; }
+                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-close-last-close[data-card-tone="amber"]:hover { background: #d97706 !important; color: #ffffff !important; }
+                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-remove-both-sl-btn:hover { background: #f23645 !important; color: #ffffff !important; }
+                `;
+                document.head.appendChild(cardCss);
+            }
+            actionsEl.onmouseenter = () => {
+                this._hoveringCloseActions = true;
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.clearCloseAutoCancel === 'function') {
+                    window.TVHoverPriceScale.clearCloseAutoCancel(this);
+                }
+            };
+            actionsEl.onmouseleave = () => {
+                this._hoveringCloseActions = false;
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.isAutoCancelCloseConfirm === 'function' && window.TVHoverPriceScale.isAutoCancelCloseConfirm(this)) {
+                    window.TVHoverPriceScale.scheduleCloseAutoCancel(this, 180);
+                }
+            };
+            const isCloseSideBuy = String(((curOrd || curPos || {}).type) || 'BUY').toUpperCase().includes('BUY');
+            const cardMatchColor = (isClosePos || isCancelOrder)
+                ? (isCloseSideBuy ? '#2962ff' : '#f23645')
+                : ((isDynActive || isDynLineEdit) ? '#8b5cf6' : (pending.isTpEdit ? '#089981' : '#f97316'));
+            const isCardMatchedClose = Boolean(isDestructive && !isErr && pending.status === 'idle');
+            const actToneColor = isCardMatchedClose ? cardMatchColor : activeBorderColor;
+            if (actionsEl.dataset) actionsEl.dataset.borderColor = actToneColor;
+            actionsEl.classList.toggle('tv-confirm-card-ui', isCardMatchedClose);
+            const cardHairDivider = this._hexWithAlpha(cardMatchColor, isDark ? 0.36 : 0.28);
             const bgColor = isMktConfirm
                 ? (isDark ? 'rgba(43,30,8,0.96)' : 'rgba(255,251,235,0.97)')
                 : (isDark ? 'rgba(30,34,45,0.96)' : 'rgba(255,255,255,0.97)');
             const textColor = isDark ? '#d1d4dc' : '#131722';
             const mutedColor = isDark ? '#787b86' : '#6a6d78';
             const dividerColor = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+            const closeDivider = isCardMatchedClose ? cardHairDivider : dividerColor;
             const outerBorderColor = this._hexWithAlpha(activeBorderColor, isMktConfirm ? 0.85 : (isDark ? 0.70 : 0.48));
             const barHeight = 26;
 
@@ -9963,8 +10006,41 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             `;
             bar.style.cssText = `${baseCss} border-radius: 8px 0 0 8px; padding: 0 5px 0 6px; gap: 4px;`;
             bar.style.display = 'inline-flex';
-            actionsEl.style.cssText = `${baseCss} border-radius: 0 8px 8px 0;`;
+            actionsEl.style.cssText = isCardMatchedClose
+                ? `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10050;display:inline-flex;align-items:center;height:21px;padding:0;background:${isDark ? '#1e222d' : '#ffffff'};border:1px solid ${cardMatchColor};border-radius:4px;box-shadow:${isDark ? '0 1px 4px rgba(0,0,0,0.35)' : '0 1px 3px rgba(19,23,34,0.08)'};color:${textColor};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;line-height:1;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;overflow:hidden;`
+                : `${baseCss} border-radius: 0 8px 8px 0;`;
             actionsEl.style.display = 'inline-flex';
+
+            const applyCardCloseShift = () => {
+                if (!isCardMatchedClose) return;
+                let shiftLine = pending.lineObj;
+                if (shiftLine && shiftLine._line && shiftLine._line._removed) shiftLine = null;
+                if (!shiftLine && pending.data) {
+                    if (isClosePos) shiftLine = pending.data.posLine;
+                    else if (isCancelOrder) shiftLine = pending.data.line;
+                    else if (isDynLineEdit) shiftLine = pending.data.dynSlLine;
+                    else shiftLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
+                }
+                const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
+                if (!isLeftCard && shiftLine) {
+                    const mRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
+                    const needW = Math.ceil((mRect && mRect.width > 0) ? mRect.width : 30) + 4;
+                    if (pending._shiftLineObj && pending._shiftLineObj !== shiftLine) {
+                        const prevLine = pending._shiftLineObj;
+                        pending._shiftRightPx = 0;
+                        pending._shiftLineObj = null;
+                        this._forceLineRedraw(prevLine);
+                    }
+                    pending._shiftLineObj = shiftLine;
+                    pending._shiftRightPx = needW;
+                    this._forceLineRedraw(shiftLine);
+                } else if (pending._shiftLineObj) {
+                    const prevLine = pending._shiftLineObj;
+                    pending._shiftRightPx = 0;
+                    pending._shiftLineObj = null;
+                    this._forceLineRedraw(prevLine);
+                }
+            };
 
             const iconCheckSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
             const iconTrashSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>`;
@@ -10009,11 +10085,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const inlineErrBadge = isErr
                 ? `<span title="${errTitleSafe}" style="display:inline-flex;align-items:center;padding:0 6px;max-width:260px;overflow:hidden;text-overflow:ellipsis;color:#f23645;font-size:10px;font-weight:700;">! ${errDisplayTxt}</span>`
                 : '';
-            const renderActionPair = ({ confirmBg, confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
+            const renderActionPair = ({ confirmBg, confirmColor = '#fff', confirmPad = '0 9px', confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
                 const editBtnHtml = showEdit
                     ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
                     : '';
                 const effBg = isErr ? '#f23645' : confirmBg;
+                const effFg = isErr ? '#fff' : confirmColor;
                 const effTitle = isErr ? `Retry with current values (${errTitleSafe})` : confirmTitle;
                 const effContent = isErr
                     ? `${iconRetrySvg}<span style="margin-left:3px;font-size:10px;font-weight:800;">Retry</span>`
@@ -10031,7 +10108,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 actionsEl.innerHTML = `
                     ${cancelBtnHtml}
                     ${rejectLinkBtnHtml}${editBtnHtml}${extraActionHtml}${hiddenFallbackBtnHtml}
-                    <button id="tv-target-confirm-apply" type="button" title="${effTitle}" style="cursor:pointer;border:none;height:100%;padding:0 9px;background:${effBg};color:#fff;display:inline-flex;align-items:center;justify-content:center;">${effContent}</button>
+                    <button id="tv-target-confirm-apply" type="button" title="${effTitle}" style="cursor:pointer;border:none;height:100%;padding:${confirmPad};background:${effBg};color:${effFg};display:inline-flex;align-items:center;justify-content:center;">${effContent}</button>
                 `;
                 if (isErr && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.bindHiddenFallbackAction === 'function') {
                     window.TVDraftOrderModes.bindHiddenFallbackAction(this, actionsEl, pending);
@@ -10975,7 +11052,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (isClosePos || isCancelOrder) {
                 const lcActionHtml = (isClosePos && curPos && window.TVDraftOrderModes)
-                    ? window.TVDraftOrderModes.buildClosePosLastCloseActionHtml(this, curPos, dividerColor)
+                    ? window.TVDraftOrderModes.buildClosePosLastCloseActionHtml(this, curPos, closeDivider)
                     : '';
                 if (isErr) {
                     bar.innerHTML = `${inlineErrBadge}`;
@@ -10984,17 +11061,28 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     bar.style.display = 'none';
                 }
                 renderActionPair({
-                    confirmBg: '#f23645',
+                    confirmBg: isCardMatchedClose ? (isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)') : '#f23645',
+                    confirmColor: isCardMatchedClose ? '#f23645' : '#fff',
+                    confirmPad: isCardMatchedClose ? '0 7px' : '0 9px',
                     confirmSvg: iconTrashSvg,
                     confirmTitle: isClosePos ? 'Confirm Close Position at Market' : 'Confirm Cancel Order',
                     undoTitle: 'Keep position / Dismiss',
                     hideUndo: !isErr,
                     extraActionHtml: lcActionHtml
                 });
+                applyCardCloseShift();
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
                 this._refreshOrderGroupHighlight();
                 this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(() => {
+                        if (this._pendingTargetConfirm === pending) {
+                            this._positionTargetConfirmBar(bar, pending);
+                            this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
+                        }
+                    });
+                }
                 const btnApply = queryBoth('#tv-target-confirm-apply');
                 const btnCancel = queryBoth('#tv-target-confirm-cancel');
                 const btnCloseLastClose = queryBoth('#tv-target-confirm-close-last-close');
@@ -11063,7 +11151,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const curHardSlVal = Number((curPos && curPos.sl) || 0);
             const showHardSlRemovalBtn = Boolean(isRemovingDynSl && curHardSlVal > 0 && pending.mode === 'confirm' && !isSending && !isDone && !isErr);
             const removeBothActionHtml = showHardSlRemovalBtn
-                ? `<button id="tv-remove-both-sl-btn" type="button" title="Remove both Dynamic SL and Hard MT5 SL" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 8px;background:${isDark ? 'rgba(242,54,69,0.16)' : 'rgba(242,54,69,0.09)'};color:#f23645;font-size:10px;font-weight:800;display:inline-flex;align-items:center;white-space:nowrap;">+ Hard SL</button>`
+                ? `<button id="tv-remove-both-sl-btn" type="button" title="Remove both Dynamic SL and Hard MT5 SL" style="cursor:pointer;border:none;border-left:1px solid ${closeDivider};height:100%;padding:0 7px;background:${isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)'};color:#f23645;font-size:10px;font-weight:700;display:inline-flex;align-items:center;white-space:nowrap;">+ Hard SL</button>`
                 : '';
 
             const dynControlsHtml = buildDynControlsHtml(true);
@@ -11089,7 +11177,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 ? (showHardSlRemovalBtn ? 'Remove Dynamic SL only' : 'Confirm Remove')
                 : (isDynActive ? 'Arm Dynamic SL' : (pending.prevPrice > 0 ? 'Confirm Update' : 'Confirm Set'));
             renderActionPair({
-                confirmBg: isDestructive ? '#f23645' : (marketHintCheck ? '#d97706' : badgeColor),
+                confirmBg: isDestructive ? (isCardMatchedClose ? (isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)') : '#f23645') : (marketHintCheck ? '#d97706' : badgeColor),
+                confirmColor: (isDestructive && isCardMatchedClose) ? '#f23645' : '#fff',
+                confirmPad: (isDestructive && isCardMatchedClose) ? '0 7px' : '0 9px',
                 confirmSvg: isDestructive ? iconTrashSvg : iconCheckSvg,
                 confirmTitle: confirmBtnTitle,
                 undoTitle: 'Undo / Discard modification (Esc)',
@@ -11097,6 +11187,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 hideUndo: isDestructive && !isErr,
                 extraActionHtml: removeBothActionHtml
             });
+            applyCardCloseShift();
             this._positionTargetConfirmBar(bar, pending);
             this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
             if (typeof requestAnimationFrame === 'function') {
@@ -11494,6 +11585,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _dismissTargetConfirmBar({ revert = true, skipNotifyPanel = false } = {}) {
             this._isDraggingTargetLine = false;
             this._draggingTargetTicket = null;
+            this._hoveringCloseActions = false;
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.clearCloseAutoCancel === 'function') {
+                window.TVHoverPriceScale.clearCloseAutoCancel(this);
+            }
             this._stopConfirmAnchorTracker();
             this._hideRRGuides();
             if (this._confirmAutoHideTimer) {
@@ -11501,7 +11596,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._confirmAutoHideTimer = null;
             }
             const pending = this._pendingTargetConfirm;
+            const unshiftLine = pending && pending._shiftLineObj ? pending._shiftLineObj : null;
+            if (pending) {
+                pending._shiftRightPx = 0;
+                pending._shiftLineObj = null;
+            }
             this._pendingTargetConfirm = null;
+            if (unshiftLine) {
+                unshiftLine._tvAppliedShiftPx = 0;
+                this._forceLineRedraw(unshiftLine);
+            }
             const bar = document.getElementById('tv-target-confirm-bar');
             if (bar) bar.remove();
             const actionsEl = document.getElementById('tv-target-confirm-actions');
