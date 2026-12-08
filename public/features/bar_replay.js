@@ -1,9 +1,9 @@
 /**
- * Universal TradingView-Style Bar Replay Engine
- * - Works on ANY chart & ANY timeframe (even outside Paper Mode, locking live broker orders).
- * - Uses smallest available timeframe (1m Parquet/API -> 5m -> chart TF + OHLC ticks fallback)
- *   to animate candles smoothly & trigger Paper SL/TP/pending orders chronologically.
- * - Zero future candle leakage across pan/zoom & timeframe switches via TVBarReplayBridge in datafeed.js.
+ * Universal TradingView-Style Bar Replay Engine & Native UI
+ * - Matches TradingView's Desktop & Mobile Bar Replay layout, header icon/tooltip, and SVGs.
+ * - Live vertical blue cut line + dimmed future preview veil during Bar Select.
+ * - Zero-leak historical cutoff (`TVBarReplayBridge`) + instant snapshot & multi-source
+ *   smallest-timeframe playback (`MT5ParquetIndex` / `MT5API` / `FyersAPI` / `Datafeed`).
  */
 (function (window) {
     'use strict';
@@ -11,21 +11,45 @@
     window.__tvBarReplayLoaded = true;
 
     const SPEED_STEPS = [
-        { val: 1, label: '1×', intervalMs: 750, batch: 1 },
-        { val: 2, label: '2×', intervalMs: 400, batch: 1 },
-        { val: 5, label: '5×', intervalMs: 180, batch: 1 },
-        { val: 10, label: '10×', intervalMs: 100, batch: 1 },
-        { val: 25, label: '25×', intervalMs: 75, batch: 3 },
-        { val: 60, label: '60×', intervalMs: 55, batch: 8 }
+        { val: 0.5, label: '0.5x', intervalMs: 1400, batch: 1 },
+        { val: 1, label: '1x', intervalMs: 850, batch: 1 },
+        { val: 2, label: '2x', intervalMs: 450, batch: 1 },
+        { val: 3, label: '3x', intervalMs: 280, batch: 1 },
+        { val: 5, label: '5x', intervalMs: 160, batch: 1 },
+        { val: 10, label: '10x', intervalMs: 95, batch: 2 },
+        { val: 25, label: '25x', intervalMs: 70, batch: 5 },
+        { val: 60, label: '60x', intervalMs: 50, batch: 12 }
     ];
+
+    const INTERVAL_OPTIONS = [
+        { val: 'auto', label: 'Auto (1m)' },
+        { val: '1', label: '1m' },
+        { val: '5', label: '5m' },
+        { val: '15', label: '15m' },
+        { val: '60', label: '1h' },
+        { val: '1D', label: '1D' }
+    ];
+
+    const SVG = {
+        headerReplay: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="none" stroke="currentColor" d="M13.5 20V9l-6 5.5 6 5.5zM21.5 20V9l-6 5.5 6 5.5z"></path></svg>',
+        selectBar: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M10 6H8v16h2V6ZM8 5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8Zm15 9.5h-6V19l-5-5 5-5v4.5h6v1Zm-9.586-.5L16 11.414v5.172L13.414 14Z"></path></svg>',
+        caret: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8" width="12" height="6"><path fill="currentColor" d="M0 1.475l7.396 6.04.596.485.593-.49L16 1.39 14.807 0 7.393 6.122 8.58 6.12 1.186.08z"></path></svg>',
+        play: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="m10.997 6.93 7.834 6.628a.58.58 0 0 1 0 .88l-7.834 6.627c-.359.303-.897.04-.897-.44V7.37c0-.48.538-.743.897-.44Zm8.53 5.749a1.741 1.741 0 0 1 0 2.637l-7.834 6.628c-1.076.91-2.692.119-2.692-1.319V7.37c0-1.438 1.616-2.23 2.692-1.319l7.834 6.628Z"></path></svg>',
+        pause: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M9 7h3v14H9V7Zm7 0h3v14h-3V7Z"></path></svg>',
+        forward: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M20 6v16h1V6h-1Zm-3.908 7.628L9.834 7.996A.5.5 0 0 0 9 8.368v11.264a.5.5 0 0 0 .834.372l6.258-5.632a.5.5 0 0 0 0-.744Zm.67 1.487a1.5 1.5 0 0 0 0-2.23l-6.259-5.632C9.538 6.384 8 7.07 8 8.368v11.264c0 1.299 1.538 1.984 2.503 1.115l6.258-5.632Z"></path></svg>',
+        realtime: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M18 22V6h1v16h-1ZM8.834 7.996l6.258 5.632a.5.5 0 0 1 0 .744l-6.258 5.632A.5.5 0 0 1 8 19.632V8.368a.5.5 0 0 1 .834-.372Zm6.927 4.89a1.5 1.5 0 0 1 0 2.229l-6.258 5.632C8.538 21.616 7 20.93 7 19.632V8.368C7 7.07 8.538 6.384 9.503 7.253l6.258 5.632ZM21 6v16h1V6h-1Z"></path></svg>',
+        close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 17 17" width="14" height="14" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg>',
+        scissors: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>'
+    };
 
     function escHtml(v) {
         return String(v == null ? '' : v)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function cleanSymName(sym) {
+        return String(sym || '').split(':').pop().toUpperCase().trim();
     }
 
     function resolutionToSec(res) {
@@ -38,33 +62,49 @@
         return (!isNaN(mins) && mins > 0) ? mins * 60 : 3600;
     }
 
-    function bucketStartMs(barMs, resolution) {
+    function resolutionLabel(res) {
+        const s = String(res || '60').toUpperCase().trim();
+        if (s === 'AUTO') return '1m';
+        if (s === 'D' || s === '1D') return '1D';
+        if (s === 'W' || s === '1W') return '1W';
+        if (s === 'M' || s === '1M') return '1M';
+        const m = parseInt(s, 10);
+        if (!isNaN(m) && m >= 60 && m % 60 === 0) return `${m / 60}h`;
+        if (!isNaN(m)) return `${m}m`;
+        return s;
+    }
+
+    function bucketStartMs(barMs, resolution, anchorOffsetMs = 0) {
         const s = String(resolution || '60').toUpperCase().trim();
         if (s === 'D' || s === '1D') {
-            const d = new Date(barMs);
-            d.setUTCHours(0, 0, 0, 0);
-            return d.getTime();
+            const d = new Date(barMs); d.setUTCHours(0, 0, 0, 0); return d.getTime();
         }
         if (s === 'W' || s === '1W') {
             const d = new Date(barMs);
             const day = d.getUTCDay();
-            const diff = (day === 0 ? -6 : 1 - day);
-            d.setUTCDate(d.getUTCDate() + diff);
+            d.setUTCDate(d.getUTCDate() + (day === 0 ? -6 : 1 - day));
             d.setUTCHours(0, 0, 0, 0);
             return d.getTime();
         }
         if (s === 'M' || s === '1M') {
-            const d = new Date(barMs);
-            d.setUTCDate(1);
-            d.setUTCHours(0, 0, 0, 0);
-            return d.getTime();
+            const d = new Date(barMs); d.setUTCDate(1); d.setUTCHours(0, 0, 0, 0); return d.getTime();
         }
         const stepMs = resolutionToSec(resolution) * 1000;
-        return Math.floor(barMs / stepMs) * stepMs;
+        const off = Number.isFinite(anchorOffsetMs) ? anchorOffsetMs : 0;
+        return Math.floor((barMs - off) / stepMs) * stepMs + off;
+    }
+
+    function fmtAxisDate(ms) {
+        if (!(ms > 0)) return '';
+        const d = new Date(ms);
+        const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const p = (n) => String(n).padStart(2, '0');
+        return `${days[d.getDay()]} ${p(d.getDate())} ${months[d.getMonth()]} '${String(d.getFullYear()).slice(-2)}  ${p(d.getHours())}:${p(d.getMinutes())}`;
     }
 
     function fmtUtcClock(ms) {
-        if (!(ms > 0)) return 'Pick Date / Bar';
+        if (!(ms > 0)) return 'Select bar';
         const d = new Date(ms);
         const p = (n) => String(n).padStart(2, '0');
         return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
@@ -73,30 +113,38 @@
     class BarReplayController {
         constructor() {
             this.panelOpen = false;
-            this.active = false;          // true once a cut date/bar is set
-            this.selectingBar = false;    // scissor click-to-cut mode active
+            this.active = false;
+            this.selectingBar = false;
             this.playing = false;
-            this.cutoffSec = 0;           // active replay clock in unix seconds
-            this.speedIdx = 2;            // default 5x
-            this.intrabarTicks = true;    // 4-step O->H/L->L/H->C when source tf == chart tf or single-bar step
+            this.cutoffSec = 0;
+            this.speedIdx = 1;            // default 1x matching TradingView
+            this.updateInterval = 'auto'; // 'auto' | '1' | '5' | '15' | '60' | '1D'
+            this.intrabarTicks = true;
             this.symbol = '';
             this.chartRes = '60';
-            this.sourceRes = '1';
+            this.sourceRes = '5';
+            this.openMenu = null;         // 'start_point' | 'speed' | 'interval' | null
 
-            // Active chart subscriber hooks managed by TVBarReplayBridge
-            this.subscribers = new Map(); // uid -> { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback }
-            this._lastDeliveredBarByRes = new Map(); // resKey -> { time, open, high, low, close, volume }
-            this._queue = [];             // buffered fine bars/ticks waiting ahead of cutoffSec
+            this.subscribers = new Map();
+            this._lastDeliveredBarByRes = new Map();
+            this._anchorOffsetByRes = new Map();
+            this._preloadedFutureChartBars = []; // instant in-memory snapshot captured BEFORE cut!
+            this._preloadedAllChartBars = [];    // captures existing bars so First/Random bar also works instantly!
+            this._queue = [];
             this._queueFetchedToSec = 0;
-            this._fetchingQueue = false;
+            this._prefetchPromise = null;
             this._internalBypass = false;
             this._playTimer = null;
             this._hoverSec = 0;
+            this._hoverClientX = 0;
             this._crosshairUnsub = null;
-            this._iframeClickCleanup = null;
+            this._selectCleanup = null;
+            this._veilEl = null;
 
             this._barEl = null;
+            this._menuEl = null;
             this._headerBtn = null;
+            this._outsideMenuClick = null;
             this._installBridge();
         }
 
@@ -104,42 +152,67 @@
             const self = this;
             window.TVBarReplayBridge = {
                 isCuttingHistory(symbolInfo) {
-                    if (self._internalBypass || !self.active || !(self.cutoffSec > 0)) return false;
+                    if (!self.active || !(self.cutoffSec > 0)) return false;
                     if (!symbolInfo || !self.symbol) return true;
-                    const s1 = String(symbolInfo.name || '').split(':').pop().toUpperCase().trim();
-                    const s2 = String(self.symbol || '').split(':').pop().toUpperCase().trim();
-                    return !s2 || s1 === s2;
+                    return cleanSymName(symbolInfo.name) === cleanSymName(self.symbol);
                 },
                 getCutoffSec() {
                     return self.cutoffSec || 0;
                 },
+                getPreloadedPastBars(symbolInfo, resolution, fromSec, toSec) {
+                    if (!self.active || !(self.cutoffSec > 0)) return null;
+                    if (cleanSymName(symbolInfo?.name) !== cleanSymName(self.symbol)) return null;
+                    if (String(resolution || '') !== String(self.chartRes || '')) return null;
+                    const arr = self._preloadedPastChartBars;
+                    if (!Array.isArray(arr) || arr.length < 5) return null;
+                    const cutMs = self.cutoffSec * 1000;
+                    const filtered = arr.filter(b => b && b.time <= cutMs);
+                    return filtered.length >= 5 ? filtered : null;
+                },
                 onCutBarsDelivered(symbolInfo, resolution, bars) {
                     if (!Array.isArray(bars) || !bars.length) return;
                     const last = bars[bars.length - 1];
-                    const clean = String(symbolInfo?.name || self.symbol || '').split(':').pop().toUpperCase().trim();
+                    const clean = cleanSymName(symbolInfo?.name || self.symbol);
                     const key = `${clean}_${resolution}`;
+                    const stepMs = resolutionToSec(resolution) * 1000;
+                    // Also check live chart series last bar for exact TradingView session anchor (:05, :15, etc.)
+                    let anchorTimeMs = Number(last.time);
+                    try {
+                        const ui = window.TradeUIInstance;
+                        const { chart } = self._getChartAndIframe();
+                        const coll = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart) : null;
+                        const bl = coll && coll.barsList;
+                        if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
+                            const v = bl._items[bl._end - 1]?.value;
+                            if (Array.isArray(v) && Number(v[0]) > 0) {
+                                const tRaw = Number(v[0]);
+                                anchorTimeMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                            }
+                        }
+                    } catch (_) {}
+                    if (stepMs > 0 && stepMs < 86400000) {
+                        self._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
+                    }
                     self._lastDeliveredBarByRes.set(key, {
-                        time: Number(last.time),
-                        open: Number(last.open),
-                        high: Number(last.high),
-                        low: Number(last.low),
-                        close: Number(last.close),
-                        volume: Number(last.volume || 1)
+                        time: Number(last.time), open: Number(last.open),
+                        high: Number(last.high), low: Number(last.low),
+                        close: Number(last.close), volume: Number(last.volume || 1)
                     });
                 },
                 onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) {
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
                     if (self.active) {
                         const newSym = String(symbolInfo?.name || self.symbol || '');
-                        if (newSym && newSym !== self.symbol) {
+                        if (newSym && cleanSymName(newSym) !== cleanSymName(self.symbol)) {
                             self.symbol = newSym;
                             self._queue = [];
+                            self._preloadedFutureChartBars = [];
                             self._queueFetchedToSec = self.cutoffSec;
                             self._prefetchQueue();
                         }
                         self.chartRes = String(resolution || self.chartRes);
                         self._renderBar();
-                        return true; // Replay owns realtime updates while active
+                        return true;
                     }
                     return false;
                 },
@@ -171,47 +244,82 @@
             return { w, chart, iframe, doc };
         }
 
+        // =========================================================
+        // Header Toolbar Button (Exact TradingView Replay Button)
+        // =========================================================
         injectButton(targetEl, iframeDoc) {
-            if (!targetEl || !iframeDoc) return;
+            if (!iframeDoc) return;
             const exist = iframeDoc.getElementById('tv-header-bar-replay-btn');
             if (exist) {
                 this._headerBtn = exist;
                 this._updateHeaderBtnState();
                 return;
             }
-            const btn = iframeDoc.createElement('button');
-            btn.id = 'tv-header-bar-replay-btn';
-            btn.type = 'button';
-            btn.title = 'Bar Replay (Study or Paper Backtest any date)';
-            btn.style.cssText = 'display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;margin:0 4px;border-radius:6px;border:1px solid transparent;background:transparent;color:currentColor;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .15s,color .15s;';
-            btn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 19 2 12 11 5 11 19"></polyline><polyline points="22 19 13 12 22 5 22 19"></polyline></svg><span>Replay</span>`;
-            btn.onclick = (e) => {
-                e.stopPropagation();
-                if (this.panelOpen) this.closePanel();
-                else this.openPanel();
-            };
-            if (targetEl.parentNode) targetEl.parentNode.insertBefore(btn, targetEl.nextSibling);
-            else targetEl.appendChild(btn);
-            this._headerBtn = btn;
-            this._updateHeaderBtnState();
+            // Place cleanly right after Alert or Indicators button matching TradingView layout
+            const alertWrap = iframeDoc.getElementById('header-toolbar-alerts-hub');
+            const indWrap = iframeDoc.getElementById('header-toolbar-indicators');
+            const anchor = alertWrap || indWrap || targetEl;
+            if (!anchor || !anchor.parentNode) return;
+
+            if (!iframeDoc.getElementById('tv-header-replay-style')) {
+                const st = iframeDoc.createElement('style');
+                st.id = 'tv-header-replay-style';
+                st.textContent = `
+                    #tv-header-bar-replay-btn {
+                        gap: 4px; padding: 0 7px !important; height: 28px !important;
+                        border-radius: 4px !important; transition: background-color .15s ease, color .15s ease !important;
+                    }
+                    #tv-header-bar-replay-btn.tv-rp-hdr-on {
+                        background: #131722 !important; color: #ffffff !important;
+                    }
+                    html.theme-dark #tv-header-bar-replay-btn.tv-rp-hdr-on {
+                        background: #2962ff !important; color: #ffffff !important;
+                    }
+                    @media (max-width: 680px) {
+                        #tv-header-bar-replay-btn .tv-rp-hdr-lbl { display: none !important; }
+                        #tv-header-bar-replay-btn { padding: 0 4px !important; }
+                    }
+                `;
+                (iframeDoc.head || iframeDoc.documentElement).appendChild(st);
+            }
+
+            const wrap = iframeDoc.createElement('div');
+            wrap.className = 'group-MBOVGQRI';
+            wrap.id = 'header-toolbar-bar-replay';
+            wrap.style.cssText = 'margin: 0 2px; display: inline-flex; align-items: center; vertical-align: middle; height: 100%;';
+            wrap.innerHTML = `
+                <button id="tv-header-bar-replay-btn" type="button" tabindex="-1"
+                    aria-label="Bar Replay" data-role="button" data-tooltip="Bar Replay"
+                    class="button-OhqNVIYA button-ptpAHg8E button-GwQQdU8S apply-common-tooltip isInteractive-GwQQdU8S accessible-GwQQdU8S">
+                    <span role="img" class="icon-GwQQdU8S" aria-hidden="true">${SVG.headerReplay}</span>
+                    <span class="js-button-text text-GwQQdU8S tv-rp-hdr-lbl" style="font-size:13px;font-weight:500;">Replay</span>
+                </button>
+            `;
+            anchor.parentNode.insertBefore(wrap, anchor.nextSibling);
+
+            const btn = wrap.querySelector('#tv-header-bar-replay-btn');
+            if (btn) {
+                btn.onclick = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (this.panelOpen) this.closePanel();
+                    else this.openPanel();
+                };
+                btn.addEventListener('mouseenter', () => {
+                    btn.setAttribute('title', this.active ? `Bar Replay Active (${fmtUtcClock(this.cutoffSec * 1000)} UTC)` : 'Bar Replay');
+                });
+                btn.addEventListener('mouseleave', () => btn.removeAttribute('title'));
+                this._headerBtn = btn;
+                this._updateHeaderBtnState();
+            }
         }
 
         _updateHeaderBtnState() {
             const btn = this._headerBtn;
             if (!btn) return;
-            if (this.active) {
-                btn.style.background = 'rgba(41,98,255,0.16)';
-                btn.style.color = '#2962ff';
-                btn.style.borderColor = 'rgba(41,98,255,0.4)';
-            } else if (this.panelOpen) {
-                btn.style.background = 'rgba(139,92,246,0.14)';
-                btn.style.color = '#8b5cf6';
-                btn.style.borderColor = 'rgba(139,92,246,0.35)';
-            } else {
-                btn.style.background = 'transparent';
-                btn.style.color = 'currentColor';
-                btn.style.borderColor = 'transparent';
-            }
+            const on = Boolean(this.panelOpen || this.active);
+            btn.classList.toggle('tv-rp-hdr-on', on);
+            btn.classList.toggle('isActive-GwQQdU8S', on);
         }
 
         openPanel() {
@@ -223,8 +331,13 @@
                     this.chartRes = String(chart.resolution() || this.chartRes || '60');
                 } catch (_) {}
             }
+            this._captureCurrentSeriesBars(chart);
             this._updateHeaderBtnState();
             this._renderBar();
+            // Just like TradingView: opening Replay enters Select Bar mode immediately unless already cut!
+            if (!this.active) {
+                this.startSelectBar();
+            }
         }
 
         closePanel() {
@@ -233,33 +346,121 @@
                 return;
             }
             this.stopSelectBar();
+            this._closeMenus();
             this.panelOpen = false;
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
         }
 
+        _captureCurrentSeriesBars(chart) {
+            const barsOut = [];
+            try {
+                // 1. Live TV series collection
+                const ui = window.TradeUIInstance;
+                const coll = ui && typeof ui._getChartActiveBarsCollection === 'function' ? ui._getChartActiveBarsCollection(chart) : null;
+                const list = coll && coll.barsList;
+                if (list) {
+                    const rawItems = Array.isArray(list._items) && Number.isFinite(list._start) && Number.isFinite(list._end)
+                        ? list._items.slice(list._start, list._end)
+                        : (typeof list.items === 'function' ? list.items() : []);
+                    for (const row of rawItems) {
+                        const v = row && row.value;
+                        if (Array.isArray(v) && v.length >= 5) {
+                            const tRaw = Number(v[0]);
+                            const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                            barsOut.push({ time: tMs, open: Number(v[1]), high: Number(v[2]), low: Number(v[3]), close: Number(v[4]), volume: Number(v[5] || 1) });
+                        }
+                    }
+                }
+            } catch (_) {}
+            // 2. Fallback / merge from Datafeed's _barsCache for current symbol/res
+            try {
+                const clean = cleanSymName(this.symbol);
+                const res = String(this.chartRes || '60');
+                const m = new Map();
+                for (const b of barsOut) m.set(b.time, b);
+                if (window._barsCache) {
+                    if (!this._capturedCacheEntries) this._capturedCacheEntries = new Map();
+                    for (const [k, arr] of Object.entries(window._barsCache)) {
+                        if (k.toUpperCase().includes(clean) && k.endsWith(`_${res}`) && Array.isArray(arr)) {
+                            this._capturedCacheEntries.set(k, arr.slice());
+                            for (const b of arr) {
+                                if (b && b.time > 0) m.set(Number(b.time), { time: Number(b.time), open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 1) });
+                            }
+                        }
+                    }
+                }
+                const sorted = Array.from(m.values()).sort((a, b) => a.time - b.time);
+                if (sorted.length > 0) this._preloadedAllChartBars = sorted;
+            } catch (_) {}
+        }
+
         // =========================================================
-        // 1. Cut Mode: Scissor Click on Chart OR Date Picker
+        // 1. TradingView Hover Blue Cut Line & Future Veil
         // =========================================================
         startSelectBar() {
             this.stopSelectBar();
             const { chart, doc } = this._getChartAndIframe();
-            if (!chart || !doc) {
-                window.FyersAPI?.showToast?.('Chart not ready yet for Bar Select', 'warning');
-                return;
-            }
+            if (!chart || !doc) return;
             this.selectingBar = true;
             this._hoverSec = 0;
+            this._closeMenus();
             this._renderBar();
+
+            const chartPane = doc.querySelector('.chart-markup-table') || doc.querySelector('.chart-gui-wrapper') || doc.body;
+            const prevCursor = chartPane ? chartPane.style.cursor : '';
+            if (chartPane) chartPane.style.cursor = 'crosshair';
+
+            // Create vertical blue line + dimmed right veil overlay inside chart pane
+            const { isDark } = this.getTheme();
+            const veil = doc.createElement('div');
+            veil.id = 'tv-replay-hover-veil';
+            veil.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:18;display:none;';
+            veil.innerHTML = `
+                <div id="tv-rp-veil-right" style="position:fixed;top:0;bottom:28px;right:0;background:${isDark ? 'rgba(19,23,34,0.66)' : 'rgba(255,255,255,0.68)'};pointer-events:none;"></div>
+                <div id="tv-rp-veil-line" style="position:fixed;top:0;bottom:28px;width:2px;background:#2962ff;pointer-events:none;box-shadow:0 0 6px rgba(41,98,255,0.35);">
+                    <div style="position:absolute;top:52%;left:50%;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:#2962ff;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.3);">${SVG.scissors}</div>
+                </div>
+                <div id="tv-rp-veil-date" style="position:fixed;bottom:4px;transform:translateX(-50%);padding:3px 9px;border-radius:4px;background:#2962ff;color:#fff;font-size:11px;font-weight:700;white-space:nowrap;font-family:-apple-system,BlinkMacSystemFont,Roboto,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,0.28);"></div>
+            `;
+            doc.body.appendChild(veil);
+            this._veilEl = veil;
+
+            const vLine = veil.querySelector('#tv-rp-veil-line');
+            const vRight = veil.querySelector('#tv-rp-veil-right');
+            const vDate = veil.querySelector('#tv-rp-veil-date');
+
+            const updateVeilPosition = (clientX, timeSec = null) => {
+                if (!veil || !chartPane) return;
+                const r = chartPane.getBoundingClientRect();
+                if (clientX < r.left || clientX > r.right) { veil.style.display = 'none'; return; }
+                const clampedX = Math.max(r.left, Math.min(r.right, clientX));
+                veil.style.display = 'block';
+                vLine.style.left = `${Math.round(clampedX)}px`;
+                vLine.style.top = `${Math.round(r.top)}px`;
+                vLine.style.bottom = `${Math.max(24, window.innerHeight - r.bottom)}px`;
+                vRight.style.left = `${Math.round(clampedX)}px`;
+                vRight.style.top = `${Math.round(r.top)}px`;
+                vRight.style.bottom = `${Math.max(24, window.innerHeight - r.bottom)}px`;
+                vRight.style.width = `${Math.max(0, Math.round(r.right - clampedX))}px`;
+                vDate.style.left = `${Math.round(Math.max(r.left + 64, Math.min(r.right - 64, clampedX)))}px`;
+                vDate.style.top = `${Math.round(r.bottom + 2)}px`;
+                const tMs = (timeSec && timeSec > 0) ? timeSec * 1000 : (this._hoverSec > 0 ? this._hoverSec * 1000 : 0);
+                vDate.textContent = tMs > 0 ? fmtAxisDate(tMs) : 'Click bar to start replay';
+            };
 
             try {
                 this.symbol = String(chart.symbol() || this.symbol);
                 this.chartRes = String(chart.resolution() || this.chartRes);
                 if (typeof chart.crossHairMoved === 'function') {
-                    const handler = (param) => {
-                        if (param && param.time) this._hoverSec = Number(param.time);
-                    };
                     const sub = chart.crossHairMoved();
+                    const handler = (param) => {
+                        if (!this.selectingBar) return;
+                        if (param && param.time) {
+                            this._hoverSec = Number(param.time);
+                            if (this._hoverClientX > 0) updateVeilPosition(this._hoverClientX, this._hoverSec);
+                        }
+                    };
                     if (sub && typeof sub.subscribe === 'function') {
                         sub.subscribe(null, handler);
                         this._crosshairUnsub = () => { try { sub.unsubscribe(null, handler); } catch (_) {} };
@@ -267,14 +468,38 @@
                 }
             } catch (_) {}
 
-            const chartPane = doc.querySelector('.chart-markup-table') || doc.body;
-            const prevCursor = chartPane ? chartPane.style.cursor : '';
-            if (chartPane) chartPane.style.cursor = 'crosshair';
+            const resolveTimeAtX = (x) => {
+                if (this._hoverSec > 0) return this._hoverSec;
+                try {
+                    const ts = chart.getTimeScale && chart.getTimeScale();
+                    if (ts && typeof ts.coordinateToTime === 'function') {
+                        const rect = chartPane.getBoundingClientRect();
+                        const t = ts.coordinateToTime(x - rect.left);
+                        if (t && Number(t) > 0) return Number(t);
+                    }
+                } catch (_) {}
+                // Fallback estimate from visible range
+                try {
+                    const vr = chart.getVisibleRange && chart.getVisibleRange();
+                    const rect = chartPane.getBoundingClientRect();
+                    if (vr && vr.from && vr.to && rect.width > 0) {
+                        const frac = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+                        return Math.floor(vr.from + frac * (vr.to - vr.from));
+                    }
+                } catch (_) {}
+                return 0;
+            };
 
+            const onPointerMove = (ev) => {
+                if (!this.selectingBar) return;
+                this._hoverClientX = ev.clientX;
+                const t = resolveTimeAtX(ev.clientX);
+                updateVeilPosition(ev.clientX, t);
+            };
             const onClickCapture = async (ev) => {
                 if (!this.selectingBar) return;
                 if (ev.target && ev.target.closest && ev.target.closest('#tv-native-onchart-trade-widget, button, [role="button"], .tv-dialog')) return;
-                const cutT = Number(this._hoverSec || 0);
+                const cutT = resolveTimeAtX(ev.clientX);
                 if (!(cutT > 0)) return;
                 ev.preventDefault();
                 ev.stopPropagation();
@@ -285,30 +510,34 @@
                 if (ev.key === 'Escape') this.stopSelectBar();
             };
 
+            doc.addEventListener('pointermove', onPointerMove, true);
             doc.addEventListener('click', onClickCapture, true);
             doc.addEventListener('keydown', onKey, true);
             window.addEventListener('keydown', onKey, true);
-            this._iframeClickCleanup = () => {
+            this._selectCleanup = () => {
                 if (chartPane) chartPane.style.cursor = prevCursor || '';
+                doc.removeEventListener('pointermove', onPointerMove, true);
                 doc.removeEventListener('click', onClickCapture, true);
                 doc.removeEventListener('keydown', onKey, true);
                 window.removeEventListener('keydown', onKey, true);
             };
-            window.FyersAPI?.showToast?.('✂ Click any candle on the chart to cut history & start Bar Replay (Esc to cancel)', 'info');
         }
 
         stopSelectBar() {
             this.selectingBar = false;
             if (this._crosshairUnsub) { try { this._crosshairUnsub(); } catch (_) {} this._crosshairUnsub = null; }
-            if (this._iframeClickCleanup) { try { this._iframeClickCleanup(); } catch (_) {} this._iframeClickCleanup = null; }
+            if (this._selectCleanup) { try { this._selectCleanup(); } catch (_) {} this._selectCleanup = null; }
+            if (this._veilEl) { try { this._veilEl.remove(); } catch (_) {} this._veilEl = null; }
             this._renderBar();
         }
 
+        // =========================================================
+        // 2. Cut History & Reset Chart Cleanly
+        // =========================================================
         async jumpToTimestamp(targetSec, scrollRange = true) {
             const cutSec = Math.floor(Number(targetSec || 0));
             if (!(cutSec > 0)) return false;
 
-            // Backward rewind guard for Paper Trading Replay sessions
             if (this.active && cutSec < this.cutoffSec && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
                 const conf = await window.PaperTrading.getReplayConflictStats(cutSec);
                 if (conf && conf.hasConflict) {
@@ -319,7 +548,8 @@
             }
 
             this.pause();
-            const { w, chart } = this._getChartAndIframe();
+            this._closeMenus();
+            const { chart } = this._getChartAndIframe();
             if (chart) {
                 try {
                     this.symbol = String(chart.symbol() || this.symbol);
@@ -327,17 +557,24 @@
                 } catch (_) {}
             }
 
+            // Capture current series bars BEFORE purging _barsCache so playback has an instant guaranteed buffer!
+            if (!this.active || this._preloadedAllChartBars.length === 0) {
+                this._captureCurrentSeriesBars(chart);
+            }
+            const cutMs = cutSec * 1000;
+            this._preloadedPastChartBars = (this._preloadedAllChartBars || []).filter(b => b.time <= cutMs);
+            this._preloadedFutureChartBars = (this._preloadedAllChartBars || []).filter(b => b.time > cutMs);
+
             this.active = true;
             this.panelOpen = true;
             this.cutoffSec = cutSec;
             this._queue = [];
             this._queueFetchedToSec = cutSec;
+            this._prefetchPromise = null;
             this._lastDeliveredBarByRes.clear();
+            this._anchorOffsetByRes.clear();
 
-            // Purge cached live bars cleanly so chart asks Datafeed with cutoff
             this._purgeSymbolDataCache(this.symbol);
-
-            // Re-subscribe realtime cleanly so Replay owns live ticks (stopping live MT5/Fyers from writing to chart)
             this._resetChartForReplay(chart, scrollRange);
             this._notifyTradingStateChanged();
 
@@ -345,11 +582,42 @@
                 window.PaperTrading.saveReplayCursor(cutSec, this.symbol, this.chartRes);
             }
 
-            // Prefetch forward finest-TF bars immediately in background
+            // Kick off prefetch immediately (awaitable by Play / Step so no race occurs!)
             this._prefetchQueue();
             this._updateHeaderBtnState();
             this._renderBar();
             return true;
+        }
+
+        async jumpToFirstAvailable() {
+            const { chart } = this._getChartAndIframe();
+            if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
+            let earliestSec = 0;
+            if (this._preloadedAllChartBars.length > 5) {
+                earliestSec = Math.floor(this._preloadedAllChartBars[Math.min(5, this._preloadedAllChartBars.length - 1)].time / 1000);
+            } else {
+                const clean = cleanSymName(this.symbol);
+                const eMs = window._symbolEarliestTime && window._symbolEarliestTime[clean];
+                earliestSec = eMs ? Math.floor(eMs / 1000) + resolutionToSec(this.chartRes) * 5 : Math.floor(Date.parse('2015-01-02T00:00:00Z') / 1000);
+            }
+            await this.jumpToTimestamp(earliestSec, true);
+        }
+
+        async jumpToRandomBar() {
+            const { chart } = this._getChartAndIframe();
+            if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
+            const list = this._preloadedAllChartBars;
+            if (list.length > 20) {
+                const lo = Math.floor(list.length * 0.12);
+                const hi = Math.floor(list.length * 0.85);
+                const pick = list[lo + Math.floor(Math.random() * Math.max(1, hi - lo))];
+                if (pick && pick.time > 0) {
+                    await this.jumpToTimestamp(Math.floor(pick.time / 1000), true);
+                    return;
+                }
+            }
+            const daysBack = 3 + Math.floor(Math.random() * 60);
+            await this.jumpToTimestamp(Math.floor((Date.now() - daysBack * 86400 * 1000) / 1000), true);
         }
 
         async _promptRewindChoice(targetSec, conf) {
@@ -366,10 +634,10 @@
                 m.style.cssText = 'position:fixed;inset:0;z-index:100100;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
                 m.innerHTML = `
                     <div style="width:410px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
-                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">⚠ Rewind Replay Before Existing Trades?</div>
+                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind Replay Before Existing Trades?</div>
                         <div style="font-size:12px;color:${muted};line-height:1.45;margin-bottom:12px;">
                             Target cutoff <strong>${fmtUtcClock(targetSec * 1000)} UTC</strong> is earlier than:
-                            <br>• Open Replay Positions: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed Trades: <strong>${conf.futureClosed}</strong>
+                            <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:7px;">
                             <button type="button" id="tv-rr-revert" style="padding:8px 10px;border-radius:7px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:#f59e0b;font-weight:800;font-size:12px;cursor:pointer;text-align:left;">Revert / Close Trades After Target Date</button>
@@ -386,69 +654,62 @@
         }
 
         _purgeSymbolDataCache(sym) {
-            const clean = String(sym || '').split(':').pop().toUpperCase().trim();
-            if (window._barsCache) {
-                for (const k of Object.keys(window._barsCache)) {
-                    if (!clean || k.toUpperCase().includes(clean)) delete window._barsCache[k];
-                }
-            }
-            if (window._tvLastBar) {
-                for (const k of Object.keys(window._tvLastBar)) {
-                    if (!clean || k.toUpperCase().includes(clean)) delete window._tvLastBar[k];
-                }
-            }
-            if (window._tvMaxChartTime) {
-                for (const k of Object.keys(window._tvMaxChartTime)) {
-                    if (!clean || k.toUpperCase().includes(clean)) delete window._tvMaxChartTime[k];
+            const clean = cleanSymName(sym);
+            for (const mapObj of [window._barsCache, window._tvLastBar, window._tvMaxChartTime]) {
+                if (!mapObj) continue;
+                for (const k of Object.keys(mapObj)) {
+                    if (!clean || k.toUpperCase().includes(clean)) delete mapObj[k];
                 }
             }
         }
 
         _resetChartForReplay(chart, scrollRange = false) {
-            // Re-run unsubscribe + subscribe or resetData so TV drops future bars & connects to Replay bridge
-            try {
-                if (typeof window._tvResetCache === 'function') window._tvResetCache();
-            } catch (_) {}
-            try {
-                if (chart && typeof chart.resetData === 'function') chart.resetData();
-            } catch (_) {}
+            // 1. Call onResetCacheNeededCallback (_tvResetCache) to purge TradingView's internal chartApi bar cache
+            // 2. Call chart.resetData() so mainSeries clears future candles & immediately re-requests getBars + subscribeBars cleanly
+            try { if (typeof window._tvResetCache === "function") window._tvResetCache(); if (chart && typeof chart.resetData === "function") setTimeout(() => { try { chart.resetData(); } catch(_) {} }, 20); } catch (_) {}
             if (scrollRange && chart && typeof chart.setVisibleRange === 'function' && this.cutoffSec > 0) {
-                const span = resolutionToSec(this.chartRes) * 140;
-                const from = Math.max(0, this.cutoffSec - span);
-                const to = this.cutoffSec + resolutionToSec(this.chartRes) * 12;
-                setTimeout(() => {
-                    try { chart.setVisibleRange({ from, to }); } catch (_) {}
-                }, 450);
+                const barSec = resolutionToSec(this.chartRes);
+                const from = Math.max(0, this.cutoffSec - barSec * 120);
+                const to = this.cutoffSec + barSec * 10;
+                setTimeout(() => { try { chart.setVisibleRange({ from, to }); } catch (_) {} }, 380);
             }
         }
 
         exitReplay() {
             this.pause();
             this.stopSelectBar();
+            this._closeMenus();
             const wasSym = this.symbol;
+            const wasRes = this.chartRes;
+            const restoreBars = (this._preloadedAllChartBars || []).slice();
             this.active = false;
             this.panelOpen = false;
             this.cutoffSec = 0;
             this._queue = [];
+            this._preloadedPastChartBars = [];
+            this._preloadedFutureChartBars = [];
+            this._prefetchPromise = null;
             this._lastDeliveredBarByRes.clear();
+            this._anchorOffsetByRes.clear();
             this._purgeSymbolDataCache(wasSym);
+            if (restoreBars.length > 0 && wasSym) {
+                if (!window._barsCache) window._barsCache = {};
+                const clean = cleanSymName(wasSym);
+                window._barsCache[`${clean}_${wasRes}`] = restoreBars;
+                if (this._capturedCacheEntries) {
+                    for (const [ck, cArr] of this._capturedCacheEntries.entries()) {
+                        if (ck.toUpperCase().includes(clean)) window._barsCache[ck] = cArr;
+                    }
+                }
+            }
 
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
 
-            // Restore live datafeed subscription cleanly
             const { chart } = this._getChartAndIframe();
-            try {
-                if (window.Datafeed && typeof window.Datafeed.subscribeBars === 'function') {
-                    for (const [uid, sub] of Array.from(this.subscribers.entries())) {
-                        window.Datafeed.subscribeBars(sub.symbolInfo, sub.resolution, sub.onRealtimeCallback, uid, sub.onResetCacheNeededCallback);
-                    }
-                }
-                if (typeof window._tvResetCache === 'function') window._tvResetCache();
-                if (chart && typeof chart.resetData === 'function') chart.resetData();
-            } catch (_) {}
+            this._resetChartForReplay(chart, false);
             this._notifyTradingStateChanged();
-            window.FyersAPI?.showToast?.('Exited Bar Replay — restored live chart', 'info');
+            window.FyersAPI?.showToast?.('Returned to real-time chart', 'info');
         }
 
         _notifyTradingStateChanged() {
@@ -465,99 +726,156 @@
         }
 
         // =========================================================
-        // 2. Smallest Available Timeframe Prefetch & Tick Playback
+        // 3. Promise-Safe Smallest-TF Prefetch & Playback
         // =========================================================
-        async _prefetchQueue() {
-            if (!this.active || this._fetchingQueue) return;
-            if (this._queue.length >= 600) return;
-            this._fetchingQueue = true;
-            try {
-                const startSec = Math.max(this.cutoffSec, this._queueFetchedToSec || this.cutoffSec);
-                const nowSec = Math.floor(Date.now() / 1000);
-                if (startSec >= nowSec) return;
+        _prefetchQueue() {
+            if (!this.active) return Promise.resolve();
+            if (this._prefetchPromise) return this._prefetchPromise;
+            if (this._queue.length >= 600) return Promise.resolve();
 
-                const clean = String(this.symbol || '').split(':').pop().toUpperCase().trim();
-                const bars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
-                if (Array.isArray(bars) && bars.length > 0) {
-                    const lastSeen = this._queue.length ? this._queue[this._queue.length - 1].time : (this.cutoffSec * 1000);
-                    const fresh = bars.filter(b => b && b.time > lastSeen);
-                    for (const fb of fresh) {
-                        this._queue.push(fb);
+            this._prefetchPromise = (async () => {
+                try {
+                    const startSec = Math.max(this.cutoffSec, this._queueFetchedToSec || this.cutoffSec);
+                    const nowSec = Math.floor(Date.now() / 1000) + 300;
+                    if (startSec >= nowSec) return;
+
+                    const clean = cleanSymName(this.symbol);
+                    const bars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
+                    if (Array.isArray(bars) && bars.length > 0) {
+                        const lastSeen = this._queue.length ? this._queue[this._queue.length - 1].time : (this.cutoffSec * 1000);
+                        const fresh = bars.filter(b => b && Number(b.time) > lastSeen);
+                        for (const fb of fresh) this._queue.push(fb);
+                        const lastMs = Number(bars[bars.length - 1].time);
+                        this._queueFetchedToSec = Math.max(startSec + 60, Math.floor(lastMs / 1000) + 1);
+                    } else {
+                        const chartStep = resolutionToSec(this.chartRes);
+                        this._queueFetchedToSec = Math.min(nowSec, startSec + Math.max(86400 * 3, chartStep * 120));
                     }
-                    this._queueFetchedToSec = Math.max(startSec + 60, Math.floor(bars[bars.length - 1].time / 1000) + 1);
-                } else {
-                    // Advance window if empty weekend/gap so we don't stall on Saturday
-                    const chartStep = resolutionToSec(this.chartRes);
-                    this._queueFetchedToSec = Math.min(nowSec, startSec + Math.max(86400 * 3, chartStep * 100));
+                } catch (err) {
+                    console.warn('[TVBarReplay] prefetch error:', err);
+                } finally {
+                    this._prefetchPromise = null;
                 }
-            } catch (err) {
-                console.warn('[TVBarReplay] prefetch error:', err);
-            } finally {
-                this._fetchingQueue = false;
-            }
+            })();
+            return this._prefetchPromise;
         }
 
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
             const chartSec = resolutionToSec(this.chartRes);
-            // Try Parquet fine tiers first if symbol has Parquet archive (supports back to 1990!)
-            if (window.MT5Parquet && typeof window.MT5Parquet.queryBars === 'function') {
+            const prefTf = this.updateInterval && this.updateInterval !== 'auto' ? String(this.updateInterval) : null;
+            const autoTfs = chartSec <= 60 ? ['1'] : (chartSec <= 300 ? ['1', '5'] : (chartSec < 86400 ? ['1', '5', '15', '60'] : ['5', '60', '1D']));
+            const candidateTfs = Array.from(new Set([...(prefTf ? [prefTf] : []), ...autoTfs, String(this.chartRes)]));
+
+            // 1. Archival Parquet chunks via MT5ParquetIndex (supports 1m back to 1990 when enabled)
+            if (window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
                 const acc = window.MT5API?.getActiveAccount?.();
                 const srv = (acc && acc.server) ? acc.server : 'MT5';
-                const candidateTfs = [];
-                if (chartSec <= 60) candidateTfs.push('1', '5', String(this.chartRes));
-                else if (chartSec <= 300) candidateTfs.push('1', '5', String(this.chartRes));
-                else if (chartSec < 86400) candidateTfs.push('1', '5', '15', '60', String(this.chartRes));
-                else candidateTfs.push('1', '5', '60', '1D', String(this.chartRes));
-
-                for (const tf of Array.from(new Set(candidateTfs))) {
-                    const spanSec = tf === '1' ? 14 * 86400 : (tf === '5' ? 45 * 86400 : (tf === '60' ? 180 * 86400 : 365 * 5 * 86400));
-                    const winTo = Math.min(nowSec, fromSec + spanSec);
-                    const res = await window.MT5Parquet.queryBars(srv, clean, tf, fromSec, winTo, 12000, false);
-                    if (res && Array.isArray(res.bars) && res.bars.length > 0) {
-                        const filtered = res.bars.filter(b => b.time > fromSec * 1000);
-                        if (filtered.length > 0) {
-                            this.sourceRes = tf;
-                            return filtered;
+                for (const tf of candidateTfs) {
+                    const tfSec = resolutionToSec(tf);
+                    if (tfSec > chartSec && tf !== String(this.chartRes)) continue;
+                    const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 4000));
+                    try {
+                        const res = await window.MT5ParquetIndex.queryBars(srv, clean, tf, fromSec, winTo, 12000, false);
+                        if (res && Array.isArray(res.bars) && res.bars.length > 0) {
+                            const filtered = res.bars.filter(b => Number(b.time) > fromSec * 1000);
+                            if (filtered.length > 0) {
+                                this.sourceRes = tf;
+                                return filtered;
+                            }
                         }
+                    } catch (_) {}
+                }
+            }
+
+            // 2. Direct MT5 Bridge forward slice (small bounded winTo ensures count=1500 starts cleanly at fromSec!)
+            const isIndian = clean.includes('NIFTY') || String(this.symbol || '').toUpperCase().startsWith('NSE:') || String(this.symbol || '').toUpperCase().startsWith('BSE:');
+            if (!isIndian && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+                const acc = window.MT5API.getActiveAccount?.();
+                const accId = acc ? acc.id : null;
+                if (acc) {
+                    for (const tf of candidateTfs) {
+                        const tfSec = resolutionToSec(tf);
+                        if (tfSec > chartSec && tf !== String(this.chartRes)) continue;
+                        const winTo = Math.min(nowSec, fromSec + tfSec * 1200);
+                        try {
+                            const rawBars = await window.MT5API.fetchBars(clean, tf, fromSec, winTo, 1500, accId);
+                            if (Array.isArray(rawBars) && rawBars.length > 0) {
+                                const filtered = rawBars.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                                if (filtered.length > 0) {
+                                    this.sourceRes = tf;
+                                    return filtered;
+                                }
+                            }
+                        } catch (_) {}
                     }
                 }
             }
 
-            // Fallback: use Datafeed.getBars on chart resolution (bypassing replay cutoff cleanly) for Fyers / Live / Other symbols
-            if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+            // 3. Instant captured future chart bars if fine-TF broker isn't connected (0ms offline playback),
+            //    or Datafeed/Fyers historical fetch with per-call bypass token
+            if (window.FyersAPI?.token && isIndian && window.Datafeed && typeof window.Datafeed.getBars === 'function') {
                 const sub = Array.from(this.subscribers.values())[0];
                 const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
                 const tf = String(this.chartRes || '60');
-                const spanSec = Math.max(86400 * 7, resolutionToSec(tf) * 400);
-                const winTo = Math.min(nowSec, fromSec + spanSec);
+                const winTo = Math.min(nowSec, fromSec + resolutionToSec(tf) * 800);
                 const fetched = await new Promise((resolve) => {
-                    this._internalBypass = true;
-                    const done = (b) => { this._internalBypass = false; resolve(b || []); };
-                    window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 500, firstDataRequest: false },
+                    const done = (b) => resolve(b || []);
+                    window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
                         (bars) => done(bars),
                         () => done([])
                     ).catch(() => done([]));
                 });
                 if (fetched.length > 0) {
-                    this.sourceRes = tf;
-                    return fetched.filter(b => b.time > fromSec * 1000);
+                    const filtered = fetched.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                    if (filtered.length > 0) {
+                        this.sourceRes = tf;
+                        return filtered;
+                    }
+                }
+            }
+
+            if (this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
+                const rem = this._preloadedFutureChartBars.filter(b => Number(b.time) > fromSec * 1000);
+                if (rem.length > 0) {
+                    this.sourceRes = String(this.chartRes);
+                    return rem;
+                }
+            }
+
+            if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+                const sub = Array.from(this.subscribers.values())[0];
+                const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
+                const tf = String(this.chartRes || '60');
+                const winTo = Math.min(nowSec, fromSec + resolutionToSec(tf) * 800);
+                const fetched = await new Promise((resolve) => {
+                    const done = (b) => resolve(b || []);
+                    window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
+                        (bars) => done(bars),
+                        () => done([])
+                    ).catch(() => done([]));
+                });
+                if (fetched.length > 0) {
+                    const filtered = fetched.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                    if (filtered.length > 0) {
+                        this.sourceRes = tf;
+                        return filtered;
+                    }
                 }
             }
             return [];
         }
 
         play() {
-            if (!this.active) {
-                this.openDateJumpModal();
-                return;
-            }
+            if (!this.active) { this.startSelectBar(); return; }
             if (this.playing) return;
             this.playing = true;
             this._renderBar();
             const scheduleNext = () => {
                 if (!this.playing || !this.active) return;
-                const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[2];
+                const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[1];
                 this._playTimer = setTimeout(async () => {
+                    if (!this.playing || !this.active) return;
+                    if (this.subscribers.size === 0) await this._waitForSubscriber(1500);
                     await this.advanceSteps(sp.batch || 1);
                     if (this._queue.length < 300) this._prefetchQueue();
                     scheduleNext();
@@ -577,25 +895,83 @@
             else this.play();
         }
 
+        _getAnchorOffsetMs(cleanSym, res) {
+            const key = `${cleanSym}_${res}`;
+            if (this._anchorOffsetByRes && this._anchorOffsetByRes.has(key)) {
+                return this._anchorOffsetByRes.get(key);
+            }
+            const stepMs = resolutionToSec(res) * 1000;
+            if (stepMs > 0 && stepMs < 86400000) {
+                try {
+                    const ui = window.TradeUIInstance;
+                    const { chart } = this._getChartAndIframe();
+                    const bl = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart)?.barsList : null;
+                    if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
+                        const tRaw = Number(bl._items[bl._end - 1]?.value?.[0] || 0);
+                        if (tRaw > 0) {
+                            const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                            const off = ((tMs % stepMs) + stepMs) % stepMs;
+                            this._anchorOffsetByRes.set(key, off);
+                            return off;
+                        }
+                    }
+                } catch (_) {}
+            }
+            return 0;
+        }
+
+        async _waitForSubscriber(maxMs = 2000) {
+            const deadline = Date.now() + maxMs;
+            while (this.active && this.subscribers.size === 0 && Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 35));
+            }
+        }
+
+        _getLiveSeriesBarState() {
+            try {
+                const ui = window.TradeUIInstance;
+                const { chart } = this._getChartAndIframe();
+                const bl = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart)?.barsList : null;
+                const size = bl && typeof bl.size === 'function' ? bl.size() : 0;
+                const lastVal = (bl && Array.isArray(bl._items) && bl._end > bl._start) ? bl._items[bl._end - 1]?.value : null;
+                const lastT = Array.isArray(lastVal) ? Number(lastVal[0] || 0) : 0;
+                return { size, lastSec: lastT > 1e12 ? Math.floor(lastT / 1000) : Math.floor(lastT) };
+            } catch (_) {
+                return { size: 0, lastSec: 0 };
+            }
+        }
+
         async stepOneChartBar() {
-            if (!this.active) { this.openDateJumpModal(); return; }
+            if (!this.active) { this.startSelectBar(); return; }
             this.pause();
+            if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
                 window.FyersAPI?.showToast?.('Reached latest available historical bar', 'info');
                 return;
             }
-            const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes);
-            let count = 0;
-            while (count < this._queue.length) {
-                const nb = this._queue[count];
-                count++;
-                if (bucketStartMs(nb.time, this.chartRes) > curBucket && count > 1) {
-                    count--; // stop right at completion of the next chart candle
-                    break;
+            const beforeState = this._getLiveSeriesBarState();
+            const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
+            // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least 1 visible bar renders
+            for (let attempt = 0; attempt < 96 && this._queue.length > 0; attempt++) {
+                const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
+                let targetBucket = null;
+                let count = 0;
+                while (count < this._queue.length) {
+                    const bkt = bucketStartMs(this._queue[count].time, this.chartRes, off);
+                    if (targetBucket === null) {
+                        if (bkt > curBucket) targetBucket = bkt;
+                    } else if (bkt > targetBucket) {
+                        break;
+                    }
+                    count++;
                 }
+                await this.advanceSteps(Math.max(1, count));
+                await new Promise(r => setTimeout(r, 8));
+                const afterState = this._getLiveSeriesBarState();
+                if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
+                if (this._queue.length === 0) await this._prefetchQueue();
             }
-            await this.advanceSteps(Math.max(1, count));
         }
 
         async advanceSteps(n = 1) {
@@ -603,7 +979,7 @@
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
                 this.pause();
-                window.FyersAPI?.showToast?.('End of historical replay data reached', 'info');
+                window.FyersAPI?.showToast?.('Reached end of historical replay data', 'info');
                 return;
             }
             const count = Math.min(n, this._queue.length);
@@ -621,7 +997,6 @@
             const barMs = Number(srcBar.time);
             this.cutoffSec = Math.floor(barMs / 1000);
             const isUp = Number(srcBar.close) >= Number(srcBar.open);
-            // Generate realistic 4-point intrabar path for Paper SL/TP/pending accuracy without false ambiguity
             const pts = this.intrabarTicks
                 ? (isUp ? [srcBar.open, srcBar.low, srcBar.high, srcBar.close] : [srcBar.open, srcBar.high, srcBar.low, srcBar.close])
                 : [srcBar.close];
@@ -644,13 +1019,13 @@
                 ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(5)));
             }
 
-            // Emit forming/completed candle onto every active chart subscriber (main + multi-pane if any)
             for (const sub of this.subscribers.values()) {
                 if (!sub || typeof sub.onRealtimeCallback !== 'function') continue;
-                const clean = String(sub.symbolInfo?.name || this.symbol).split(':').pop().toUpperCase().trim();
+                const clean = cleanSymName(sub.symbolInfo?.name || this.symbol);
                 const res = String(sub.resolution || this.chartRes);
                 const key = `${clean}_${res}`;
-                const bTime = bucketStartMs(barMs, res);
+                const off = this._getAnchorOffsetMs(clean, res);
+                const bTime = bucketStartMs(barMs, res, off);
                 const prev = this._lastDeliveredBarByRes.get(key);
                 let outBar;
                 if (prev && prev.time === bTime) {
@@ -678,8 +1053,99 @@
         }
 
         // =========================================================
-        // 3. Date Jump Modal & Floating Control Bar UI
+        // 4. Native TradingView Menus, Date Picker & Bottom Replay Bar
         // =========================================================
+        _closeMenus() {
+            this.openMenu = null;
+            if (this._menuEl) { try { this._menuEl.remove(); } catch (_) {} this._menuEl = null; }
+            if (this._outsideMenuClick) {
+                document.removeEventListener('mousedown', this._outsideMenuClick, true);
+                this._outsideMenuClick = null;
+            }
+        }
+
+        _openPopoverMenu(kind, anchorEl) {
+            if (this.openMenu === kind) { this._closeMenus(); return; }
+            this._closeMenus();
+            this.openMenu = kind;
+
+            const { isDark } = this.getTheme();
+            const bg = isDark ? '#1e222d' : '#ffffff';
+            const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+            const activeBg = isDark ? '#2a2e39' : '#131722';
+            const border = isDark ? '#2a2e39' : '#e0e3eb';
+            const fg = isDark ? '#d1d4dc' : '#131722';
+            const muted = isDark ? '#787b86' : '#787b86';
+
+            const menu = document.createElement('div');
+            menu.id = 'tv-replay-popup-menu';
+            const rect = anchorEl.getBoundingClientRect();
+            menu.style.cssText = `
+                position:fixed;left:${Math.max(8, Math.min(window.innerWidth - 210, Math.round(rect.left)))}px;
+                bottom:${Math.max(48, Math.round(window.innerHeight - rect.top + 6))}px;
+                min-width:190px;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
+                padding:6px;box-shadow:0 12px 32px rgba(0,0,0,0.28);z-index:100090;
+                font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:12.5px;
+            `;
+
+            const itemCss = `width:100%;display:flex;align-items:center;gap:8px;padding:7px 9px;border:none;border-radius:6px;background:transparent;color:${fg};font-size:12.5px;font-weight:500;cursor:pointer;text-align:left;`;
+            if (kind === 'start_point') {
+                menu.innerHTML = `
+                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">SELECT STARTING POINT</div>
+                    <button type="button" class="tv-rm-item" data-act="bar" style="${itemCss}">${SVG.selectBar.replace('width="28" height="28"', 'width="18" height="18"')}<span>Bar</span></button>
+                    <button type="button" class="tv-rm-item" data-act="date" style="${itemCss}"><span style="width:18px;text-align:center;">📅</span><span>Date...</span></button>
+                    <button type="button" class="tv-rm-item" data-act="first" style="${itemCss}"><span style="width:18px;text-align:center;">⚑</span><span>First available date</span></button>
+                    <button type="button" class="tv-rm-item" data-act="random" style="${itemCss}"><span style="width:18px;text-align:center;">✦</span><span>Random bar</span></button>
+                `;
+            } else if (kind === 'speed') {
+                menu.innerHTML = `
+                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
+                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item" data-spd="${idx}" style="${itemCss}${idx === this.speedIdx ? `background:${activeBg};color:#fff;` : ''}">${s.label}</button>`).join('')}
+                `;
+            } else if (kind === 'interval') {
+                menu.innerHTML = `
+                    <div style="padding:4px 9px 6px;font-size:10px;font-weight:700;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
+                    ${INTERVAL_OPTIONS.map((o) => `<button type="button" class="tv-rm-item" data-iv="${o.val}" style="${itemCss}${o.val === this.updateInterval ? `background:${activeBg};color:#fff;` : ''}">${o.label}</button>`).join('')}
+                `;
+            }
+
+            document.body.appendChild(menu);
+            this._menuEl = menu;
+
+            menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
+                btn.onmouseenter = () => { if (!btn.style.background || btn.style.background === 'transparent') btn.style.background = hoverBg; };
+                btn.onmouseleave = () => { if (btn.style.color !== 'rgb(255, 255, 255)' && btn.style.color !== '#fff') btn.style.background = 'transparent'; };
+                btn.onclick = async () => {
+                    const act = btn.getAttribute('data-act');
+                    const spd = btn.getAttribute('data-spd');
+                    const iv = btn.getAttribute('data-iv');
+                    this._closeMenus();
+                    if (act === 'bar') this.startSelectBar();
+                    else if (act === 'date') this.openDateJumpModal();
+                    else if (act === 'first') await this.jumpToFirstAvailable();
+                    else if (act === 'random') await this.jumpToRandomBar();
+                    else if (spd != null) {
+                        this.speedIdx = Number(spd);
+                        if (this.playing) { this.pause(); this.play(); }
+                        else this._renderBar();
+                    } else if (iv != null) {
+                        this.updateInterval = iv;
+                        if (this.active) {
+                            this._queue = [];
+                            this._queueFetchedToSec = this.cutoffSec;
+                            this._prefetchQueue();
+                        }
+                        this._renderBar();
+                    }
+                };
+            });
+
+            this._outsideMenuClick = (ev) => {
+                if (menu && !menu.contains(ev.target) && !anchorEl.contains(ev.target)) this._closeMenus();
+            };
+            setTimeout(() => document.addEventListener('mousedown', this._outsideMenuClick, true), 0);
+        }
+
         openDateJumpModal() {
             const ex = document.getElementById('tv-replay-date-modal');
             if (ex) ex.remove();
@@ -696,18 +1162,14 @@
             const defIso = `${dObj.getUTCFullYear()}-${p(dObj.getUTCMonth() + 1)}-${p(dObj.getUTCDate())}T${p(dObj.getUTCHours())}:${p(dObj.getUTCMinutes())}`;
 
             const presets = [
-                ['1990', '1990-01-02T00:00'],
-                ['2000', '2000-01-03T00:00'],
-                ['2008', '2008-01-02T00:00'],
-                ['2015', '2015-01-02T00:00'],
-                ['2020', '2020-03-02T00:00'],
+                ['1990', '1990-01-02T00:00'], ['2000', '2000-01-03T00:00'], ['2008', '2008-01-02T00:00'],
+                ['2015', '2015-01-02T00:00'], ['2020', '2020-03-02T00:00'],
                 ['1Y Ago', Math.floor((Date.now() - 365 * 86400 * 1000) / 1000)],
                 ['6M Ago', Math.floor((Date.now() - 180 * 86400 * 1000) / 1000)],
                 ['1M Ago', Math.floor((Date.now() - 30 * 86400 * 1000) / 1000)],
                 ['1W Ago', Math.floor((Date.now() - 7 * 86400 * 1000) / 1000)]
             ];
 
-            // Saved account cursor if Paper account has an active backtest
             let savedCursorHtml = '';
             try {
                 if (window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode()) {
@@ -715,11 +1177,7 @@
                     const sc = window.PaperTrading.getActiveScope(acc.id);
                     const hot = window.PaperTrading._ensureScopeHot(acc.id, sc);
                     if (hot && hot.replayCursorSec > 0) {
-                        savedCursorHtml = `
-                            <button type="button" id="tv-rd-resume" style="width:100%;padding:8px;border-radius:7px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#a78bfa;font-weight:800;font-size:12px;cursor:pointer;margin-bottom:10px;">
-                                ▶ Resume "${escHtml(acc.name)}" at ${fmtUtcClock(hot.replayCursorSec * 1000)} UTC
-                            </button>
-                        `;
+                        savedCursorHtml = `<button type="button" id="tv-rd-resume" style="width:100%;padding:8px;border-radius:7px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#a78bfa;font-weight:800;font-size:12px;cursor:pointer;margin-bottom:10px;">▶ Resume "${escHtml(acc.name)}" at ${fmtUtcClock(hot.replayCursorSec * 1000)} UTC</button>`;
                     }
                 }
             } catch (_) {}
@@ -731,19 +1189,19 @@
             m.innerHTML = `
                 <div style="width:390px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:15px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid ${border};">
-                        <span style="font-weight:800;font-size:13.5px;">📅 Jump Bar Replay Date (UTC)</span>
+                        <span style="font-weight:800;font-size:13.5px;">Jump to Date (UTC)</span>
                         <button type="button" id="tv-rd-x" style="background:none;border:none;color:${muted};font-size:15px;cursor:pointer;">✕</button>
                     </div>
                     ${savedCursorHtml}
-                    <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:4px;">Select Exact Date & Time (UTC)</label>
+                    <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:4px;">Date & Time (UTC)</label>
                     <input id="tv-rd-input" type="datetime-local" value="${defIso}" min="1970-01-01T00:00" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12.5px;margin-bottom:10px;">
                     <div style="font-size:10.5px;color:${muted};font-weight:700;margin-bottom:5px;">Quick Historical Presets</div>
                     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px;">
-                        ${presets.map(([lbl, val], idx) => `<button type="button" class="tv-rd-pre" data-idx="${idx}" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;">${lbl}</button>`).join('')}
+                        ${presets.map(([lbl], idx) => `<button type="button" class="tv-rd-pre" data-idx="${idx}" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;">${lbl}</button>`).join('')}
                     </div>
                     <div style="display:flex;justify-content:flex-end;gap:8px;">
                         <button type="button" id="tv-rd-cancel" style="padding:7px 12px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-size:12px;font-weight:700;cursor:pointer;">Cancel</button>
-                        <button type="button" id="tv-rd-go" style="padding:7px 14px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">Start Replay Here</button>
+                        <button type="button" id="tv-rd-go" style="padding:7px 14px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">Start Replay</button>
                     </div>
                 </div>
             `;
@@ -754,8 +1212,7 @@
             if (resumeBtn) {
                 resumeBtn.onclick = async () => {
                     const acc = window.PaperTrading.getAccountById();
-                    const sc = window.PaperTrading.getActiveScope(acc.id);
-                    const hot = window.PaperTrading._ensureScopeHot(acc.id, sc);
+                    const hot = window.PaperTrading._ensureScopeHot(acc.id, window.PaperTrading.getActiveScope(acc.id));
                     m.remove();
                     await this.jumpToTimestamp(hot.replayCursorSec, true);
                 };
@@ -790,69 +1247,110 @@
                 this._barEl = el;
             }
             const { isDark } = this.getTheme();
-            const bg = isDark ? 'rgba(24,28,38,0.96)' : 'rgba(255,255,255,0.96)';
-            const border = this.active ? '#2962ff' : (isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.15)');
-            const fg = isDark ? '#e5e7eb' : '#131722';
-            const muted = isDark ? '#9ca3af' : '#64748b';
-            const btnBg = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)';
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[2];
+            const isMobile = (window.innerWidth || 1200) <= 680;
+            const bg = isDark ? '#131722' : '#ffffff';
+            const border = isDark ? '#2a2e39' : '#e0e3eb';
+            const fg = isDark ? '#d1d4dc' : '#131722';
+            const muted = isDark ? '#787b86' : '#787b86';
+            const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+            const selActBg = isDark ? '#2962ff' : '#f0f3fa';
+            const selActCol = isDark ? '#ffffff' : '#2962ff';
+
+            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[1];
+            const ivLabel = this.updateInterval === 'auto'
+                ? resolutionLabel(this.sourceRes || this.chartRes)
+                : resolutionLabel(this.updateInterval);
 
             const isPaper = Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(this.symbol) === 'paper');
             const repAllowed = isPaper && Boolean(window.PaperTrading && window.PaperTrading.canTradeReplay().ok);
-            let modePill = `<span style="padding:2px 6px;border-radius:4px;background:rgba(245,158,11,0.14);color:#f59e0b;font-size:9.5px;font-weight:800;">STUDY ONLY</span>`;
-            if (isPaper && repAllowed) {
-                modePill = `<span style="padding:2px 6px;border-radius:4px;background:rgba(124,58,237,0.20);color:${isDark ? '#c4b5fd' : '#6d28d9'};font-size:9.5px;font-weight:800;">PAPER REPLAY (${this.sourceRes}→${this.chartRes})</span>`;
-            } else if (isPaper && !repAllowed) {
-                modePill = `<span style="padding:2px 6px;border-radius:4px;background:rgba(242,54,69,0.14);color:#f23645;font-size:9.5px;font-weight:800;">FWD-ONLY LOCKED</span>`;
-            }
 
-            this._barEl.style.cssText = `
-                position:fixed;bottom:54px;left:50%;transform:translateX(-50%);z-index:100040;
-                display:flex;align-items:center;gap:6px;flex-wrap:wrap;max-width:calc(100vw - 20px);
-                padding:5px 9px;border-radius:10px;border:1px solid ${border};background:${bg};color:${fg};
-                box-shadow:0 8px 24px rgba(0,0,0,0.28);font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11.5px;
-                backdrop-filter:blur(8px);
-            `;
-            const bStyle = `height:26px;padding:0 8px;border-radius:6px;border:1px solid ${isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)'};background:${btnBg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;`;
+            // Detect bottom dock height cleanly so Replay toolbar sits right above the dock strip
+            const dockBar = document.getElementById('tv-bottom-dock');
+            const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
+            const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
+
+            this._barEl.style.cssText = isMobile
+                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100038;height:40px;display:flex;align-items:center;justify-content:space-between;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;transition:opacity .15s ease;`
+                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100038;height:40px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 4px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;transition:opacity .15s ease;`;
+
+            const btnBase = `height:32px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:${fg};cursor:pointer;padding:0 6px;font-size:12.5px;font-weight:500;font-family:inherit;white-space:nowrap;`;
+            const disCss = this.active ? '' : 'opacity:0.38;cursor:default;';
+
+            const statusBadge = isPaper
+                ? (repAllowed
+                    ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(124,58,237,0.18);color:${isDark ? '#c4b5fd' : '#6d28d9'};font-size:9.5px;font-weight:800;margin-right:3px;">PAPER</span>`
+                    : `<span title="Enable Replay Permission on this Paper account" style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.14);color:#f23645;font-size:9.5px;font-weight:800;margin-right:3px;">FWD</span>`)
+                : '';
 
             this._barEl.innerHTML = `
-                ${modePill}
-                <button type="button" id="tv-rp-cut" style="${bStyle}${this.selectingBar ? 'background:#2962ff;color:#fff;border-color:#2962ff;' : ''}" title="Click a candle on chart to cut">${this.selectingBar ? '✂ Click Candle…' : '✂ Select Bar'}</button>
-                <button type="button" id="tv-rp-date" style="${bStyle}" title="Jump to any historical date (1990 -> now)">📅 ${this.active ? fmtUtcClock(this.cutoffSec * 1000) : 'Date'}</button>
-                <button type="button" id="tv-rp-play" style="${bStyle}background:${this.playing ? '#f59e0b' : '#2962ff'};color:#fff;border-color:transparent;" ${this.active ? '' : 'title="Choose date first"'}>${this.playing ? '⏸ Pause' : '▶ Play'}</button>
-                <button type="button" id="tv-rp-step" style="${bStyle}" ${this.active ? '' : 'disabled'} title="Advance 1 chart candle">⏭ Step</button>
-                <button type="button" id="tv-rp-speed" style="${bStyle}" title="Cycle replay speed">${sp.label}</button>
-                <button type="button" id="tv-rp-exit" style="height:26px;width:26px;border-radius:6px;border:none;background:transparent;color:${muted};font-size:13px;font-weight:800;cursor:pointer;" title="Exit Bar Replay">✕</button>
+                <style>
+                    #tv-bar-replay-toolbar .tv-rp-b:hover:not(:disabled) { background:${hoverBg} !important; }
+                    #tv-bar-replay-toolbar .tv-rp-scroll { display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;padding:0 4px;flex:1; }
+                    #tv-bar-replay-toolbar .tv-rp-scroll::-webkit-scrollbar { display:none; }
+                    #tv-bar-replay-toolbar .tv-rp-div { width:1px;height:18px;background:${border};margin:0 4px;flex-shrink:0; }
+                </style>
+                <div class="tv-rp-scroll">
+                    ${statusBadge}
+                    <div style="display:inline-flex;align-items:center;border-radius:6px;overflow:hidden;${this.selectingBar ? `background:${selActBg};color:${selActCol};` : ''}">
+                        <button type="button" id="tv-rp-cut" class="tv-rp-b" title="Select bar on chart" style="${btnBase}gap:4px;padding:0 ${isMobile ? '6px' : '8px'};${this.selectingBar ? `color:${selActCol};font-weight:700;` : ''}">
+                            ${SVG.selectBar}
+                            ${isMobile ? '' : '<span>Select bar</span>'}
+                        </button>
+                        <button type="button" id="tv-rp-caret" class="tv-rp-b" title="Select starting point" style="${btnBase}padding:0 5px;width:20px;">
+                            ${SVG.caret}
+                        </button>
+                    </div>
+                    <div class="tv-rp-div"></div>
+                    <button type="button" id="tv-rp-play" class="tv-rp-b" title="${this.playing ? 'Pause' : 'Play'}" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}${this.playing ? 'color:#2962ff;' : ''}">
+                        ${this.playing ? SVG.pause : SVG.play}
+                    </button>
+                    <button type="button" id="tv-rp-step" class="tv-rp-b" title="Forward (Step 1 bar)" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}">
+                        ${SVG.forward}
+                    </button>
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b" title="Replay speed" style="${btnBase}min-width:34px;font-variant-numeric:tabular-nums;">
+                        ${sp.label}
+                    </button>
+                    <button type="button" id="tv-rp-interval" class="tv-rp-b" title="Update interval (${escHtml(this.updateInterval === 'auto' ? 'Auto smallest TF' : ivLabel)})" style="${btnBase}min-width:34px;">
+                        ${escHtml(ivLabel)}
+                    </button>
+                    <div class="tv-rp-div"></div>
+                    <button type="button" id="tv-rp-realtime" class="tv-rp-b" title="Jump to real-time chart" ${this.active ? '' : 'disabled'} style="${btnBase}width:32px;${disCss}">
+                        ${SVG.realtime}
+                    </button>
+                    ${this.active && !isMobile ? `<span id="tv-rp-clock" title="Replay UTC Clock (click to jump date)" style="margin:0 4px;padding:2px 6px;border-radius:4px;background:${hoverBg};color:${muted};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">${fmtUtcClock(this.cutoffSec * 1000)}</span>` : ''}
+                </div>
+                <div style="display:flex;align-items:center;border-left:1px solid ${border};padding:0 4px;flex-shrink:0;">
+                    <button type="button" id="tv-rp-exit" class="tv-rp-b" title="Exit Bar Replay" style="${btnBase}width:32px;color:${muted};">${SVG.close}</button>
+                </div>
             `;
 
             this._barEl.querySelector('#tv-rp-cut').onclick = () => {
                 if (this.selectingBar) this.stopSelectBar();
                 else this.startSelectBar();
             };
-            this._barEl.querySelector('#tv-rp-date').onclick = () => this.openDateJumpModal();
+            const caretBtn = this._barEl.querySelector('#tv-rp-caret');
+            if (caretBtn) caretBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('start_point', caretBtn); };
             this._barEl.querySelector('#tv-rp-play').onclick = () => this.togglePlay();
             this._barEl.querySelector('#tv-rp-step').onclick = () => this.stepOneChartBar();
-            this._barEl.querySelector('#tv-rp-speed').onclick = () => {
-                this.speedIdx = (this.speedIdx + 1) % SPEED_STEPS.length;
-                if (this.playing) { this.pause(); this.play(); }
-                else this._renderBar();
-            };
+            const spdBtn = this._barEl.querySelector('#tv-rp-speed');
+            if (spdBtn) spdBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('speed', spdBtn); };
+            const ivBtn = this._barEl.querySelector('#tv-rp-interval');
+            if (ivBtn) ivBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('interval', ivBtn); };
+            this._barEl.querySelector('#tv-rp-realtime').onclick = () => this.exitReplay();
+            const clkEl = this._barEl.querySelector('#tv-rp-clock');
+            if (clkEl) clkEl.onclick = () => this.openDateJumpModal();
             this._barEl.querySelector('#tv-rp-exit').onclick = () => this.closePanel();
         }
     }
 
     window.TVBarReplay = new BarReplayController();
-    // Respect HUD auto-hide class on mobile when scrolling / drawing tools active
-    const syncReplayHudStyle = () => {
-        if (document.getElementById('tv-bar-replay-hud-css')) return;
+    if (!document.getElementById('tv-bar-replay-hud-css')) {
         const st = document.createElement('style');
         st.id = 'tv-bar-replay-hud-css';
-        st.textContent = `body.tv-hud-hidden #tv-bar-replay-toolbar, body.tv-drawing-active #tv-bar-replay-toolbar { opacity: 0 !important; pointer-events: none !important; transition: opacity .15s ease; }`;
+        st.textContent = `body.tv-hud-hidden #tv-bar-replay-toolbar, body.tv-drawing-active #tv-bar-replay-toolbar { opacity: 0 !important; pointer-events: none !important; }`;
         document.head.appendChild(st);
-    };
-    syncReplayHudStyle();
+    }
 
-    // Try immediate header button injection if headerReady already fired
     if (window.tvWidget && typeof window.tvWidget.headerReady === 'function') {
         window.tvWidget.headerReady().then(() => {
             const iframe = document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe[id^="tradingview_"]');

@@ -1720,23 +1720,14 @@ const Datafeed = {
     getBars: async (symbolInfo, resolution, periodParams, onHistoryCallback, onErrorCallback) => {
         let { from, to, countBack, firstDataRequest } = periodParams;
         const _rb = window.TVBarReplayBridge;
-        const _isReplaying = Boolean(_rb && typeof _rb.isCuttingHistory === 'function' && _rb.isCuttingHistory(symbolInfo));
+        const _rByp = Boolean(periodParams._tvReplayBypass);
+        const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
         if (_isReplaying) {
-            const cutSec = Number(_rb.getCutoffSec() || 0);
-            const cutMs = cutSec * 1000;
-            if (cutSec > 0) {
-                to = Math.min(Number(to || cutSec), cutSec);
-                if (from && Number(from) > cutSec) {
-                    setTimeout(() => onHistoryCallback([], { noData: true }), 0);
-                    return;
-                }
-            }
-            const _origHistCb = onHistoryCallback;
-            onHistoryCallback = (resBars, meta) => {
-                const filtered = (Array.isArray(resBars) && cutMs > 0) ? resBars.filter(b => b && Number(b.time) <= cutMs) : resBars;
-                if (typeof _rb.onCutBarsDelivered === 'function') _rb.onCutBarsDelivered(symbolInfo, resolution, filtered);
-                return _origHistCb(filtered, meta);
-            };
+            const cutSec = Number(_rb.getCutoffSec() || 0), cutMs = cutSec * 1000, _orig = onHistoryCallback;
+            if (cutSec > 0) { to = Math.min(Number(to || cutSec), cutSec); if (from && Number(from) > cutSec) { setTimeout(() => _orig([], { noData: true }), 0); return; } }
+            const pre = (firstDataRequest || Number(to || 0) >= cutSec - 60) ? _rb.getPreloadedPastBars?.(symbolInfo, resolution, from, to) : null;
+            if (Array.isArray(pre) && pre.length > 0) { setTimeout(() => _orig(pre, { noData: false }), 0); return; }
+            onHistoryCallback = (b, m) => { const f = (Array.isArray(b) && cutMs > 0) ? b.filter(x => x && Number(x.time) <= cutMs) : b; _rb.onCutBarsDelivered?.(symbolInfo, resolution, f); return _orig(f, m); };
         }
         const rawFrom = from;
         const rawTo = to;
@@ -1824,7 +1815,7 @@ const Datafeed = {
         }
 
         // If not firstDataRequest, check if current symbol/resolution has already reached maxBarsLimit
-        if (!firstDataRequest && window.BarLimitManager) {
+        if (!firstDataRequest && !_rByp && window.BarLimitManager) {
             const currentLoaded = window.BarLimitManager.getBarCount(generalCacheKey);
             if (currentLoaded >= maxBarsLimit) {
                 console.warn(`[datafeed] Hardcore bar limit reached for ${generalCacheKey} (${currentLoaded}/${maxBarsLimit} bars). Halting historical load.`);
@@ -2510,11 +2501,7 @@ const Datafeed = {
     subscribeBars: (symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) => {
         DFLog.info('subscribeBars', `UID: ${subscriberUID}`);
         window._tvResetCache = onResetCacheNeededCallback;
-        if (window.TVBarReplayBridge && typeof window.TVBarReplayBridge.onSubscribe === 'function') {
-            if (window.TVBarReplayBridge.onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback)) {
-                return;
-            }
-        }
+        if (window.TVBarReplayBridge?.onSubscribe?.(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback)) return;
 
         // MT5 Live Real-Time Subscription Hook
         const isMt5Sub = (symbolInfo.exchange && symbolInfo.exchange.includes('MT5')) ||
@@ -2556,6 +2543,7 @@ const Datafeed = {
                 Number((window._tvLastBar && window._tvLastBar[cacheKey] && window._tvLastBar[cacheKey].time) || 0)
             );
             const mt5Dispatcher = createAdaptiveRealtimeDispatcher((barToSend) => {
+                if (window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
                 if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
                 const bt = Number(barToSend && barToSend.time || 0);
                 if (bt > 0) {
@@ -2615,7 +2603,7 @@ const Datafeed = {
             let isBackfillingGap = false;
             let lastGapAttemptSig = '';
             const mt5Cb = async (tick) => {
-                if (!tick) return;
+                if (!tick || window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
                 // Only process ticks for this exact symbol
                 const tickSym = (tick.symbol || '').split(':').pop().toUpperCase().trim();
                 if (tickSym && tickSym !== cleanSym) return;
@@ -2963,6 +2951,7 @@ const Datafeed = {
                 lastBar.volume = alignedTick.volume || lastBar.volume;
             }
             
+            if (window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
             const fLivePrice = alignedTick.close || (lastBar && lastBar.close);
             syncGlobalLivePrice(symbolInfo, fyersSymbol, fLivePrice);
 
@@ -2987,9 +2976,7 @@ const Datafeed = {
 
     unsubscribeBars: (subscriberUID) => {
         DFLog.info('unsubscribeBars', `UID: ${subscriberUID}`);
-        if (window.TVBarReplayBridge && typeof window.TVBarReplayBridge.onUnsubscribe === 'function') {
-            window.TVBarReplayBridge.onUnsubscribe(subscriberUID);
-        }
+        window.TVBarReplayBridge?.onUnsubscribe?.(subscriberUID);
         if (window._mt5Subscribers && window._mt5Subscribers.has(subscriberUID)) {
             const sub = window._mt5Subscribers.get(subscriberUID);
             const cb = (sub && sub.cb) ? sub.cb : sub;
@@ -3015,6 +3002,7 @@ const Datafeed = {
         }
     }
 };
+window.Datafeed = Datafeed;
 
 // Listen for Parquet database updates from Hugging Face
 let tvReloadTimer = null;
