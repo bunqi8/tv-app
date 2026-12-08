@@ -1200,25 +1200,28 @@
                 pos.profit = pnl.profit;
                 pnlDirty = true;
             }
-            // TP then SL (conservative checks)
-            if (pos.tp && pos.tp > 0) {
-                const tpHit = pos.type === 'BUY' ? (adjBid >= pos.tp) : (adjAsk <= pos.tp);
+            // TP then SL (conservative checks; evaluates both broker-visible and Stealth TP/SL targets identically to live)
+            const stRule = (hot.stealthTargets && hot.stealthTargets[String(pos.ticket)]) || null;
+            const effTp = (stRule && stRule.hide_tp && Number(stRule.tp) > 0) ? Number(stRule.tp) : Number(pos.tp || 0);
+            const effSl = (stRule && stRule.hide_sl && Number(stRule.sl) > 0) ? Number(stRule.sl) : Number(pos.sl || 0);
+            if (effTp > 0) {
+                const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
-                    const tpPnl = this._computePositionPnL(pos, pos.tp, spec);
+                    const tpPnl = this._computePositionPnL(pos, effTp, spec);
                     pos.profit = tpPnl.profit;
                     pos.pips = tpPnl.pips;
-                    this._finalizeClose(acc.id, sc, hot, pos, pos.tp, 'Take Profit', ts, iso);
+                    this._finalizeClose(acc.id, sc, hot, pos, effTp, (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit', ts, iso);
                     dirty = true;
                     continue;
                 }
             }
-            if (pos.sl && pos.sl > 0) {
-                const slHit = pos.type === 'BUY' ? (adjBid <= pos.sl) : (adjAsk >= pos.sl);
+            if (effSl > 0) {
+                const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
-                    const slPnl = this._computePositionPnL(pos, pos.sl, spec);
+                    const slPnl = this._computePositionPnL(pos, effSl, spec);
                     pos.profit = slPnl.profit;
                     pos.pips = slPnl.pips;
-                    this._finalizeClose(acc.id, sc, hot, pos, pos.sl, 'Stop Loss', ts, iso);
+                    this._finalizeClose(acc.id, sc, hot, pos, effSl, (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss', ts, iso);
                     dirty = true;
                     continue;
                 }
@@ -1241,6 +1244,7 @@
             else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = adjBid; }
             if (trig) {
                 this._executeFillOnScope(acc.id, sc, hot, {
+                    ticket: ord.ticket,
                     symbol: ord.symbol,
                     type: ord.type.startsWith('BUY') ? 'BUY' : 'SELL',
                     lots: ord.lots,
@@ -1249,7 +1253,8 @@
                     tp: ord.tp,
                     comment: `Order #${ord.ticket} Filled`,
                     ts,
-                    iso
+                    iso,
+                    entryTimeframe: ord.entryTimeframe
                 });
                 dirty = true;
             } else {
@@ -1270,7 +1275,8 @@
             try {
                 const ui = window.TradeUIInstance;
                 if (ui && window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
-                    ui.positions = this.getPositions();
+                    ui.positions = typeof this.getPositionsForChart === 'function' ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                    ui.orders = typeof this.getOrdersForChart === 'function' ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
                     ui.schedulePriceUiUpdate();
                 }
             } catch (_) {}
@@ -1278,15 +1284,20 @@
         }
     };
 
-    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso }) {
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe }) {
         const spec = this.getSymbolSpec(symbol, accountId);
         const feedCtx = this.getUnderlyingFeedContext(symbol);
         const comm = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
         if (comm > 0) {
             hot.balance = Math.round((Number(hot.balance) - comm) * 100) / 100;
         }
+        const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+        if (entryTimeframe) {
+            hot.entryTimeframes = hot.entryTimeframes || {};
+            hot.entryTimeframes[String(finalTicket)] = String(entryTimeframe);
+        }
         const pos = {
-            ticket: ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1),
+            ticket: finalTicket,
             account_id: accountId,
             scope,
             symbol: cleanSym(symbol),
@@ -1302,6 +1313,7 @@
             margin: this._computeMargin(symbol, lots, price, spec),
             feedBroker: feedCtx.brokerKey,
             feedServer: feedCtx.server,
+            entryTimeframe: entryTimeframe || (hot.entryTimeframes && hot.entryTimeframes[String(finalTicket)]) || null,
             open_ts: ts,
             update_ts: ts,
             open_time: iso,
@@ -1313,6 +1325,8 @@
     };
 
     engine._finalizeClose = function (accountId, scope, hot, pos, exitPrice, reason, ts, iso) {
+        if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
+        if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
         const pnl = Number(pos.profit || 0);
         hot.balance = Math.round((Number(hot.balance || 0) + pnl) * 100) / 100;
         const row = {
@@ -1378,8 +1392,14 @@
         const ordType = String(params.orderType || 'market').toLowerCase();
         const lots = Number(params.lots || 0.01);
         const targetPx = Number(params.price || 0);
-        const sl = Number(params.sl || 0);
-        const tp = Number(params.tp || 0);
+        const rawSl = Number(params.sl || 0);
+        const rawTp = Number(params.tp || 0);
+        const globalSt = this.isGlobalStealthEnabled ? this.isGlobalStealthEnabled() : false;
+        const hideSl = (params.hideSl !== undefined && params.hideSl !== null) ? Boolean(params.hideSl) : (globalSt && rawSl > 0);
+        const hideTp = (params.hideTp !== undefined && params.hideTp !== null) ? Boolean(params.hideTp) : (globalSt && rawTp > 0);
+        const sl = hideSl ? 0 : rawSl;
+        const tp = hideTp ? 0 : rawTp;
+        const entryTf = params.entryTimeframe || null;
         const comment = params.comment || (isReplay ? 'Replay Trade' : 'Paper Order');
 
         const ui = window.TradeUIInstance || window.TradeUI;
@@ -1387,29 +1407,76 @@
         const liveBid = Number((ui && ui.currentBid) || targetPx || 1);
         const feedCtx = this.getUnderlyingFeedContext(cSym);
 
+        const applyStealthOnPlace = (placedTicket, placedSym) => {
+            if ((hideSl && rawSl > 0) || (hideTp && rawTp > 0)) {
+                hot.stealthTargets = hot.stealthTargets || {};
+                hot.stealthTargets[String(placedTicket)] = {
+                    ticket: placedTicket,
+                    account_id: acc.id,
+                    symbol: placedSym,
+                    sl: hideSl ? rawSl : 0,
+                    tp: hideTp ? rawTp : 0,
+                    hide_sl: Boolean(hideSl && rawSl > 0),
+                    hide_tp: Boolean(hideTp && rawTp > 0),
+                    updated_at: ts
+                };
+            }
+            if (entryTf) {
+                hot.entryTimeframes = hot.entryTimeframes || {};
+                hot.entryTimeframes[String(placedTicket)] = String(entryTf);
+            }
+        };
+
+        const syncUiAfterPlace = (placedTicket, kindLabel) => {
+            try {
+                if (ui && window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                    ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                    ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
+                    ui.syncNativeChartLines?.();
+                }
+                window.TVDiag?.log?.('paper_trade', `${kindLabel} #${placedTicket}`, {
+                    symbol: cSym,
+                    ordType,
+                    side: sideU,
+                    positionsLen: (hot.positions || []).length,
+                    ordersLen: (hot.orders || []).length,
+                    nativeLines: ui && ui.nativeLines ? ui.nativeLines.size : 0,
+                    nativeOrderLines: ui && ui.nativeOrderLines ? ui.nativeOrderLines.size : 0
+                });
+            } catch (_) {}
+        };
+
         if (ordType === 'exact_limit') {
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
-                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso });
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
+                applyStealthOnPlace(pos.ticket, cSym);
                 this._persistHot(hot.scopeKey, 'place');
+                syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
             hot.orders.push(ord);
+            applyStealthOnPlace(ord.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
+            syncUiAfterPlace(ord.ticket, 'exact_limit_pending');
             return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
         }
         if (ordType === 'market') {
             const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
-            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso });
+            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
+            applyStealthOnPlace(pos.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
+            syncUiAfterPlace(pos.ticket, 'market_fill');
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
         hot.orders.push(ord);
+        applyStealthOnPlace(ord.ticket, cSym);
         this._persistHot(hot.scopeKey, 'place');
+        syncUiAfterPlace(ord.ticket, 'pending_place');
         return { success: true, ticket: ord.ticket, pending: true };
     };
 
@@ -1451,40 +1518,242 @@
         return { success: true, ticket, profit: pos.profit, fill_price: curPx, realized_profit: pos.profit };
     };
 
-    engine.cancelOrder = function (ticket) {
-        const acc = this.getAccountById();
+    engine.cancelOrder = function (ticketOrParams, accountId = null) {
+        const rawT = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams.ticket : ticketOrParams;
+        const accParam = (ticketOrParams && typeof ticketOrParams === 'object') ? (ticketOrParams.accountId || ticketOrParams.account_id || accountId) : accountId;
+        const acc = this.getAccountById(accParam);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
-        const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(ticket));
+        const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
         if (idx === -1) return { success: false, error: 'Order not found' };
         hot.orders.splice(idx, 1);
+        if (hot.stealthTargets) delete hot.stealthTargets[String(rawT)];
+        if (hot.dynRules) delete hot.dynRules[String(rawT)];
         this._persistHot(hot.scopeKey, 'cancel');
         return { success: true };
     };
 
-    engine.modifyPosition = function ({ ticket, sl, tp }) {
-        const acc = this.getAccountById();
+    engine.isGlobalStealthEnabled = function () {
+        try { return localStorage.getItem('tv_stealth_enabled') === '1'; } catch (_) { return false; }
+    };
+
+    engine.setGlobalStealthEnabled = function (enabled) {
+        const next = Boolean(enabled);
+        try { localStorage.setItem('tv_stealth_enabled', next ? '1' : '0'); } catch (_) {}
+        if (window.MT5API) window.MT5API.globalStealthEnabled = next;
+        this.notifyListeners();
+        try {
+            window.TradeUIInstance?.renderOnChartWidget?.();
+            window.TradeUIInstance?.syncNativeChartLines?.();
+        } catch (_) {}
+        return next;
+    };
+
+    engine._findPaperItemScope = function (ticket, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const tNum = Number(ticket);
+        const pos = (hot.positions || []).find(p => Number(p.ticket) === tNum) || null;
+        const ord = !pos ? ((hot.orders || []).find(o => Number(o.ticket) === tNum) || null) : null;
+        return { acc, sc, hot, item: pos || ord, isOrder: Boolean(ord) };
+    };
+
+    engine.getStealthTarget = function (ticket, accountId = null) {
+        const { hot } = this._findPaperItemScope(ticket, accountId);
+        const r = hot && hot.stealthTargets ? hot.stealthTargets[String(ticket)] : null;
+        return r ? { ...r } : null;
+    };
+
+    engine.getAllStealthTargets = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        return Object.values(hot.stealthTargets || {}).map(r => ({ ...r }));
+    };
+
+    engine.setStealthTarget = function ({ ticket, accountId = null, sl = undefined, tp = undefined, hideSl = undefined, hideTp = undefined }) {
+        const { acc, hot, item } = this._findPaperItemScope(ticket, accountId);
+        if (!item) return { success: false, error: 'Position/Order not found' };
+        hot.stealthTargets = hot.stealthTargets || {};
+        const key = String(ticket);
+        const prev = hot.stealthTargets[key] || { ticket: Number(ticket), account_id: acc.id, symbol: item.symbol, sl: 0, tp: 0, hide_sl: false, hide_tp: false };
+        const nextRule = {
+            ...prev,
+            ticket: Number(ticket),
+            account_id: acc.id,
+            symbol: item.symbol,
+            updated_at: Date.now()
+        };
+        if (hideSl !== undefined) nextRule.hide_sl = Boolean(hideSl);
+        if (hideTp !== undefined) nextRule.hide_tp = Boolean(hideTp);
+        if (sl !== undefined) {
+            const vSl = Number(sl || 0);
+            if (nextRule.hide_sl && vSl > 0) {
+                nextRule.sl = vSl;
+                item.sl = 0;
+            } else {
+                nextRule.sl = 0;
+                item.sl = vSl;
+                nextRule.hide_sl = false;
+            }
+        } else if (nextRule.hide_sl && !(nextRule.sl > 0) && Number(item.sl) > 0) {
+            nextRule.sl = Number(item.sl);
+            item.sl = 0;
+        } else if (!nextRule.hide_sl && nextRule.sl > 0) {
+            item.sl = Number(nextRule.sl);
+            nextRule.sl = 0;
+        }
+        if (tp !== undefined) {
+            const vTp = Number(tp || 0);
+            if (nextRule.hide_tp && vTp > 0) {
+                nextRule.tp = vTp;
+                item.tp = 0;
+            } else {
+                nextRule.tp = 0;
+                item.tp = vTp;
+                nextRule.hide_tp = false;
+            }
+        } else if (nextRule.hide_tp && !(nextRule.tp > 0) && Number(item.tp) > 0) {
+            nextRule.tp = Number(item.tp);
+            item.tp = 0;
+        } else if (!nextRule.hide_tp && nextRule.tp > 0) {
+            item.tp = Number(nextRule.tp);
+            nextRule.tp = 0;
+        }
+        item.update_ts = Date.now();
+        if (!nextRule.hide_sl && !nextRule.hide_tp) {
+            delete hot.stealthTargets[key];
+        } else {
+            hot.stealthTargets[key] = nextRule;
+        }
+        this._persistHot(hot.scopeKey, 'stealth');
+        return { success: true, rule: (hot.stealthTargets[key] ? { ...hot.stealthTargets[key] } : null) };
+    };
+
+    engine.deleteStealthTarget = function (ticket, accountId = null, restoreToBroker = false) {
+        const { hot, item } = this._findPaperItemScope(ticket, accountId);
+        const key = String(ticket);
+        const existing = hot && hot.stealthTargets ? hot.stealthTargets[key] : null;
+        if (existing) {
+            if (restoreToBroker && item) {
+                if (existing.hide_sl && Number(existing.sl) > 0) item.sl = Number(existing.sl);
+                if (existing.hide_tp && Number(existing.tp) > 0) item.tp = Number(existing.tp);
+                item.update_ts = Date.now();
+            }
+            delete hot.stealthTargets[key];
+            this._persistHot(hot.scopeKey, 'stealth_del');
+        }
+        return { success: true };
+    };
+
+    engine.getDynamicSlRule = function (ticket, accountId = null) {
+        const { hot } = this._findPaperItemScope(ticket, accountId);
+        const r = hot && hot.dynRules ? hot.dynRules[String(ticket)] : null;
+        return r ? { ...r } : null;
+    };
+
+    engine.setDynamicSlRule = function (params = {}) {
+        const ticket = params.ticket;
+        const { acc, hot, item } = this._findPaperItemScope(ticket, params.accountId || params.account_id);
+        if (!item) return { success: false, error: 'Position/Order not found' };
+        hot.dynRules = hot.dynRules || {};
+        const rule = {
+            ticket: Number(ticket),
+            account_id: acc.id,
+            symbol: item.symbol || cleanSym(params.symbol || ''),
+            trigger_price: Number(params.triggerPrice || params.trigger_price || 0),
+            timeframe: String(params.timeframe || params.fallbackTimeframe || '5'),
+            exit_mode: String(params.exitMode || params.exit_mode || 'market'),
+            exit_preset: String(params.exitPreset || params.exit_preset || 'last_candle_close'),
+            exit_price: Number(params.exitPrice || params.exit_price || 0),
+            wick_trail: params.wickTrail !== false && params.wick_trail !== false,
+            hard_sl: Number(params.hardSl || params.hard_sl || 0),
+            hard_sl_locked: Boolean(params.hardSlLocked || params.hard_sl_locked),
+            hide_sl: Boolean(params.hideSl || params.hide_sl),
+            state: 'active',
+            updated_at: Date.now()
+        };
+        hot.dynRules[String(ticket)] = rule;
+        item.update_ts = Date.now();
+        this._persistHot(hot.scopeKey, 'dyn_sl');
+        return { success: true, rule: { ...rule } };
+    };
+
+    engine.deleteDynamicSlRule = function (ticket, accountId = null) {
+        const { hot, item } = this._findPaperItemScope(ticket, accountId);
+        if (hot && hot.dynRules && hot.dynRules[String(ticket)]) {
+            delete hot.dynRules[String(ticket)];
+            if (item) item.update_ts = Date.now();
+            this._persistHot(hot.scopeKey, 'dyn_sl_del');
+        }
+        return { success: true };
+    };
+
+    engine.getTradeEntryTimeframe = function (ticket, accountId = null) {
+        const { hot, item } = this._findPaperItemScope(ticket, accountId);
+        return (hot && hot.entryTimeframes && hot.entryTimeframes[String(ticket)]) || (item && item.entryTimeframe) || null;
+    };
+
+    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp }) {
+        const acc = this.getAccountById(accountId);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
         if (!pos) return { success: false, error: 'Position not found' };
-        if (sl != null) pos.sl = Number(sl);
-        if (tp != null) pos.tp = Number(tp);
+        if (hideSl !== undefined || hideTp !== undefined) {
+            this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
+            return { success: true, sl: pos.sl, tp: pos.tp };
+        }
+        const curSt = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+        if (sl !== undefined && sl !== null) {
+            if (curSt && curSt.hide_sl && Number(sl) > 0) curSt.sl = Number(sl);
+            else {
+                if (curSt) { curSt.hide_sl = false; curSt.sl = 0; }
+                pos.sl = Number(sl);
+            }
+        }
+        if (tp !== undefined && tp !== null) {
+            if (curSt && curSt.hide_tp && Number(tp) > 0) curSt.tp = Number(tp);
+            else {
+                if (curSt) { curSt.hide_tp = false; curSt.tp = 0; }
+                pos.tp = Number(tp);
+            }
+        }
+        if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
         pos.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
         return { success: true, sl: pos.sl, tp: pos.tp };
     };
 
-    engine.modifyOrder = function ({ ticket, price, sl, tp, lots }) {
-        const acc = this.getAccountById();
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp }) {
+        const acc = this.getAccountById(accountId);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
-        if (price != null) ord.price = Number(price);
-        if (sl != null) ord.sl = Number(sl);
-        if (tp != null) ord.tp = Number(tp);
-        if (lots != null) ord.lots = Number(lots);
+        if (price != null && Number(price) > 0) ord.price = Number(price);
+        if (lots != null && Number(lots) > 0) ord.lots = Number(lots);
+        if (hideSl !== undefined || hideTp !== undefined) {
+            this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
+            return { success: true, order: ord };
+        }
+        const curSt = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+        if (sl != null) {
+            if (curSt && curSt.hide_sl && Number(sl) > 0) curSt.sl = Number(sl);
+            else {
+                if (curSt) { curSt.hide_sl = false; curSt.sl = 0; }
+                ord.sl = Number(sl);
+            }
+        }
+        if (tp != null) {
+            if (curSt && curSt.hide_tp && Number(tp) > 0) curSt.tp = Number(tp);
+            else {
+                if (curSt) { curSt.hide_tp = false; curSt.tp = 0; }
+                ord.tp = Number(tp);
+            }
+        }
+        if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
         ord.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
         return { success: true, order: ord };
@@ -2198,69 +2467,58 @@
         };
     }
 
-    // Disable MT5-only Stealth TP/SL controls when active broker or item is Paper
-    function installPaperStealthAndSandboxHooks() {
+    // Wire Paper local-DB Stealth/DynSL/Orders cleanly through TradingEngine & keep sandbox border/watermarks synced
+    function installPaperAdapterAndSandboxHooks() {
+        const te = window.TradingEngine;
+        if (te && !te._tvPaperFullParityWired) {
+            te._tvPaperFullParityWired = true;
+            const paperAd = te.adapters && te.adapters.paper;
+            if (paperAd) {
+                paperAd.onOrderUpdate = (cb) => engine.onUpdate(() => cb(engine.getOrders()));
+                paperAd.setDynamicSlRule = async (p) => engine.setDynamicSlRule(p || {});
+                paperAd.deleteDynamicSlRule = async (t, a = null) => engine.deleteDynamicSlRule(t, a);
+                paperAd.getDynamicSlRule = (t, a = null) => engine.getDynamicSlRule(t, a);
+                paperAd.getTradeEntryTimeframe = (t, a = null) => engine.getTradeEntryTimeframe(t, a);
+                paperAd.isGlobalStealthEnabled = () => engine.isGlobalStealthEnabled();
+                paperAd.setGlobalStealthEnabled = (en) => engine.setGlobalStealthEnabled(en);
+                paperAd.getStealthTarget = (t, a = null) => engine.getStealthTarget(t, a);
+                paperAd.getAllStealthTargets = () => engine.getAllStealthTargets();
+                paperAd.setStealthTarget = async (p) => engine.setStealthTarget(p || {});
+                paperAd.deleteStealthTarget = async (t, a = null, r = false) => engine.deleteStealthTarget(t, a, r);
+            }
+            const routeSync = (fnName) => {
+                const orig = te[fnName]?.bind(te);
+                te[fnName] = function (...args) {
+                    const ad = this.getActiveAdapter();
+                    if (ad && typeof ad[fnName] === 'function') return ad[fnName](...args);
+                    if (orig) return orig(...args);
+                    return null;
+                };
+            };
+            routeSync('getDynamicSlRule');
+            routeSync('getTradeEntryTimeframe');
+            routeSync('isGlobalStealthEnabled');
+            routeSync('setGlobalStealthEnabled');
+            routeSync('getStealthTarget');
+            routeSync('getAllStealthTargets');
+        }
+
         const ui = window.TradeUIInstance || window.TradeUI;
-        const isPaperCtx = (item = null) => {
-            if (item && item.account_id && String(item.account_id).startsWith('paper')) return true;
-            if (engine.isTabPaperMode()) return true;
-            const sym = (ui && ui.currentSymbol) || '';
-            return Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(sym) === 'paper');
-        };
-        if (ui && !ui._tvPaperStealthGuarded) {
-            ui._tvPaperStealthGuarded = true;
-            const origGetStealth = ui._getStealthRuleForPos?.bind(ui);
-            if (origGetStealth) {
-                ui._getStealthRuleForPos = function (pos) {
-                    if (isPaperCtx(pos)) return null;
-                    return origGetStealth(pos);
-                };
-            }
-            const origGlobalStealth = ui._isGlobalStealthEnabled?.bind(ui);
-            if (origGlobalStealth) {
-                ui._isGlobalStealthEnabled = function () {
-                    if (isPaperCtx()) return false;
-                    return origGlobalStealth();
-                };
-            }
-            const origShowConfirm = ui._showTargetConfirmBar?.bind(ui);
-            if (origShowConfirm) {
-                ui._showTargetConfirmBar = function (...args) {
-                    const out = origShowConfirm(...args);
-                    if (isPaperCtx()) {
-                        const chip = document.getElementById('tv-target-confirm-bar')?.querySelector('[data-action="toggle_stealth"], #tv-tc-stealth');
-                        if (chip) chip.style.display = 'none';
-                    }
-                    return out;
-                };
-            }
-            const origModal = ui.openProtectionModal?.bind(ui);
-            if (origModal) {
-                ui.openProtectionModal = function (pos, opts) {
-                    const out = origModal(pos, opts);
-                    if (isPaperCtx(pos)) {
-                        const m = document.getElementById(ui.settingsModalId);
-                        if (m) {
-                            ['#tv-prot-hide-tp', '#tv-prot-hide-sl'].forEach((sel) => {
-                                const row = m.querySelector(sel)?.closest('label, div');
-                                if (row) row.style.display = 'none';
-                            });
-                        }
-                    }
-                    return out;
-                };
-            }
+        if (ui && !ui._tvPaperOrdersSyncBound) {
+            ui._tvPaperOrdersSyncBound = true;
+            engine.onUpdate(() => {
+                if (window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                    ui.positions = engine.getPositionsForChart ? engine.getPositionsForChart(ui.currentSymbol) : engine.getPositions();
+                    ui.orders = engine.getOrdersForChart ? engine.getOrdersForChart(ui.currentSymbol) : engine.getOrders();
+                    ui.syncNativeChartLines?.();
+                    if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                    ui.updateBottomLauncherBadge?.();
+                }
+            });
             const origWidget = ui.renderOnChartWidget?.bind(ui);
             if (origWidget) {
                 ui.renderOnChartWidget = function (...args) {
                     const out = origWidget(...args);
-                    if (isPaperCtx()) {
-                        try {
-                            const idoc = ui._resolveIframeDoc?.();
-                            const btn = idoc && idoc.getElementById('tv-oc-stealth-btn');
-                            if (btn) btn.style.display = 'none';
-                        } catch (_) {}
-                    }
                     engine._syncSandboxBorder();
                     return out;
                 };
@@ -2285,7 +2543,7 @@
     }
 
     // Initial sync & refresh UI after IndexedDB hydration kicks off
-    installPaperStealthAndSandboxHooks();
+    installPaperAdapterAndSandboxHooks();
     engine._syncEngineActiveState();
     engine.notifyListeners();
 })(window);

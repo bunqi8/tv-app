@@ -12,8 +12,67 @@
     if (window.TVBottomDock) return;
 
     const STORAGE_KEY = 'tv_bottom_dock_state_v2';
+    const UI_DIAG_STORAGE_KEY = 'tv_fr_ui_events_v1';
     const STRIP_HEIGHT = 34;
     const MIN_HEIGHT = 180;
+
+    function recordUiDiag(category, message, meta = {}) {
+        try {
+            const now = Date.now();
+            const entry = {
+                id: 'ui_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                time: now,
+                level: 'ui',
+                type: 'ui_event',
+                category: String(category || 'ui'),
+                source: `diag:${String(category || 'ui')}`,
+                message: String(message || ''),
+                meta: meta && typeof meta === 'object' ? meta : {}
+            };
+            const fr = window.FlightRecorder;
+            let buf;
+            if (fr) {
+                if (!Array.isArray(fr.uiEvents)) {
+                    try {
+                        const saved = JSON.parse(localStorage.getItem(UI_DIAG_STORAGE_KEY) || '[]');
+                        fr.uiEvents = Array.isArray(saved) ? saved : [];
+                    } catch (_) { fr.uiEvents = []; }
+                }
+                buf = fr.uiEvents;
+                if (typeof fr.recordUiEvent !== 'function') {
+                    fr.recordUiEvent = (c, m, mt) => recordUiDiag(c, m, mt);
+                }
+            } else {
+                window.__tvPendingUiEvents = window.__tvPendingUiEvents || [];
+                buf = window.__tvPendingUiEvents;
+            }
+            buf.push(entry);
+            if (buf.length > 260) buf.splice(0, buf.length - 260);
+            try { localStorage.setItem(UI_DIAG_STORAGE_KEY, JSON.stringify(buf.slice(-200))); } catch (_) {}
+            if (!window.__tvUiDiagNotifyTimer) {
+                window.__tvUiDiagNotifyTimer = setTimeout(() => {
+                    window.__tvUiDiagNotifyTimer = null;
+                    try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
+                }, 90);
+            }
+        } catch (_) {}
+    }
+
+    window.TVDiag = window.TVDiag || {
+        log: (cat, msg, meta) => recordUiDiag(cat, msg, meta),
+        getEvents: () => {
+            const fr = window.FlightRecorder;
+            if (fr && Array.isArray(fr.uiEvents)) return fr.uiEvents.slice();
+            return Array.isArray(window.__tvPendingUiEvents) ? window.__tvPendingUiEvents.slice() : [];
+        }
+    };
+    if (window.FlightRecorder && typeof window.FlightRecorder.recordUiEvent !== 'function') {
+        window.FlightRecorder.recordUiEvent = (c, m, mt) => recordUiDiag(c, m, mt);
+        if (Array.isArray(window.__tvPendingUiEvents) && window.__tvPendingUiEvents.length) {
+            window.FlightRecorder.uiEvents = (window.FlightRecorder.uiEvents || []).concat(window.__tvPendingUiEvents).slice(-260);
+            window.__tvPendingUiEvents = [];
+        }
+    }
 
     class BottomDockManager {
         constructor() {
@@ -147,12 +206,14 @@
                     cursor: ns-resize;
                     z-index: 40;
                     display: none;
+                    pointer-events: none;
                     touch-action: none;
                     user-select: none;
                     -webkit-user-select: none;
                 }
                 #tv-bottom-dock.dock-open:not(.dock-fullscreen) #tv-dock-resizer {
                     display: block;
+                    pointer-events: auto;
                 }
                 #tv-dock-resizer:hover,
                 #tv-dock-resizer.active {
@@ -215,7 +276,7 @@
                     display: inline-flex;
                     align-items: center;
                     gap: 6px;
-                    height: 29px;
+                    height: 30px;
                     padding: 0 12px;
                     border: 1px solid transparent;
                     border-bottom: none;
@@ -227,7 +288,13 @@
                     white-space: nowrap;
                     flex-shrink: 0;
                     box-sizing: border-box;
+                    position: relative;
+                    z-index: 2;
                     touch-action: pan-x;
+                }
+                .tv-dock-tab-btn > *,
+                .tv-dock-qjump-btn > * {
+                    pointer-events: none;
                 }
                 .tv-dock-tab-live {
                     display: inline-flex;
@@ -493,31 +560,106 @@
 
             if (this.stripEl) {
                 this.stripEl.addEventListener('dblclick', (e) => {
-                    if (!this.isOpen) return;
                     const t = e.target;
-                    if (t && t.closest && t.closest('.tv-dock-tab-btn, .tv-dock-qjump-btn, .tv-dock-win-btn, button, a, input, select')) return;
-                    this.collapse();
+                    const blockedBy = (t && t.closest) ? t.closest('.tv-dock-tab-btn, .tv-dock-qjump-btn, .tv-dock-win-btn, button, a, input, select') : null;
+                    recordUiDiag('dock', 'strip_dblclick', {
+                        wasOpen: this.isOpen,
+                        activeTab: this.activeTabId,
+                        targetTag: t && t.tagName,
+                        targetId: (t && t.id) || '',
+                        blockedBy: blockedBy ? (blockedBy.id || blockedBy.className) : null
+                    });
+                    if (!this.isOpen || blockedBy) return;
+                    this.collapse('dblclick_strip');
                 });
             }
 
             if (this.tabsEl) {
-                let downInfo = null;
+                this._activeGesture = null;
+                this._suppressClickTab = null;
+                this._suppressClickUntil = 0;
+                this._gestureSeq = 0;
+                const describeEl = (el) => {
+                    if (!el) return null;
+                    const cls = typeof el.className === 'string' ? el.className.split(/\s+/).slice(0, 3).join('.') : '';
+                    return `${String(el.tagName || '').toLowerCase()}${el.id ? '#' + el.id : ''}${cls ? '.' + cls : ''}`;
+                };
                 this.tabsEl.addEventListener('pointerdown', (e) => {
-                    if (e.button !== undefined && e.button !== 0) return;
+                    if (e.button !== undefined && e.button !== 0 && e.pointerType !== 'touch') {
+                        recordUiDiag('dock', 'pointerdown_ignored_button', { button: e.button, pointerType: e.pointerType });
+                        return;
+                    }
                     const btn = e.target && e.target.closest ? e.target.closest('.tv-dock-tab-btn') : null;
-                    downInfo = btn ? { id: btn.dataset.dockTab, x: e.clientX, y: e.clientY, at: Date.now() } : null;
-                });
-                this.tabsEl.addEventListener('pointerup', (e) => {
-                    if (!downInfo || !downInfo.id) return;
-                    const info = downInfo;
-                    downInfo = null;
-                    const moved = Math.hypot((e.clientX || 0) - info.x, (e.clientY || 0) - info.y);
-                    if (moved > 14 || Date.now() - info.at > 600) return;
-                    // Fallback in case live badge text shift detached/missed synthetic click between down & up
-                    queueMicrotask(() => {
-                        if (Date.now() - (this._lastTabClickAt || 0) < 120) return;
-                        this._activateTabByClick(info.id);
+                    const hitPt = Number.isFinite(e.clientX) && Number.isFinite(e.clientY) ? document.elementFromPoint(e.clientX, e.clientY) : null;
+                    const r = btn ? btn.getBoundingClientRect() : null;
+                    const g = {
+                        seq: ++this._gestureSeq,
+                        id: btn ? btn.dataset.dockTab : null,
+                        x: e.clientX || 0,
+                        y: e.clientY || 0,
+                        at: Date.now(),
+                        handled: false,
+                        scrollLeft: this.tabsEl.scrollLeft || 0
+                    };
+                    this._activeGesture = g;
+                    recordUiDiag('dock', 'pointerdown', {
+                        seq: g.seq,
+                        tabId: g.id,
+                        pointerType: e.pointerType || 'mouse',
+                        x: Math.round(g.x),
+                        y: Math.round(g.y),
+                        target: describeEl(e.target),
+                        elAtPoint: describeEl(hitPt),
+                        btnRect: r ? { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom) } : null,
+                        isOpen: this.isOpen,
+                        activeTab: this.activeTabId
                     });
+                }, true);
+                this.tabsEl.addEventListener('pointerup', (e) => {
+                    const g = this._activeGesture;
+                    if (!g || !g.id) return;
+                    const moved = Math.hypot((e.clientX || 0) - g.x, (e.clientY || 0) - g.y);
+                    const dt = Date.now() - g.at;
+                    const hitPt = Number.isFinite(e.clientX) && Number.isFinite(e.clientY) ? document.elementFromPoint(e.clientX, e.clientY) : null;
+                    const upBtn = (e.target && e.target.closest ? e.target.closest('.tv-dock-tab-btn') : null) || (hitPt && hitPt.closest ? hitPt.closest('.tv-dock-tab-btn') : null);
+                    const upTabId = upBtn ? upBtn.dataset.dockTab : null;
+                    recordUiDiag('dock', 'pointerup', {
+                        seq: g.seq,
+                        downTab: g.id,
+                        upTab: upTabId,
+                        movedPx: Math.round(moved),
+                        dtMs: dt,
+                        handled: g.handled,
+                        elAtPoint: describeEl(hitPt)
+                    });
+                    if (moved > 16 || dt > 750) return;
+                    const targetTabId = upTabId || g.id;
+                    // Fallback ONLY if native click failed to fire within 55ms; single gesture can never activate twice
+                    setTimeout(() => {
+                        if (g.handled) return;
+                        g.handled = true;
+                        this._suppressClickTab = targetTabId;
+                        this._suppressClickUntil = Date.now() + 900;
+                        this._activateTabByClick(targetTabId, 'pointerup_fallback', g);
+                    }, 55);
+                }, true);
+                this.tabsEl.addEventListener('click', (e) => {
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-dock-tab-btn') : null;
+                    if (!btn) return;
+                    const tabId = btn.dataset.dockTab;
+                    if (this._suppressClickTab === tabId && Date.now() < (this._suppressClickUntil || 0)) {
+                        this._suppressClickTab = null;
+                        this._suppressClickUntil = 0;
+                        recordUiDiag('dock', 'duplicate_click_suppressed', { tabId });
+                        return;
+                    }
+                    const g = this._activeGesture;
+                    if (g && g.id === tabId && g.handled) {
+                        recordUiDiag('dock', 'click_already_handled', { seq: g.seq, tabId });
+                        return;
+                    }
+                    if (g && g.id === tabId) g.handled = true;
+                    this._activateTabByClick(tabId, 'native_click', g);
                 });
             }
 
@@ -963,8 +1105,6 @@
             if (tab.id === 'mt5') qjumpWrap.id = 'tv-dock-quick-jumps';
             groupEl.append(btn, qjumpWrap);
 
-            btn.addEventListener('click', () => this._activateTabByClick(tab.id));
-
             btn.addEventListener('mouseenter', () => {
                 const isActive = tab.id === this.activeTabId;
                 if (!(isActive && this.isOpen)) {
@@ -983,18 +1123,34 @@
             return groupEl;
         }
 
-        _activateTabByClick(tabId) {
+        _activateTabByClick(tabId, source = 'click', gesture = null) {
             if (!tabId) return;
             this._lastTabClickAt = Date.now();
             const isFloatingStrategy = tabId === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
             const isActive = tabId === this.activeTabId;
+            const prevOpen = this.isOpen;
+            const prevActive = this.activeTabId;
+            let action = 'openTab';
             if (isFloatingStrategy) {
-                this.openTab('strategy', { userInitiated: true });
+                this.openTab('strategy', { userInitiated: true, source });
+                action = 'open_floating_strategy';
             } else if (isActive && this.isOpen) {
-                this.collapse();
+                this.collapse('tab_toggle');
+                action = 'collapse';
             } else {
-                this.openTab(tabId, { userInitiated: true });
+                this.openTab(tabId, { userInitiated: true, source });
+                action = 'open';
             }
+            recordUiDiag('dock', 'tab_activated', {
+                tabId,
+                source,
+                seq: gesture ? gesture.seq : null,
+                action,
+                wasOpen: prevOpen,
+                wasActive: prevActive,
+                nowOpen: this.isOpen,
+                nowActive: this.activeTabId
+            });
         }
 
         _patchTabButton(id) {
@@ -1117,7 +1273,8 @@
             }
 
             const orderSig = this.tabOrder.join(',');
-            if (forceOrder || orderSig !== this._renderedOrderSig) {
+            const existingOrder = Array.from(this.tabsEl.children).map((el) => el && el.dataset && el.dataset.dockGroup).filter(Boolean).join(',');
+            if (orderSig !== existingOrder || forceOrder && orderSig !== this._renderedOrderSig) {
                 this._renderedOrderSig = orderSig;
                 for (const id of this.tabOrder) {
                     const tab = this.tabs.get(id);
@@ -1131,6 +1288,8 @@
                         this.tabsEl.appendChild(refs.groupEl);
                     }
                 }
+            } else {
+                this._renderedOrderSig = orderSig;
             }
             for (const id of this.tabOrder) {
                 this._patchTabButton(id);
@@ -1185,7 +1344,8 @@
             }
         }
 
-        collapse() {
+        collapse(reason = 'api') {
+            recordUiDiag('dock', 'collapse', { reason, activeTab: this.activeTabId, wasOpen: this.isOpen });
             this.isOpen = false;
             this.isFullscreen = false;
             if (this.root) this.root.classList.remove('dock-fullscreen');

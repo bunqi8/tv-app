@@ -65,11 +65,25 @@
         return Number.isFinite(p) ? p : 0;
     }
 
+    function getItemLastUpdatedMs(item) {
+        if (!item) return 0;
+        return Math.max(
+            toEpochMs(item.update_ts),
+            toEpochMs(item.modify_ts),
+            toEpochMs(item.time_update_msc),
+            toEpochMs(item.time_setup_msc),
+            toEpochMs(item.open_ts),
+            toEpochMs(item.ts),
+            toEpochMs(item.time),
+            toEpochMs(item.open_time)
+        );
+    }
+
     function sortByLatestUpdate(list) {
         if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
         return [...list].sort((a, b) => {
-            const ta = Math.max(toEpochMs(a.update_ts), toEpochMs(a.modify_ts), toEpochMs(a.time_update_msc), toEpochMs(a.time_setup_msc), toEpochMs(a.open_ts), toEpochMs(a.ts), toEpochMs(a.time));
-            const tb = Math.max(toEpochMs(b.update_ts), toEpochMs(b.modify_ts), toEpochMs(b.time_update_msc), toEpochMs(b.time_setup_msc), toEpochMs(b.open_ts), toEpochMs(b.ts), toEpochMs(b.time));
+            const ta = getItemLastUpdatedMs(a);
+            const tb = getItemLastUpdatedMs(b);
             return (tb - ta) || (Number(b.ticket || b.id || 0) - Number(a.ticket || a.id || 0));
         });
     }
@@ -781,10 +795,14 @@
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(3) { order: 3; font-size: 10.5px; opacity: 0.85; }
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(3)::before { content: '×'; opacity: 0.65; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(8) { order: 4; margin-left: auto; font-size: 12px; }
-                    .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(9) { order: 5; }
+                    .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(9) { order: 14; flex: 1 1 100%; font-size: 10.5px; }
+                    .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(9)::before { content: 'Upd '; opacity: 0.6; }
+                    .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(10) { order: 5; }
                     .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(7) { order: 4; margin-left: auto; }
                     .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(7) .tv-bp-pill { font-size: 9.5px; padding: 1px 5px; }
-                    .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(8) { order: 5; }
+                    .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(8) { order: 14; flex: 1 1 100%; font-size: 10.5px; }
+                    .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(8)::before { content: 'Upd '; opacity: 0.6; }
+                    .tv-bp-table.tv-bp-mob-ord tbody td:nth-child(9) { order: 5; }
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(4),
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5),
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6),
@@ -813,7 +831,9 @@
                     .tv-bp-table.tv-bp-mob-cards.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(4),
                     .tv-bp-table.tv-bp-mob-cards.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(5),
                     .tv-bp-table.tv-bp-mob-cards.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(6),
-                    .tv-bp-table.tv-bp-mob-pos.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(7) {
+                    .tv-bp-table.tv-bp-mob-pos.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(7),
+                    .tv-bp-table.tv-bp-mob-pos.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(9),
+                    .tv-bp-table.tv-bp-mob-ord.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) td:nth-child(8) {
                         display: none;
                     }
                     .tv-bp-table.tv-bp-mob-cards tbody tr.tv-bp-inline-edit-row {
@@ -959,7 +979,14 @@
         getStealthRule(item, fallbackAccId = null) {
             if (!item || item.ticket == null) return null;
             const accId = item.account_id || fallbackAccId || null;
-            if (String(accId || '').startsWith('paper') || item.scope === 'main' || item.scope === 'replay') return null;
+            if (String(accId || '').startsWith('paper') || item.scope === 'main' || item.scope === 'replay') {
+                if (window.PaperTrading && typeof window.PaperTrading.getStealthTarget === 'function') {
+                    try {
+                        const pr = window.PaperTrading.getStealthTarget(item.ticket, accId);
+                        if (pr) return pr;
+                    } catch (_) {}
+                }
+            }
             const ui = window.TradeUIInstance;
             if (ui && typeof ui._getStealthRuleForPos === 'function') {
                 try {
@@ -1923,14 +1950,16 @@
                 const tpEff = this.getEffectiveTarget(p, 'tp', accId);
                 const slEff = this.getEffectiveTarget(p, 'sl', accId);
                 const dyn = this.getDynRule(p, accId);
-                return `${p.ticket}:${tpEff.price}:${tpEff.stealth ? 1 : 0}:${slEff.price}:${slEff.stealth ? 1 : 0}:${p.lots || ''}:${dyn ? `${dyn.trigger_price}:${dyn.timeframe}:${dyn.exit_mode}` : ''}`;
+                const uTs = activeSub === 'positions' ? getItemLastUpdatedMs(p) : 0;
+                return `${p.ticket}:${tpEff.price}:${tpEff.stealth ? 1 : 0}:${slEff.price}:${slEff.stealth ? 1 : 0}:${p.lots || ''}:${dyn ? `${dyn.trigger_price}:${dyn.timeframe}:${dyn.exit_mode}` : ''}:${uTs}`;
             }).join(',');
             const ordSig = snap.orders.map((o) => {
                 const accId = o.account_id ? String(o.account_id) : targetId;
                 const tpEff = this.getEffectiveTarget(o, 'tp', accId);
                 const slEff = this.getEffectiveTarget(o, 'sl', accId);
                 const dyn = this.getDynRule(o, accId);
-                return `${o.ticket || o.id}:${o.price || ''}:${tpEff.price}:${tpEff.stealth ? 1 : 0}:${slEff.price}:${slEff.stealth ? 1 : 0}:${dyn ? dyn.trigger_price : ''}`;
+                const uTs = activeSub === 'orders' ? getItemLastUpdatedMs(o) : 0;
+                return `${o.ticket || o.id}:${o.price || ''}:${tpEff.price}:${tpEff.stealth ? 1 : 0}:${slEff.price}:${slEff.stealth ? 1 : 0}:${dyn ? dyn.trigger_price : ''}:${uTs}`;
             }).join(',');
             const pa = window.TVPropAudit && window.TVPropAudit.manager;
             const algoStateVal = snap.targetAccount && snap.targetAccount.is_connected !== false && snap.targetAccount.trade_allowed !== undefined
@@ -1945,7 +1974,7 @@
             }).join(',');
             const histSig = activeSub === 'history'
                 ? `${this.historyViewMode}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}`
-                : `${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
+                : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
             const actLen = (activeSub === 'activity' && window.TradeUIInstance) ? String(window.TradeUIInstance.activityLogs.length) : '';
@@ -2033,10 +2062,9 @@
         }
 
         formatHistoryTime(rawTime, snap, leg = null) {
-            if (rawTime == null || rawTime === '' || Number(rawTime) <= 0) return '—';
-            const n = Number(rawTime);
-            if (!Number.isFinite(n)) return String(rawTime);
-            const ms = n < 1e12 ? n * 1000 : n;
+            if (rawTime == null || rawTime === '') return '—';
+            const ms = toEpochMs(rawTime);
+            if (!(ms > 0)) return '—';
             const opts = {
                 month: 'short',
                 day: 'numeric',
@@ -2055,6 +2083,19 @@
                 return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(srvMs));
             }
             return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(ms));
+        }
+
+        renderUpdatedHeaderBtnHtml(snap, theme, label = 'Updated') {
+            const tzLabel = this.getHistoryTzLabel(snap);
+            return `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone inline: IST → Server → UTC" style="height:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;">${escHtml(label)} (${escHtml(tzLabel)} ↻)</button>`;
+        }
+
+        formatUpdatedCellHtml(item, snap, theme) {
+            const ms = getItemLastUpdatedMs(item);
+            if (!(ms > 0)) return `<span style="color:${theme.muted};">—</span>`;
+            const formatted = this.formatHistoryTime(ms, snap, item);
+            const tzShort = this.historyTzMode === 'utc' ? 'UTC' : (this.historyTzMode === 'server' ? 'SRV' : 'IST');
+            return `<span class="tv-bp-upd-wrap" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums;"><span style="color:${theme.muted};font-size:11px;">${escHtml(formatted)}</span><button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Switch Timezone (IST / Server / UTC)" style="height:17px;padding:0 4px;font-size:9px;font-weight:700;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};border-radius:3px;">${tzShort}</button></span>`;
         }
 
         renderOrPatch(brokerKey, forceRebuild = false) {
@@ -2863,7 +2904,7 @@
                 <span class="tv-bp-ed-cell">
                     <button type="button" class="tv-bp-ed-seedtp" title="${hasTp ? 'TP active' : 'Drop draggable TP line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasTp ? 'transparent' : 'rgba(8,153,129,0.55)'};background:${hasTp ? 'transparent' : 'rgba(8,153,129,0.14)'};color:#089981;font-size:10.5px;font-weight:800;cursor:pointer;">${hasTp ? 'TP' : '+TP'}</button>
                     <input class="tv-bp-ed-input tv-bp-ed-tp" type="number" step="any" placeholder="None" value="${escHtml(d.tp)}" style="background:${theme.bg};color:${theme.text};border:1px solid #089981;">
-                    ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidetp" title="Toggle Stealth Hidden TP" style="background:${d.hideTp ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideTp ? '#0d9488' : theme.border};color:${d.hideTp ? '#0d9488' : theme.muted};opacity:${d.hideTp ? '1' : '0.6'};">🥷</button>` : ''}
+                    <button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidetp" title="Toggle Stealth Hidden TP" style="background:${d.hideTp ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideTp ? '#0d9488' : theme.border};color:${d.hideTp ? '#0d9488' : theme.muted};opacity:${d.hideTp ? '1' : '0.6'};">🥷</button>
                 </span>
             `;
         }
@@ -2906,11 +2947,11 @@
                         </label>
                         <span style="color:#f23645;font-weight:700;font-size:10.5px;">Safe</span>
                         <input class="tv-bp-ed-input tv-bp-ed-dynhardsl" type="number" step="any" placeholder="Safe SL" value="${escHtml(d.dynHardSl || '')}" title="Safety Hard MT5 SL" style="width:68px;background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
-                        ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-dynstealth" title="Stealth Hide Safety SL & Exit TP from broker" style="background:${d.dynStealth ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.dynStealth ? '#0d9488' : theme.border};color:${d.dynStealth ? '#0d9488' : theme.muted};opacity:${d.dynStealth ? '1' : '0.6'};">🥷</button>` : ''}
+                        <button type="button" class="tv-bp-stealth-btn tv-bp-ed-dynstealth" title="Stealth Hide Safety SL & Exit TP from broker" style="background:${d.dynStealth ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.dynStealth ? '#0d9488' : theme.border};color:${d.dynStealth ? '#0d9488' : theme.muted};opacity:${d.dynStealth ? '1' : '0.6'};">🥷</button>
                     ` : `
                         <button type="button" class="tv-bp-ed-seedsl" title="${hasSl ? 'SL active' : 'Drop draggable SL line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasSl ? 'transparent' : 'rgba(242,54,69,0.55)'};background:${hasSl ? 'transparent' : 'rgba(242,54,69,0.14)'};color:#f23645;font-size:10.5px;font-weight:800;cursor:pointer;">${hasSl ? 'SL' : '+SL'}</button>
                         <input class="tv-bp-ed-input tv-bp-ed-sl" type="number" step="any" placeholder="None" value="${escHtml(d.sl)}" style="background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
-                        ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidesl" title="Toggle Stealth Hidden SL" style="background:${d.hideSl ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideSl ? '#0d9488' : theme.border};color:${d.hideSl ? '#0d9488' : theme.muted};opacity:${d.hideSl ? '1' : '0.6'};">🥷</button>` : ''}
+                        <button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidesl" title="Toggle Stealth Hidden SL" style="background:${d.hideSl ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideSl ? '#0d9488' : theme.border};color:${d.hideSl ? '#0d9488' : theme.muted};opacity:${d.hideSl ? '1' : '0.6'};">🥷</button>
                     `}
                 </span>
             `;
@@ -2972,7 +3013,7 @@
                 return `
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-pos${densePos ? ' tv-bp-mob-dense' : ''}">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Side</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Entry</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Live Price</th><th style="${thStyle}">Unrealized PnL</th><th style="${thStyle}text-align:center;">Actions</th>
+                            <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Side</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Entry</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Live Price</th><th style="${thStyle}">Unrealized PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
                         </tr></thead>
                         <tbody>
                             ${positions.map((p) => {
@@ -3060,6 +3101,7 @@
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="${slDblField}" title="Double-click to edit SL / Dyn SL"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineSlCellHtml(theme) : `${slCellHtml}${dynTag}`}</td>
                                         <td class="tv-bp-live-px" style="border-bottom:${cellBorder};color:${this._livePxFlashColors.get(`${brokerKey}:${p.ticket}`) || theme.text};" data-live="pos-px-${escHtml(p.ticket)}">${est.livePx ? fmtNum(est.livePx, 3) : '—'}</td>
                                         <td style="border-bottom:${cellBorder};font-weight:700;color:${pnlCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${fmtSignedMoney(est.pnl, snap.currencySym)}</td>
+                                        <td style="border-bottom:${cellBorder};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
                                         <td style="border-bottom:${cellBorder};text-align:center;">${actionsHtml}</td>
                                     </tr>
                                 `;
@@ -3089,7 +3131,7 @@
                 return `
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-ord${denseOrd ? ' tv-bp-mob-dense' : ''}">
                         <thead><tr>
-                            <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Type</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Price</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Status</th><th style="${thStyle}text-align:center;">Actions</th>
+                            <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Type</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Price</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Status</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
                         </tr></thead>
                         <tbody>
                             ${orders.map((o) => {
@@ -3170,6 +3212,7 @@
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="tp" title="Double-click to edit TP"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineTpCellHtml(theme) : tpCellHtml}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="${slDblField}" title="Double-click to edit SL / Dyn SL"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineSlCellHtml(theme) : `${slCellHtml}${dynTag}`}</td>
                                         <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:rgba(41,98,255,0.1);color:${theme.accent};">${escHtml(o.status || 'Working')}</span></td>
+                                        <td style="border-bottom:${cellBorder};">${this.formatUpdatedCellHtml(o, snap, theme)}</td>
                                         <td style="border-bottom:${cellBorder};text-align:center;">${actionsHtml}</td>
                                     </tr>
                                 `;
@@ -3997,7 +4040,18 @@
                 if (d.kind === 'order') {
                     if (!(nextPx > 0) || !(nextLots > 0)) throw new Error('Invalid Entry/Lots');
                     if (d.brokerKey === 'paper' && window.PaperTrading) {
-                        window.PaperTrading.modifyOrder({ ticket: finalTicket, price: nextPx, lots: nextLots, tp: nextTp, sl: nextSl });
+                        const res = window.PaperTrading.modifyOrder({
+                            ticket: finalTicket,
+                            accountId: d.accountId || item.account_id,
+                            price: nextPx,
+                            lots: nextLots,
+                            tp: nextTp,
+                            sl: nextSl,
+                            hideTp: d.hideTp,
+                            hideSl: d.dynEnabled ? Boolean(d.dynStealth) : d.hideSl
+                        });
+                        if (!res || res.success === false) throw new Error((res && res.error) || 'Paper order update failed');
+                        item.update_ts = Date.now();
                     } else if (d.brokerKey === 'mt5' && window.MT5API) {
                         const res = await window.MT5API.modifyPendingOrder({
                             ticket: finalTicket,
@@ -4015,7 +4069,16 @@
                     }
                 } else {
                     if (d.brokerKey === 'paper' && window.PaperTrading) {
-                        window.PaperTrading.modifyPosition({ ticket: finalTicket, tp: nextTp, sl: nextSl });
+                        const res = window.PaperTrading.modifyPosition({
+                            ticket: finalTicket,
+                            accountId: d.accountId || item.account_id,
+                            tp: nextTp,
+                            sl: d.dynEnabled ? undefined : nextSl,
+                            hideTp: d.hideTp,
+                            hideSl: d.dynEnabled ? undefined : d.hideSl
+                        });
+                        if (!res || res.success === false) throw new Error((res && res.error) || 'Paper SL/TP update failed');
+                        item.update_ts = Date.now();
                     } else if (d.brokerKey === 'mt5' && window.MT5API) {
                         const prevTpEff = this.getEffectiveTarget(item, 'tp', d.accountId);
                         const needBrokerModify = !d.dynEnabled || nextTp !== prevTpEff.price || Boolean(d.hideTp) !== Boolean(prevTpEff.stealth);
@@ -5019,7 +5082,10 @@
             });
 
             slot.querySelectorAll('.tv-bp-hist-tz').forEach((btn) => {
-                btn.onclick = () => this.cycleHistoryTzMode(brokerKey);
+                btn.onclick = (e) => {
+                    if (e) { e.stopPropagation(); }
+                    this.cycleHistoryTzMode(brokerKey);
+                };
             });
 
             const clrHlBtn = slot.querySelector('.tv-bp-hist-clear-hl');

@@ -6,7 +6,7 @@
 
     const SOURCE_CACHE = new Map();
     const STATE = {
-        filter: 'all', // 'all' | 'error' | 'warn'
+        filter: 'all', // 'all' | 'error' | 'warn' | 'ui'
         search: '',
         sizeMode: 'auto', // 'auto' | 'compact' | 'wide'
         expandedIds: new Set(),
@@ -15,6 +15,17 @@
         autoExpandedLatestId: '',
         consoleHint: ''
     };
+
+    function getCombinedUiEvents(fr) {
+        try {
+            if (fr && Array.isArray(fr.uiEvents)) return fr.uiEvents;
+            if (window.TVDiag && typeof window.TVDiag.getEvents === 'function') return window.TVDiag.getEvents();
+            const raw = JSON.parse(localStorage.getItem('tv_fr_ui_events_v1') || '[]');
+            return Array.isArray(raw) ? raw : [];
+        } catch (_) {
+            return [];
+        }
+    }
 
     function parseSourceLoc(srcStr, stackStr) {
         const stackMatch = String(stackStr || '').match(/((?:features\/)?[^\s(/]+\.m?js):(\d+)(?::(\d+))?/i);
@@ -202,6 +213,7 @@
             .fr-log-item { border-bottom:1px solid var(--fr-bd); border-left:3px solid transparent; }
             .fr-log-item.is-err { border-left-color:var(--fr-err); }
             .fr-log-item.is-warn { border-left-color:var(--fr-warn); }
+            .fr-log-item.is-ui { border-left-color:var(--fr-acc); }
             .fr-log-item:last-child { border-bottom:none; }
             .fr-log-head { padding:5px 10px; cursor:pointer; display:flex; align-items:center; gap:6px; min-height:26px; transition:background-color 0.12s ease; }
             .fr-log-head:hover { background:var(--fr-hov); }
@@ -237,16 +249,21 @@
         const counts = typeof fr.getConsoleCounts === 'function'
             ? fr.getConsoleCounts()
             : { errCount: (fr.errors || []).length, warnCount: 0 };
-        const allLogs = Array.isArray(fr.errors) ? fr.errors.slice().reverse() : [];
+        const uiList = getCombinedUiEvents(fr);
+        const uiCount = uiList.length;
+        const rawErrWarn = Array.isArray(fr.errors) ? fr.errors : [];
+        const allLogs = rawErrWarn.concat(uiList).filter(Boolean).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
 
         const q = STATE.search.trim().toLowerCase();
         const filteredLogs = allLogs.filter((entry) => {
             if (!entry) return false;
-            const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
-            if (STATE.filter === 'error' && isWarn) return false;
+            const isUi = entry.type === 'ui_event' || entry.level === 'ui';
+            const isWarn = !isUi && (entry.level === 'warn' || entry.type === 'console_warn');
+            if (STATE.filter === 'ui' && !isUi) return false;
+            if (STATE.filter === 'error' && (isWarn || isUi)) return false;
             if (STATE.filter === 'warn' && !isWarn) return false;
             if (q) {
-                const hay = `${entry.message || ''} ${entry.source || ''} ${entry.type || ''} ${entry.stack || ''}`.toLowerCase();
+                const hay = `${entry.message || ''} ${entry.category || ''} ${entry.source || ''} ${entry.type || ''} ${entry.meta ? JSON.stringify(entry.meta) : ''} ${entry.stack || ''}`.toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -268,6 +285,10 @@
         ` : '';
 
         const typeBadge = (entry) => {
+            if (entry.type === 'ui_event' || entry.level === 'ui') {
+                const tag = String(entry.category || 'UI').toUpperCase().slice(0, 6);
+                return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;flex-shrink:0;color:var(--fr-acc);background:rgba(37,99,235,0.12);border:1px solid rgba(37,99,235,0.28);">${escapeHtml(tag)}</span>`;
+            }
             const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
             const lblMap = { uncaught_exception: 'EX', unhandled_rejection: 'PROMISE', network_error: 'NET', http_error: 'HTTP', ws_error: 'WS', resource_error: 'ASSET', console_warn: 'WARN', console_error: 'ERR' };
             const lbl = lblMap[entry.type] || (isWarn ? 'WARN' : 'ERR');
@@ -317,14 +338,18 @@
             const anyCollapsed = filteredLogs.some((e, i) => !STATE.expandedIds.has(e.id || 'idx_' + i));
             const logsHtml = filteredLogs.length ? filteredLogs.map((entry, idx) => {
                 const id = entry.id || ('idx_' + idx);
-                const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
+                const isUi = entry.type === 'ui_event' || entry.level === 'ui';
+                const isWarn = !isUi && (entry.level === 'warn' || entry.type === 'console_warn');
                 const isExpanded = STATE.expandedIds.has(id);
                 const cnt = Number(entry.count || 1);
-                const msgFormatted = formatReadableMessage(entry.message || '');
-                const singleMsg = String(entry.message || '').replace(/\s+/g, ' ');
+                const metaStr = (isUi && entry.meta && Object.keys(entry.meta).length) ? JSON.stringify(entry.meta, null, 2) : '';
+                const msgFormatted = isUi ? `${entry.message || ''}${metaStr ? '\n' + metaStr : ''}` : formatReadableMessage(entry.message || '');
+                const singleMsg = isUi
+                    ? `${entry.message || ''}${metaStr ? ' · ' + JSON.stringify(entry.meta) : ''}`.replace(/\s+/g, ' ')
+                    : String(entry.message || '').replace(/\s+/g, ' ');
                 const timeSpan = (entry.firstTime && cnt > 1) ? `${formatClock(entry.firstTime)} → ${formatClock(entry.time)}` : formatClock(entry.time);
                 return `
-                    <div class="fr-log-item ${isWarn ? 'is-warn' : 'is-err'}" data-log-id="${escapeHtml(id)}">
+                    <div class="fr-log-item ${isUi ? 'is-ui' : (isWarn ? 'is-warn' : 'is-err')}" data-log-id="${escapeHtml(id)}">
                         <div class="fr-log-head" data-toggle-id="${escapeHtml(id)}" title="Click to ${isExpanded ? 'collapse' : 'expand'} details">
                             <span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;">${isExpanded ? '▾' : '▸'}</span>
                             ${typeBadge(entry)}
@@ -373,7 +398,8 @@
 
                 <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${counts.errCount + counts.warnCount})</button>
+                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${counts.errCount + counts.warnCount + uiCount})</button>
+                        <button type="button" class="fr-chip ${STATE.filter === 'ui' ? 'active' : ''}" data-fr-filter="ui">UI Events (${uiCount})</button>
                         <button type="button" class="fr-chip ${STATE.filter === 'error' ? 'active' : ''}" data-fr-filter="error">Errors (${counts.errCount})</button>
                         <button type="button" class="fr-chip ${STATE.filter === 'warn' ? 'active' : ''}" data-fr-filter="warn">Warnings (${counts.warnCount})</button>
                     </div>
@@ -464,9 +490,11 @@
         const copyAllBtn = document.getElementById('tv-fr-btn-copy-all');
         if (copyAllBtn) {
             copyAllBtn.onclick = async () => {
-                const txt = filteredLogs.map((e) =>
-                    `[${(e.level || 'error').toUpperCase()}] ${new Date(e.time || Date.now()).toISOString()}${e.source ? ' (' + e.source + ')' : ''}\n${e.message || ''}${e.stack ? '\n' + e.stack : ''}`
-                ).join('\n\n---\n\n');
+                const txt = filteredLogs.map((e) => {
+                    const isUi = e.type === 'ui_event' || e.level === 'ui';
+                    const body = isUi ? `${e.message || ''}${e.meta ? '\n' + JSON.stringify(e.meta, null, 2) : ''}` : `${e.message || ''}${e.stack ? '\n' + e.stack : ''}`;
+                    return `[${(e.level || 'error').toUpperCase()}] ${new Date(e.time || Date.now()).toISOString()}${e.source ? ' (' + e.source + ')' : ''}\n${body}`;
+                }).join('\n\n---\n\n');
                 try {
                     await navigator.clipboard.writeText(txt);
                     copyAllBtn.textContent = 'Copied All ✓';
@@ -481,6 +509,8 @@
                 STATE.autoExpandedLatestId = '';
                 STATE.consoleHint = '';
                 if (typeof fr.clearErrors === 'function') fr.clearErrors();
+                if (Array.isArray(fr.uiEvents)) fr.uiEvents = [];
+                try { localStorage.removeItem('tv_fr_ui_events_v1'); } catch (_) {}
                 renderInspectorContents(fr, modal);
             };
         }
@@ -546,9 +576,12 @@
             btn.onclick = async (ev) => {
                 ev.stopPropagation();
                 const id = btn.getAttribute('data-copy-id');
-                const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
+                const entry = (fr.errors || []).concat(getCombinedUiEvents(fr)).find((e, i) => e && (e.id || 'idx_' + i) === id);
                 if (!entry) return;
-                const payload = `[${(entry.level || 'error').toUpperCase()}] ${new Date(entry.time || Date.now()).toISOString()}${entry.source ? ' (' + entry.source + ')' : ''}\n${entry.message || ''}${entry.stack ? '\n\nStack:\n' + entry.stack : ''}`;
+                const isUi = entry.type === 'ui_event' || entry.level === 'ui';
+                const payload = isUi
+                    ? `[UI ${String(entry.category || '').toUpperCase()}] ${new Date(entry.time || Date.now()).toISOString()}\n${entry.message || ''}\n${entry.meta ? JSON.stringify(entry.meta, null, 2) : ''}`
+                    : `[${(entry.level || 'error').toUpperCase()}] ${new Date(entry.time || Date.now()).toISOString()}${entry.source ? ' (' + entry.source + ')' : ''}\n${entry.message || ''}${entry.stack ? '\n\nStack:\n' + entry.stack : ''}`;
                 try {
                     await navigator.clipboard.writeText(payload);
                     btn.textContent = 'Copied ✓';

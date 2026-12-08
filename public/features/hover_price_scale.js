@@ -1001,9 +1001,82 @@
         };
     }
 
+    function _buildCandleOrdersBundle(ui, execHit) {
+        if (!ui || !execHit || !Array.isArray(execHit.tickets) || !execHit.tickets.length) return null;
+        const ticketSet = new Set(execHit.tickets.map(String));
+        const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
+        const members = [];
+        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, buyExec = 0, sellExec = 0, totalPnl = 0, buyPnl = 0, sellPnl = 0;
+        for (const [ticket, d] of entries) {
+            if (!d || d.destroyed || !ticketSet.has(String(ticket))) continue;
+            const p = d.pos;
+            if (!p) continue;
+            const rawSide = String(p.type || 'BUY').toUpperCase();
+            const isBuy = rawSide.includes('BUY');
+            const lots = Number(p.lots || 0);
+            if (isBuy) { buyLots += lots; buyCount++; }
+            else { sellLots += lots; sellCount++; }
+            execCount++;
+            const memPnl = _getLivePosPnl(ui, p);
+            totalPnl += memPnl;
+            if (isBuy) { buyExec++; buyPnl += memPnl; }
+            else { sellExec++; sellPnl += memPnl; }
+            members.push({
+                ticket,
+                data: d,
+                pos: p,
+                price: Number(p.open_price || p.price_open || 0),
+                adapter: d.posLine || null,
+                entryAdapter: d.posLine || null,
+                isBuy,
+                isPending: false
+            });
+        }
+        if (!members.length) return null;
+        members.sort((a, b) => b.price - a.price);
+        buyLots = Number(buyLots.toFixed(4));
+        sellLots = Number(sellLots.toFixed(4));
+        const totalLots = Number((buyLots + sellLots).toFixed(4));
+        const isMixed = buyLots > 0 && sellLots > 0;
+        const isBuy = buyLots >= sellLots;
+        const leader = members[0];
+        return {
+            key: execHit.key || `candle:${execHit.barIdx}`,
+            role: 'pos',
+            isCandleGroup: true,
+            candleBarIdx: execHit.barIdx,
+            candleTickets: members.map(m => String(m.ticket)),
+            isPending: false,
+            execCount,
+            buyExec,
+            sellExec,
+            pendingCount: 0,
+            isBuy,
+            isMixed,
+            buyLots,
+            sellLots,
+            buyCount,
+            sellCount,
+            buyPnl: Number(buyPnl.toFixed(2)),
+            sellPnl: Number(sellPnl.toFixed(2)),
+            totalLots,
+            count: members.length,
+            totalPnl: Number(totalPnl.toFixed(2)),
+            accent: isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645'),
+            mixedMeta: isMixed ? { buyLots, sellLots, buyCount, sellCount, buyPnl: Number(buyPnl.toFixed(2)), sellPnl: Number(sellPnl.toFixed(2)), buyExec, sellExec, count: members.length, isPending: false } : null,
+            leaderTicket: leader.ticket,
+            leaderAdapter: leader.adapter,
+            tickets: members.map(m => String(m.ticket)),
+            members
+        };
+    }
+
     function _refreshClusterBundleFromEntries(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members)) return null;
         if (bundle.isUniversal) return _buildUniversalAllOrdersBundle(ui);
+        if (bundle.isCandleGroup && Array.isArray(bundle.candleTickets)) {
+            return _buildCandleOrdersBundle(ui, { key: bundle.key, barIdx: bundle.candleBarIdx, tickets: bundle.candleTickets });
+        }
         const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
         const entryMap = new Map(entries.map(([t, d]) => [String(t), d]));
         const r = String(bundle.role || 'pos');
@@ -2384,7 +2457,14 @@
 
         ui._hoveredClusterKey = bundle.key;
         ui._hoveredClusterAnchorRect = anchorRectOverride
-            ? { key: bundle.key, fixedViewportRect: curPillRect }
+            ? {
+                key: bundle.key,
+                fixedViewportRect: curPillRect,
+                left: Number.isFinite(anchorRectOverride.localLeft) ? anchorRectOverride.localLeft : -9999,
+                right: Number.isFinite(anchorRectOverride.localRight) ? anchorRectOverride.localRight : -9999,
+                top: Number.isFinite(anchorRectOverride.localTop) ? anchorRectOverride.localTop : -9999,
+                bottom: Number.isFinite(anchorRectOverride.localBottom) ? anchorRectOverride.localBottom : -9999
+            }
             : {
                 key: bundle.key,
                 left: c.left,
@@ -2881,6 +2961,12 @@
         };
 
         picker.querySelectorAll('.tv-cp-row').forEach((rowWrap) => {
+            rowWrap.onmouseenter = () => {
+                ui._isPointerInClusterPicker = true;
+                const memTicket = rowWrap.getAttribute('data-ticket');
+                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                if (mem) activateMember(mem, { openEditor: false });
+            };
             rowWrap.onmouseleave = (ev) => {
                 const rel = ev && ev.relatedTarget;
                 if (rel && rel.closest && rel.closest('.tv-cp-row')) return;
@@ -2895,12 +2981,6 @@
         });
 
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
-            rowBtn.onmouseenter = () => {
-                ui._isPointerInClusterPicker = true;
-                const memTicket = rowBtn.getAttribute('data-ticket');
-                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
-                if (mem) activateMember(mem, { openEditor: false });
-            };
             rowBtn.onclick = () => {
                 const memTicket = rowBtn.getAttribute('data-ticket');
                 const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
@@ -7407,17 +7487,33 @@
                 if (foundTicket !== null) break;
             }
 
-            if (foundTicket == null && !foundCluster && activeHoverTicket == null) {
-                const execHit = findExecMarkerAtPoint(ui, localX, localY);
-                if (execHit) {
-                    foundTicket = execHit.ticket;
-                    hoverSource = 'pill';
-                    foundAdapter = execHit.adapter || null;
-                }
-            } else if (foundTicket == null && activeHoverTicket != null) {
-                const execHit = findExecMarkerAtPoint(ui, localX, localY);
-                if (execHit && String(execHit.ticket) === String(activeHoverTicket)) {
-                    foundTicket = execHit.ticket;
+            let foundCandleAnchorRect = null;
+            const execHit = findExecMarkerAtPoint(ui, localX, localY);
+            if (execHit) {
+                if (execHit.count >= 2 && !foundCluster) {
+                    const cBundle = _buildCandleOrdersBundle(ui, execHit);
+                    if (cBundle && cBundle.members.length > 0) {
+                        foundCluster = cBundle;
+                        foundClusterAdapter = execHit.adapter || cBundle.leaderAdapter || null;
+                        const canvasNow = typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+                        const cvR = canvasNow && canvasNow.getBoundingClientRect ? canvasNow.getBoundingClientRect() : null;
+                        const iframeElNow = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                        const ifR = iframeElNow && iframeElNow.getBoundingClientRect ? iframeElNow.getBoundingClientRect() : { left: 0, top: 0 };
+                        if (cvR) {
+                            foundCandleAnchorRect = {
+                                left: ifR.left + cvR.left + execHit.x - 14,
+                                right: ifR.left + cvR.left + execHit.x + 14,
+                                top: ifR.top + cvR.top + execHit.y - 12,
+                                bottom: ifR.top + cvR.top + execHit.y + 12,
+                                localLeft: execHit.x - 14,
+                                localRight: execHit.x + 14,
+                                localTop: execHit.y - 12,
+                                localBottom: execHit.y + 12
+                            };
+                        }
+                    }
+                } else if (foundTicket == null && !foundCluster && (activeHoverTicket == null || String(execHit.leaderTicket) === String(activeHoverTicket))) {
+                    foundTicket = execHit.leaderTicket;
                     hoverSource = 'pill';
                     foundAdapter = execHit.adapter || null;
                 }
@@ -7434,16 +7530,17 @@
                     ui._clusterHoverExitTimer = null;
                 }
                 if (ui._hoveredClusterKey === foundCluster.key) {
-                    renderDesktopClusterPicker(ui, foundCluster, foundClusterAdapter, iframeDoc);
+                    renderDesktopClusterPicker(ui, foundCluster, foundClusterAdapter, iframeDoc, null, foundCandleAnchorRect);
                     return;
                 }
                 if (!ui._clusterHoverDwellTimer) {
                     const snapCluster = foundCluster;
                     const snapAd = foundClusterAdapter;
+                    const snapRect = foundCandleAnchorRect;
                     ui._clusterHoverDwellTimer = setTimeout(() => {
                         ui._clusterHoverDwellTimer = null;
                         if (!ui.isMouseOverChart || ui._mouseIsDownInChart || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
-                        renderDesktopClusterPicker(ui, snapCluster, snapAd, iframeDoc);
+                        renderDesktopClusterPicker(ui, snapCluster, snapAd, iframeDoc, null, snapRect);
                     }, 110);
                 }
                 return;
@@ -8810,6 +8907,7 @@
         }
         let downEmptyPt = null;
         let downRevHit = null;
+        let downExecHit = null;
         iframeDoc.addEventListener('wheel', () => {
             ui._lastWheelAt = Date.now();
             notifyChartScroll(ui, false);
@@ -8830,8 +8928,15 @@
                 return;
             }
             const onMain = e && e.button === 0 && typeof ui._isMainChartCanvasTarget === 'function' && ui._isMainChartCanvasTarget(e.target);
+            downExecHit = null;
+            if (onMain && e.target && typeof e.target.getBoundingClientRect === 'function') {
+                const cvR = e.target.getBoundingClientRect();
+                const exHit = findExecMarkerAtPoint(ui, e.clientX - cvR.left, e.clientY - cvR.top);
+                if (exHit) downExecHit = { hit: exHit, x: e.clientX, y: e.clientY, rect: cvR };
+            }
             downRevHit = onMain ? isReverseBtnHit(ui, e) : null;
             if (downRevHit) {
+                downExecHit = null;
                 downRevHit.x = e.clientX;
                 downRevHit.y = e.clientY;
                 downEmptyPt = null;
@@ -8842,7 +8947,7 @@
                 if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                 return;
             }
-            const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine);
+            const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine || downExecHit);
             downEmptyPt = (onMain && !hasActive) ? { x: e.clientX, y: e.clientY } : null;
         }, true);
         iframeDoc.addEventListener('mousemove', () => {
@@ -8851,6 +8956,35 @@
             }
         }, true);
         iframeDoc.addEventListener('mouseup', (e) => {
+            const exClick = downExecHit;
+            downExecHit = null;
+            if (exClick && e && e.button === 0 && Math.abs((e.clientX || 0) - exClick.x) < 8 && Math.abs((e.clientY || 0) - exClick.y) < 8) {
+                downEmptyPt = null;
+                const ex = exClick.hit;
+                if (ex && ex.count >= 2) {
+                    const cBundle = _buildCandleOrdersBundle(ui, ex);
+                    if (cBundle && cBundle.members.length > 0) {
+                        const iframeElNow = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                        const ifR = iframeElNow && iframeElNow.getBoundingClientRect ? iframeElNow.getBoundingClientRect() : { left: 0, top: 0 };
+                        const aRect = exClick.rect ? {
+                            left: ifR.left + exClick.rect.left + ex.x - 18,
+                            right: ifR.left + exClick.rect.left + ex.x + 18,
+                            top: ifR.top + exClick.rect.top + ex.y - 12,
+                            bottom: ifR.top + exClick.rect.top + ex.y + 12,
+                            localLeft: ex.x - 18,
+                            localRight: ex.x + 18,
+                            localTop: ex.y - 12,
+                            localBottom: ex.y + 12
+                        } : null;
+                        ui._hoverFromDock = false;
+                        renderDesktopClusterPicker(ui, cBundle, ex.adapter || cBundle.leaderAdapter || null, iframeDoc, null, aRect);
+                    }
+                } else if (ex && ex.leaderTicket != null && typeof ui._applyChartHoverState === 'function') {
+                    ui._hoverFromDock = false;
+                    ui._applyChartHoverState(ex.leaderTicket, null, iframeDoc, ex.adapter || null);
+                }
+                return;
+            }
             const rHit = downRevHit;
             downRevHit = null;
             if (rHit && e && e.button === 0 && Math.abs((e.clientX || 0) - rHit.x) < 8 && Math.abs((e.clientY || 0) - rHit.y) < 8) {
@@ -8901,27 +9035,40 @@
         try {
             const raw = line && line._line;
             if (!ui || !raw || typeof raw.paneViews !== 'function') return;
+            const triggerPaint = () => {
+                data.lastPrice = null;
+                data.lastLots = null;
+                data.lastPnl = null;
+                data.lastPosThemeDark = undefined;
+                data.lastDirDraft = null;
+                data.lastOrderPrice = null;
+                data.lastOrderThemeDark = undefined;
+                applyFn();
+                if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
+                ui._refreshOrderGroupHighlight();
+                ui._scheduleLayoutOverlappingLines(20);
+                try {
+                    raw._model && raw._model.updateSource && raw._model.updateSource(raw);
+                    raw._model && raw._model.lightUpdate && raw._model.lightUpdate();
+                } catch (_) {}
+            };
             const pv = raw.paneViews();
-            if (pv && pv.length > 0) return;
+            if (pv && pv.length > 0) {
+                requestAnimationFrame(() => {
+                    if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
+                    const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(line) : null;
+                    if (!m || !m.cache) {
+                        triggerPaint();
+                    }
+                });
+                return;
+            }
             let tries = 0;
             const waitPv = () => {
                 if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
                 const curPv = raw.paneViews();
                 if (curPv && curPv.length > 0) {
-                    data.lastPrice = null;
-                    data.lastLots = null;
-                    data.lastPnl = null;
-                    data.lastPosThemeDark = undefined;
-                    data.lastOrderPrice = null;
-                    data.lastOrderThemeDark = undefined;
-                    applyFn();
-                    if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
-                    ui._refreshOrderGroupHighlight();
-                    ui._scheduleLayoutOverlappingLines(20);
-                    try {
-                        raw._model && raw._model.updateSource && raw._model.updateSource(raw);
-                        raw._model && raw._model.lightUpdate && raw._model.lightUpdate();
-                    } catch (_) {}
+                    triggerPaint();
                     return;
                 }
                 if (++tries < 40) setTimeout(waitPv, 60);
@@ -8997,8 +9144,8 @@
             const paneH = canvas.clientHeight || paneHost.clientHeight || 600;
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
             const haloCol = isDark ? '#131722' : '#ffffff';
-            const markers = [];
-            const usedXY = new Map();
+            const cardBg = isDark ? 'rgba(30,34,45,0.92)' : 'rgba(255,255,255,0.95)';
+            const byCandle = new Map();
 
             for (const [ticket, data] of ui.nativeLines.entries()) {
                 if (!data || data.destroyed || !data.pos) continue;
@@ -9011,24 +9158,55 @@
                 if (!(execSec > 0) || Number.isNaN(execSec)) continue;
                 const barIdx = _findBarIndexByExecSec(items, execSec);
                 if (!Number.isFinite(barIdx)) continue;
-                let x = ts.indexToCoordinate(barIdx);
+                const x = ts.indexToCoordinate(barIdx);
                 const y = ps.priceToCoordinate(entryPx, firstVal);
                 if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
                 if (x < -12 || x > paneW + 12 || y < -12 || y > paneH + 12) continue;
 
-                const bucketKey = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
-                const cnt = usedXY.get(bucketKey) || 0;
-                usedXY.set(bucketKey, cnt + 1);
-                if (cnt > 0) x += (cnt % 2 === 1 ? 1 : -1) * Math.ceil(cnt / 2) * 8;
-
                 const isBuy = String(pos.type || 'BUY').toUpperCase().includes('BUY');
+                let grp = byCandle.get(barIdx);
+                if (!grp) {
+                    grp = {
+                        key: `candle:${barIdx}`,
+                        barIdx,
+                        x: Math.round(x),
+                        ys: [],
+                        tickets: [],
+                        adapters: [],
+                        buyCount: 0,
+                        sellCount: 0
+                    };
+                    byCandle.set(barIdx, grp);
+                }
+                grp.ys.push(y);
+                grp.tickets.push(ticket);
+                if (data.posLine) grp.adapters.push(data.posLine);
+                if (isBuy) grp.buyCount++;
+                else grp.sellCount++;
+            }
+
+            const markers = [];
+            for (const grp of byCandle.values()) {
+                const count = grp.tickets.length;
+                const avgY = grp.ys.reduce((s, v) => s + v, 0) / grp.ys.length;
+                const isMixed = grp.buyCount > 0 && grp.sellCount > 0;
+                const isBuy = grp.buyCount >= grp.sellCount;
+                const color = isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645');
                 markers.push({
-                    ticket,
-                    adapter: data.posLine || null,
-                    x: Math.round(x),
-                    y: Math.round(y),
+                    key: grp.key,
+                    barIdx: grp.barIdx,
+                    ticket: grp.tickets[0],
+                    leaderTicket: grp.tickets[0],
+                    tickets: grp.tickets,
+                    adapter: grp.adapters[0] || null,
+                    x: grp.x,
+                    y: Math.round(avgY),
+                    count,
+                    buyCount: grp.buyCount,
+                    sellCount: grp.sellCount,
                     isBuy,
-                    color: isBuy ? '#2962ff' : '#f23645'
+                    isMixed,
+                    color
                 });
             }
             ui._tvExecCandleMarkers = markers;
@@ -9043,11 +9221,18 @@
                 return;
             }
             const hoveredStr = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '';
+            const hoveredClusterKey = ui._hoveredClusterKey != null ? String(ui._hoveredClusterKey) : '';
             layer.innerHTML = markers.map((m) => {
-                const isActive = hoveredStr && String(m.ticket) === hoveredStr;
+                const isActive = (hoveredClusterKey === m.key) || (hoveredStr && m.tickets.some(t => String(t) === hoveredStr));
+                const scale = isActive ? 'scale(1.18)' : 'scale(1)';
                 const pts = m.isBuy ? '6,1 11,10 1,10' : '1,2 11,2 6,11';
-                const scale = isActive ? 'scale(1.25)' : 'scale(1)';
-                return `<span data-exec-ticket="${String(m.ticket).replace(/"/g, '')}" style="position:absolute;left:${m.x - 6}px;top:${m.y - 6}px;width:12px;height:12px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;filter:drop-shadow(0 0 1px ${haloCol});"><svg width="12" height="12" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}" stroke="${haloCol}" stroke-width="1.3"/></svg></span>`;
+                if (m.count === 1) {
+                    return `<span data-exec-ticket="${String(m.leaderTicket).replace(/"/g, '')}" data-exec-bar="${m.barIdx}" data-exec-count="1" style="position:absolute;left:${m.x - 6}px;top:${m.y - 6}px;width:12px;height:12px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;filter:drop-shadow(0 0 1px ${haloCol});"><svg width="12" height="12" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}" stroke="${haloCol}" stroke-width="1.3"/></svg></span>`;
+                }
+                const triSvg = m.isMixed
+                    ? `<svg width="10" height="10" viewBox="0 0 10 10"><polygon points="5,1 9,4.5 1,4.5" fill="#2962ff"/><polygon points="1,5.5 9,5.5 5,9" fill="#f23645"/></svg>`
+                    : `<svg width="9" height="9" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}"/></svg>`;
+                return `<span data-exec-ticket="${String(m.leaderTicket).replace(/"/g, '')}" data-exec-bar="${m.barIdx}" data-exec-count="${m.count}" style="position:absolute;left:${m.x - 16}px;top:${m.y - 9}px;height:18px;padding:0 5px;border-radius:9px;background:${cardBg};border:1.3px solid ${m.color};color:${m.color};font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:10px;font-weight:800;display:inline-flex;align-items:center;gap:2px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;box-shadow:0 1px 4px rgba(0,0,0,0.22);white-space:nowrap;">${triSvg}<span>×${m.count}</span></span>`;
             }).join('');
         } catch (_) {}
     }
@@ -9055,13 +9240,19 @@
     function findExecMarkerAtPoint(ui, localX, localY) {
         const list = ui && ui._tvExecCandleMarkers;
         if (!Array.isArray(list) || !list.length) return null;
-        let best = null, bestDist = 14;
+        let best = null, bestDist = 24;
         for (let i = 0; i < list.length; i++) {
             const m = list[i];
-            const d = Math.hypot(localX - m.x, localY - m.y);
-            if (d <= bestDist) {
-                bestDist = d;
-                best = m;
+            const rx = m.count >= 2 ? 22 : 14;
+            const ry = 13;
+            const dx = Math.abs(localX - m.x);
+            const dy = Math.abs(localY - m.y);
+            if (dx <= rx && dy <= ry) {
+                const d = Math.hypot(dx, dy);
+                if (d <= bestDist) {
+                    bestDist = d;
+                    best = m;
+                }
             }
         }
         return best;
@@ -9144,6 +9335,23 @@
     function installPaneViewWatcher(ui) {
         if (!ui || ui._tvPaneViewWatcherInstalled) return;
         ui._tvPaneViewWatcherInstalled = true;
+        if (typeof ui._forceLineRedraw === 'function') {
+            ui._forceLineRedraw = function (adapter) {
+                if (!adapter) return;
+                try {
+                    const src = adapter._line;
+                    if (src && typeof src.updateAllViewsAndRedraw === 'function') {
+                        src.updateAllViewsAndRedraw({ sourceId: typeof src.id === 'function' ? src.id() : '', type: 'source-changed' });
+                        src._model && src._model.updateSource && src._model.updateSource(src);
+                        src._model && src._model.lightUpdate && src._model.lightUpdate();
+                        return;
+                    }
+                    if (typeof adapter.getText === 'function' && typeof adapter.setText === 'function') {
+                        adapter.setText(adapter.getText());
+                    }
+                } catch (_) {}
+            };
+        }
         const wrapApply = (methodName) => {
             const orig = ui[methodName];
             if (typeof orig !== 'function') return;
@@ -9170,10 +9378,12 @@
                 try {
                     const now = Date.now();
                     let needRetry = false;
+                    let missingPos = 0, missingOrd = 0;
                     if (this.nativeLines) {
                         for (const d of this.nativeLines.values()) {
                             if (!d || d.destroyed) continue;
                             if (!d.posLine) {
+                                missingPos++;
                                 if (!d.creatingPos) {
                                     needRetry = true;
                                 } else {
@@ -9189,7 +9399,33 @@
                             }
                         }
                     }
+                    if (this.nativeOrderLines) {
+                        for (const d of this.nativeOrderLines.values()) {
+                            if (!d || d.destroyed) continue;
+                            if (!d.line) {
+                                missingOrd++;
+                                if (!d.creating) {
+                                    needRetry = true;
+                                } else {
+                                    if (!d._creatingOrdAt) d._creatingOrdAt = now;
+                                    else if (now - d._creatingOrdAt > 2400) {
+                                        d.creating = false;
+                                        d._creatingOrdAt = 0;
+                                        needRetry = true;
+                                    }
+                                }
+                            } else {
+                                d._creatingOrdAt = 0;
+                            }
+                        }
+                    }
                     if (needRetry && !this._tvMissingLineRetryTimer) {
+                        window.TVDiag?.log?.('chart_lines', 'syncNativeChartLines_retry_queued', {
+                            missingPos,
+                            missingOrd,
+                            posCount: this.nativeLines ? this.nativeLines.size : 0,
+                            ordCount: this.nativeOrderLines ? this.nativeOrderLines.size : 0
+                        });
                         this._tvMissingLineRetryTimer = setTimeout(() => {
                             this._tvMissingLineRetryTimer = null;
                             this.syncNativeChartLines();
