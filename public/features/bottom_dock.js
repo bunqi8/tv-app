@@ -1273,8 +1273,9 @@
             const ui = window.TradeUIInstance;
             const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked');
             const sideWidth = isSideDocked ? 315 : 0;
-            const dockHeight = this.isFullscreen ? window.innerHeight : (this.isOpen ? Math.round(this.height || 310) : STRIP_HEIGHT);
-            const hubBottom = this.isFullscreen ? 8 : (dockHeight + 6);
+            const hideForLandscape = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isLandscapeChromeHidden === 'function' && window.TVDraftOrderModes.isLandscapeChromeHidden());
+            const dockHeight = hideForLandscape ? 0 : (this.isFullscreen ? window.innerHeight : (this.isOpen ? Math.round(this.height || 310) : STRIP_HEIGHT));
+            const hubBottom = (this.isFullscreen || hideForLandscape) ? 8 : (dockHeight + 6);
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);
                 if (!hub) return;

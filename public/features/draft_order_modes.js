@@ -674,7 +674,7 @@
                         text-overflow: ellipsis !important;
                         white-space: nowrap !important;
                     }
-                    @media (min-width: 721px) and (pointer: fine) {
+                    @media (min-width: 721px) and (pointer: fine) and (min-height: 541px) {
                         #tv-mob-quick-draft-bar {
                             display: none !important;
                         }
@@ -689,7 +689,7 @@
                             margin: 0 1px !important;
                         }
                     }
-                    @media (max-width: 720px), (pointer: coarse) {
+                    @media (max-width: 720px), (pointer: coarse), (max-height: 540px) and (orientation: landscape) {
                         [data-qa-id="legend-sources-wrapper"] {
                             max-width: 100% !important;
                         }
@@ -750,15 +750,38 @@
                         }
                         body.tv-mob-hud-visible #tv-mob-quick-draft-bar,
                         body.tv-mob-scrolling #tv-mob-quick-draft-bar,
-                        body.tv-mob-scrolling #tv-native-onchart-trade-widget {
+                        body.tv-mob-scrolling #tv-native-onchart-trade-widget,
+                        #tv-mob-quick-draft-bar.tv-mob-qd-unavailable,
+                        body.tv-mob-hud-visible #tv-mob-quick-draft-bar.tv-mob-qd-unavailable,
+                        body:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar.tv-mob-qd-unavailable {
+                            display: none !important;
                             opacity: 0 !important;
                             visibility: hidden !important;
                             pointer-events: none !important;
                         }
-                        body:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar {
+                        body:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar:not(.tv-mob-qd-unavailable) {
                             opacity: 0.96 !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
+                        }
+                        body.tv-mob-landscape-chrome-hidden .layout__area--top,
+                        body.tv-mob-landscape-chrome-hidden .chart-controls-bar,
+                        body.tv-mob-landscape-chrome-hidden .layout__area--bottom {
+                            height: 0 !important;
+                            min-height: 0 !important;
+                            max-height: 0 !important;
+                            opacity: 0 !important;
+                            visibility: hidden !important;
+                            overflow: hidden !important;
+                            pointer-events: none !important;
+                            border-width: 0 !important;
+                        }
+                        body.tv-mob-landscape-chrome-hidden .layout__area--left,
+                        body.tv-mob-landscape-chrome-hidden .layout__area--right,
+                        body.tv-mob-landscape-chrome-hidden .layout__area--center {
+                            top: 0 !important;
+                            bottom: 0 !important;
+                            height: 100% !important;
                         }
                         .tv-mob-qd-btn {
                             height: 24px !important;
@@ -989,13 +1012,61 @@
                 let touchDrag = null;
                 const IDLE_HIDE_MS = 3000;
 
+                if (!document.getElementById('tv-parent-landscape-chrome-styles')) {
+                    const pLSt = document.createElement('style');
+                    pLSt.id = 'tv-parent-landscape-chrome-styles';
+                    pLSt.textContent = `
+                        body.tv-mob-landscape-chrome-hidden #tv-bottom-dock {
+                            transform: translateY(100%) !important;
+                            opacity: 0 !important;
+                            visibility: hidden !important;
+                            pointer-events: none !important;
+                        }
+                        body.tv-mob-landscape-chrome-hidden #tv_chart_container {
+                            bottom: 0 !important;
+                            height: 100% !important;
+                        }
+                    `;
+                    document.head.appendChild(pLSt);
+                }
+
                 const isMobileOrTouchEnv = () => {
                     try {
-                        return (window.innerWidth || 1200) <= 720 || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+                        const w = window.innerWidth || 1200;
+                        const h = window.innerHeight || 900;
+                        return w <= 720
+                            || (w <= 960 && h > 0 && h <= 540 && w > h)
+                            || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
                     } catch (_) {
                         return false;
                     }
                 };
+
+                const isMobileLandscapeEnv = () => {
+                    try {
+                        const w = window.innerWidth || 0;
+                        const h = window.innerHeight || 0;
+                        const coarse = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+                            || Number(navigator.maxTouchPoints || 0) > 0;
+                        return Boolean((coarse || w <= 960) && w > h && h > 0 && h <= 540);
+                    } catch (_) {
+                        return false;
+                    }
+                };
+
+                let landscapeChromeHidden = false;
+                const setLandscapeChromeHidden = (hidden) => {
+                    const nextHidden = Boolean(hidden && isMobileLandscapeEnv());
+                    const changed = nextHidden !== landscapeChromeHidden;
+                    landscapeChromeHidden = nextHidden;
+                    if (document.body) document.body.classList.toggle('tv-mob-landscape-chrome-hidden', nextHidden);
+                    if (iframeDoc.body) iframeDoc.body.classList.toggle('tv-mob-landscape-chrome-hidden', nextHidden);
+                    if (changed) {
+                        try { window.TVBottomDock?.syncLayout?.(); } catch (_) {}
+                        try { syncPinLayoutMetrics(true); } catch (_) {}
+                    }
+                };
+                window.TVDraftOrderModes.isLandscapeChromeHidden = () => Boolean(landscapeChromeHidden && isMobileLandscapeEnv());
 
                 const hideOverlays = () => {
                     try {
@@ -1011,6 +1082,7 @@
                         cw.classList.remove('tv-mob-ctrl-visible');
                     });
                     if (iframeDoc.body) iframeDoc.body.classList.remove('tv-mob-hud-visible');
+                    if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
                 };
 
                 // Mobile Left Drawing Toolbar & Right Price Scale Pin/Unpin Controller
@@ -1634,6 +1706,7 @@
                         iframeDoc.body.classList.remove('tv-mob-hud-visible');
                         iframeDoc.body.classList.toggle('tv-mob-scrolling', Boolean(mobScrolling));
                     }
+                    if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
                 };
 
                 const revealAll = (cw) => {
@@ -1644,12 +1717,14 @@
                     }
                     const targetCw = cw || iframeDoc.querySelector('.chart-widget');
                     if (targetCw) targetCw.classList.add('tv-mob-ctrl-visible');
+                    if (isMobileLandscapeEnv()) setLandscapeChromeHidden(false);
                     syncPlotCenter(targetCw);
                     scheduleHide();
                 };
                 window.TVDraftOrderModes.getMobileHudState = () => ({
                     visible: Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible')),
                     scrolling: mobScrolling,
+                    landscapeChromeHidden: Boolean(landscapeChromeHidden && isMobileLandscapeEnv()),
                 });
 
                 const syncQuickDraftBarAvailability = () => {
@@ -1657,8 +1732,15 @@
                         const qd = iframeDoc.getElementById('tv-mob-quick-draft-bar');
                         if (!qd) return false;
                         const ui = window.TradeUIInstance;
+                        const widget = iframeDoc.getElementById('tv-native-onchart-trade-widget');
+                        const widgetBlocked = Boolean(
+                            widget && (
+                                widget.getAttribute('data-trade-enabled') === 'false'
+                                || widget.querySelector('.tv-dock-trade-disabled, .tv-dom-btn-disabled, #tv-dom-btn-buy-mkt[disabled], #tv-dom-btn-sell-mkt[disabled]')
+                            )
+                        );
                         let allowed = false;
-                        if (ui && (!ui.settings || ui.settings.showBuySellButtons !== false)) {
+                        if (!widgetBlocked && ui && (!ui.settings || ui.settings.showBuySellButtons !== false)) {
                             if (typeof ui._getTradeAvailability === 'function') {
                                 const avail = ui._getTradeAvailability(ui.currentSymbol);
                                 allowed = Boolean(avail && avail.enabled);
@@ -1666,7 +1748,12 @@
                                 allowed = Boolean(!window.TradingEngine || window.TradingEngine.isBrokerConnected(ui.currentSymbol));
                             }
                         }
-                        qd.style.display = allowed ? '' : 'none';
+                        qd.classList.toggle('tv-mob-qd-unavailable', !allowed);
+                        if (allowed) {
+                            qd.style.removeProperty('display');
+                        } else {
+                            qd.style.setProperty('display', 'none', 'important');
+                        }
                         return allowed;
                     } catch (_) {
                         return false;
@@ -1703,19 +1790,34 @@
                     } catch (_) {}
                 };
                 ensureQuickDraftBar();
-                setInterval(syncQuickDraftBarAvailability, 1200);
+                setInterval(syncQuickDraftBarAvailability, 600);
                 try {
+                    const syncQuickDraftOnWidgetAttr = () => {
+                        const wEl = iframeDoc.getElementById('tv-native-onchart-trade-widget');
+                        if (!wEl || wEl._tvQdAttrObserved || typeof MutationObserver !== 'function') return;
+                        wEl._tvQdAttrObserved = true;
+                        new MutationObserver(() => syncQuickDraftBarAvailability()).observe(wEl, { attributes: true, attributeFilter: ['data-trade-enabled', 'data-connected'] });
+                    };
+                    syncQuickDraftOnWidgetAttr();
+                    window.addEventListener('resize', () => {
+                        syncPlotCenter();
+                        if (!isMobileLandscapeEnv() && landscapeChromeHidden) setLandscapeChromeHidden(false);
+                    }, { passive: true });
                     if (typeof ResizeObserver === 'function') {
                         const plotRo = new ResizeObserver(() => syncPlotCenter());
                         iframeDoc.querySelectorAll('.chart-widget, .chart-gui-wrapper, .price-axis-container').forEach((el) => plotRo.observe(el));
                     }
-                    window.addEventListener('resize', () => syncPlotCenter(), { passive: true });
                 } catch (_) {}
 
                 // Tag non-Volume study legend rows so Volume stays visible while other studies auto-hide after 3s
                 const tagNonVolumeStudies = () => {
                     try {
                         ensureQuickDraftBar();
+                        const wEl = iframeDoc.getElementById('tv-native-onchart-trade-widget');
+                        if (wEl && !wEl._tvQdAttrObserved && typeof MutationObserver === 'function') {
+                            wEl._tvQdAttrObserved = true;
+                            new MutationObserver(() => syncQuickDraftBarAvailability()).observe(wEl, { attributes: true, attributeFilter: ['data-trade-enabled', 'data-connected'] });
+                        }
                         iframeDoc.querySelectorAll('[data-qa-id="legend-sources-wrapper"] [data-qa-id="legend-source-item"]').forEach((item) => {
                             const titleEl = item.querySelector('[data-qa-id~="legend-source-title"]');
                             const rawTitle = String((titleEl && titleEl.textContent) || '').trim().toLowerCase();
@@ -1832,18 +1934,31 @@
                         mobScrollStopTimer = setTimeout(() => {
                             mobScrollStopTimer = null;
                             mobScrolling = false;
-                            revealAll(cw);
+                            if (iframeDoc.body) iframeDoc.body.classList.remove('tv-mob-scrolling');
                         }, 160);
                     }
                 }, { passive: true, capture: true });
 
+                const isAnyTapChromeVisible = () => {
+                    const hudOn = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible'));
+                    const unpinnedLeftVis = !pinState.leftPinned && !pinState.leftHidden;
+                    const unpinnedRightVis = !pinState.rightPinned && !pinState.rightHidden;
+                    const landscapeVis = isMobileLandscapeEnv() && !landscapeChromeHidden;
+                    return hudOn || unpinnedLeftVis || unpinnedRightVis || landscapeVis;
+                };
+
                 const finishTouchInteraction = (cw, isTapAction) => {
-                    const wasScrollingTouch = mobScrolling;
                     clearScrollStopTimer();
                     mobScrolling = false;
-                    if (wasScrollingTouch || isTapAction) {
-                        if (isTapAction && cw) revealUnpinnedSide('both');
-                        if (cw) revealAll(cw);
+                    if (iframeDoc.body) iframeDoc.body.classList.remove('tv-mob-scrolling');
+                    if (!isTapAction || !cw) return;
+                    if (isAnyTapChromeVisible()) {
+                        hideMobHudImmediate();
+                        hideUnpinnedOnScroll();
+                        if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
+                    } else {
+                        revealUnpinnedSide('both');
+                        revealAll(cw);
                     }
                 };
 
@@ -1899,6 +2014,19 @@
                         leftElObs.addEventListener('click', () => {
                             setTimeout(() => syncPinLayoutMetrics(false), 30);
                             setTimeout(() => syncPinLayoutMetrics(false), 180);
+                        }, true);
+                    }
+                    const topElKeep = iframeDoc.querySelector('.layout__area--top');
+                    if (topElKeep) {
+                        topElKeep.addEventListener('pointerdown', () => {
+                            if (isMobileLandscapeEnv() && !landscapeChromeHidden) scheduleHide();
+                        }, true);
+                    }
+                    const dockElKeep = document.getElementById('tv-bottom-dock');
+                    if (dockElKeep && !dockElKeep._tvMobLandscapeKeepBound) {
+                        dockElKeep._tvMobLandscapeKeepBound = true;
+                        dockElKeep.addEventListener('pointerdown', () => {
+                            if (isMobileLandscapeEnv() && !landscapeChromeHidden) scheduleHide();
                         }, true);
                     }
                     iframeDoc.addEventListener('click', (ev) => {
