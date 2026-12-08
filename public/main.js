@@ -693,20 +693,23 @@ function bootWidget() {
                 }));
             } catch (_) {}
             updateUrl();
-            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
-            try {
-                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
-                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
-                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
-                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
-                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
-                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
-                    pctWv.setValue(minPct);
-                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
-                }
-                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
-                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
-            } catch (_) {}
+            const ensureRightOffset = () => {
+                try {
+                    const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
+                    const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
+                    const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
+                    const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
+                    const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
+                    if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
+                        pctWv.setValue(minPct);
+                        if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
+                    }
+                    if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
+                    if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
+                } catch (_) {}
+            };
+            window.__tvEnsureRightOffset = ensureRightOffset;
+            ensureRightOffset();
             if (window.TradeUIInstance && typeof window.TradeUIInstance.detectSymbolChange === 'function') {
                 try { window.TradeUIInstance.detectSymbolChange(); } catch (_) {}
             }
@@ -729,20 +732,7 @@ function bootWidget() {
         activeChart.onSymbolChanged().subscribe(null, () => {
             if (!window.__tvChartReady) return;
             updateUrl();
-            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
-            try {
-                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
-                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
-                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
-                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
-                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
-                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
-                    pctWv.setValue(minPct);
-                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
-                }
-                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
-                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
-            } catch (_) {}
+            if (window.__tvEnsureRightOffset) window.__tvEnsureRightOffset();
         });
         activeChart.onSymbolChanged().subscribe(null, () => {
             if (!window.__tvChartReady) return;
@@ -759,20 +749,7 @@ function bootWidget() {
         activeChart.onIntervalChanged().subscribe(null, () => {
             if (!window.__tvChartReady) return;
             updateUrl();
-            // Leave right-side candle breathing room so Reset Chart doesn't push live candles under executed order cards
-            try {
-                const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
-                const pctWv = ts && typeof ts.defaultRightOffsetPercentage === 'function' ? ts.defaultRightOffsetPercentage() : null;
-                const usePctWv = ts && typeof ts.usePercentageRightOffset === 'function' ? ts.usePercentageRightOffset() : null;
-                const tsW = ts && typeof ts.width === 'function' ? Number(ts.width()) : 0;
-                const minPct = tsW > 0 ? Math.max(14, Math.min(24, Math.ceil((185 / Math.max(600, tsW)) * 100))) : 16;
-                if (pctWv && (!usePctWv || !usePctWv.value() || Number(pctWv.value()) < minPct)) {
-                    pctWv.setValue(minPct);
-                    if (usePctWv && !usePctWv.value()) usePctWv.setValue(true);
-                }
-                if (pctWv && typeof pctWv.destroy === 'function') pctWv.destroy();
-                if (usePctWv && typeof usePctWv.destroy === 'function') usePctWv.destroy();
-            } catch (_) {}
+            if (window.__tvEnsureRightOffset) window.__tvEnsureRightOffset();
         });
 
         // 3. Force URL overrides before enabling chart-ready URL sync so load_last_chart cannot overwrite URL symbol/account
@@ -941,7 +918,47 @@ const _tvAppBootOnLoad = function() {
         }, 0);
     };
     
+    const waitForChartToolbars = (maxMs = 2400) => new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (obs) { try { obs.disconnect(); } catch (_) {} obs = null; }
+            if (pollId) { clearInterval(pollId); pollId = null; }
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0));
+            else setTimeout(resolve, 0);
+        };
+        let obs = null, pollId = null;
+        const timer = setTimeout(finish, maxMs);
+        const checkReady = () => {
+            try {
+                const ifr = document.querySelector('iframe[id^="tradingview_"]');
+                const doc = ifr && (ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document));
+                if (!doc) return false;
+                const topOk = Boolean(doc.querySelector('.layout__area--top button, .layout__area--top [data-name]'));
+                const leftArea = doc.querySelector('.layout__area--left');
+                const leftOk = Boolean((leftArea && leftArea.getBoundingClientRect().width <= 2) || doc.querySelector('.layout__area--left button, .layout__area--left [data-name]'));
+                return topOk && leftOk;
+            } catch (_) { return false; }
+        };
+        if (checkReady()) { finish(); return; }
+        try {
+            if (window.tvWidget && typeof window.tvWidget.headerReady === 'function') {
+                window.tvWidget.headerReady().then(() => { if (checkReady()) finish(); }).catch(() => {});
+            }
+            const ifr = document.querySelector('iframe[id^="tradingview_"]');
+            const doc = ifr && (ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document));
+            if (doc && doc.body && typeof MutationObserver !== 'undefined') {
+                obs = new MutationObserver(() => { if (checkReady()) finish(); });
+                obs.observe(doc.body, { childList: true, subtree: true });
+            }
+        } catch (_) {}
+        pollId = setInterval(() => { if (checkReady()) finish(); }, 80);
+    });
+
     window.TVOnChartReady(() => {
+        waitForChartToolbars(2400).then(() => {
         if (!window.__tvOciGuardStarted) {
             window.__tvOciGuardStarted = true;
             window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
@@ -975,7 +992,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261207mob13'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261208univ1'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
@@ -1009,6 +1026,7 @@ const _tvAppBootOnLoad = function() {
                 window.TVBottomDock.applyInitialExistingPanels();
             }
         }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
+        });
     });
 
     bootWhenReady();

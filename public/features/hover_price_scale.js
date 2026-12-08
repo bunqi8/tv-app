@@ -899,8 +899,104 @@
         return Number(basePnl.toFixed(2));
     }
 
+    function _resolveTargetGlowMode(ui, posLike, data, role) {
+        if (!ui || !posLike) return null;
+        try {
+            const getMode = typeof ui._getTargetStealthMode === 'function' ? (f) => ui._getTargetStealthMode(posLike, f) : null;
+            if (role === 'tp') {
+                const m = getMode ? getMode('tp') : 'mt5';
+                return m === 'armed' ? 'armed' : null;
+            }
+            if (role === 'sl') {
+                const m = getMode ? getMode('sl') : 'mt5';
+                if (m === 'gapped') return 'gapped';
+                if (m === 'armed') return 'armed';
+                return null;
+            }
+            if (role === 'dyn') {
+                const r = typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(posLike) : null;
+                if (r && r.sl_gap_warning) return 'gapped';
+                const m = getMode ? getMode('sl') : 'mt5';
+                if (m === 'gapped') return 'gapped';
+                if (m === 'armed' || (r && r.hide_sl && r.sl_revealed)) return 'armed';
+                return null;
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function _buildUniversalAllOrdersBundle(ui) {
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return null;
+        const entries = ui._getAllChartGroupEntries();
+        const members = [];
+        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, pendingCount = 0, totalPnl = 0;
+        for (const [ticket, d] of entries) {
+            if (!d || d.destroyed) continue;
+            const isPend = Boolean(d.isPendingOrderData && d.ord && !d.pos);
+            const p = isPend ? ui._asPositionLikeForOrd(d.ord) : d.pos;
+            if (!p || p.isDraft || String(p.ticket) === '__DRAFT__') continue;
+            const rawSide = String((isPend ? d.ord.type : p.type) || 'BUY').toUpperCase();
+            const isBuy = rawSide.includes('BUY');
+            const lots = Number((isPend ? d.ord.lots : p.lots) || 0);
+            if (isBuy) { buyLots += lots; buyCount++; }
+            else { sellLots += lots; sellCount++; }
+            if (isPend) pendingCount++;
+            else {
+                execCount++;
+                totalPnl += _getLivePosPnl(ui, p);
+            }
+            const ad = isPend ? d.line : d.posLine;
+            members.push({
+                ticket,
+                data: d,
+                pos: p,
+                price: Number((isPend ? d.ord.price : (p.open_price || p.price_open || 0)) || 0),
+                adapter: ad,
+                entryAdapter: ad,
+                isBuy,
+                isPending: isPend,
+            });
+        }
+        if (members.length === 0) return null;
+        members.sort((a, b) => {
+            if (a.isPending !== b.isPending) return a.isPending ? 1 : -1;
+            return b.price - a.price;
+        });
+        buyLots = Number(buyLots.toFixed(4));
+        sellLots = Number(sellLots.toFixed(4));
+        const totalLots = Number((buyLots + sellLots).toFixed(4));
+        const isMixed = buyLots > 0 && sellLots > 0;
+        const isBuy = buyLots >= sellLots;
+        const leader = members[0];
+        return {
+            key: 'universal:all',
+            role: 'pos',
+            isUniversal: true,
+            isPending: execCount === 0 && pendingCount > 0,
+            hasMixedTypes: execCount > 0 && pendingCount > 0,
+            execCount,
+            pendingCount,
+            isBuy,
+            isMixed,
+            buyLots,
+            sellLots,
+            buyCount,
+            sellCount,
+            totalLots,
+            count: members.length,
+            totalPnl: Number(totalPnl.toFixed(2)),
+            accent: isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645'),
+            mixedMeta: isMixed ? { buyLots, sellLots, buyCount, sellCount, count: members.length } : null,
+            leaderTicket: leader.ticket,
+            leaderAdapter: leader.adapter,
+            tickets: members.map(m => String(m.ticket)),
+            members,
+        };
+    }
+
     function _refreshClusterBundleFromEntries(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members)) return null;
+        if (bundle.isUniversal) return _buildUniversalAllOrdersBundle(ui);
         const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
         const entryMap = new Map(entries.map(([t, d]) => [String(t), d]));
         const r = String(bundle.role || 'pos');
@@ -915,11 +1011,13 @@
             const lots = Number((p && p.lots) || (d && d.ord && d.ord.lots) || 0);
             if (mb) { buyLots += lots; buyCount++; }
             else { sellLots += lots; sellCount++; }
-            if (r === 'pos' && !bundle.isPending) totalPnl += _getLivePosPnl(ui, p);
+            const memPend = Boolean(m.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+            if (r === 'pos' && !bundle.isPending && !memPend) totalPnl += _getLivePosPnl(ui, p);
             const ad = r === 'tp' ? d.tpLine : (r === 'sl' ? d.slLine : (r === 'dyn' ? d.dynSlLine : (d.posLine || d.line)));
             liveMembers.push({
                 ...m,
                 isBuy: mb,
+                isPending: memPend,
                 data: d,
                 pos: p,
                 adapter: ad || m.adapter,
@@ -1128,7 +1226,8 @@
         try {
             const tasks = bundle.members.map(async (m) => {
                 const d = m.data;
-                if (bundle.isPending && d && d.ord) {
+                const memPend = Boolean(m.isPending || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+                if (memPend && d && d.ord) {
                     if (window.TradingEngine && typeof window.TradingEngine.cancelOrder === 'function') {
                         return window.TradingEngine.cancelOrder({ ticket: d.ord.ticket, accountId: d.ord.account_id });
                     }
@@ -1142,7 +1241,7 @@
             });
             await Promise.allSettled(tasks);
             if (typeof ui.logActivity === 'function') {
-                ui.logActivity(bundle.isPending ? 'Cluster Cancelled' : 'Cluster Closed', `×${bundle.count} (${bundle.isBuy ? '+' : '-'}${bundle.totalLots})`);
+                ui.logActivity(bundle.isPending ? 'Orders Cancelled' : 'Batch Closed', `×${bundle.count}`);
             }
             ui._mobileClusterKey = null;
             ui._hoveredClusterKey = null;
@@ -1209,33 +1308,45 @@
     function subsetClusterBundle(bundle, dir = 'all', ui = null) {
         if (!bundle || !Array.isArray(bundle.members)) return bundle;
         const d = String(dir || 'all').toLowerCase();
-        if (d !== 'buy' && d !== 'sell') return bundle;
-        const wantBuy = d === 'buy';
+        if (d !== 'buy' && d !== 'sell' && d !== 'pending') return bundle;
         const members = bundle.members.filter((m) => {
+            const memPend = Boolean(m.isPending || (m.data && m.data.isPendingOrderData && m.data.ord && !m.data.pos));
+            if (d === 'pending') return memPend;
             const p = (m.data && m.data.pos) || m.pos || (m.data && m.data.ord);
             const mb = m.isBuy != null ? Boolean(m.isBuy) : String((p && p.type) || 'BUY').toUpperCase().includes('BUY');
-            return mb === wantBuy;
+            return d === 'buy' ? mb : !mb;
         });
         if (members.length === 0) return null;
-        let buyLots = 0, sellLots = 0, totalPnl = 0;
+        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, pendingCount = 0, totalPnl = 0;
         for (const m of members) {
+            const memPend = Boolean(m.isPending || (m.data && m.data.isPendingOrderData && m.data.ord && !m.data.pos));
             const mp = (m.data && m.data.pos) || m.pos;
+            const mb = m.isBuy != null ? Boolean(m.isBuy) : String((mp && mp.type) || 'BUY').toUpperCase().includes('BUY');
             const l = Number((mp && mp.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-            if (wantBuy) buyLots += l; else sellLots += l;
-            totalPnl += _getLivePosPnl(ui, mp);
+            if (mb) { buyLots += l; buyCount++; } else { sellLots += l; sellCount++; }
+            if (memPend) pendingCount++;
+            else {
+                execCount++;
+                totalPnl += _getLivePosPnl(ui, mp);
+            }
         }
         buyLots = Number(buyLots.toFixed(4));
         sellLots = Number(sellLots.toFixed(4));
         const totalLots = Number((buyLots + sellLots).toFixed(4));
+        const isMixed = buyLots > 0 && sellLots > 0;
         return {
             ...bundle,
             key: `${bundle.key}:${d}`,
-            isBuy: wantBuy,
-            isMixed: false,
+            isBuy: buyLots >= sellLots,
+            isMixed,
+            isPending: execCount === 0 && pendingCount > 0,
+            hasMixedTypes: execCount > 0 && pendingCount > 0,
+            execCount,
+            pendingCount,
             buyLots,
             sellLots,
-            buyCount: wantBuy ? members.length : 0,
-            sellCount: wantBuy ? 0 : members.length,
+            buyCount,
+            sellCount,
             count: members.length,
             totalLots,
             totalPnl: Number(totalPnl.toFixed(2)),
@@ -1491,7 +1602,7 @@
             if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return;
             ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
             const tgt = ev.target;
-            const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
+            const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
             if (!overFloat && ui._isPointerInClusterPicker) {
                 ui._isPointerInClusterPicker = false;
             }
@@ -1527,7 +1638,7 @@
         }, true);
         document.addEventListener('mousedown', (ev) => {
             const tgt = ev && ev.target;
-            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
+            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
             if (ui._pendingTargetConfirm) return;
             const picker = document.getElementById('tv-cluster-picker');
             const hasPicker = Boolean(picker && picker.style.display !== 'none');
@@ -1543,7 +1654,7 @@
         const pkVisible = Boolean(pk && pk.style.display !== 'none');
         if (ui._isPointerInClusterPicker && pkVisible) return true;
         try {
-            if (document.querySelector('#tv-cluster-picker:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover')) {
+            if (document.querySelector('#tv-cluster-picker:hover, #tv-universal-orders-pill:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover')) {
                 return true;
             }
             const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
@@ -1684,6 +1795,12 @@
         let pw = (r && r.width > 0) ? Math.round(r.width) : (picker.offsetWidth || 260);
         let ph = (r && r.height > 0) ? Math.round(r.height) : (picker.offsetHeight || 140);
 
+        if (bundle && bundle.isUniversal) {
+            const lUniv = Math.max(8, Math.min(vw - pw - 8, pillRight - pw));
+            const tUniv = (pillBottom + 6 + ph <= vh - 12) ? Math.round(pillBottom + 6) : Math.max(8, Math.round(vh - ph - 12));
+            return { left: lUniv, top: tUniv };
+        }
+
         const tryLeft = () => {
             const avail = pillLeft - 16;
             if (avail < 210) return null;
@@ -1819,13 +1936,14 @@
                 valCol: col,
             };
         }
-        const mPx = Number(p.open_price || 0);
-        const mPnl = _getLivePosPnl(ui, p);
-        const isPend = Boolean(bundle.isPending);
+        const mPx = Number((d && d.isPendingOrderData && d.ord && !d.pos ? d.ord.price : p.open_price) || 0);
+        const isPend = Boolean((mem && mem.isPending) || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+        const mPnl = isPend ? 0 : _getLivePosPnl(ui, p);
+        const ordTypeTxt = (d && d.ord && String(d.ord.type || d.ord.orderType || 'LIMIT').toUpperCase().replace(/_/g, ' ')) || 'LIMIT';
         return {
             sub: `${mPx > 0 ? mPx.toFixed(dec) : ''}`,
-            val: isPend ? ((d && d.ord && String(d.ord.orderType || 'LIMIT').toUpperCase()) || 'LIMIT') : `${mPnl >= 0 ? '+' : '-'}$${Math.abs(mPnl).toFixed(2)}`,
-            valCol: isPend ? bundle.accent : (mPnl >= 0 ? '#089981' : '#f23645'),
+            val: isPend ? ordTypeTxt : `${mPnl >= 0 ? '+' : '-'}$${Math.abs(mPnl).toFixed(2)}`,
+            valCol: isPend ? ((mem && mem.isBuy != null) ? (mem.isBuy ? '#2962ff' : '#f23645') : bundle.accent) : (mPnl >= 0 ? '#089981' : '#f23645'),
         };
     }
 
@@ -1836,7 +1954,8 @@
         if (!p || !window.TradingEngine) return;
         const role = String(bundle.role || 'pos');
         if (role === 'pos') {
-            if (bundle.isPending && d && d.ord) {
+            const memPend = Boolean(mem.isPending || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+            if (memPend && d && d.ord) {
                 ui._queueCancelOrderConfirm(d, d.ord, d.line);
             } else if (d && d.pos) {
                 ui._queueClosePositionConfirm(d, d.pos, d.posLine);
@@ -1894,7 +2013,15 @@
             ? (r === 'tp' ? actD.tpLine : (r === 'sl' ? actD.slLine : (r === 'dyn' ? actD.dynSlLine : (actD.posLine || actD.line)))) || actD.posLine || actD.line
             : liveBundle.leaderAdapter;
         sel.bundle = liveBundle;
-        renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT);
+        let univRect = null;
+        if (liveBundle.isUniversal) {
+            const up = document.getElementById('tv-universal-orders-pill');
+            if (up) {
+                const ur = up.getBoundingClientRect();
+                if (ur && ur.width > 0) univRect = { left: ur.left, right: ur.right, top: ur.top, bottom: ur.bottom };
+            }
+        }
+        renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT, univRect);
     }
 
     function collapseExpandedCluster(ui) {
@@ -1997,44 +2124,47 @@
         if (btn) btn.onclick = () => collapseExpandedCluster(ui);
     }
 
-    function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null) {
-        if (!ui || !bundle || !adapter || ui._pendingTargetConfirm) {
+    function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null, anchorRectOverride = null) {
+        if (!ui || !bundle || (!adapter && !anchorRectOverride) || ui._pendingTargetConfirm) {
             if (ui && ui._pendingTargetConfirm) ui._activeClusterSelection = null;
             hideDesktopClusterPicker(ui);
             return;
         }
         ensureParentCorridorBridge(ui);
-        const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(adapter) : null;
-        const c = m && m.cache;
         const docRef = iframeDoc || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+        const m = (!anchorRectOverride && adapter && typeof ui._getLineCanvasHitMetrics === 'function') ? ui._getLineCanvasHitMetrics(adapter) : null;
+        const c = m && m.cache;
         const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
             ? ui._getMainChartPaneCanvas(docRef)
             : (docRef ? docRef.querySelector('canvas') : null);
         const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
-        const iframeEl = ui.widget && ui.widget._iFrame;
+        const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
         const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
-        if (!c || !cvRect) {
+        if (!anchorRectOverride && (!c || !cvRect)) {
             hideDesktopClusterPicker(ui);
             return;
         }
 
-        const originLeft = ifRect.left + cvRect.left;
-        const originTop = ifRect.top + cvRect.top;
-        const pillLeft = originLeft + c.left;
-        const pillRight = originLeft + c.right;
-        const pillTop = originTop + c.top;
-        const pillBottom = originTop + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22));
+        const originLeft = ifRect.left + (cvRect ? cvRect.left : 0);
+        const originTop = ifRect.top + (cvRect ? cvRect.top : 0);
+        const pillLeft = anchorRectOverride ? anchorRectOverride.left : (originLeft + c.left);
+        const pillRight = anchorRectOverride ? anchorRectOverride.right : (originLeft + c.right);
+        const pillTop = anchorRectOverride ? anchorRectOverride.top : (originTop + c.top);
+        const pillBottom = anchorRectOverride ? anchorRectOverride.bottom : (originTop + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22)));
         const curPillRect = { left: pillLeft, right: pillRight, top: pillTop, bottom: pillBottom };
         if (String(ui._hoveredClusterKey || '') !== String(bundle.key)) {
             ui._clusterSideFilter = 'all';
         }
-        const curFilter = (bundle.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell'))
+        const canFilterBuySell = Boolean(bundle.isMixed);
+        const canFilterPending = Boolean(bundle.isUniversal && bundle.pendingCount > 0 && bundle.execCount > 0);
+        const curFilter = ((canFilterBuySell && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell')) || (canFilterPending && ui._clusterSideFilter === 'pending'))
             ? ui._clusterSideFilter
             : 'all';
         ui._clusterSideFilter = curFilter;
         const filteredMembers = curFilter === 'all'
             ? bundle.members
             : bundle.members.filter(mem => {
+                if (curFilter === 'pending') return Boolean(mem.isPending || (mem.data && mem.data.isPendingOrderData && mem.data.ord && !mem.data.pos));
                 const p = mem.pos || {};
                 const mb = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
                 return curFilter === 'buy' ? mb : !mb;
@@ -2042,13 +2172,15 @@
         const actionBundle = subsetClusterBundle(bundle, curFilter, ui) || bundle;
 
         ui._hoveredClusterKey = bundle.key;
-        ui._hoveredClusterAnchorRect = {
-            key: bundle.key,
-            left: c.left,
-            right: c.right,
-            top: c.top,
-            bottom: c.bottom,
-        };
+        ui._hoveredClusterAnchorRect = anchorRectOverride
+            ? { key: bundle.key, fixedViewportRect: curPillRect }
+            : {
+                key: bundle.key,
+                left: c.left,
+                right: c.right,
+                top: c.top,
+                bottom: c.bottom,
+            };
 
         let picker = document.getElementById('tv-cluster-picker');
         if (!picker) {
@@ -2087,6 +2219,7 @@
         picker._tvBundle = bundle;
         picker._tvActionBundle = actionBundle;
         picker._tvDocRef = docRef;
+        picker._tvAnchorRect = anchorRectOverride ? curPillRect : null;
         picker._tvActiveRowT = activeRowT;
 
         picker.onmouseenter = () => {
@@ -2143,7 +2276,7 @@
             }, 240);
         };
 
-        const structKey = `${bundle.key}:${curFilter}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
+        const structKey = `${bundle.key}:${bundle.execCount || 0}:${bundle.pendingCount || 0}:${curFilter}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
         if (picker.style.display !== 'none' && picker._tvStructKey === structKey) {
             const sumEl = picker.querySelector('#tv-cp-sum');
             if (sumEl) sumEl.textContent = headerSum;
@@ -2186,11 +2319,13 @@
             const on = curFilter === k;
             return `height:18px;padding:0 5px;border:1px solid ${on ? col : hairCol};border-radius:3px;background:${on ? `${col}1f` : 'transparent'};color:${on ? col : mutedCol};font-size:10px;font-weight:${on ? 800 : 700};cursor:pointer;white-space:nowrap;`;
         };
-        const leftHeaderHtml = bundle.isMixed
+        const showTabs = bundle.isMixed || canFilterPending;
+        const leftHeaderHtml = showTabs
             ? `<span style="display:inline-flex;align-items:center;gap:3px;flex-wrap:nowrap;white-space:nowrap;flex-shrink:0;">
                 <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">All &#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}</button>
-                <button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>
-                <button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>
+                ${bundle.isMixed ? `<button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>` : ''}
+                ${bundle.isMixed ? `<button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>` : ''}
+                ${canFilterPending ? `<button type="button" class="tv-cp-tab" data-filter="pending" style="${tabStyle('pending', '#6366f1')}">Pend &#215;${bundle.pendingCount}</button>` : ''}
                 <span id="tv-cp-sum" style="margin-left:2px;color:${mutedCol};font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">${headerSum}</span>
             </span>`
             : `<span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;flex-wrap:nowrap;white-space:nowrap;flex-shrink:0;">
@@ -2207,7 +2342,7 @@
             const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
             const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
-            const symDot = bundle.role === 'pos' ? '●' : '◇';
+            const symDot = (bundle.role === 'pos' && !mem.isPending) ? '●' : '◇';
             const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
             const isActiveRow = activeRowT != null && rawT === activeRowT;
             const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
@@ -2232,16 +2367,17 @@
             `;
         }).join('');
 
-        const closeVerb = bundle.role === 'pos' ? (bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const closeVerb = bundle.role === 'pos' ? (curFilter === 'pending' || bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
         const closeMainLabel = curFilter === 'buy'
             ? `${closeVerb} Buy &#215;${actionBundle.count}`
-            : (curFilter === 'sell' ? `${closeVerb} Sell &#215;${actionBundle.count}` : `${closeVerb} &#215;${bundle.count}${bundle.isMixed ? ' &#9662;' : ''}`);
+            : (curFilter === 'sell' ? `${closeVerb} Sell &#215;${actionBundle.count}` : (curFilter === 'pending' ? `Cancel &#215;${actionBundle.count}` : `${closeVerb} &#215;${bundle.count}${(bundle.isMixed || canFilterPending) ? ' &#9662;' : ''}`));
 
-        const closeMenuHtml = bundle.isMixed
-            ? `<div id="tv-cp-close-menu" style="display:none;flex-direction:column;gap:2px;position:absolute;right:0;top:100%;margin-top:2px;padding:3px;min-width:136px;background:${cardBg};border:1px solid ${hairCol};border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.22);z-index:10050;">
-                <button type="button" class="tv-cp-close-scope" data-dir="all" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:${textCol};font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} All (&#215;${bundle.count})</button>
-                <button type="button" class="tv-cp-close-scope" data-dir="buy" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#2962ff;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Buy (+${bundle.buyLots} &#215;${bundle.buyCount})</button>
-                <button type="button" class="tv-cp-close-scope" data-dir="sell" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#f23645;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Sell (-${bundle.sellLots} &#215;${bundle.sellCount})</button>
+        const closeMenuHtml = (bundle.isMixed || canFilterPending)
+            ? `<div id="tv-cp-close-menu" style="display:none;flex-direction:column;gap:2px;position:absolute;right:0;top:100%;margin-top:2px;padding:3px;min-width:142px;background:${cardBg};border:1px solid ${hairCol};border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.22);z-index:10050;">
+                <button type="button" class="tv-cp-close-scope" data-dir="all" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:${textCol};font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${bundle.hasMixedTypes ? 'Close/Cancel' : closeVerb} All (&#215;${bundle.count})</button>
+                ${bundle.buyCount > 0 ? `<button type="button" class="tv-cp-close-scope" data-dir="buy" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#2962ff;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Buy (+${bundle.buyLots} &#215;${bundle.buyCount})</button>` : ''}
+                ${bundle.sellCount > 0 ? `<button type="button" class="tv-cp-close-scope" data-dir="sell" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#f23645;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Sell (-${bundle.sellLots} &#215;${bundle.sellCount})</button>` : ''}
+                ${canFilterPending ? `<button type="button" class="tv-cp-close-scope" data-dir="pending" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#6366f1;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">Cancel Pend (&#215;${bundle.pendingCount})</button>` : ''}
             </div>`
             : '';
 
@@ -2272,7 +2408,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;flex-wrap:nowrap;white-space:nowrap;">
                 ${leftHeaderHtml}
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
-                    <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Fan Out</button>
+                    <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${bundle.isUniversal ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
                     <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
                         <button id="tv-cp-closeall" type="button" style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${closeMainLabel}</button>
                         ${closeMenuHtml}
@@ -2362,7 +2498,7 @@
             tb.onclick = () => {
                 ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
                 ui._isPointerInClusterPicker = true;
-                renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride);
+                renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
         });
 
@@ -2467,7 +2603,9 @@
             const refreshed = _refreshClusterBundleFromEntries(ui, picker._tvBundle);
             if (refreshed) {
                 picker._tvBundle = refreshed;
-                const curFilter = (refreshed.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell'))
+                const allowBS = Boolean(refreshed.isMixed);
+                const allowPend = Boolean(refreshed.isUniversal && refreshed.pendingCount > 0 && refreshed.execCount > 0);
+                const curFilter = ((allowBS && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell')) || (allowPend && ui._clusterSideFilter === 'pending'))
                     ? ui._clusterSideFilter
                     : 'all';
                 const actionB = subsetClusterBundle(refreshed, curFilter, ui) || refreshed;
@@ -2523,6 +2661,7 @@
                 }
             }
         }
+        syncUniversalOrdersPill(ui);
     }
 
     function layoutOverlappingChartLines(ui) {
@@ -3463,9 +3602,19 @@
                 this._tvMainSolidLineAlpha = lineStrokeAlpha;
                 this._tvLastScrollAlpha = scrollAlpha;
                 const drawLinesStyled = () => {
-                    if (lineStrokeAlpha < 1) {
+                    const glowMode = laDraw && laDraw._tvGlowMode;
+                    if (lineStrokeAlpha < 1 || glowMode) {
                         ctx.save();
-                        ctx.globalAlpha *= lineStrokeAlpha;
+                        if (lineStrokeAlpha < 1) ctx.globalAlpha *= lineStrokeAlpha;
+                        if (glowMode === 'gapped') {
+                            ctx.shadowColor = 'rgba(239, 68, 68, 0.92)';
+                            ctx.shadowBlur = 12;
+                            this._drawLines(ctx, left, right, centerY, availW);
+                            ctx.shadowBlur = 5;
+                        } else if (glowMode === 'armed') {
+                            ctx.shadowColor = 'rgba(16, 185, 129, 0.80)';
+                            ctx.shadowBlur = 9;
+                        }
                         this._drawLines(ctx, left, right, centerY, availW);
                         ctx.restore();
                     } else {
@@ -3667,10 +3816,34 @@
                             ctx.restore();
                         }
                     }
-                    buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
-                    ctx.strokeStyle = borderColor;
-                    ctx.lineWidth = 1;
-                    ctx.stroke();
+                    const cardGlow = laDraw && laDraw._tvGlowMode;
+                    if (cardGlow === 'gapped') {
+                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+                        ctx.fill();
+                        ctx.save();
+                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        ctx.shadowColor = 'rgba(239, 68, 68, 0.92)';
+                        ctx.shadowBlur = 11;
+                        ctx.strokeStyle = '#ef4444';
+                        ctx.lineWidth = 1.75;
+                        ctx.stroke();
+                        ctx.restore();
+                    } else if (cardGlow === 'armed') {
+                        ctx.save();
+                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        ctx.shadowColor = 'rgba(16, 185, 129, 0.82)';
+                        ctx.shadowBlur = 9;
+                        ctx.strokeStyle = '#10b981';
+                        ctx.lineWidth = 1.45;
+                        ctx.stroke();
+                        ctx.restore();
+                    } else {
+                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        ctx.strokeStyle = borderColor;
+                        ctx.lineWidth = 1;
+                        ctx.stroke();
+                    }
                     ctx.restore();
                 } else {
                     const bx = left + 0.5;
@@ -4437,13 +4610,15 @@
             ui._mobLastClusterKey = bundle.key;
             ui._clusterSideFilter = 'all';
         }
-        const mobFilter = (bundle.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell'))
+        const canMobFilterPend = Boolean(bundle.isUniversal && bundle.pendingCount > 0 && bundle.execCount > 0);
+        const mobFilter = ((bundle.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell')) || (canMobFilterPend && ui._clusterSideFilter === 'pending'))
             ? ui._clusterSideFilter
             : 'all';
         ui._clusterSideFilter = mobFilter;
         const mobFilteredMembers = mobFilter === 'all'
             ? bundle.members
             : bundle.members.filter(mem => {
+                if (mobFilter === 'pending') return Boolean(mem.isPending || (mem.data && mem.data.isPendingOrderData && mem.data.ord && !mem.data.pos));
                 const p = mem.pos || {};
                 const mb = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
                 return mobFilter === 'buy' ? mb : !mb;
@@ -4485,11 +4660,12 @@
             const on = mobFilter === k;
             return `flex:1 1 0;min-height:36px;border:1px solid ${on ? col : hairCol};border-radius:8px;background:${on ? `${col}1e` : 'transparent'};color:${on ? col : mutedCol};font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;white-space:nowrap;`;
         };
-        const mobTabsHtml = bundle.isMixed
+        const mobTabsHtml = (bundle.isMixed || canMobFilterPend)
             ? `<div style="display:flex;align-items:center;gap:6px;padding:0 10px 8px;">
                 <button type="button" class="tv-mob-cluster-tab" data-filter="all" style="${mobTabStyle('all', textCol)}">All &#215;${bundle.count}</button>
-                <button type="button" class="tv-mob-cluster-tab" data-filter="buy" style="${mobTabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>
-                <button type="button" class="tv-mob-cluster-tab" data-filter="sell" style="${mobTabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>
+                ${bundle.isMixed ? `<button type="button" class="tv-mob-cluster-tab" data-filter="buy" style="${mobTabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>` : ''}
+                ${bundle.isMixed ? `<button type="button" class="tv-mob-cluster-tab" data-filter="sell" style="${mobTabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>` : ''}
+                ${canMobFilterPend ? `<button type="button" class="tv-mob-cluster-tab" data-filter="pending" style="${mobTabStyle('pending', '#6366f1')}">Pend &#215;${bundle.pendingCount}</button>` : ''}
             </div>`
             : '';
 
@@ -4497,10 +4673,10 @@
             ? `<span style="font-size:12.5px;font-weight:800;">Grouped${bundle.role !== 'pos' ? ' ' + sideLbl : ''}</span>`
             : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span><span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count}</span>`;
 
-        const mobCloseVerb = bundle.role === 'pos' ? (bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const mobCloseVerb = bundle.role === 'pos' ? (mobFilter === 'pending' || bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
         const mobCloseBtnText = mobFilter === 'buy'
             ? `${mobCloseVerb} Buy +${mobActionBundle.buyLots}`
-            : (mobFilter === 'sell' ? `${mobCloseVerb} Sell -${mobActionBundle.sellLots}` : `${mobCloseVerb} &#215;${bundle.count}`);
+            : (mobFilter === 'sell' ? `${mobCloseVerb} Sell -${mobActionBundle.sellLots}` : (mobFilter === 'pending' ? `Cancel &#215;${mobActionBundle.count}` : `${mobCloseVerb} &#215;${bundle.count}`));
 
         hud.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
@@ -4509,14 +4685,14 @@
                         ${mobBadgeHtml}
                         <span style="font-size:12.5px;font-weight:800;color:${totPnlCol};font-variant-numeric:tabular-nums;">${totPnlStr}</span>
                     </div>
-                    <span style="color:${mutedCol};font-size:11px;">Tap an order to edit, or unpack all onto chart</span>
+                    <span style="color:${mutedCol};font-size:11px;">${bundle.isUniversal ? 'All active &amp; pending orders · Tap any order to manage' : 'Tap an order to edit, or unpack all onto chart'}</span>
                 </div>
                 <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss cluster summary" style="width:44px;height:44px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">&#10005;</button>
             </div>
             ${mobTabsHtml}
             <div id="tv-mob-cluster-list" style="display:flex;flex-direction:column;max-height:min(36vh, 210px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">${rowsHtml}</div>
             <div id="tv-mob-cluster-footer" style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
-                <button id="tv-mob-cluster-unpack" type="button" style="flex:1.25 1 0;min-height:44px;border:none;border-radius:10px;background:${sideColor};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">Unpack &#215;${bundle.count}</button>
+                ${bundle.isUniversal ? '' : `<button id="tv-mob-cluster-unpack" type="button" style="flex:1.25 1 0;min-height:44px;border:none;border-radius:10px;background:${sideColor};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">Unpack &#215;${bundle.count}</button>`}
                 <button id="tv-mob-cluster-closeall" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">${mobCloseBtnText}</button>
             </div>
         `;
@@ -4607,13 +4783,148 @@
         return true;
     }
 
+    function syncUniversalOrdersPill(ui, iframeDocOverride = null) {
+        try {
+            if (!ui) return;
+            const bundle = _buildUniversalAllOrdersBundle(ui);
+            let pill = document.getElementById('tv-universal-orders-pill');
+            if (!bundle || bundle.count < 1 || ui._pendingTargetConfirm) {
+                if (pill) pill.style.display = 'none';
+                return;
+            }
+            const docRef = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
+                ? ui._getMainChartPaneCanvas(docRef)
+                : (docRef ? docRef.querySelector('canvas') : null);
+            const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+            const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+            const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : null;
+            if (!cvRect || !ifRect || cvRect.width < 120 || cvRect.height < 80) {
+                if (pill) pill.style.display = 'none';
+                return;
+            }
+            const vw = window.innerWidth || 1280;
+            const m = _getMobileViewportMetrics(ui);
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const bgCol = isDark ? 'rgba(30,34,45,0.95)' : 'rgba(255,255,255,0.96)';
+            const textCol = isDark ? '#d1d4dc' : '#131722';
+            const brdCol = bundle.isMixed ? '#475569' : (bundle.isBuy ? '#2962ff' : '#f23645');
+            const pnlVal = Number(bundle.totalPnl || 0);
+            const pnlStr = `${pnlVal >= 0 ? '+' : '-'}$${Math.abs(pnlVal).toFixed(2)}`;
+            const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
+
+            if (!pill) {
+                pill = document.createElement('button');
+                pill.id = 'tv-universal-orders-pill';
+                pill.type = 'button';
+                pill.setAttribute('aria-label', 'All chart orders');
+                document.body.appendChild(pill);
+            }
+            const topPx = Math.round(ifRect.top + cvRect.top + 8);
+            const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + 8));
+            const hPx = m.isMobileLayout ? 28 : 23;
+            pill.style.cssText = `
+                position: fixed;
+                top: ${topPx}px;
+                right: ${rightPx}px;
+                z-index: 10040;
+                height: ${hPx}px;
+                padding: 0;
+                display: inline-flex;
+                align-items: stretch;
+                border: 1px solid ${brdCol};
+                border-radius: 5px;
+                background: ${bgCol};
+                color: ${textCol};
+                font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+                font-size: ${m.isMobileLayout ? '11.5px' : '11px'};
+                font-weight: 700;
+                cursor: pointer;
+                overflow: hidden;
+                box-shadow: ${isDark ? '0 2px 10px rgba(0,0,0,0.42)' : '0 2px 8px rgba(19,23,34,0.12)'};
+                backdrop-filter: blur(6px);
+                user-select: none;
+                -webkit-tap-highlight-color: transparent;
+            `;
+            const lotsHtml = bundle.isMixed
+                ? `<span style="display:inline-flex;align-items:stretch;font-variant-numeric:tabular-nums;">
+                    <span style="padding:0 6px;background:#2962ff;color:#fff;display:inline-flex;align-items:center;">+${bundle.buyLots}</span>
+                    <span style="width:1px;background:rgba(255,255,255,0.28);"></span>
+                    <span style="padding:0 6px;background:#f23645;color:#fff;display:inline-flex;align-items:center;">-${bundle.sellLots}</span>
+                   </span>`
+                : `<span style="padding:0 7px;background:${brdCol};color:#fff;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums;">${bundle.isBuy ? '+' : '-'}${bundle.totalLots}</span>`;
+            const pendBadge = bundle.pendingCount > 0
+                ? `<span style="font-size:10px;font-weight:800;color:#6366f1;font-variant-numeric:tabular-nums;">${bundle.execCount > 0 ? `· ${bundle.pendingCount}P` : 'Pend'}</span>`
+                : '';
+            const valHtml = bundle.execCount > 0
+                ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-variant-numeric:tabular-nums;">${pnlStr}</span>`
+                : '';
+            const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
+            if (pill._tvBodySig !== bodySig) {
+                pill._tvBodySig = bodySig;
+                pill.innerHTML = `${lotsHtml}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span>&#215;${bundle.count}</span>${valHtml}${pendBadge}</span>`;
+            } else if (bundle.execCount > 0) {
+                const pnlEl = pill.querySelector('#tv-uop-pnl');
+                if (pnlEl) {
+                    if (pnlEl.textContent !== pnlStr) pnlEl.textContent = pnlStr;
+                    if (pnlEl.style.color !== pnlCol) pnlEl.style.color = pnlCol;
+                }
+            }
+            pill._tvBundle = bundle;
+
+            const openPickerFromPill = () => {
+                const liveB = _buildUniversalAllOrdersBundle(ui);
+                if (!liveB) return;
+                if (m.isMobileLayout || m.isTouchMode) {
+                    ui._mobileClusterKey = 'universal:all';
+                    ui._touchHoverPinned = true;
+                    ui._touchPinnedKind = null;
+                    ui._touchPinnedTicket = null;
+                    syncMobileClusterHud(ui, liveB, _getMobileViewportMetrics(ui));
+                    return;
+                }
+                ui._isPointerInClusterPicker = true;
+                ui._clusterPickerLockPos = null;
+                if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                const pRect = pill.getBoundingClientRect();
+                renderDesktopClusterPicker(ui, liveB, liveB.leaderAdapter, docRef, null, {
+                    left: pRect.left,
+                    right: pRect.right,
+                    top: pRect.top,
+                    bottom: pRect.bottom,
+                });
+            };
+            pill.onmouseenter = () => {
+                if (_getMobileViewportMetrics(ui).isMobileLayout) return;
+                openPickerFromPill();
+            };
+            pill.onmouseleave = (ev) => {
+                const rel = ev && ev.relatedTarget;
+                if (rel && rel.closest && rel.closest('#tv-cluster-picker')) return;
+                ui._isPointerInClusterPicker = false;
+                if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
+                ui._clusterHoverExitTimer = setTimeout(() => {
+                    ui._clusterHoverExitTimer = null;
+                    if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui)) return;
+                    hideDesktopClusterPicker(ui);
+                }, 240);
+            };
+            pill.onclick = (ev) => {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                openPickerFromPill();
+            };
+        } catch (_) {}
+    }
+
     function syncMobileOrderHud(ui) {
         try {
             if (!ui) return false;
             const m = _getMobileViewportMetrics(ui);
             const activeT = ui._hoveredOrderTicket ?? ui._touchPinnedTicket;
-            const mobCluster = (activeT == null && ui._mobileClusterKey && ui._tvClusterByKey)
-                ? ui._tvClusterByKey.get(String(ui._mobileClusterKey))
+            const mobCluster = (activeT == null && ui._mobileClusterKey)
+                ? (ui._mobileClusterKey === 'universal:all'
+                    ? _buildUniversalAllOrdersBundle(ui)
+                    : (ui._tvClusterByKey ? ui._tvClusterByKey.get(String(ui._mobileClusterKey)) : null))
                 : null;
             if (!ui._touchHoverPinned || (activeT == null && !mobCluster) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || (!m.isMobileLayout && !m.isTouchMode)) {
                 hideMobileOrderHud(ui);
@@ -6781,7 +7092,21 @@
             const clusterSig = isClusterLeader ? `L${clusterBundle.count}:${clusterBundle.totalLots}:${clusterBundle.totalPnl.toFixed(2)}` : (isClusterPeer ? 'P' : 'N');
             const tgtClusterSig = `${tpClusterL ? `TL${tpClusterL.count}:${tpClusterL.totalLots}` : (tpPeer ? 'TP' : 'TN')}:${slClusterL ? `SL${slClusterL.count}:${slClusterL.totalLots}` : (slPeer ? 'SP' : 'SN')}:${dynClusterL ? `DL${dynClusterL.count}:${dynClusterL.totalLots}` : (dynPeer ? 'DP' : 'DN')}`;
             const expSig = expCluster ? (expHasTicket ? 'EX' : 'ED') : '';
-            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}`;
+            const aggClusterGlow = (cb, r) => {
+                if (!cb || !Array.isArray(cb.members)) return null;
+                let hasArmed = false;
+                for (const cm of cb.members) {
+                    const cg = _resolveTargetGlowMode(ui, cm.pos, cm.data, r);
+                    if (cg === 'gapped') return 'gapped';
+                    if (cg === 'armed') hasArmed = true;
+                }
+                return hasArmed ? 'armed' : null;
+            };
+            const tpGlowMode = data.tpLine ? ((tpClusterL && aggClusterGlow(tpClusterL, 'tp')) || _resolveTargetGlowMode(ui, posLike, data, 'tp')) : null;
+            const slGlowMode = data.slLine ? ((slClusterL && aggClusterGlow(slClusterL, 'sl')) || _resolveTargetGlowMode(ui, posLike, data, 'sl')) : null;
+            const dynGlowMode = data.dynSlLine ? ((dynClusterL && aggClusterGlow(dynClusterL, 'dyn')) || _resolveTargetGlowMode(ui, posLike, data, 'dyn')) : null;
+            const glowSig = `${tpGlowMode || ''}:${slGlowMode || ''}:${dynGlowMode || ''}`;
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}`;
 
             if (data._groupVisKey !== visKey) {
                 data._groupVisKey = visKey;
@@ -6835,6 +7160,7 @@
                     const slOp = (hiddenByHover || slPeer) ? 0 : (slOverlap ? 0.14 : (dimByExpCluster ? opacity : (slClusterL ? 1 : (slNear ? 1 : (slNext ? 0.95 : opacity)))));
                     if (data.tpLine) {
                         const tpW = tpNear ? 2 : width;
+                        data.tpLine._tvGlowMode = tpGlowMode || null;
                         data.tpLine._tvMixedBuySell = (tpClusterL && tpClusterL.isMixed && !isolateExists) ? tpClusterL.mixedMeta : null;
                         data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOverlap || tpOp <= 0.01);
                         if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
@@ -6847,6 +7173,7 @@
                     }
                     if (data.slLine) {
                         const slW = slNear ? 2 : width;
+                        data.slLine._tvGlowMode = slGlowMode || null;
                         data.slLine._tvMixedBuySell = (slClusterL && slClusterL.isMixed && !isolateExists) ? slClusterL.mixedMeta : null;
                         data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOverlap || slOp <= 0.01);
                         if (data.pos && typeof ui.applySlOrderProperties === 'function') {
@@ -6860,6 +7187,7 @@
                     if (data.dynSlLine) {
                         const dynW = dynNear ? 2 : width;
                         const dynOp = (hiddenByHover || dynPeer) ? 0 : (dynOverlap ? 0.14 : (dimByExpCluster ? opacity : (dynClusterL ? 1 : (dynNear ? 1 : (dynNext ? 0.95 : opacity)))));
+                        data.dynSlLine._tvGlowMode = dynGlowMode || null;
                         data.dynSlLine._tvMixedBuySell = (dynClusterL && dynClusterL.isMixed && !isolateExists) ? dynClusterL.mixedMeta : null;
                         data.dynSlLine._tvHideAxisLabel = Boolean(hiddenByHover || dynPeer || dimByExpCluster || dynOverlap || dynOp <= 0.01);
                         if (posLike && typeof ui.applyDynSlOrderProperties === 'function') {
@@ -6881,6 +7209,7 @@
                     if (data.tpArmLine) {
                         const tpArmOp = (hiddenByHover || tpOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, tpOp * 0.85));
                         const tpArmAccent = data.lastTpArmMode === 'armed' ? '#8b5cf6' : '#0ea5e9';
+                        data.tpArmLine._tvGlowMode = data.lastTpArmMode === 'armed' ? 'armed' : null;
                         data.tpArmLine._tvHideAxisLabel = Boolean(hiddenByHover || dimByExpCluster || tpArmOp <= 0.01);
                         if (typeof data.tpArmLine.setLineWidth === 'function') data.tpArmLine.setLineWidth(1);
                         ui._styleOrderTargetLine(data.tpArmLine, tpArmAccent, tpArmOp);
@@ -6890,6 +7219,7 @@
                     if (data.slArmLine) {
                         const slArmOp = (hiddenByHover || slOp <= 0.01) ? 0 : Math.min(0.88, Math.max(0.32, slOp * 0.85));
                         const slArmAccent = data.lastSlArmMode === 'armed' ? '#8b5cf6' : '#f59e0b';
+                        data.slArmLine._tvGlowMode = slGlowMode === 'gapped' ? 'gapped' : (data.lastSlArmMode === 'armed' ? 'armed' : null);
                         data.slArmLine._tvHideAxisLabel = Boolean(hiddenByHover || dimByExpCluster || slArmOp <= 0.01);
                         if (typeof data.slArmLine.setLineWidth === 'function') data.slArmLine.setLineWidth(1);
                         ui._styleOrderTargetLine(data.slArmLine, slArmAccent, slArmOp);
@@ -6918,6 +7248,7 @@
         syncClusterSideRail(ui, iframeDoc);
         syncMobileOrderHud(ui);
         syncExpandedClusterBar(ui);
+        syncUniversalOrdersPill(ui, iframeDoc);
     }
 
     function _redrawVisibleOrderLines(ui) {
@@ -7450,5 +7781,8 @@
         handleTouchDragEnd,
         onChartHoverForGroup,
         refreshOrderGroupHighlight,
+        buildUniversalAllOrdersBundle: _buildUniversalAllOrdersBundle,
+        syncUniversalOrdersPill,
+        resolveTargetGlowMode: _resolveTargetGlowMode,
     };
 })();

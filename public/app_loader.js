@@ -21,7 +21,7 @@
     { src: 'custom_indicators.js?v=20261021b' },
     { src: 'fyers_api.js?v=20261207notif3' },
     { src: 'mt5_api.js?v=20261207fastboot5' },
-    { src: 'main.js?v=20261207fastboot6' }
+    { src: 'main.js?v=20261208dbl1' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
@@ -38,7 +38,7 @@
     { src: 'paper_trading.js?v=20261207slip1' },
     { src: 'trade_manager.js?v=20261207stealth1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261207notif12' },
+    { src: 'trade_ui.js?v=20261208dbl1' },
     { src: 'watchlist_ui.js?v=20261125exec1' }
   ];
   if (!hasInd) {

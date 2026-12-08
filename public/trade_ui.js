@@ -6636,7 +6636,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const paneWidgets = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
                 let targetPaneState = null;
                 if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
-                    const matchedPane = paneWidgets.find(pw => (pw._canvas === e.target) || (typeof pw.canvas === 'function' && pw.canvas() === e.target));
+                    const matchedPane = paneWidgets.find(pw => pw && (
+                        typeof pw.hasCanvas === 'function'
+                            ? pw.hasCanvas(e.target)
+                            : ((pw._canvas === e.target)
+                                || (typeof pw.canvas === 'function' && pw.canvas() === e.target)
+                                || (pw._topCanvasBinding && pw._topCanvasBinding.canvasElement === e.target))
+                    ));
                     if (!matchedPane) return;
                     targetPaneState = matchedPane._state || null;
                 }
@@ -6654,10 +6660,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (targetPaneState && m.pane && targetPaneState !== m.pane) return false;
                     if (m.cache && Number.isFinite(m.cache.top) && Number.isFinite(m.cache.bottom)) {
                         if (localY >= (m.cache.top - 4) && localY <= (m.cache.bottom + 4)) {
-                            // Ignore X close button area on the far right of badge if user is clicking close twice
+                            const exclX = this._hitBtnLeft(m.cache, 22);
                             if (Number.isFinite(m.cache.left) && Number.isFinite(m.cache.right) && localX >= m.cache.left && localX <= m.cache.right) {
-                                if (Number.isFinite(m.cache.reverseButtonRight) && localX >= m.cache.reverseButtonRight) return false;
-                                if (Number.isFinite(m.cache.quantityRight) && typeof adapter.getCancellable === 'function' && adapter.getCancellable() && localX >= m.cache.quantityRight) return false;
+                                if ((Number.isFinite(m.cache._uiRevLeft) || m.cache._uiHasClose) && localX >= exclX) return false;
                             }
                             return true;
                         }
