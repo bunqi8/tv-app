@@ -1865,6 +1865,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 padding: 0 !important;
                 pointer-events: none !important;
                 z-index: 20 !important;
+                ${widget._tvHiddenBySafeZone ? 'opacity: 0 !important; visibility: hidden !important;' : ''}
+                transition: opacity 0.14s ease;
             `;
 
             const seriesItem = legendWrapper.querySelector('[data-qa-id="legend-series-item"]') || 
@@ -2833,6 +2835,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             return null;
         }
 
+        _hitBtnLeft(c, fbW = 24) {
+            if (Number.isFinite(c._uiRevLeft)) return c._uiRevLeft;
+            if (Number.isFinite(c.reverseButtonRight)) return c.reverseButtonRight;
+            return Number.isFinite(c.right) ? c.right - fbW : c.bodyRight;
+        }
+
         _detectOrderLineClickStart(e, iframeDoc) {
             try {
                 if ((Date.now() - (this._lastTouchInteractAt || 0)) < 250) return;
@@ -2858,11 +2866,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         if (!m || !m.cache) continue;
                         const c = m.cache;
                         if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 4 || localY > c.bottom + 4) continue;
-                        const maxClickX = Number.isFinite(c.reverseButtonRight)
-                            ? c.reverseButtonRight
-                            : (Number.isFinite(c.quantityRight) && typeof adapter.getCancellable === 'function' && adapter.getCancellable()
-                                ? c.quantityRight
-                                : (Number.isFinite(c.right) ? c.right - 22 : c.bodyRight));
+                        const maxClickX = this._hitBtnLeft(c, 22);
                         if (Number.isFinite(c.left) && localX >= c.left - 4 && localX < maxClickX) {
                             bestUnfocused = ticket;
                             break;
@@ -2883,11 +2887,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (!m || !Number.isFinite(m.y)) continue;
                             // Do not intercept clicks inside a badge's Cancel / Close X button
                             if (m.cache && Number.isFinite(m.cache.right) && localY >= (m.cache.top - 4) && localY <= (m.cache.bottom + 4)) {
-                                const maxClickX = Number.isFinite(m.cache.reverseButtonRight)
-                                    ? m.cache.reverseButtonRight
-                                    : (Number.isFinite(m.cache.quantityRight) && typeof adapter.getCancellable === 'function' && adapter.getCancellable()
-                                        ? m.cache.quantityRight
-                                        : (m.cache.right - 22));
+                                const maxClickX = this._hitBtnLeft(m.cache, 22);
                                 if (Number.isFinite(m.cache.left) && localX >= maxClickX && localX <= m.cache.right + 4) {
                                     continue;
                                 }
@@ -2968,9 +2968,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
                     const c = m.cache;
                     if (localY < c.top - 5 || localY > c.bottom + 5) continue;
-                    const closeBtnLeft = Number.isFinite(c.reverseButtonRight)
-                        ? c.reverseButtonRight
-                        : (Number.isFinite(c.right) ? c.right - 24 : c.bodyRight);
+                    const closeBtnLeft = this._hitBtnLeft(c, 24);
                     if (Number.isFinite(closeBtnLeft) && Number.isFinite(c.right) && localX >= closeBtnLeft && localX <= c.right + 6) {
                         return;
                     }
@@ -2984,9 +2982,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (localY < c.top - 5 || localY > c.bottom + 5) continue;
 
                     // Allow drag from the position badge body/qty while leaving the X close button untouched
-                    const maxDragX = Number.isFinite(c.reverseButtonRight)
-                        ? c.reverseButtonRight
-                        : (Number.isFinite(c.right) ? c.right - 24 : c.bodyRight);
+                    const maxDragX = this._hitBtnLeft(c, 24);
                     if (!Number.isFinite(c.left) || localX < c.left - 6 || localX >= maxDragX) continue;
 
                     // Prevent TradingView canvas from starting a chart-pan session on position badge mousedown
@@ -3007,6 +3003,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         activated: false,
                         latestPrice: 0
                     };
+                    window.TVHoverPriceScale?.initClusterDragSession?.(this, this._posDragSession);
                     return;
                 }
             } catch (_) {}
@@ -3014,48 +3011,26 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _revertBranchDuringPosDrag(session, targetType) {
             const { data, pos } = session;
-            if (!data || data.destroyed) return;
+            if (!data || data.destroyed || (targetType !== 'tp' && targetType !== 'sl')) return;
             this._hideRRGuides();
-            if (targetType === 'tp') {
-                data.pendingTpPrice = null;
-                data.pendingTpCancel = false;
-                this._removeTargetDecoyLine(data, 'tp');
-                if (session.startTargetTp > 0 && data.tpLine) {
-                    data.lastTp = session.startTargetTp;
-                    const txt = this._formatTpText(pos, session.startTargetTp);
-                    data.lastTpText = txt;
-                    try {
-                        data.tpLine.setPrice(session.startTargetTp);
-                        data.tpLine.setText(txt);
-                    } catch (_) {}
-                } else if (data.tpLine) {
-                    try { data.tpLine.remove(); } catch (_) {}
-                    data.tpLine = null;
-                    data.tpConfigured = false;
-                    data.lastTp = null;
-                    data.lastTpText = null;
-                    data.lastTpLots = null;
-                }
-            } else if (targetType === 'sl') {
-                data.pendingSlPrice = null;
-                data.pendingSlCancel = false;
-                this._removeTargetDecoyLine(data, 'sl');
-                if (session.startTargetSl > 0 && data.slLine) {
-                    data.lastSl = session.startTargetSl;
-                    const txt = this._formatSlText(pos, session.startTargetSl);
-                    data.lastSlText = txt;
-                    try {
-                        data.slLine.setPrice(session.startTargetSl);
-                        data.slLine.setText(txt);
-                    } catch (_) {}
-                } else if (data.slLine) {
-                    try { data.slLine.remove(); } catch (_) {}
-                    data.slLine = null;
-                    data.slConfigured = false;
-                    data.lastSl = null;
-                    data.lastSlText = null;
-                    data.lastSlLots = null;
-                }
+            const isTp = targetType === 'tp';
+            const lineK = isTp ? 'tpLine' : 'slLine';
+            const startPx = isTp ? session.startTargetTp : session.startTargetSl;
+            data[isTp ? 'pendingTpPrice' : 'pendingSlPrice'] = null;
+            data[isTp ? 'pendingTpCancel' : 'pendingSlCancel'] = false;
+            this._removeTargetDecoyLine(data, targetType);
+            if (startPx > 0 && data[lineK]) {
+                const txt = isTp ? this._formatTpText(pos, startPx) : this._formatSlText(pos, startPx);
+                data[isTp ? 'lastTp' : 'lastSl'] = startPx;
+                data[isTp ? 'lastTpText' : 'lastSlText'] = txt;
+                try { data[lineK].setPrice(startPx); data[lineK].setText(txt); } catch (_) {}
+            } else if (data[lineK]) {
+                try { data[lineK].remove(); } catch (_) {}
+                data[lineK] = null;
+                data[isTp ? 'tpConfigured' : 'slConfigured'] = false;
+                data[isTp ? 'lastTp' : 'lastSl'] = null;
+                data[isTp ? 'lastTpText' : 'lastSlText'] = null;
+                data[isTp ? 'lastTpLots' : 'lastSlLots'] = null;
             }
         }
 
@@ -3126,7 +3101,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.pendingTpPrice = rounded;
                 if (data.tpLine) {
                     data.lastTp = rounded;
-                    const txt = this._formatTargetDragText(curPos, data, 'tp', rounded);
+                    const txt = window.TVHoverPriceScale?.formatClusterDragPreview?.(this, session, 'tp', rounded) || this._formatTargetDragText(curPos, data, 'tp', rounded);
                     data.lastTpText = txt;
                     try {
                         data.tpLine.setPrice(rounded);
@@ -3146,7 +3121,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.pendingSlPrice = rounded;
                 if (data.slLine) {
                     data.lastSl = rounded;
-                    const txt = this._formatTargetDragText(curPos, data, 'sl', rounded);
+                    const txt = window.TVHoverPriceScale?.formatClusterDragPreview?.(this, session, 'sl', rounded) || this._formatTargetDragText(curPos, data, 'sl', rounded);
                     data.lastSlText = txt;
                     try {
                         data.slLine.setPrice(rounded);
@@ -3203,6 +3178,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const activeLine = targetType === 'tp' ? data.tpLine : data.slLine;
             const patch = targetType === 'tp' ? { tp: targetPrice } : { sl: targetPrice };
 
+            if (window.TVHoverPriceScale?.finishClusterDragSession?.(this, session, targetType, targetPrice)) {
+                this.syncNativeChartLines();
+                return;
+            }
             this._queueTargetConfirm(data, curPos, patch, activeLine, {
                 isDraft: !(priorTarget > 0),
                 fromEditor: true
@@ -9819,6 +9798,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _renderTargetConfirmBar(renderOpts = {}) {
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
+            if (window.TVHoverPriceScale?.renderCustomConfirmBar?.(this, pending, renderOpts)) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.prepareClusterForConfirm === 'function') {
                 window.TVHoverPriceScale.prepareClusterForConfirm(this, pending);
@@ -9953,7 +9933,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 bottom: 52px;
                 left: 50%;
                 transform: translateX(-50%);
-                z-index: 10050;
+                z-index: 10062;
                 display: inline-flex;
                 align-items: center;
                 height: ${barHeight}px;

@@ -2950,6 +2950,28 @@
         return { rightDist, leftDist, rightLanes, leftLanes };
     }
 
+    function _syncSafeZoneDockOverlap(iframeDoc, zoneCfg, cRect) {
+        try {
+            const dockW = iframeDoc && iframeDoc.getElementById ? iframeDoc.getElementById('tv-mt5-onchart-widget') : null;
+            if (!dockW) return;
+            let hideDock = false;
+            if (zoneCfg && cRect) {
+                const dr = typeof dockW.getBoundingClientRect === 'function' ? dockW.getBoundingClientRect() : null;
+                if (dr && dr.width > 0 && dr.height > 0) {
+                    const zL = cRect.left + zoneCfg.bx;
+                    const zR = zL + zoneCfg.bw;
+                    const zT = cRect.top + zoneCfg.by;
+                    const zB = zT + zoneCfg.bh;
+                    hideDock = !(zR < dr.left - 6 || zL > dr.right + 6 || zB < dr.top - 6 || zT > dr.bottom + 6);
+                }
+            }
+            dockW._tvHiddenBySafeZone = hideDock;
+            dockW.style.transition = 'opacity 0.14s ease';
+            dockW.style.opacity = hideDock ? '0' : '1';
+            dockW.style.visibility = hideDock ? 'hidden' : 'visible';
+        } catch (_) {}
+    }
+
     function renderOrderGroupBrackets(ui, iframeDocOverride = null, activeTicket = null) {
         try {
             if (!ui) return;
@@ -2959,6 +2981,7 @@
             const allEntries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
             if (!allEntries.length) {
                 if (rail) rail.style.display = 'none';
+                _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
             }
             const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
@@ -2979,6 +3002,7 @@
                 : null;
             if (!specs.length && !hoverSampleM && !(hoverData && ui._hoveredOrderOrigRect)) {
                 if (rail) rail.style.display = 'none';
+                _syncSafeZoneDockOverlap(iframeDoc, null, null);
                 return;
             }
 
@@ -3123,6 +3147,7 @@
                 zoneEl.style.display = 'none';
                 zoneEl.style.opacity = '0';
             }
+            _syncSafeZoneDockOverlap(iframeDoc, (zoneCfg && zoneEl && zoneEl.style.display !== 'none') ? zoneCfg : null, cRect);
             if (!specs.length && !zoneCfg) {
                 rail.style.display = 'none';
                 return;
@@ -3261,6 +3286,46 @@
         ctx.restore();
     }
 
+    function drawReverseIcon(ctx, x, y, w, h, color) {
+        if (!(w > 6 && h > 6)) return;
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+        const halfW = Math.min(4.5, (w - 8) / 2);
+        const offY = Math.min(2.6, (h - 8) / 3.5);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.25;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        // Top arrow -> right
+        ctx.moveTo(cx - halfW, cy - offY);
+        ctx.lineTo(cx + halfW, cy - offY);
+        ctx.moveTo(cx + halfW - 2.3, cy - offY - 2.1);
+        ctx.lineTo(cx + halfW, cy - offY);
+        ctx.lineTo(cx + halfW - 2.3, cy - offY + 2.1);
+        // Bottom arrow -> left
+        ctx.moveTo(cx + halfW, cy + offY);
+        ctx.lineTo(cx - halfW, cy + offY);
+        ctx.moveTo(cx - halfW + 2.3, cy + offY - 2.1);
+        ctx.lineTo(cx - halfW, cy + offY);
+        ctx.lineTo(cx - halfW + 2.3, cy + offY + 2.1);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function isCardHoveredForReverse(r) {
+        if (!isCardHoveredForClose(r)) return false;
+        const mgr = (r && r._tvGroupMgr) || window.TradeUI;
+        const la = r && r._tvLineAdapter;
+        if (!la || la._tvCardRole !== 'main') return false;
+        const t = la._tvGroupTicket != null ? String(la._tvGroupTicket) : '';
+        if (!t || t === '__DRAFT__' || la._tvMixedBuySell) return false;
+        if (mgr && mgr._pendingTargetConfirm) return false;
+        if (mgr && mgr._hoveredOrderTicket != null && String(mgr._hoveredOrderTicket) === t) return true;
+        return Boolean(mgr && mgr._hoveredLineAdapter === la);
+    }
+
     function patchRoundedCardRenderer(r) {
         if (!r) return false;
         if (typeof r._height === 'function' && !r._tvPatchedCompactSize) {
@@ -3329,6 +3394,12 @@
             r._closeButtonWidth = function () {
                 if (!this._adapter?.isOnCloseCallbackPresent?.()) return 0;
                 return isCardHoveredForClose(this) ? this._tvOrigCloseWidth.apply(this, arguments) : 0;
+            };
+        }
+        if (!r._tvPatchedRevWidth) {
+            r._tvPatchedRevWidth = true;
+            r._reverseButtonWidth = function () {
+                return isCardHoveredForReverse(this) ? 19 : 0;
             };
         }
         if (isOrder && typeof r._bodyWidth === 'function' && !r._tvOrigSs2BodyWidth) {
@@ -3430,6 +3501,8 @@
                 this._cache._uiBodyW = bodyW;
                 this._cache._uiQtyW = qtyW;
                 this._cache._uiHasClose = closeW > 0;
+                this._cache._uiRevLeft = revW > 0 ? xRev : null;
+                this._cache._uiRevRight = revW > 0 ? (xRev + revW) : null;
                 this._cache._uiSlotLeft = slotW > 0 ? xSlot : null;
                 this._cache._uiSlotRight = slotW > 0 ? (xSlot + slotW) : null;
                 this._cache._uiSlotSide = slotW > 0 ? slotSide : null;
@@ -3562,6 +3635,18 @@
                     if (bodyW > 0) {
                         this._drawBodyText(ctx, xBody - 3 - Math.round(tipW / 2), top);
                     }
+                    if (revW > 0) {
+                        ctx.save();
+                        ctx.strokeStyle = borderColor;
+                        ctx.globalAlpha = 0.28;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(xRev + 0.5, top + 3);
+                        ctx.lineTo(xRev + 0.5, top + h - 3);
+                        ctx.stroke();
+                        ctx.restore();
+                        drawReverseIcon(ctx, xRev - Math.round(tipW * 0.15), top, revW, h, la.getCancelButtonIconColor());
+                    }
                     if (closeW > 0) {
                         ctx.save();
                         ctx.strokeStyle = borderColor;
@@ -3636,12 +3721,17 @@
                     if (bodyW > 0) {
                         this._drawBodyText(ctx, xBody, top);
                     }
-                    if (revW > 0 && typeof this._drawReverseButton === 'function') {
+                    if (revW > 0) {
                         ctx.save();
-                        buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
-                        ctx.clip();
-                        this._drawReverseButton(ctx, xRev, top);
+                        ctx.strokeStyle = borderColor;
+                        ctx.globalAlpha = 0.28;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(xRev + 0.5, top + 3);
+                        ctx.lineTo(xRev + 0.5, top + h - 3);
+                        ctx.stroke();
                         ctx.restore();
+                        drawReverseIcon(ctx, xRev, top, revW, h, la.getCloseButtonIconColor());
                     }
                     if (closeW > 0) {
                         ctx.save();
@@ -3696,6 +3786,9 @@
                     return origHit.call(this, mapped);
                 }
                 if (Number.isFinite(c._uiSlotLeft) && Number.isFinite(c._uiSlotRight) && pt.x >= c._uiSlotLeft && pt.x < c._uiSlotRight) {
+                    return origHit.call(this, { x: c.left + 2, y: pt.y });
+                }
+                if (Number.isFinite(c._uiRevLeft) && Number.isFinite(c._uiRevRight) && pt.x >= c._uiRevLeft && pt.x < c._uiRevRight) {
                     return origHit.call(this, { x: c.left + 2, y: pt.y });
                 }
                 if (!c._uiHasClose && pt.x >= c.reverseButtonRight) {
@@ -4650,8 +4743,9 @@
                 </div>
                 ${chipsRowHtml}
                 <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
-                    <button id="tv-mob-hud-edit" type="button" style="flex:1.3 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;touch-action:manipulation;">&#9998; ${editTitle}</button>
-                    <button id="tv-mob-hud-close" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">${closeTitle}</button>
+                    <button id="tv-mob-hud-edit" type="button" style="flex:1.2 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">&#9998; ${editTitle}</button>
+                    <button id="tv-mob-hud-reverse" type="button" style="flex:0.9 1 0;min-height:44px;border:1px solid ${accent}44;border-radius:10px;background:${accent}14;color:${accent};font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">&#8644; Reverse</button>
+                    <button id="tv-mob-hud-close" type="button" style="flex:0.95 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${closeTitle}</button>
                 </div>
             `;
 
@@ -4681,6 +4775,13 @@
             }
             const btnEdit = hud.querySelector('#tv-mob-hud-edit');
             if (btnEdit) btnEdit.onclick = () => openKind(curKind);
+            const btnRevMob = hud.querySelector('#tv-mob-hud-reverse');
+            if (btnRevMob) {
+                btnRevMob.onclick = () => {
+                    hideMobileOrderHud(ui);
+                    openReverseFlow(ui, activeT);
+                };
+            }
             const btnClose = hud.querySelector('#tv-mob-hud-close');
             if (btnClose) {
                 btnClose.onclick = () => {
@@ -5428,6 +5529,9 @@
                 const actLeft = isLimitOrder ? Math.round(coords.slotLeft) : Math.round(coords.slotLeft + barW);
                 const actRightRem = isLimitOrder ? actW : (slotTotalW - barW);
 
+                const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
+                setIf(bar, 'zIndex', '10062');
+                setIf(actionsEl, 'zIndex', '10062');
                 setIf(bar, 'top', cardTop);
                 setIf(bar, 'left', `${barLeft}px`);
                 setIf(bar, 'width', `${barW}px`);
@@ -5439,7 +5543,7 @@
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
-                setIf(bar, 'background', 'transparent');
+                setIf(bar, 'background', slotBg);
                 setIf(bar, 'boxShadow', 'none');
                 setIf(bar, 'maxWidth', 'none');
                 setIf(bar, 'overflowX', 'hidden');
@@ -5454,12 +5558,14 @@
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                setIf(actionsEl, 'background', 'transparent');
+                setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'flexDirection', actDir);
                 return true;
             }
             if (hasBar) {
+                const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
+                setIf(bar, 'zIndex', '10062');
                 setIf(bar, 'top', cardTop);
                 setIf(bar, 'left', `${Math.round(coords.slotLeft)}px`);
                 setIf(bar, 'width', `${slotTotalW}px`);
@@ -5471,7 +5577,7 @@
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
-                setIf(bar, 'background', 'transparent');
+                setIf(bar, 'background', slotBg);
                 setIf(bar, 'boxShadow', 'none');
                 setIf(bar, 'maxWidth', 'none');
                 setIf(bar, 'overflowX', 'hidden');
@@ -5479,6 +5585,8 @@
                 return true;
             }
             if (hasActions && actionsEl && !isLeftCard) {
+                const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
+                setIf(actionsEl, 'zIndex', '10062');
                 setIf(actionsEl, 'top', cardTop);
                 setIf(actionsEl, 'left', `${Math.round(coords.slotLeft)}px`);
                 setIf(actionsEl, 'width', `${slotTotalW}px`);
@@ -5488,7 +5596,7 @@
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                setIf(actionsEl, 'background', 'transparent');
+                setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'flexDirection', actDir === 'row' ? 'row' : 'row');
                 return true;
@@ -6653,16 +6761,34 @@
                 opacity = 1;
             }
             const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
+            const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
+            const editRoleSig = isEditingThis && editLineObj
+                ? (editLineObj === data.tpLine ? 'tp' : (editLineObj === data.slLine ? 'sl' : (editLineObj === data.dynSlLine ? 'dyn' : 'main')))
+                : '';
+            let editOverlapMask = 0;
+            if (isEditingThis && editLineObj && typeof ui._getLineCanvasHitMetrics === 'function') {
+                const em = ui._getLineCanvasHitMetrics(editLineObj);
+                const ey = em && Number.isFinite(em.y) ? em.y : null;
+                if (ey != null) {
+                    const sibs = [[data.posLine || data.line, 1], [data.tpLine, 2], [data.slLine, 4], [data.dynSlLine, 8]];
+                    for (const [sa, bit] of sibs) {
+                        if (!sa || sa === editLineObj) continue;
+                        const sm = ui._getLineCanvasHitMetrics(sa);
+                        if (sm && Number.isFinite(sm.y) && Math.abs(sm.y - ey) < 28) editOverlapMask |= bit;
+                    }
+                }
+            }
             const clusterSig = isClusterLeader ? `L${clusterBundle.count}:${clusterBundle.totalLots}:${clusterBundle.totalPnl.toFixed(2)}` : (isClusterPeer ? 'P' : 'N');
             const tgtClusterSig = `${tpClusterL ? `TL${tpClusterL.count}:${tpClusterL.totalLots}` : (tpPeer ? 'TP' : 'TN')}:${slClusterL ? `SL${slClusterL.count}:${slClusterL.totalLots}` : (slPeer ? 'SP' : 'SN')}:${dynClusterL ? `DL${dynClusterL.count}:${dynClusterL.totalLots}` : (dynPeer ? 'DP' : 'DN')}`;
             const expSig = expCluster ? (expHasTicket ? 'EX' : 'ED') : '';
-            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? 1 : 0}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}`;
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}`;
 
             if (data._groupVisKey !== visKey) {
                 data._groupVisKey = visKey;
                 const isBuy = String((posLike && posLike.type) || 'BUY').toUpperCase() === 'BUY';
-                const entryOp = isClusterPeer ? 0 : opacity;
-                const entryHideAxis = Boolean(hiddenByHover || isClusterPeer || dimByExpCluster || entryOp <= 0.01);
+                const entryOverlap = Boolean(editOverlapMask & 1);
+                const entryOp = isClusterPeer ? 0 : (entryOverlap ? 0.14 : opacity);
+                const entryHideAxis = Boolean(hiddenByHover || isClusterPeer || dimByExpCluster || entryOverlap || entryOp <= 0.01);
                 try {
                     if (data.posLine) {
                         data.posLine._tvMixedBuySell = (clusterBundle && clusterBundle.isMixed && !isolateExists) ? clusterBundle.mixedMeta : null;
@@ -6702,12 +6828,15 @@
                         ui._patchLineOrderIdCanvasRenderer(data.line, ticket, 1, 'main');
                         ui._forceLineRedraw(data.line);
                     }
-                    const tpOp = (hiddenByHover || tpPeer) ? 0 : (dimByExpCluster ? opacity : (tpClusterL ? 1 : (tpNear ? 1 : (tpNext ? 0.95 : opacity))));
-                    const slOp = (hiddenByHover || slPeer) ? 0 : (dimByExpCluster ? opacity : (slClusterL ? 1 : (slNear ? 1 : (slNext ? 0.95 : opacity))));
+                    const tpOverlap = Boolean(editOverlapMask & 2);
+                    const slOverlap = Boolean(editOverlapMask & 4);
+                    const dynOverlap = Boolean(editOverlapMask & 8);
+                    const tpOp = (hiddenByHover || tpPeer) ? 0 : (tpOverlap ? 0.14 : (dimByExpCluster ? opacity : (tpClusterL ? 1 : (tpNear ? 1 : (tpNext ? 0.95 : opacity)))));
+                    const slOp = (hiddenByHover || slPeer) ? 0 : (slOverlap ? 0.14 : (dimByExpCluster ? opacity : (slClusterL ? 1 : (slNear ? 1 : (slNext ? 0.95 : opacity)))));
                     if (data.tpLine) {
                         const tpW = tpNear ? 2 : width;
                         data.tpLine._tvMixedBuySell = (tpClusterL && tpClusterL.isMixed && !isolateExists) ? tpClusterL.mixedMeta : null;
-                        data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOp <= 0.01);
+                        data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOverlap || tpOp <= 0.01);
                         if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
                             ui.applyTpOrderProperties(data.tpLine, data.pos, data);
                         }
@@ -6719,7 +6848,7 @@
                     if (data.slLine) {
                         const slW = slNear ? 2 : width;
                         data.slLine._tvMixedBuySell = (slClusterL && slClusterL.isMixed && !isolateExists) ? slClusterL.mixedMeta : null;
-                        data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOp <= 0.01);
+                        data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOverlap || slOp <= 0.01);
                         if (data.pos && typeof ui.applySlOrderProperties === 'function') {
                             ui.applySlOrderProperties(data.slLine, data.pos, data);
                         }
@@ -6730,9 +6859,9 @@
                     }
                     if (data.dynSlLine) {
                         const dynW = dynNear ? 2 : width;
-                        const dynOp = (hiddenByHover || dynPeer) ? 0 : (dimByExpCluster ? opacity : (dynClusterL ? 1 : (dynNear ? 1 : (dynNext ? 0.95 : opacity))));
+                        const dynOp = (hiddenByHover || dynPeer) ? 0 : (dynOverlap ? 0.14 : (dimByExpCluster ? opacity : (dynClusterL ? 1 : (dynNear ? 1 : (dynNext ? 0.95 : opacity)))));
                         data.dynSlLine._tvMixedBuySell = (dynClusterL && dynClusterL.isMixed && !isolateExists) ? dynClusterL.mixedMeta : null;
-                        data.dynSlLine._tvHideAxisLabel = Boolean(hiddenByHover || dynPeer || dimByExpCluster || dynOp <= 0.01);
+                        data.dynSlLine._tvHideAxisLabel = Boolean(hiddenByHover || dynPeer || dimByExpCluster || dynOverlap || dynOp <= 0.01);
                         if (posLike && typeof ui.applyDynSlOrderProperties === 'function') {
                             ui.applyDynSlOrderProperties(data.dynSlLine, posLike, data);
                         }
@@ -6851,10 +6980,349 @@
         return views;
     }
 
+    function isReverseBtnHit(ui, e) {
+        if (!ui || !e || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return null;
+        if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) return null;
+        const rect = e.target.getBoundingClientRect ? e.target.getBoundingClientRect() : null;
+        if (!rect) return null;
+        const localX = e.clientX - rect.left;
+        const localY = e.clientY - rect.top;
+        for (const [ticket, data] of ui._getAllChartGroupEntries()) {
+            if (!data || data.destroyed) continue;
+            const ad = data.posLine || data.line;
+            if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+            const m = ui._getLineCanvasHitMetrics(ad);
+            const c = m && m.cache;
+            if (!c || !Number.isFinite(c._uiRevLeft) || !Number.isFinite(c._uiRevRight)) continue;
+            if (localX >= c._uiRevLeft - 1 && localX <= c._uiRevRight + 1 && localY >= c.top - 5 && localY <= c.bottom + 5) {
+                return { ticket: String(ticket), data, adapter: ad };
+            }
+        }
+        return null;
+    }
+
+    function openReverseFlow(ui, ticket) {
+        if (!ui || ticket == null || typeof ui._getAllChartGroupEntries !== 'function') return false;
+        const found = ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(ticket));
+        if (!found) return false;
+        const data = found[1];
+        const isPending = Boolean(data.isPendingOrderData && data.ord);
+        const subj = isPending ? data.ord : data.pos;
+        if (!subj || subj.isDraft || String(subj.ticket) === '__DRAFT__') return false;
+        if (typeof ui.syncPricesWithChart === 'function') ui.syncPricesWithChart();
+        const rawSide = String(subj.type || 'BUY').toUpperCase();
+        const origSide = rawSide.includes('SELL') ? 'SELL' : 'BUY';
+        const oppSide = origSide === 'BUY' ? 'SELL' : 'BUY';
+        const symbol = subj.symbol || ui.currentSymbol;
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(symbol) : 2;
+        const rawPx = Number(isPending ? subj.price : (subj.open_price || subj.price_open || 0));
+        const origPrice = (typeof ui._roundTargetPrice === 'function' && rawPx > 0) ? ui._roundTargetPrice(rawPx, symbol) : Number(rawPx.toFixed(dec));
+        const lots = Number(subj.lots || 0);
+        ui._pendingTargetConfirm = {
+            actionType: 'reverse_order',
+            _openedAt: Date.now(),
+            key: `reverse:${subj.ticket}`,
+            ticket: subj.ticket,
+            data,
+            ord: isPending ? subj : null,
+            fallbackPos: isPending ? ui._asPositionLikeForOrd(subj) : subj,
+            lineObj: isPending ? data.line : data.posLine,
+            isPending,
+            origSide,
+            oppSide,
+            origPrice,
+            lots,
+            symbol,
+            accountId: subj.account_id || (window.MT5API && window.MT5API.activeAccountId) || null,
+            revStep: 'choose',
+            revMode: null,
+            status: 'idle',
+            statusText: '',
+            decimals: dec,
+        };
+        if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
+        return true;
+    }
+
+    async function executeReverseOrder(ui, pending) {
+        if (!ui || !pending || pending.status === 'sending' || !window.TradingEngine) return;
+        pending.status = 'sending';
+        pending.statusText = 'Reversing…';
+        renderCustomConfirmBar(ui, pending);
+        try {
+            const { isPending, ticket, accountId, oppSide, origPrice, lots, symbol, revMode, origSide } = pending;
+            const cancelOrCloseRes = isPending
+                ? (typeof window.TradingEngine.cancelOrder === 'function'
+                    ? await window.TradingEngine.cancelOrder({ ticket, accountId })
+                    : (window.PaperTrading && window.PaperTrading.cancelOrder(ticket)))
+                : await window.TradingEngine.closePosition({ ticket, accountId });
+            if (!cancelOrCloseRes || cancelOrCloseRes.success === false) {
+                throw new Error((cancelOrCloseRes && (cancelOrCloseRes.error || cancelOrCloseRes.detail)) || (isPending ? 'Cancel failed' : 'Close failed'));
+            }
+            const isMarket = revMode === 'market';
+            const kind = (!isMarket && typeof ui._resolveDraftOrderKind === 'function')
+                ? ui._resolveDraftOrderKind(oppSide, origPrice, null, { forcePending: true })
+                : null;
+            const engOrdType = isMarket ? 'market' : ((kind && kind.engineOrderType) || 'exact_limit');
+            const shortT = String(ticket || '').slice(-4);
+            const placeRes = await window.TradingEngine.placeOrder({
+                symbol,
+                accountId,
+                type: oppSide,
+                orderType: engOrdType,
+                exactLimit: !isMarket && engOrdType === 'exact_limit',
+                lots,
+                price: isMarket ? 0 : origPrice,
+                sl: 0,
+                tp: 0,
+                comment: isMarket ? `TV Rev Mkt #${shortT}` : `TV Rev Exact #${shortT}`,
+            });
+            if (!placeRes || placeRes.success === false) {
+                throw new Error((placeRes && (placeRes.error || placeRes.detail)) || 'Opposite order failed');
+            }
+            if (typeof ui.logActivity === 'function') {
+                ui.logActivity('Reverse Order', `#${shortT} ${origSide}→${oppSide} ${isMarket ? '@ Market' : `@ ${Number(origPrice).toFixed(pending.decimals || 2)}`}`);
+            }
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
+            if (ui._pendingTargetConfirm === pending) {
+                pending.status = 'done';
+                pending.statusText = '✓ Reversed';
+                renderCustomConfirmBar(ui, pending);
+                ui._confirmAutoHideTimer = setTimeout(() => {
+                    if (ui._pendingTargetConfirm === pending && typeof ui._dismissTargetConfirmBar === 'function') {
+                        ui._dismissTargetConfirmBar({ revert: false });
+                    }
+                }, 1100);
+            }
+        } catch (err) {
+            if (ui._pendingTargetConfirm === pending) {
+                pending.status = 'error';
+                pending.statusText = String((err && err.message) || err || 'Reverse failed');
+                renderCustomConfirmBar(ui, pending);
+            }
+        }
+    }
+
+    function initClusterDragSession(ui, session) {
+        if (!ui || !session || !session.pos) return;
+        const b = (ui._getActiveClusterBundle ? ui._getActiveClusterBundle(session.pos.ticket, 'pos') : null)
+            || _findLiveClusterForTicket(ui, session.pos.ticket, null, 'pos');
+        if (b && b.count > 1) {
+            session.clusterBundle = b;
+            let sumPx = 0, cntPx = 0;
+            for (const m of b.members) {
+                const mp = (m && m.pos) || {};
+                const px = Number(mp.open_price || 0);
+                if (px > 0) { sumPx += px; cntPx++; }
+            }
+            session.clusterAvgPrice = cntPx > 0 ? (sumPx / cntPx) : Number(session.pos.open_price || 0);
+        }
+    }
+
+    function formatClusterDragPreview(ui, session, targetType, rounded) {
+        if (!ui || !session || !session.clusterBundle) return null;
+        const b = session.clusterBundle;
+        if (b.isMixed) {
+            const entryAvg = Number(session.clusterAvgPrice || session.pos.open_price || 0);
+            const above = rounded >= entryAvg;
+            return `×${b.count} ${above ? 'Buy TP / Sell SL' : 'Buy SL / Sell TP'}`;
+        }
+        const tot = sumClusterTargetPnl(ui, b, targetType, rounded);
+        const sign = (targetType === 'tp' ? tot >= 0 : tot > 0.004) ? '+' : '-';
+        return `×${b.count} ${targetType.toUpperCase()} ${sign}$${Math.abs(tot).toFixed(2)}`;
+    }
+
+    function finishClusterDragSession(ui, session, targetType, targetPrice) {
+        if (!ui || !session || !session.clusterBundle || session.clusterBundle.count < 2) return false;
+        const b = session.clusterBundle;
+        const activeLine = targetType === 'tp' ? session.data.tpLine : session.data.slLine;
+        const entryAvg = Number(session.clusterAvgPrice || session.pos.open_price || 0);
+        // Revert single-leader preview branch first so cluster confirm builds cleanly from source truth
+        if (typeof ui._revertBranchDuringPosDrag === 'function') {
+            ui._revertBranchDuringPosDrag(session, targetType);
+        }
+        if (!b.isMixed) {
+            const scoped = { ...b, role: targetType, key: `${b.key}:${targetType}` };
+            queueClusterActionConfirm(ui, scoped, targetPrice, activeLine || session.data.posLine);
+            return true;
+        }
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(session.pos.symbol || ui.currentSymbol) : 2;
+        const isAbove = targetPrice >= entryAvg;
+        ui._pendingTargetConfirm = {
+            actionType: 'mixed_cluster_drag',
+            _openedAt: Date.now(),
+            key: `mixed_drag:${b.key}`,
+            ticket: session.pos.ticket,
+            data: session.data,
+            fallbackPos: session.pos,
+            lineObj: session.data.posLine,
+            dragBundle: b,
+            draggedPrice: targetPrice,
+            buyRole: isAbove ? 'tp' : 'sl',
+            sellRole: isAbove ? 'sl' : 'tp',
+            decimals: dec,
+            status: 'idle',
+            statusText: '',
+        };
+        if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
+        return true;
+    }
+
+    async function _executeMixedClusterDragChoice(ui, pending, mode) {
+        if (!ui || !pending || !pending.dragBundle || pending.status === 'sending' || !window.TradingEngine) return;
+        const b = pending.dragBundle;
+        const px = Number(pending.draggedPrice || 0);
+        if (!(px > 0)) return;
+        pending.status = 'sending';
+        pending.statusText = 'Updating…';
+        renderCustomConfirmBar(ui, pending);
+        try {
+            const targets = [];
+            for (const m of b.members) {
+                const md = m && m.data;
+                const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
+                if (!mp) continue;
+                const isBuy = m.isBuy != null ? Boolean(m.isBuy) : String(mp.type || 'BUY').toUpperCase().includes('BUY');
+                if (mode === 'buy' && !isBuy) continue;
+                if (mode === 'sell' && isBuy) continue;
+                const role = isBuy ? pending.buyRole : pending.sellRole;
+                targets.push({ md, mp, role });
+            }
+            await Promise.allSettled(targets.map(({ md, mp, role }) => {
+                const rounded = ui._roundTargetPrice ? ui._roundTargetPrice(px, mp.symbol) : px;
+                const patch = role === 'tp' ? { tp: rounded } : { sl: rounded };
+                if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
+                    return window.TradingEngine.modifyOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id, ...patch });
+                }
+                return window.TradingEngine.modifyPosition({ ticket: mp.ticket, accountId: mp.account_id, ...patch });
+            }));
+            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Target Set', `×${targets.length} @ ${px.toFixed(pending.decimals || 2)}`);
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
+            pending.status = 'done';
+            pending.statusText = `✓ Updated ×${targets.length}`;
+            renderCustomConfirmBar(ui, pending);
+            ui._confirmAutoHideTimer = setTimeout(() => {
+                if (ui._pendingTargetConfirm === pending && typeof ui._dismissTargetConfirmBar === 'function') {
+                    ui._dismissTargetConfirmBar({ revert: false });
+                }
+            }, 900);
+        } catch (err) {
+            pending.status = 'error';
+            pending.statusText = String((err && err.message) || err || 'Batch update failed');
+            renderCustomConfirmBar(ui, pending);
+        }
+    }
+
+    function renderCustomConfirmBar(ui, pending, renderOpts = {}) {
+        if (!ui || !pending || (pending.actionType !== 'reverse_order' && pending.actionType !== 'mixed_cluster_drag')) return false;
+        if (ui._hoverProjectionSlot && typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+        prepareClusterForConfirm(ui, pending);
+        if (!ui._boundConfirmKeydown && typeof ui._handleTargetConfirmKeydown === 'function') {
+            ui._boundConfirmKeydown = (e) => ui._handleTargetConfirmKeydown(e);
+            document.addEventListener('keydown', ui._boundConfirmKeydown, true);
+        }
+        let bar = document.getElementById('tv-target-confirm-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'tv-target-confirm-bar';
+            bar.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
+            document.body.appendChild(bar);
+        }
+        let actionsEl = document.getElementById('tv-target-confirm-actions');
+        if (!actionsEl) {
+            actionsEl = document.createElement('div');
+            actionsEl.id = 'tv-target-confirm-actions';
+            actionsEl.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
+            document.body.appendChild(actionsEl);
+        }
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const bgCol = isDark ? '#1e222d' : '#ffffff';
+        const txtCol = isDark ? '#d1d4dc' : '#131722';
+        const mutedCol = isDark ? '#787b86' : '#6a6d78';
+        const hairCol = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(19,23,34,0.12)';
+        const accentCol = pending.status === 'done' ? '#089981' : (pending.status === 'error' ? '#f23645' : '#2962ff');
+        const baseStyle = `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10062;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;background:${bgCol};border:1px solid ${accentCol};border-radius:6px;box-shadow:${isDark ? '0 6px 20px rgba(0,0,0,0.48)' : '0 4px 14px rgba(19,23,34,0.14)'};color:${txtCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;`;
+        bar.classList.remove('tv-confirm-in-card', 'tv-slot-squeezed', 'tv-confirm-compact');
+        bar.style.cssText = baseStyle;
+        actionsEl.style.display = 'none';
+        const btnSt = (col, fill = false) => `height:20px;padding:0 7px;border:${fill ? 'none' : `1px solid ${col}66`};border-radius:4px;background:${fill ? col : `${col}14`};color:${fill ? '#fff' : col};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;`;
+
+        if (pending.status === 'sending' || pending.status === 'done' || pending.status === 'error') {
+            bar.innerHTML = `<span style="font-weight:700;color:${accentCol};">${pending.statusText || 'Working…'}</span>${pending.status === 'error' ? `<button id="tv-custom-cancel" type="button" style="${btnSt(mutedCol)}">Close</button>` : ''}`;
+            const bC = bar.querySelector('#tv-custom-cancel');
+            if (bC) bC.onclick = () => ui._dismissTargetConfirmBar({ revert: false });
+            refreshOrderGroupHighlight(ui);
+            return true;
+        }
+
+        if (pending.actionType === 'reverse_order') {
+            if (typeof ui.syncPricesWithChart === 'function') ui.syncPricesWithChart();
+            const dec = pending.decimals || 2;
+            const oppMktPx = pending.oppSide === 'BUY' ? Number(ui.currentAsk || ui.currentBid || pending.origPrice) : Number(ui.currentBid || ui.currentAsk || pending.origPrice);
+            const oppCol = pending.oppSide === 'BUY' ? '#2962ff' : '#f23645';
+            const shortT = String(pending.ticket || '').slice(-4);
+            const pxStr = Number(pending.origPrice || 0).toFixed(dec);
+            const mktStr = Number(oppMktPx || 0).toFixed(dec);
+            if (pending.revStep === 'choose') {
+                bar.innerHTML = `
+                    <span style="font-weight:800;color:${txtCol};">&#8644; Reverse #${shortT}</span>
+                    <span style="color:${mutedCol};font-weight:700;">${pending.origSide} ${pending.lots} &#8594; <b style="color:${oppCol};">${pending.oppSide}</b></span>
+                    <button id="tv-rev-exact" type="button" style="${btnSt('#0d9488')}">@ Exact ${pxStr}</button>
+                    <button id="tv-rev-market" type="button" style="${btnSt(oppCol, true)}">At Market (~${mktStr})</button>
+                    <button id="tv-rev-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+                `;
+                bar.querySelector('#tv-rev-exact').onclick = () => { pending.revMode = 'exact'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
+                bar.querySelector('#tv-rev-market').onclick = () => { pending.revMode = 'market'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
+                bar.querySelector('#tv-rev-cancel').onclick = () => ui._dismissTargetConfirmBar({ revert: false });
+            } else {
+                const isMkt = pending.revMode === 'market';
+                const kind = (!isMkt && typeof ui._resolveDraftOrderKind === 'function') ? ui._resolveDraftOrderKind(pending.oppSide, pending.origPrice, null, { forcePending: true }) : null;
+                const ordLbl = isMkt ? `${pending.oppSide} @ Market (~${mktStr})` : `${(kind && kind.kindLabel) || `${pending.oppSide} LMT`} @ ${pxStr}`;
+                const verb1 = pending.isPending ? `Cancel #${shortT}` : `Close ${pending.origSide} #${shortT}`;
+                bar.innerHTML = `
+                    <span style="font-weight:800;color:#f59e0b;">Confirm Reverse:</span>
+                    <span style="font-weight:700;color:${txtCol};">${verb1} &amp; Place <b style="color:${oppCol};">${ordLbl}</b>?</span>
+                    <button id="tv-rev-back" type="button" style="${btnSt(mutedCol)}">&#8592; Back</button>
+                    <button id="tv-rev-go" type="button" style="${btnSt('#f23645', true)}">Confirm Reverse</button>
+                    <button id="tv-rev-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+                `;
+                bar.querySelector('#tv-rev-back').onclick = () => { pending.revStep = 'choose'; renderCustomConfirmBar(ui, pending, renderOpts); };
+                bar.querySelector('#tv-rev-go').onclick = () => executeReverseOrder(ui, pending);
+                bar.querySelector('#tv-rev-cancel').onclick = () => ui._dismissTargetConfirmBar({ revert: false });
+            }
+            refreshOrderGroupHighlight(ui);
+            return true;
+        }
+
+        if (pending.actionType === 'mixed_cluster_drag') {
+            const b = pending.dragBundle;
+            const pxStr = Number(pending.draggedPrice || 0).toFixed(pending.decimals || 2);
+            const bLbl = `Buy ${pending.buyRole.toUpperCase()} &#215;${b.buyCount}`;
+            const sLbl = `Sell ${pending.sellRole.toUpperCase()} &#215;${b.sellCount}`;
+            bar.innerHTML = `
+                <span style="font-weight:800;color:${txtCol};">Set @ ${pxStr}:</span>
+                <button id="tv-mxd-buy" type="button" style="${btnSt('#2962ff')}">${bLbl}</button>
+                <button id="tv-mxd-sell" type="button" style="${btnSt('#f23645')}">${sLbl}</button>
+                <button id="tv-mxd-both" type="button" style="${btnSt('#089981', true)}">Both &#215;${b.count}</button>
+                <button id="tv-mxd-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+            `;
+            bar.querySelector('#tv-mxd-buy').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'buy');
+            bar.querySelector('#tv-mxd-sell').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'sell');
+            bar.querySelector('#tv-mxd-both').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'both');
+            bar.querySelector('#tv-mxd-cancel').onclick = () => ui._dismissTargetConfirmBar({ revert: false });
+            refreshOrderGroupHighlight(ui);
+            return true;
+        }
+        return false;
+    }
+
     function bindIframeInteractions(ui, iframeDoc) {
         if (!ui || !iframeDoc || iframeDoc._tvHoverScaleBound) return;
         iframeDoc._tvHoverScaleBound = true;
         let downEmptyPt = null;
+        let downRevHit = null;
         iframeDoc.addEventListener('wheel', () => {
             ui._lastWheelAt = Date.now();
             notifyChartScroll(ui, false);
@@ -6864,6 +7332,13 @@
         }, { passive: true });
         iframeDoc.addEventListener('mousedown', (e) => {
             const onMain = e && e.button === 0 && typeof ui._isMainChartCanvasTarget === 'function' && ui._isMainChartCanvasTarget(e.target);
+            downRevHit = onMain ? isReverseBtnHit(ui, e) : null;
+            if (downRevHit) {
+                downRevHit.x = e.clientX;
+                downRevHit.y = e.clientY;
+                downEmptyPt = null;
+                return;
+            }
             const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine);
             downEmptyPt = (onMain && !hasActive) ? { x: e.clientX, y: e.clientY } : null;
         }, false);
@@ -6873,6 +7348,13 @@
             }
         }, true);
         iframeDoc.addEventListener('mouseup', (e) => {
+            const rHit = downRevHit;
+            downRevHit = null;
+            if (rHit && e && e.button === 0 && Math.abs((e.clientX || 0) - rHit.x) < 6 && Math.abs((e.clientY || 0) - rHit.y) < 6) {
+                downEmptyPt = null;
+                openReverseFlow(ui, rHit.ticket);
+                return;
+            }
             const pt = downEmptyPt;
             downEmptyPt = null;
             if (!pt || !e || e.button !== 0 || ui._pendingTargetConfirm || ui._isDraggingTargetLine) return;
@@ -6915,6 +7397,13 @@
         notifyChartScroll,
         patchPriceAxisViews,
         bindIframeInteractions,
+        isReverseBtnHit,
+        openReverseFlow,
+        executeReverseOrder,
+        renderCustomConfirmBar,
+        initClusterDragSession,
+        formatClusterDragPreview,
+        finishClusterDragSession,
         getOrderCorridorBounds,
         isInOrderCorridor,
         hasActiveInteractionLock,
