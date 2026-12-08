@@ -573,35 +573,127 @@
         return this._hotCache[key];
     };
 
+    engine._isMt5DemoAccount = function (acc) {
+        if (!acc) return false;
+        const tm = acc.trade_mode != null ? Number(acc.trade_mode) : null;
+        if (tm === 0 || tm === 1) return true;
+        if (tm === 2) return false;
+        const srv = String(acc.server || '').trim();
+        const nm = String(acc.nickname || acc.name || '').trim();
+        if (/\breal\b|\blive\b|\bfunded\b/i.test(srv) && !/\bdemo\b|trial|contest|practice/i.test(srv)) return false;
+        return /\bdemo\b|trial|contest|practice/i.test(srv) || /\bdemo\b/i.test(nm);
+    };
+
+    engine._applyChartSandboxWatermark = function (mode, headline, subline, rgbaCol) {
+        try {
+            const w = window.tvWidget;
+            if (!w || typeof w.activeChart !== 'function') return;
+            const ch = w.activeChart();
+            const cw = ch && ch._chartWidget;
+            const model = cw && typeof cw.model === 'function' ? cw.model().model() : null;
+            if (!model || typeof model.watermarkSource !== 'function' || typeof model.watermarkContentProvider !== 'function') return;
+            const wmSrc = model.watermarkSource();
+            if (!wmSrc || typeof wmSrc.properties !== 'function') return;
+            const props = wmSrc.properties();
+            const childs = props && typeof props.childs === 'function' ? props.childs() : null;
+            if (!childs) return;
+
+            const sig = mode ? `${mode}|${headline}|${subline}|${rgbaCol}` : 'none';
+            if (this._lastWmSig === sig && (mode ? childs.custom?.value?.() : !childs.custom?.value?.())) return;
+            this._lastWmSig = sig;
+
+            if (!mode) {
+                if (childs.custom && childs.custom.value()) childs.custom.setValue(false);
+                if (model.watermarkContentProvider().value()) model.watermarkContentProvider().setValue(null);
+                try { model.updateSource(wmSrc); } catch (_) {}
+                return;
+            }
+
+            if (childs.color) {
+                try { childs.color.setValue(rgbaCol); } catch (_) {}
+            }
+            const lines = [{ text: String(headline), fontSize: 64, lineHeight: 72, vertOffset: 6 }];
+            if (subline) {
+                lines.push({ text: String(subline), fontSize: 22, lineHeight: 30, vertOffset: 8 });
+            }
+            model.watermarkContentProvider().setValue(() => lines);
+            if (childs.custom) childs.custom.setValue(true);
+            try { model.updateSource(wmSrc); } catch (_) {}
+        } catch (_) {}
+    };
+
     engine._syncSandboxBorder = function () {
         if (!document || !document.body) return;
-        const active = this.isTabPaperMode();
+        const isPaper = this.isTabPaperMode();
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const curSym = (ui && ui.currentSymbol) || '';
+        const activeBroker = (window.TradingEngine && typeof window.TradingEngine.getActiveBrokerKey === 'function')
+            ? window.TradingEngine.getActiveBrokerKey(curSym)
+            : (isPaper ? 'paper' : 'mt5');
+
+        let mode = null; // 'paper' | 'mt5_demo' | null
+        let label = '';
+        let borderCol = '#7c3aed';
+        let shadowRgba = 'rgba(167,139,250,0.48)';
+        let glowRgba = 'rgba(124,58,237,0.16)';
+        let wmHeadline = '';
+        let wmSubline = '';
+        let wmColor = '';
+
+        if (isPaper || activeBroker === 'paper') {
+            mode = 'paper';
+            const acc = this.getAccountById();
+            const isStrict = Boolean(acc && acc.brokerBindMode === 'strict_broker_server');
+            label = acc
+                ? `PAPER SANDBOX · ${acc.name}${isStrict && acc.boundServer ? ` · ${acc.boundServer}` : ''}`
+                : 'PAPER SANDBOX';
+            borderCol = '#7c3aed';
+            shadowRgba = 'rgba(167,139,250,0.48)';
+            glowRgba = 'rgba(124,58,237,0.16)';
+            wmHeadline = 'PAPER';
+            wmSubline = acc ? acc.name : 'Paper Simulator';
+            wmColor = 'rgba(124, 58, 237, 0.13)';
+        } else if (activeBroker === 'mt5' && window.MT5API && window.MT5API.isConnected) {
+            const mt5Acc = typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+            if (mt5Acc && mt5Acc.connected !== false && this._isMt5DemoAccount(mt5Acc)) {
+                mode = 'mt5_demo';
+                const accName = mt5Acc.nickname || mt5Acc.name || `MT5 #${mt5Acc.login || mt5Acc.id}`;
+                const srv = String(mt5Acc.server || 'Demo Server').trim();
+                label = `DEMO SANDBOX · ${accName}${srv ? ` · ${srv}` : ''}`;
+                borderCol = '#d97706';
+                shadowRgba = 'rgba(251,191,36,0.52)';
+                glowRgba = 'rgba(217,119,6,0.15)';
+                wmHeadline = 'DEMO';
+                wmSubline = srv || accName;
+                wmColor = 'rgba(217, 119, 6, 0.14)';
+            }
+        }
+
         let el = document.getElementById('tv-paper-sandbox-border');
-        if (!active) {
+        if (!mode) {
             if (el) el.style.display = 'none';
-            document.body.classList.remove('tv-paper-sandbox-on');
+            document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on');
+            this._applyChartSandboxWatermark(null);
             return;
         }
-        const acc = this.getAccountById();
-        const isStrict = Boolean(acc && acc.brokerBindMode === 'strict_broker_server');
-        const label = acc
-            ? `PAPER SANDBOX · ${acc.name}${isStrict && acc.boundServer ? ` · ${acc.boundServer}` : ''}`
-            : 'PAPER SANDBOX';
         if (!el) {
             el = document.createElement('div');
             el.id = 'tv-paper-sandbox-border';
             el.setAttribute('aria-hidden', 'true');
-            el.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;border:3px solid #7c3aed;box-shadow:inset 0 0 0 1px rgba(167,139,250,0.48),inset 0 0 22px rgba(124,58,237,0.16);box-sizing:border-box;';
             const pill = document.createElement('div');
             pill.id = 'tv-paper-sandbox-pill';
-            pill.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);pointer-events:none;height:15px;padding:0 9px;border-radius:0 0 6px 6px;background:#7c3aed;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:9px;font-weight:800;letter-spacing:0.45px;display:inline-flex;align-items:center;white-space:nowrap;box-shadow:0 2px 6px rgba(124,58,237,0.38);';
             el.appendChild(pill);
             document.body.appendChild(el);
         }
-        el.style.display = 'block';
+        el.style.cssText = `position:fixed;inset:0;pointer-events:none;z-index:2147483000;border:3px solid ${borderCol};box-shadow:inset 0 0 0 1px ${shadowRgba},inset 0 0 22px ${glowRgba};box-sizing:border-box;display:block;`;
         const pill = el.querySelector('#tv-paper-sandbox-pill');
-        if (pill && pill.textContent !== label) pill.textContent = label;
-        document.body.classList.add('tv-paper-sandbox-on');
+        if (pill) {
+            pill.style.cssText = `position:fixed;top:0;left:50%;transform:translateX(-50%);pointer-events:none;height:15px;padding:0 9px;border-radius:0 0 6px 6px;background:${borderCol};color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:9px;font-weight:800;letter-spacing:0.45px;display:inline-flex;align-items:center;white-space:nowrap;box-shadow:0 2px 6px ${glowRgba};`;
+            if (pill.textContent !== label) pill.textContent = label;
+        }
+        document.body.classList.toggle('tv-paper-sandbox-on', mode === 'paper');
+        document.body.classList.toggle('tv-demo-sandbox-on', mode === 'mt5_demo');
+        this._applyChartSandboxWatermark(mode, wmHeadline, wmSubline, wmColor);
     };
 
     engine._syncEngineActiveState = function () {
@@ -1211,6 +1303,7 @@
             feedBroker: feedCtx.brokerKey,
             feedServer: feedCtx.server,
             open_ts: ts,
+            update_ts: ts,
             open_time: iso,
             comment: comment || (scope === 'replay' ? 'Replay Paper Trade' : 'Paper Trade')
         };
@@ -1302,7 +1395,7 @@
                 this._persistHot(hot.scopeKey, 'place');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
             hot.orders.push(ord);
             this._persistHot(hot.scopeKey, 'place');
             return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
@@ -1314,7 +1407,7 @@
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
         hot.orders.push(ord);
         this._persistHot(hot.scopeKey, 'place');
         return { success: true, ticket: ord.ticket, pending: true };
@@ -1377,6 +1470,7 @@
         if (!pos) return { success: false, error: 'Position not found' };
         if (sl != null) pos.sl = Number(sl);
         if (tp != null) pos.tp = Number(tp);
+        pos.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
         return { success: true, sl: pos.sl, tp: pos.tp };
     };
@@ -1391,6 +1485,7 @@
         if (sl != null) ord.sl = Number(sl);
         if (tp != null) ord.tp = Number(tp);
         if (lots != null) ord.lots = Number(lots);
+        ord.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
         return { success: true, order: ord };
     };
@@ -2103,7 +2198,94 @@
         };
     }
 
+    // Disable MT5-only Stealth TP/SL controls when active broker or item is Paper
+    function installPaperStealthAndSandboxHooks() {
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const isPaperCtx = (item = null) => {
+            if (item && item.account_id && String(item.account_id).startsWith('paper')) return true;
+            if (engine.isTabPaperMode()) return true;
+            const sym = (ui && ui.currentSymbol) || '';
+            return Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(sym) === 'paper');
+        };
+        if (ui && !ui._tvPaperStealthGuarded) {
+            ui._tvPaperStealthGuarded = true;
+            const origGetStealth = ui._getStealthRuleForPos?.bind(ui);
+            if (origGetStealth) {
+                ui._getStealthRuleForPos = function (pos) {
+                    if (isPaperCtx(pos)) return null;
+                    return origGetStealth(pos);
+                };
+            }
+            const origGlobalStealth = ui._isGlobalStealthEnabled?.bind(ui);
+            if (origGlobalStealth) {
+                ui._isGlobalStealthEnabled = function () {
+                    if (isPaperCtx()) return false;
+                    return origGlobalStealth();
+                };
+            }
+            const origShowConfirm = ui._showTargetConfirmBar?.bind(ui);
+            if (origShowConfirm) {
+                ui._showTargetConfirmBar = function (...args) {
+                    const out = origShowConfirm(...args);
+                    if (isPaperCtx()) {
+                        const chip = document.getElementById('tv-target-confirm-bar')?.querySelector('[data-action="toggle_stealth"], #tv-tc-stealth');
+                        if (chip) chip.style.display = 'none';
+                    }
+                    return out;
+                };
+            }
+            const origModal = ui.openProtectionModal?.bind(ui);
+            if (origModal) {
+                ui.openProtectionModal = function (pos, opts) {
+                    const out = origModal(pos, opts);
+                    if (isPaperCtx(pos)) {
+                        const m = document.getElementById(ui.settingsModalId);
+                        if (m) {
+                            ['#tv-prot-hide-tp', '#tv-prot-hide-sl'].forEach((sel) => {
+                                const row = m.querySelector(sel)?.closest('label, div');
+                                if (row) row.style.display = 'none';
+                            });
+                        }
+                    }
+                    return out;
+                };
+            }
+            const origWidget = ui.renderOnChartWidget?.bind(ui);
+            if (origWidget) {
+                ui.renderOnChartWidget = function (...args) {
+                    const out = origWidget(...args);
+                    if (isPaperCtx()) {
+                        try {
+                            const idoc = ui._resolveIframeDoc?.();
+                            const btn = idoc && idoc.getElementById('tv-oc-stealth-btn');
+                            if (btn) btn.style.display = 'none';
+                        } catch (_) {}
+                    }
+                    engine._syncSandboxBorder();
+                    return out;
+                };
+            }
+        }
+        window.addEventListener('mt5_accounts_updated', () => engine._syncSandboxBorder());
+        window.addEventListener('fyers_connection_status', () => engine._syncSandboxBorder());
+        if (window.MT5API && typeof window.MT5API.onAccountUpdate === 'function' && !window._tvPaperAccHooked) {
+            window._tvPaperAccHooked = true;
+            window.MT5API.onAccountUpdate(() => engine._syncSandboxBorder());
+        }
+        try {
+            const ch = window.tvWidget && typeof window.tvWidget.activeChart === 'function' ? window.tvWidget.activeChart() : null;
+            if (ch && typeof ch.onSymbolChanged === 'function' && !ch._tvWmSymHooked) {
+                ch._tvWmSymHooked = true;
+                ch.onSymbolChanged().subscribe(null, () => {
+                    engine._lastWmSig = null;
+                    setTimeout(() => engine._syncSandboxBorder(), 80);
+                });
+            }
+        } catch (_) {}
+    }
+
     // Initial sync & refresh UI after IndexedDB hydration kicks off
+    installPaperStealthAndSandboxHooks();
     engine._syncEngineActiveState();
     engine.notifyListeners();
 })(window);

@@ -7407,6 +7407,22 @@
                 if (foundTicket !== null) break;
             }
 
+            if (foundTicket == null && !foundCluster && activeHoverTicket == null) {
+                const execHit = findExecMarkerAtPoint(ui, localX, localY);
+                if (execHit) {
+                    foundTicket = execHit.ticket;
+                    hoverSource = 'pill';
+                    foundAdapter = execHit.adapter || null;
+                }
+            } else if (foundTicket == null && activeHoverTicket != null) {
+                const execHit = findExecMarkerAtPoint(ui, localX, localY);
+                if (execHit && String(execHit.ticket) === String(activeHoverTicket)) {
+                    foundTicket = execHit.ticket;
+                    hoverSource = 'pill';
+                    foundAdapter = execHit.adapter || null;
+                }
+            }
+
             if (foundCluster && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
@@ -8872,6 +8888,7 @@
             if (ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function' && !ts._tvScrollFadeSub) {
                 ts._tvScrollFadeSub = true;
                 ts.subscribeVisibleLogicalRangeChange(() => {
+                    scheduleExecCandleMarkersSync(ui, iframeDoc);
                     if (ui._hoverScaleState && (ui._hoverScaleState.animRaf != null || ui._hoverScaleState.restoring)) return;
                     if (!ui._mouseIsDownInChart && !(Date.now() - (ui._lastTouchInteractAt || 0) < 900) && !(Date.now() - (ui._lastWheelAt || 0) < 400)) return;
                     notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
@@ -8891,16 +8908,163 @@
                 if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
                 const curPv = raw.paneViews();
                 if (curPv && curPv.length > 0) {
+                    data.lastPrice = null;
+                    data.lastLots = null;
+                    data.lastPnl = null;
+                    data.lastPosThemeDark = undefined;
+                    data.lastOrderPrice = null;
+                    data.lastOrderThemeDark = undefined;
                     applyFn();
+                    if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
                     ui._refreshOrderGroupHighlight();
                     ui._scheduleLayoutOverlappingLines(20);
-                    try { raw._model && raw._model.updateSource && raw._model.updateSource(raw); } catch (_) {}
+                    try {
+                        raw._model && raw._model.updateSource && raw._model.updateSource(raw);
+                        raw._model && raw._model.lightUpdate && raw._model.lightUpdate();
+                    } catch (_) {}
                     return;
                 }
                 if (++tries < 40) setTimeout(waitPv, 60);
             };
             setTimeout(waitPv, 40);
         } catch (_) {}
+    }
+
+    function _findBarIndexByExecSec(items, execSec) {
+        if (!Array.isArray(items) || items.length === 0 || !(execSec > 0)) return -1;
+        let lo = 0, hi = items.length - 1, best = -1;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            const it = items[mid];
+            const rawT = it && it.value ? Number(it.value[0]) : NaN;
+            const tSec = rawT > 1e11 ? Math.floor(rawT / 1000) : rawT;
+            if (!Number.isFinite(tSec)) { lo = mid + 1; continue; }
+            if (tSec <= execSec) {
+                best = mid;
+                lo = mid + 1;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return best >= 0 ? items[best].index : items[0].index;
+    }
+
+    function scheduleExecCandleMarkersSync(ui, iframeDocOverride = null) {
+        if (!ui || ui._tvExecMarkersRaf) return;
+        ui._tvExecMarkersRaf = requestAnimationFrame(() => {
+            ui._tvExecMarkersRaf = null;
+            syncExecCandleMarkers(ui, iframeDocOverride);
+        });
+    }
+
+    function syncExecCandleMarkers(ui, iframeDocOverride = null) {
+        try {
+            if (!ui) return;
+            const iframeDoc = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            if (!iframeDoc) return;
+            const canvas = typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+            const paneHost = canvas && canvas.parentElement;
+            if (!paneHost) return;
+            const cleanHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
+            let layer = iframeDoc.getElementById('tv-exec-candle-layer');
+            if (cleanHide || !ui.nativeLines || ui.nativeLines.size === 0 || !window.tvWidget) {
+                ui._tvExecCandleMarkers = [];
+                if (layer) layer.innerHTML = '';
+                return;
+            }
+            const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
+            const cw = ch && ch._chartWidget;
+            const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
+            const model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
+            const ms = model && typeof model.mainSeries === 'function' ? model.mainSeries() : null;
+            const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
+            const items = bars
+                ? (typeof bars.items === 'function'
+                    ? bars.items()
+                    : (Array.isArray(bars._items)
+                        ? bars._items.slice(Number.isFinite(bars._start) ? bars._start : 0, Number.isFinite(bars._end) ? bars._end : bars._items.length)
+                        : null))
+                : null;
+            const ts = model && typeof model.timeScale === 'function' ? model.timeScale() : null;
+            const ps = ms && typeof ms.priceScale === 'function' ? ms.priceScale() : null;
+            const firstVal = ms && typeof ms.firstValue === 'function' ? ms.firstValue() : NaN;
+            if (!items || !items.length || !ts || typeof ts.indexToCoordinate !== 'function' || !ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) {
+                ui._tvExecCandleMarkers = [];
+                if (layer) layer.innerHTML = '';
+                return;
+            }
+            const paneW = canvas.clientWidth || paneHost.clientWidth || 1200;
+            const paneH = canvas.clientHeight || paneHost.clientHeight || 600;
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const haloCol = isDark ? '#131722' : '#ffffff';
+            const markers = [];
+            const usedXY = new Map();
+
+            for (const [ticket, data] of ui.nativeLines.entries()) {
+                if (!data || data.destroyed || !data.pos) continue;
+                const pos = data.pos;
+                const entryPx = Number(pos.open_price || 0);
+                if (!(entryPx > 0)) continue;
+                let execSec = pos.open_ts ? Math.floor(Number(pos.open_ts) / 1000)
+                    : (pos.time ? (Number(pos.time) > 1e11 ? Math.floor(Number(pos.time) / 1000) : Number(pos.time))
+                    : (pos.open_time ? Math.floor(Date.parse(pos.open_time) / 1000) : 0));
+                if (!(execSec > 0) || Number.isNaN(execSec)) continue;
+                const barIdx = _findBarIndexByExecSec(items, execSec);
+                if (!Number.isFinite(barIdx)) continue;
+                let x = ts.indexToCoordinate(barIdx);
+                const y = ps.priceToCoordinate(entryPx, firstVal);
+                if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+                if (x < -12 || x > paneW + 12 || y < -12 || y > paneH + 12) continue;
+
+                const bucketKey = `${Math.round(x / 8)}:${Math.round(y / 8)}`;
+                const cnt = usedXY.get(bucketKey) || 0;
+                usedXY.set(bucketKey, cnt + 1);
+                if (cnt > 0) x += (cnt % 2 === 1 ? 1 : -1) * Math.ceil(cnt / 2) * 8;
+
+                const isBuy = String(pos.type || 'BUY').toUpperCase().includes('BUY');
+                markers.push({
+                    ticket,
+                    adapter: data.posLine || null,
+                    x: Math.round(x),
+                    y: Math.round(y),
+                    isBuy,
+                    color: isBuy ? '#2962ff' : '#f23645'
+                });
+            }
+            ui._tvExecCandleMarkers = markers;
+            if (!layer) {
+                layer = iframeDoc.createElement('div');
+                layer.id = 'tv-exec-candle-layer';
+                layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden;';
+                paneHost.appendChild(layer);
+            }
+            if (!markers.length) {
+                if (layer.childElementCount > 0) layer.innerHTML = '';
+                return;
+            }
+            const hoveredStr = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '';
+            layer.innerHTML = markers.map((m) => {
+                const isActive = hoveredStr && String(m.ticket) === hoveredStr;
+                const pts = m.isBuy ? '6,1 11,10 1,10' : '1,2 11,2 6,11';
+                const scale = isActive ? 'scale(1.25)' : 'scale(1)';
+                return `<span data-exec-ticket="${String(m.ticket).replace(/"/g, '')}" style="position:absolute;left:${m.x - 6}px;top:${m.y - 6}px;width:12px;height:12px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;filter:drop-shadow(0 0 1px ${haloCol});"><svg width="12" height="12" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}" stroke="${haloCol}" stroke-width="1.3"/></svg></span>`;
+            }).join('');
+        } catch (_) {}
+    }
+
+    function findExecMarkerAtPoint(ui, localX, localY) {
+        const list = ui && ui._tvExecCandleMarkers;
+        if (!Array.isArray(list) || !list.length) return null;
+        let best = null, bestDist = 14;
+        for (let i = 0; i < list.length; i++) {
+            const m = list[i];
+            const d = Math.hypot(localX - m.x, localY - m.y);
+            if (d <= bestDist) {
+                bestDist = d;
+                best = m;
+            }
+        }
+        return best;
     }
 
     window.TVHoverPriceScale = {
@@ -8990,12 +9154,52 @@
                     this._refreshOrderGroupHighlight();
                     this._scheduleLayoutOverlappingLines(40);
                     watchLinePaneViews(this, line, data, this._lineEpoch, () => orig.call(this, line, data.pos || data.ord || item, data));
+                    scheduleExecCandleMarkersSync(this);
                 }
                 return res;
             };
         };
         wrapApply('applyPositionLineProperties');
         wrapApply('applyPendingOrderLineProperties');
+
+        if (typeof ui.syncNativeChartLines === 'function' && !ui._tvSyncLineRecoveryWrapped) {
+            const origSync = ui.syncNativeChartLines.bind(ui);
+            ui._tvSyncLineRecoveryWrapped = true;
+            ui.syncNativeChartLines = function () {
+                const res = origSync.apply(this, arguments);
+                try {
+                    const now = Date.now();
+                    let needRetry = false;
+                    if (this.nativeLines) {
+                        for (const d of this.nativeLines.values()) {
+                            if (!d || d.destroyed) continue;
+                            if (!d.posLine) {
+                                if (!d.creatingPos) {
+                                    needRetry = true;
+                                } else {
+                                    if (!d._creatingPosAt) d._creatingPosAt = now;
+                                    else if (now - d._creatingPosAt > 2400) {
+                                        d.creatingPos = false;
+                                        d._creatingPosAt = 0;
+                                        needRetry = true;
+                                    }
+                                }
+                            } else {
+                                d._creatingPosAt = 0;
+                            }
+                        }
+                    }
+                    if (needRetry && !this._tvMissingLineRetryTimer) {
+                        this._tvMissingLineRetryTimer = setTimeout(() => {
+                            this._tvMissingLineRetryTimer = null;
+                            this.syncNativeChartLines();
+                        }, 180);
+                    }
+                    scheduleExecCandleMarkersSync(this);
+                } catch (_) {}
+                return res;
+            };
+        }
     }
 
     try {

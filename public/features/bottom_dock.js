@@ -140,10 +140,10 @@
                 }
                 #tv-dock-resizer {
                     position: absolute;
-                    top: -4px;
+                    top: -6px;
                     left: 0;
                     right: 0;
-                    height: 9px;
+                    height: 6px;
                     cursor: ns-resize;
                     z-index: 40;
                     display: none;
@@ -161,13 +161,13 @@
                 @media (max-width: 720px), (pointer: coarse) {
                     #tv-dock-resizer {
                         top: -12px;
-                        height: 20px;
+                        height: 12px;
                     }
                     #tv-dock-resizer::after {
                         content: '';
                         position: absolute;
                         left: 50%;
-                        top: 9px;
+                        top: 4px;
                         transform: translateX(-50%);
                         width: 40px;
                         height: 4px;
@@ -483,12 +483,43 @@
             document.body.appendChild(root);
 
             this.root = root;
+            this.stripEl = root.querySelector('#tv-dock-strip');
             this.tabsEl = root.querySelector('#tv-dock-tabs');
             this.bodyEl = root.querySelector('#tv-dock-body');
 
             root.querySelector('#tv-dock-btn-collapse').onclick = () => this.toggleOpen();
             root.querySelector('#tv-dock-btn-maximize').onclick = () => this.toggleFullscreen();
             root.querySelector('#tv-dock-btn-detach').onclick = () => this.detachActiveTab();
+
+            if (this.stripEl) {
+                this.stripEl.addEventListener('dblclick', (e) => {
+                    if (!this.isOpen) return;
+                    const t = e.target;
+                    if (t && t.closest && t.closest('.tv-dock-tab-btn, .tv-dock-qjump-btn, .tv-dock-win-btn, button, a, input, select')) return;
+                    this.collapse();
+                });
+            }
+
+            if (this.tabsEl) {
+                let downInfo = null;
+                this.tabsEl.addEventListener('pointerdown', (e) => {
+                    if (e.button !== undefined && e.button !== 0) return;
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-dock-tab-btn') : null;
+                    downInfo = btn ? { id: btn.dataset.dockTab, x: e.clientX, y: e.clientY, at: Date.now() } : null;
+                });
+                this.tabsEl.addEventListener('pointerup', (e) => {
+                    if (!downInfo || !downInfo.id) return;
+                    const info = downInfo;
+                    downInfo = null;
+                    const moved = Math.hypot((e.clientX || 0) - info.x, (e.clientY || 0) - info.y);
+                    if (moved > 14 || Date.now() - info.at > 600) return;
+                    // Fallback in case live badge text shift detached/missed synthetic click between down & up
+                    queueMicrotask(() => {
+                        if (Date.now() - (this._lastTabClickAt || 0) < 120) return;
+                        this._activateTabByClick(info.id);
+                    });
+                });
+            }
 
             this.applyTheme();
         }
@@ -932,17 +963,7 @@
             if (tab.id === 'mt5') qjumpWrap.id = 'tv-dock-quick-jumps';
             groupEl.append(btn, qjumpWrap);
 
-            btn.addEventListener('click', () => {
-                const isFloatingStrategy = tab.id === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
-                const isActive = tab.id === this.activeTabId;
-                if (isFloatingStrategy) {
-                    this.openTab('strategy', { userInitiated: true });
-                } else if (isActive && this.isOpen) {
-                    this.collapse();
-                } else {
-                    this.openTab(tab.id, { userInitiated: true });
-                }
-            });
+            btn.addEventListener('click', () => this._activateTabByClick(tab.id));
 
             btn.addEventListener('mouseenter', () => {
                 const isActive = tab.id === this.activeTabId;
@@ -960,6 +981,20 @@
             this.tabEls.set(tab.id, { groupEl, btn, qjumpWrap, qjumpBtns: new Map(), qjumpSig: '', titleEl, liveEl, badgeEl, subEl });
             this._patchTabButton(tab.id);
             return groupEl;
+        }
+
+        _activateTabByClick(tabId) {
+            if (!tabId) return;
+            this._lastTabClickAt = Date.now();
+            const isFloatingStrategy = tabId === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
+            const isActive = tabId === this.activeTabId;
+            if (isFloatingStrategy) {
+                this.openTab('strategy', { userInitiated: true });
+            } else if (isActive && this.isOpen) {
+                this.collapse();
+            } else {
+                this.openTab(tabId, { userInitiated: true });
+            }
         }
 
         _patchTabButton(id) {

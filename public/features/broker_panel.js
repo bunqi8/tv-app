@@ -57,6 +57,23 @@
         return String(raw || '').split(':').pop().trim().toUpperCase();
     }
 
+    function toEpochMs(v) {
+        if (v == null || v === '') return 0;
+        const n = Number(v);
+        if (Number.isFinite(n)) return n > 0 && n < 1e11 ? n * 1000 : n;
+        const p = Date.parse(String(v));
+        return Number.isFinite(p) ? p : 0;
+    }
+
+    function sortByLatestUpdate(list) {
+        if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+        return [...list].sort((a, b) => {
+            const ta = Math.max(toEpochMs(a.update_ts), toEpochMs(a.modify_ts), toEpochMs(a.time_update_msc), toEpochMs(a.time_setup_msc), toEpochMs(a.open_ts), toEpochMs(a.ts), toEpochMs(a.time));
+            const tb = Math.max(toEpochMs(b.update_ts), toEpochMs(b.modify_ts), toEpochMs(b.time_update_msc), toEpochMs(b.time_setup_msc), toEpochMs(b.open_ts), toEpochMs(b.ts), toEpochMs(b.time));
+            return (tb - ta) || (Number(b.ticket || b.id || 0) - Number(a.ticket || a.id || 0));
+        });
+    }
+
     const DYN_TF_OPTIONS = [
         { val: '1', label: '1m' },
         { val: '3', label: '3m' },
@@ -161,6 +178,7 @@
                     min-height: 0;
                     min-width: 0;
                     box-sizing: border-box;
+                    contain: layout style;
                     font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
                     font-size: 12px;
                 }
@@ -253,12 +271,13 @@
                         filter: brightness(0.95);
                     }
                 }
+                .tv-bp-pos-row, .tv-bp-ord-row, .tv-bp-hist-row {
+                    content-visibility: auto;
+                    contain-intrinsic-size: auto 29px;
+                }
                 @media (prefers-reduced-motion: no-preference) {
                     .tv-bp-btn, .tv-bp-select-wrap {
                         transition: background-color 0.14s ease, border-color 0.14s ease, filter 0.12s ease;
-                    }
-                    .tv-bp-pos-row, .tv-bp-ord-row {
-                        transition: opacity 0.15s ease, background-color 0.15s ease;
                     }
                 }
                 @media (pointer: coarse) {
@@ -940,6 +959,7 @@
         getStealthRule(item, fallbackAccId = null) {
             if (!item || item.ticket == null) return null;
             const accId = item.account_id || fallbackAccId || null;
+            if (String(accId || '').startsWith('paper') || item.scope === 'main' || item.scope === 'replay') return null;
             const ui = window.TradeUIInstance;
             if (ui && typeof ui._getStealthRuleForPos === 'function') {
                 try {
@@ -1203,7 +1223,7 @@
             const marginPct = margin > 0 ? (equity / margin) * 100 : (equity > 0 ? 100 : 0);
             const currencySym = String(acc.currency || 'USD').toUpperCase() === 'INR' ? '₹' : '$';
 
-            return { positions, orders, history, balance, equity, unrealizedPnl, margin, freeMargin, marginPct, currencySym };
+            return { positions: sortByLatestUpdate(positions), orders: sortByLatestUpdate(orders), history, balance, equity, unrealizedPnl, margin, freeMargin, marginPct, currencySym };
         }
 
         getBrokerSnapshot(brokerKey) {
@@ -1254,8 +1274,8 @@
             const summary = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(targetId, effectiveScope) : {
                 balance: 100000, equity: 100000, floatingPnl: 0, usedMargin: 0, freeMargin: 100000, currency: 'USD'
             };
-            const positions = (pt && typeof pt.getPositions === 'function') ? pt.getPositions(targetId, effectiveScope) : [];
-            const orders = (pt && typeof pt.getOrders === 'function') ? pt.getOrders(targetId, effectiveScope) : [];
+            const positions = sortByLatestUpdate((pt && typeof pt.getPositions === 'function') ? pt.getPositions(targetId, effectiveScope) : []);
+            const orders = sortByLatestUpdate((pt && typeof pt.getOrders === 'function') ? pt.getOrders(targetId, effectiveScope) : []);
             const history = (this.paperPagedHistory && this.paperPagedHistory.key === `${targetId}::${effectiveScope}::${this.paperHistoryPage}`)
                 ? this.paperPagedHistory.items
                 : ((pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : []);
@@ -1315,8 +1335,15 @@
 
         onMt5QuoteTick() {
             if (this._quoteTickRaf) return;
+            const nowMs = performance.now();
+            const mt5Api = window.MT5API;
+            const posCnt = mt5Api && Array.isArray(mt5Api.positions) ? mt5Api.positions.length : 0;
+            if (posCnt >= 40 && this._lastMt5TickRenderAt && (nowMs - this._lastMt5TickRenderAt) < 90) {
+                return;
+            }
             this._quoteTickRaf = requestAnimationFrame(() => {
                 this._quoteTickRaf = null;
+                this._lastMt5TickRenderAt = performance.now();
                 this.syncBadgesToDock();
                 const brokerKey = this._resolveVisibleBrokerKey();
                 if (brokerKey === 'mt5') {
@@ -2071,14 +2098,36 @@
                 <div class="tv-bp-wrap" style="background:${theme.bg};color:${theme.text};">
                     ${this.renderHeaderHtml(brokerKey, snap, theme)}
                     ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
-                    <div class="tv-bp-body" style="background:${theme.bg};">
+                    <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
                         ${this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme)}
                     </div>
                 </div>
             `;
 
+            const liveMap = new Map();
+            slot.querySelectorAll('[data-live]').forEach((el) => {
+                const k = el.getAttribute('data-live');
+                if (!k) return;
+                let arr = liveMap.get(k);
+                if (!arr) { arr = []; liveMap.set(k, arr); }
+                arr.push(el);
+            });
+            slot._liveElMap = liveMap;
+
             const newBody = slot.querySelector('.tv-bp-body');
             if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
+            if (newBody && !newBody._tvScrollPatchBound) {
+                newBody._tvScrollPatchBound = true;
+                newBody.addEventListener('scroll', () => {
+                    if (slot._liveElMap && slot._liveElMap.size > 60 && !this._scrollPatchRaf) {
+                        this._scrollPatchRaf = requestAnimationFrame(() => {
+                            this._scrollPatchRaf = null;
+                            const sNow = this.getBrokerSnapshot(brokerKey);
+                            if (sNow) this.patchLiveNumbers(brokerKey, slot, sNow, this.subTabs[brokerKey] || 'positions');
+                        });
+                    }
+                }, { passive: true });
+            }
 
             this.bindSlotEvents(brokerKey, slot, snap);
             this._suppressExitBarEntry = false;
@@ -2091,22 +2140,29 @@
 
         patchLiveNumbers(brokerKey, slot, snap, activeSub) {
             const theme = this.getTheme();
-            const setText = (selector, text, color = null) => {
-                const els = slot.querySelectorAll(selector);
+            const liveMap = slot._liveElMap;
+            const getLiveEls = (key) => {
+                if (liveMap) return liveMap.get(key) || null;
+                return slot.querySelectorAll(`[data-live="${key}"]`);
+            };
+            const setText = (keyOrSelector, text, color = null) => {
+                const key = keyOrSelector.startsWith('[data-live="') ? keyOrSelector.slice(12, -2) : keyOrSelector;
+                const els = getLiveEls(key);
                 if (!els || !els.length) return;
-                els.forEach((el) => {
+                for (let j = 0; j < els.length; j++) {
+                    const el = els[j];
                     if (el.textContent !== text) el.textContent = text;
-                    if (color) el.style.color = color;
-                });
+                    if (color && el.style.color !== color) el.style.color = color;
+                }
             };
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
-            setText('[data-live="balance"]', `${snap.currencySym}${fmtNum(snap.balance)}`);
-            setText('[data-live="equity"]', `${snap.currencySym}${fmtNum(snap.equity)}`);
-            setText('[data-live="upnl"]', fmtSignedMoney(snap.unrealizedPnl, snap.currencySym), pnlColor);
-            setText('[data-live="margin"]', `${snap.currencySym}${fmtNum(snap.margin)}`);
-            setText('[data-live="freemargin"]', `${snap.currencySym}${fmtNum(snap.freeMargin)}`);
-            setText('[data-live="marginpct"]', snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞');
+            setText('balance', `${snap.currencySym}${fmtNum(snap.balance)}`);
+            setText('equity', `${snap.currencySym}${fmtNum(snap.equity)}`);
+            setText('upnl', fmtSignedMoney(snap.unrealizedPnl, snap.currencySym), pnlColor);
+            setText('margin', `${snap.currencySym}${fmtNum(snap.margin)}`);
+            setText('freemargin', `${snap.currencySym}${fmtNum(snap.freeMargin)}`);
+            setText('marginpct', snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞');
 
             const selEl = slot.querySelector('.tv-bp-select');
             const isSelectBusy = Date.now() < (this._selectInteractingUntil || 0);
@@ -2127,8 +2183,24 @@
 
             if (activeSub === 'positions') {
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id || '') : '';
-                for (let i = 0; i < snap.positions.length; i++) {
+                const nowMs = Date.now();
+                if (!this._flashExpiryMap) this._flashExpiryMap = new Map();
+                let loIdx = 0;
+                let hiIdx = snap.positions.length - 1;
+                if (snap.positions.length > 40) {
+                    const bodyBox = slot.querySelector('.tv-bp-body');
+                    if (bodyBox) {
+                        const sTop = bodyBox.scrollTop || 0;
+                        const cH = bodyBox.clientHeight || 260;
+                        loIdx = Math.max(0, Math.floor(sTop / 30) - 6);
+                        hiIdx = Math.min(snap.positions.length - 1, Math.ceil((sTop + cH) / 30) + 6);
+                    }
+                }
+                for (let i = loIdx; i <= hiIdx; i++) {
                     const p = snap.positions[i];
+                    const pxKeyLive = `pos-px-${p.ticket}`;
+                    const pnlKeyLive = `pos-pnl-${p.ticket}`;
+                    if (liveMap && !liveMap.has(pxKeyLive) && !liveMap.has(pnlKeyLive)) continue;
                     const est = brokerKey === 'mt5'
                         ? this.estimateMt5PosLivePnl(p, targetId)
                         : { pnl: Number(p.profit || 0), livePx: Number(p.current_price || p.open_price || 0) };
@@ -2140,60 +2212,77 @@
                         if (prevPx !== undefined && Math.abs(nextPx - prevPx) > 1e-9) {
                             pxCol = nextPx > prevPx ? '#089981' : '#f23645';
                             this._livePxFlashColors.set(pxKey, pxCol);
-                            const prevTimer = this._livePxFlashTimers.get(pxKey);
-                            if (prevTimer) clearTimeout(prevTimer);
-                            this._livePxFlashTimers.set(pxKey, setTimeout(() => {
-                                this._livePxFlashTimers.delete(pxKey);
-                                this._livePxFlashColors.delete(pxKey);
-                                const curSlot = this.slots.get(brokerKey);
-                                if (curSlot) {
-                                    const restCol = this.getTheme().text;
-                                    curSlot.querySelectorAll(`[data-live="pos-px-${p.ticket}"]`).forEach((el) => {
-                                        el.style.color = restCol;
-                                    });
-                                }
-                            }, 650));
+                            this._flashExpiryMap.set(pxKey, { brokerKey, liveKey: pxKeyLive, exp: nowMs + 650 });
                         } else if (this._livePxFlashColors.has(pxKey)) {
-                            pxCol = this._livePxFlashColors.get(pxKey);
+                            const fRec = this._flashExpiryMap.get(pxKey);
+                            if (fRec && nowMs < fRec.exp) {
+                                pxCol = this._livePxFlashColors.get(pxKey);
+                            } else {
+                                this._livePxFlashColors.delete(pxKey);
+                                this._flashExpiryMap.delete(pxKey);
+                            }
                         }
                         this._prevLivePxByKey.set(pxKey, nextPx);
                     }
-                    setText(`[data-live="pos-px-${p.ticket}"]`, nextPx ? fmtNum(nextPx, 3) : '—', pxCol);
-                    setText(`[data-live="pos-pnl-${p.ticket}"]`, fmtSignedMoney(est.pnl, snap.currencySym), est.pnl >= 0 ? '#089981' : '#f23645');
+                    setText(pxKeyLive, nextPx ? fmtNum(nextPx, 3) : '—', pxCol);
+                    setText(pnlKeyLive, fmtSignedMoney(est.pnl, snap.currencySym), est.pnl >= 0 ? '#089981' : '#f23645');
+                }
+                if (this._flashExpiryMap.size > 0 && !this._flashSweepTimer) {
+                    this._flashSweepTimer = setTimeout(() => {
+                        this._flashSweepTimer = null;
+                        const tNow = Date.now();
+                        const restCol = this.getTheme().text;
+                        for (const [k, rec] of this._flashExpiryMap.entries()) {
+                            if (tNow >= rec.exp) {
+                                this._flashExpiryMap.delete(k);
+                                this._livePxFlashColors.delete(k);
+                                const curSlot = this.slots.get(rec.brokerKey);
+                                const els = curSlot && curSlot._liveElMap ? curSlot._liveElMap.get(rec.liveKey) : null;
+                                if (els) {
+                                    for (let j = 0; j < els.length; j++) els[j].style.color = restCol;
+                                }
+                            }
+                        }
+                    }, 680);
                 }
             } else if (activeSub === 'all_accounts' && brokerKey === 'mt5') {
                 for (let i = 0; i < snap.accounts.length; i++) {
                     const a = snap.accounts[i];
                     const m = this.getMt5AccountMetrics(a);
-                    setText(`[data-live="acc-eq-${a.id}"]`, `${m.currencySym}${fmtNum(m.equity)}`);
-                    setText(`[data-live="acc-pnl-${a.id}"]`, fmtSignedMoney(m.unrealizedPnl, m.currencySym), m.unrealizedPnl >= 0 ? '#089981' : '#f23645');
+                    setText(`acc-eq-${a.id}`, `${m.currencySym}${fmtNum(m.equity)}`);
+                    setText(`acc-pnl-${a.id}`, fmtSignedMoney(m.unrealizedPnl, m.currencySym), m.unrealizedPnl >= 0 ? '#089981' : '#f23645');
                 }
             }
-            const propEval = this.getPropEvaluation(brokerKey, snap);
-            if (propEval) {
-                const sc = { safe: '#089981', pass: '#089981', caution: '#d97706', critical: '#f23645', breached: '#f23645', info: '#2962ff' };
-                const dailyR = propEval.rules.find((r) => r.id === 'daily_loss');
-                const maxR = propEval.rules.find((r) => r.id === 'max_loss');
-                setText('[data-live="prop-daily-rem"]', propEval.dailyLimitUsd > 0 ? `${propEval.currencySym}${fmtNum(Math.max(0, propEval.dailyHeadroom))}` : 'None', dailyR ? (sc[dailyR.status] || theme.text) : theme.text);
-                setText('[data-live="prop-max-rem"]', propEval.maxLimitUsd > 0 ? `${propEval.currencySym}${fmtNum(Math.max(0, propEval.maxHeadroom))}` : 'None', maxR ? (sc[maxR.status] || theme.text) : theme.text);
-                setText('[data-live="prop-safe-risk"]', `${propEval.currencySym}${fmtNum(propEval.safeRiskUsd)}`);
-                setText('[data-live="prop-sel-headline"]', propEval.selectedRule.headline, sc[propEval.selectedRule.status] || theme.text);
-                setText('[data-live="prop-sel-guide"]', propEval.selectedRule.guide);
-                if (activeSub === 'prop_rules') {
-                    setText('[data-live="prop-top-day-bal"]', `${propEval.currencySym}${fmtNum(propEval.dayStartBalance)}`);
-                    setText('[data-live="prop-top-eq-ref"]', `${propEval.currencySym}${fmtNum(propEval.dailyRef)}`);
-                    setText('[data-live="prop-top-closed-pnl"]', fmtSignedMoney(propEval.todaysClosedPnl, propEval.currencySym), propEval.todaysClosedPnl >= 0 ? '#089981' : '#f23645');
-                    for (let i = 0; i < propEval.rules.length; i++) {
-                        const r = propEval.rules[i];
-                        const rCol = sc[r.status] || theme.text;
-                        setText(`[data-live="prop-card-head-${r.id}"]`, r.headline, rCol);
-                        setText(`[data-live="prop-card-sub-${r.id}"]`, r.subline);
-                        setText(`[data-live="prop-card-guide-${r.id}"]`, r.guide);
-                        const barEl = slot.querySelector(`[data-live="prop-card-bar-${r.id}"]`);
-                        if (barEl) {
-                            const pct = Math.max(0, Math.min(100, Number(r.usedPct || 0)));
-                            barEl.style.width = `${pct.toFixed(1)}%`;
-                            barEl.style.background = rCol;
+            const propNow = Date.now();
+            if (!this._lastPropLiveAt || propNow - this._lastPropLiveAt >= 200 || activeSub === 'prop_rules') {
+                this._lastPropLiveAt = propNow;
+                const propEval = this.getPropEvaluation(brokerKey, snap);
+                if (propEval) {
+                    const sc = { safe: '#089981', pass: '#089981', caution: '#d97706', critical: '#f23645', breached: '#f23645', info: '#2962ff' };
+                    const dailyR = propEval.rules.find((r) => r.id === 'daily_loss');
+                    const maxR = propEval.rules.find((r) => r.id === 'max_loss');
+                    setText('prop-daily-rem', propEval.dailyLimitUsd > 0 ? `${propEval.currencySym}${fmtNum(Math.max(0, propEval.dailyHeadroom))}` : 'None', dailyR ? (sc[dailyR.status] || theme.text) : theme.text);
+                    setText('prop-max-rem', propEval.maxLimitUsd > 0 ? `${propEval.currencySym}${fmtNum(Math.max(0, propEval.maxHeadroom))}` : 'None', maxR ? (sc[maxR.status] || theme.text) : theme.text);
+                    setText('prop-safe-risk', `${propEval.currencySym}${fmtNum(propEval.safeRiskUsd)}`);
+                    setText('prop-sel-headline', propEval.selectedRule.headline, sc[propEval.selectedRule.status] || theme.text);
+                    setText('prop-sel-guide', propEval.selectedRule.guide);
+                    if (activeSub === 'prop_rules') {
+                        setText('prop-top-day-bal', `${propEval.currencySym}${fmtNum(propEval.dayStartBalance)}`);
+                        setText('prop-top-eq-ref', `${propEval.currencySym}${fmtNum(propEval.dailyRef)}`);
+                        setText('prop-top-closed-pnl', fmtSignedMoney(propEval.todaysClosedPnl, propEval.currencySym), propEval.todaysClosedPnl >= 0 ? '#089981' : '#f23645');
+                        for (let i = 0; i < propEval.rules.length; i++) {
+                            const r = propEval.rules[i];
+                            const rCol = sc[r.status] || theme.text;
+                            setText(`prop-card-head-${r.id}`, r.headline, rCol);
+                            setText(`prop-card-sub-${r.id}`, r.subline);
+                            setText(`prop-card-guide-${r.id}`, r.guide);
+                            const barEls = getLiveEls(`prop-card-bar-${r.id}`);
+                            const barEl = barEls && barEls[0];
+                            if (barEl) {
+                                const pct = Math.max(0, Math.min(100, Number(r.usedPct || 0)));
+                                barEl.style.width = `${pct.toFixed(1)}%`;
+                                barEl.style.background = rCol;
+                            }
                         }
                     }
                 }
@@ -2774,7 +2863,7 @@
                 <span class="tv-bp-ed-cell">
                     <button type="button" class="tv-bp-ed-seedtp" title="${hasTp ? 'TP active' : 'Drop draggable TP line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasTp ? 'transparent' : 'rgba(8,153,129,0.55)'};background:${hasTp ? 'transparent' : 'rgba(8,153,129,0.14)'};color:#089981;font-size:10.5px;font-weight:800;cursor:pointer;">${hasTp ? 'TP' : '+TP'}</button>
                     <input class="tv-bp-ed-input tv-bp-ed-tp" type="number" step="any" placeholder="None" value="${escHtml(d.tp)}" style="background:${theme.bg};color:${theme.text};border:1px solid #089981;">
-                    <button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidetp" title="Toggle Stealth Hidden TP" style="background:${d.hideTp ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideTp ? '#0d9488' : theme.border};color:${d.hideTp ? '#0d9488' : theme.muted};opacity:${d.hideTp ? '1' : '0.6'};">🥷</button>
+                    ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidetp" title="Toggle Stealth Hidden TP" style="background:${d.hideTp ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideTp ? '#0d9488' : theme.border};color:${d.hideTp ? '#0d9488' : theme.muted};opacity:${d.hideTp ? '1' : '0.6'};">🥷</button>` : ''}
                 </span>
             `;
         }
@@ -2817,11 +2906,11 @@
                         </label>
                         <span style="color:#f23645;font-weight:700;font-size:10.5px;">Safe</span>
                         <input class="tv-bp-ed-input tv-bp-ed-dynhardsl" type="number" step="any" placeholder="Safe SL" value="${escHtml(d.dynHardSl || '')}" title="Safety Hard MT5 SL" style="width:68px;background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
-                        <button type="button" class="tv-bp-stealth-btn tv-bp-ed-dynstealth" title="Stealth Hide Safety SL & Exit TP from broker" style="background:${d.dynStealth ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.dynStealth ? '#0d9488' : theme.border};color:${d.dynStealth ? '#0d9488' : theme.muted};opacity:${d.dynStealth ? '1' : '0.6'};">🥷</button>
+                        ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-dynstealth" title="Stealth Hide Safety SL & Exit TP from broker" style="background:${d.dynStealth ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.dynStealth ? '#0d9488' : theme.border};color:${d.dynStealth ? '#0d9488' : theme.muted};opacity:${d.dynStealth ? '1' : '0.6'};">🥷</button>` : ''}
                     ` : `
                         <button type="button" class="tv-bp-ed-seedsl" title="${hasSl ? 'SL active' : 'Drop draggable SL line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasSl ? 'transparent' : 'rgba(242,54,69,0.55)'};background:${hasSl ? 'transparent' : 'rgba(242,54,69,0.14)'};color:#f23645;font-size:10.5px;font-weight:800;cursor:pointer;">${hasSl ? 'SL' : '+SL'}</button>
                         <input class="tv-bp-ed-input tv-bp-ed-sl" type="number" step="any" placeholder="None" value="${escHtml(d.sl)}" style="background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
-                        <button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidesl" title="Toggle Stealth Hidden SL" style="background:${d.hideSl ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideSl ? '#0d9488' : theme.border};color:${d.hideSl ? '#0d9488' : theme.muted};opacity:${d.hideSl ? '1' : '0.6'};">🥷</button>
+                        ${d.brokerKey !== 'paper' ? `<button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidesl" title="Toggle Stealth Hidden SL" style="background:${d.hideSl ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideSl ? '#0d9488' : theme.border};color:${d.hideSl ? '#0d9488' : theme.muted};opacity:${d.hideSl ? '1' : '0.6'};">🥷</button>` : ''}
                     `}
                 </span>
             `;
@@ -3922,6 +4011,7 @@
                         });
                         if (!res || res.success === false) throw new Error((res && res.error) || 'Broker rejected order update');
                         finalTicket = res.new_ticket || res.ticket || finalTicket;
+                        item.update_ts = Date.now();
                     }
                 } else {
                     if (d.brokerKey === 'paper' && window.PaperTrading) {
@@ -3939,6 +4029,7 @@
                                 hideSl: d.dynEnabled ? undefined : d.hideSl
                             });
                             if (!res || res.success === false) throw new Error((res && res.error) || 'Broker rejected SL/TP');
+                            item.update_ts = Date.now();
                         }
                     }
                 }
