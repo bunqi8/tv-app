@@ -1005,9 +1005,9 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261208qty7'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261208qty8'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261208dock4', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261208dock5', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([

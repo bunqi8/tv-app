@@ -767,6 +767,7 @@
                         body.tv-mob-landscape-chrome-hidden .layout__area--top,
                         body.tv-mob-landscape-chrome-hidden .chart-controls-bar,
                         body.tv-mob-landscape-chrome-hidden .layout__area--bottom {
+                            display: none !important;
                             height: 0 !important;
                             min-height: 0 !important;
                             max-height: 0 !important;
@@ -778,7 +779,13 @@
                         }
                         body.tv-mob-landscape-chrome-hidden .layout__area--left,
                         body.tv-mob-landscape-chrome-hidden .layout__area--right,
-                        body.tv-mob-landscape-chrome-hidden .layout__area--center {
+                        body.tv-mob-landscape-chrome-hidden .layout__area--center,
+                        body.tv-mob-landscape-chrome-hidden .layout__area--center > .chart-container,
+                        body.tv-mob-landscape-chrome-hidden .chart-container,
+                        body.tv-mob-landscape-chrome-hidden .chart-container > .chart-container-border,
+                        body.tv-mob-landscape-chrome-hidden .chart-widget,
+                        body.tv-mob-landscape-chrome-hidden .chart-widget > table,
+                        body.tv-mob-landscape-chrome-hidden .chart-markup-table {
                             top: 0 !important;
                             bottom: 0 !important;
                             height: 100% !important;
@@ -1017,13 +1024,17 @@
                     pLSt.id = 'tv-parent-landscape-chrome-styles';
                     pLSt.textContent = `
                         body.tv-mob-landscape-chrome-hidden #tv-bottom-dock {
-                            transform: translateY(100%) !important;
+                            display: none !important;
                             opacity: 0 !important;
                             visibility: hidden !important;
                             pointer-events: none !important;
                         }
                         body.tv-mob-landscape-chrome-hidden #tv_chart_container {
+                            transition: none !important;
                             bottom: 0 !important;
+                            height: 100% !important;
+                        }
+                        body.tv-mob-landscape-chrome-hidden #tv_chart_container > iframe {
                             height: 100% !important;
                         }
                     `;
@@ -1087,16 +1098,17 @@
 
                 // Mobile Left Drawing Toolbar & Right Price Scale Pin/Unpin Controller
                 const PIN_LEFT_KEY = 'tv_mob_pin_left';
-                const PIN_RIGHT_KEY = 'tv_mob_pin_right';
+                const getPinRightKey = () => (isMobileLandscapeEnv() ? 'tv_mob_pin_right_land' : 'tv_mob_pin_right');
                 const readPinPref = (key) => {
                     try { return localStorage.getItem(key) !== '0'; } catch (_) { return true; }
                 };
                 const writePinPref = (key, val) => {
                     try { localStorage.setItem(key, val ? '1' : '0'); } catch (_) {}
                 };
+                let lastPinOrientLand = isMobileLandscapeEnv();
                 const pinState = {
                     leftPinned: readPinPref(PIN_LEFT_KEY),
-                    rightPinned: readPinPref(PIN_RIGHT_KEY),
+                    rightPinned: readPinPref(getPinRightKey()),
                     leftHidden: false,
                     rightHidden: false,
                     leftTimer: null,
@@ -1357,6 +1369,13 @@
                             iframeDoc.body.classList.remove('tv-mob-hide-left', 'tv-mob-hide-right', 'tv-mob-left-native-collapsed');
                             return;
                         }
+                        const curOrientLand = isMobileLandscapeEnv();
+                        if (curOrientLand !== lastPinOrientLand) {
+                            lastPinOrientLand = curOrientLand;
+                            pinState.rightPinned = readPinPref(getPinRightKey());
+                            clearSideTimer('right');
+                            pinState.rightHidden = !pinState.rightPinned;
+                        }
                         const hideLeft = !pinState.leftPinned && pinState.leftHidden;
                         const hideRight = !pinState.rightPinned && pinState.rightHidden;
                         const prevL = iframeDoc.body.classList.contains('tv-mob-hide-left');
@@ -1416,15 +1435,28 @@
                                 const cwObj = cw;
                                 const cont = iframeDoc.querySelector('.layout__area--center .chart-container') || iframeDoc.querySelector('.chart-container');
                                 const center = iframeDoc.querySelector('.layout__area--center');
+                                const borderEl = cont ? cont.querySelector('.chart-container-border') : null;
                                 const availW = cont ? Math.floor(cont.clientWidth || cont.getBoundingClientRect().width || 0)
                                     : (center ? Math.floor(center.clientWidth || 0) : 0);
                                 if (cwObj && availW >= 160 && cwObj._options && cwObj._options.width && typeof cwObj._options.width.setValue === 'function') {
-                                    const borderEl = cont ? cont.querySelector('.chart-container-border') : null;
                                     const targetW = borderEl ? Math.floor(borderEl.clientWidth || availW) : availW;
                                     const curW = typeof cwObj._options.width.value === 'function' ? cwObj._options.width.value() : 0;
                                     if (targetW >= 160 && Math.abs(curW - targetW) >= 2) {
                                         cwObj._options.width.setValue(targetW);
                                     }
+                                }
+                                const landHidden = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-landscape-chrome-hidden'));
+                                if (landHidden && center && cwObj && cwObj._options && cwObj._options.height && typeof cwObj._options.height.setValue === 'function') {
+                                    const availH = Math.floor(center.clientHeight || center.getBoundingClientRect().height || 0);
+                                    const curH = typeof cwObj._options.height.value === 'function' ? cwObj._options.height.value() : 0;
+                                    if (availH >= 120 && Math.abs(curH - availH) >= 2) {
+                                        cwObj._tvMobLandPrevH = cwObj._tvMobLandPrevH || curH;
+                                        cwObj._options.height.setValue(availH);
+                                    }
+                                } else if (!landHidden && cwObj && cwObj._tvMobLandPrevH && cwObj._options && cwObj._options.height && typeof cwObj._options.height.setValue === 'function') {
+                                    const restoreH = borderEl ? Math.floor(borderEl.clientHeight || 0) : cwObj._tvMobLandPrevH;
+                                    cwObj._tvMobLandPrevH = 0;
+                                    if (restoreH >= 120) cwObj._options.height.setValue(restoreH);
                                 }
                             } catch (_) {}
                         };
@@ -1575,7 +1607,7 @@
                         }
                     } else if (side === 'right') {
                         pinState.rightPinned = nextPinned;
-                        writePinPref(PIN_RIGHT_KEY, nextPinned);
+                        writePinPref(getPinRightKey(), nextPinned);
                         if (nextPinned) {
                             clearSideTimer('right');
                             pinState.rightHidden = false;

@@ -1274,7 +1274,10 @@
             const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked');
             const sideWidth = isSideDocked ? 315 : 0;
             const hideForLandscape = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isLandscapeChromeHidden === 'function' && window.TVDraftOrderModes.isLandscapeChromeHidden());
-            const dockHeight = hideForLandscape ? 0 : (this.isFullscreen ? window.innerHeight : (this.isOpen ? Math.round(this.height || 310) : STRIP_HEIGHT));
+            const winH = window.innerHeight || 800;
+            const rawOpenH = Math.round(this.height || 310);
+            const cappedOpenH = winH <= 540 ? Math.min(rawOpenH, Math.max(STRIP_HEIGHT + 60, Math.round(winH * 0.44))) : rawOpenH;
+            const dockHeight = hideForLandscape ? 0 : (this.isFullscreen ? winH : (this.isOpen ? cappedOpenH : STRIP_HEIGHT));
             const hubBottom = (this.isFullscreen || hideForLandscape) ? 8 : (dockHeight + 6);
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);
