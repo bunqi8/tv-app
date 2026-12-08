@@ -992,7 +992,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261208rev1'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261208filt1'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
