@@ -304,6 +304,34 @@
 
         _getTradeAvailability(symbol = this.currentSymbol) {
             const activeKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(symbol) : 'mt5';
+            const replayActive = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+            if (replayActive && activeKey !== 'paper') {
+                return {
+                    enabled: false,
+                    reasonCode: 'replay_live_blocked',
+                    reason: 'Bar Replay active — switch this tab to Paper Mode to simulate trades'
+                };
+            }
+            if (activeKey === 'paper') {
+                if (window.PaperTrading && typeof window.PaperTrading.canTradeSymbol === 'function') {
+                    const symCheck = window.PaperTrading.canTradeSymbol(symbol);
+                    if (symCheck && !symCheck.ok) {
+                        return { enabled: false, reasonCode: 'paper_ticker_restricted', reason: symCheck.reason || 'Ticker restricted on this Paper account' };
+                    }
+                }
+                if (replayActive && window.PaperTrading && typeof window.PaperTrading.canTradeReplay === 'function') {
+                    const repCheck = window.PaperTrading.canTradeReplay();
+                    if (repCheck && !repCheck.ok) {
+                        return { enabled: false, reasonCode: 'paper_replay_denied', reason: repCheck.reason || 'Replay trading disabled on this Paper account' };
+                    }
+                } else if (!replayActive && window.PaperTrading && typeof window.PaperTrading.canTradeLive === 'function') {
+                    const liveCheck = window.PaperTrading.canTradeLive();
+                    if (liveCheck && !liveCheck.ok) {
+                        return { enabled: false, reasonCode: 'paper_live_denied', reason: liveCheck.reason || 'Replay-Dedicated account: start Bar Replay to trade' };
+                    }
+                }
+                return { enabled: true, reasonCode: 'ok', reason: '' };
+            }
             if (activeKey === 'mt5') {
                 if (!window.MT5API || !window.MT5API.isConnected || !window.MT5API.getActiveAccount()) {
                     return {
@@ -1463,6 +1491,9 @@
 flex-direction:row!important;align-items:stretch!important;pointer-events:auto!important;border-radius:10px!important;border:1px solid rgba(15,23,42,.12)!important;background:rgba(255,255,255,.96)!important;box-shadow:0 2px 10px rgba(15,23,42,.08)!important;opacity:1!important;padding:4px!important;gap:5px!important;box-sizing:border-box!important;position:relative!important;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter',system-ui,sans-serif!important;transition:background .15s ease,border-color .15s ease,box-shadow .15s ease!important}
 .tv-dock-card:hover,.tv-dock-card:focus-within{background:#fff!important;border-color:rgba(15,23,42,.18)!important;box-shadow:0 4px 16px rgba(15,23,42,.12)!important}
 .tv-dock-card.tv-dock-dark{border-color:rgba(255,255,255,.14)!important;background:rgba(24,28,38,.96)!important;box-shadow:0 2px 10px rgba(0,0,0,.32)!important;-webkit-font-smoothing:antialiased!important}
+.tv-dock-card.tv-dock-paper{border-color:#7c3aed!important;box-shadow:0 0 0 1px rgba(124,58,237,.35),0 3px 12px rgba(124,58,237,.16)!important}
+.tv-dock-card.tv-dock-paper #tv-native-acc-pill{background:rgba(124,58,237,.16)!important;border-color:rgba(139,92,246,.55)!important;color:#c4b5fd!important}
+.tv-dock-card:not(.tv-dock-dark).tv-dock-paper #tv-native-acc-pill{background:rgba(124,58,237,.10)!important;color:#6d28d9!important}
 .tv-dock-card.tv-dock-dark:hover,.tv-dock-card.tv-dock-dark:focus-within{background:#181c26!important;border-color:rgba(255,255,255,.22)!important;box-shadow:0 4px 18px rgba(0,0,0,.52)!important}
 .tv-dom-matrix{display:grid!important;grid-template-columns:64px minmax(84px,1fr) 64px!important;align-items:stretch!important;gap:4px!important;min-width:220px!important}
 .tv-dom-side-col{display:flex!important;flex-direction:column!important;gap:3px!important;height:58px!important;touch-action:none!important}
@@ -1905,6 +1936,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const curGuardAttr = widget.getAttribute('data-guard');
             const curStealthAttr = widget.getAttribute('data-stealth');
             const curAccAttr = widget.getAttribute('data-acc');
+            const curBrokerAttr = widget.getAttribute('data-broker');
             const curDarkAttr = widget.getAttribute('data-dark');
             const needsFullRebuild = curConnectedAttr !== String(isBrokerConnected)
                 || curTradeEnabledAttr !== String(tradeAvail.enabled)
@@ -1912,6 +1944,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 || curGuardAttr !== String(isOrderGuard)
                 || curStealthAttr !== String(isGlobalStealth)
                 || curAccAttr !== accBadgeLabel
+                || curBrokerAttr !== String(accDisp.activeBrokerKey || '')
                 || curDarkAttr !== String(Boolean(theme.isDark));
 
             if (!needsFullRebuild) {
@@ -1947,9 +1980,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             widget.setAttribute('data-guard', String(isOrderGuard));
             widget.setAttribute('data-stealth', String(isGlobalStealth));
             widget.setAttribute('data-acc', accBadgeLabel);
+            widget.setAttribute('data-broker', String(accDisp.activeBrokerKey || ''));
             widget.setAttribute('data-dark', String(Boolean(theme.isDark)));
 
             const darkCls = theme.isDark ? 'tv-dock-dark' : '';
+            const paperCls = accDisp.activeBrokerKey === 'paper' ? 'tv-dock-paper' : '';
             const tradeDisCls = tradeAvail.enabled ? '' : 'tv-dock-trade-disabled';
             const btnDisCls = tradeAvail.enabled ? '' : 'tv-dom-btn-disabled';
             const btnDisAttr = tradeAvail.enabled ? '' : 'disabled aria-disabled="true"';
@@ -1961,7 +1996,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const domBtn = (id, cls, side, q, label, aria, mkt = false) =>
                 `<button id="${id}" type="button" class="tv-dom-action-btn ${cls} ${btnDisCls}" ${btnDisAttr} data-side="${side}" data-quote="${q}"${mkt ? ' data-mode="market"' : ''} aria-label="${aria}"><span class="tv-dom-hold-fill"></span><span class="tv-dom-btn-label">${label}</span></button>`;
             widget.innerHTML = `
-                <div class="tv-dock-card ${darkCls} ${tradeDisCls}">
+                <div class="tv-dock-card ${darkCls} ${paperCls} ${tradeDisCls}" title="${!tradeAvail.enabled ? this._escHtml(tradeAvail.reason || '') : ''}">
                     <div class="tv-dom-matrix">
                         <div class="tv-dom-side-col tv-dom-col-sell">
                             ${domBtn('tv-native-btn-ask-sell', 'tv-dom-btn-sell tv-dom-btn-limit', 'SELL', 'ask', 'ASK LMT', 'Sell Limit at Ask')}
@@ -2676,20 +2711,27 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 `;
             };
 
+            const paperHtml = (window.PaperAccountsUI && typeof window.PaperAccountsUI.renderPopoverSection === 'function')
+                ? window.PaperAccountsUI.renderPopoverSection(pop, { cleanSym, isDark, border, cardBg, fg, muted, bg })
+                : '';
             pop.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid ${border};">
                     <div>
                         <div style="font-weight:800;font-size:12px;">Execution Account · ${this._escHtml(cleanSym)}</div>
-                        <div style="font-size:10px;color:${muted};">Click to switch here · ↗ Tab (or Ctrl/Cmd+Click) opens a new tab</div>
+                        <div style="font-size:10px;color:${muted};">Click to switch here · ↗ Tab opens a separate tab</div>
                     </div>
                     <button id="tv-acc-sw-close" type="button" style="background:none;border:none;color:${muted};font-size:13px;cursor:pointer;padding:0 3px;">✕</button>
                 </div>
+                ${paperHtml}
                 ${supported.length > 0 ? supported.map(it => renderRow(it, false)).join('') : `<div style="padding:12px;text-align:center;color:${muted};font-size:11px;">No connected MT5 accounts found.</div>`}
                 ${unsupported.length > 0 ? `<div style="font-size:9.5px;font-weight:700;color:${muted};margin:6px 0 4px;">Other accounts (no ${this._escHtml(cleanSym)})</div>${unsupported.map(it => renderRow(it, true)).join('')}` : ''}
                 <div style="margin-top:6px;padding-top:6px;border-top:1px solid ${border};display:flex;justify-content:flex-end;">
                     <button id="tv-acc-sw-manage" type="button" style="padding:4px 9px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:10.5px;font-weight:700;cursor:pointer;">⚙ Manage / Add Accounts…</button>
                 </div>
             `;
+            if (window.PaperAccountsUI && typeof window.PaperAccountsUI.bindPopoverEvents === 'function') {
+                window.PaperAccountsUI.bindPopoverEvents(pop);
+            }
 
             const closeBtn = pop.querySelector('#tv-acc-sw-close');
             if (closeBtn) closeBtn.onclick = () => { pop.style.display = 'none'; };
@@ -2733,6 +2775,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (btn.getAttribute('data-disabled') === '1') return;
                     pop.style.display = 'none';
                     if (!api || !targetId) return;
+                    if (window.TradingEngine && window.TradingEngine.activeBrokerMode === 'paper') {
+                        window.TradingEngine.setBrokerMode('auto');
+                    }
                     const chosen = items.find(x => String(x.account.id) === String(targetId));
                     if (!chosen) return;
                     const sameExchange = Boolean(curChartEx && chosen.exchange && curChartEx === chosen.exchange);
@@ -4561,11 +4606,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const activeBrokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(this.currentSymbol) : 'mt5';
             const activeMt5Acc = (activeBrokerKey === 'mt5' && window.MT5API) ? window.MT5API.getActiveAccount() : null;
             const multiAccCount = (activeBrokerKey === 'mt5' && window.MT5API && window.MT5API.multiAccountSelection) ? window.MT5API.multiAccountSelection.size : 0;
-            const accBadgeLabel = activeBrokerKey === 'mt5'
-                ? (multiAccCount > 1
-                    ? `Fleet ×${multiAccCount}`
-                    : (activeMt5Acc ? (activeMt5Acc.nickname || activeMt5Acc.broker || activeMt5Acc.server || `MT5 #${activeMt5Acc.login || ''}`).slice(0, 14) : 'MT5 Offline'))
-                : (isBrokerConnected ? activeBrokerKey.toUpperCase() : 'Offline');
+            const paperAcc = (activeBrokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getAccountById === 'function')
+                ? window.PaperTrading.getAccountById()
+                : null;
+            const paperScope = (activeBrokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getActiveScope === 'function')
+                ? window.PaperTrading.getActiveScope()
+                : 'main';
+            const accBadgeLabel = activeBrokerKey === 'paper'
+                ? `PAPER${paperScope === 'replay' ? '(RPL)' : ''} · ${((paperAcc && paperAcc.name) || 'Sim').slice(0, 12)}`
+                : (activeBrokerKey === 'mt5'
+                    ? (multiAccCount > 1
+                        ? `Fleet ×${multiAccCount}`
+                        : (activeMt5Acc ? (activeMt5Acc.nickname || activeMt5Acc.broker || activeMt5Acc.server || `MT5 #${activeMt5Acc.login || ''}`).slice(0, 14) : 'MT5 Offline'))
+                    : (isBrokerConnected ? activeBrokerKey.toUpperCase() : 'Offline'));
 
             let closedBalance = null;
             let brokerEquity = null;

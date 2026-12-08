@@ -79,6 +79,12 @@
                 paper: 'positions'
             };
             this.inspectedMt5AccountId = null;
+            this.inspectedPaperAccountId = null;
+            this.inspectedPaperScope = 'auto'; // 'auto' | 'main' | 'replay'
+            this.paperHistoryPage = 0;
+            this.paperLedgerPage = 0;
+            this.paperPagedHistory = null;
+            this.paperPagedLedger = null;
             this.symbolFilter = '';
             this.selectedSymbols = new Set();
             this.symbolPickerOpen = false;
@@ -1236,28 +1242,56 @@
             }
 
             const pt = window.PaperTrading;
-            const summary = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary() : {
+            const accountsRaw = (pt && typeof pt.getAccounts === 'function') ? pt.getAccounts() : [{ id: 'paper_default', name: 'Paper Simulator', currency: 'USD' }];
+            const tabActiveId = (pt && typeof pt.getTabAccountId === 'function') ? pt.getTabAccountId() : 'paper_default';
+            const targetId = (this.inspectedPaperAccountId && accountsRaw.some(a => a.id === this.inspectedPaperAccountId))
+                ? this.inspectedPaperAccountId
+                : tabActiveId;
+            const targetMeta = accountsRaw.find(a => a.id === targetId) || accountsRaw[0];
+            const effectiveScope = (this.inspectedPaperScope === 'main' || this.inspectedPaperScope === 'replay')
+                ? this.inspectedPaperScope
+                : ((pt && typeof pt.getActiveScope === 'function') ? pt.getActiveScope(targetId) : 'main');
+            const summary = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(targetId, effectiveScope) : {
                 balance: 100000, equity: 100000, floatingPnl: 0, usedMargin: 0, freeMargin: 100000, currency: 'USD'
             };
-            const positions = (pt && typeof pt.getPositions === 'function') ? pt.getPositions() : [];
-            const orders = (pt && typeof pt.getOrders === 'function') ? pt.getOrders() : [];
-            const history = (pt && typeof pt.getHistory === 'function') ? pt.getHistory() : [];
+            const positions = (pt && typeof pt.getPositions === 'function') ? pt.getPositions(targetId, effectiveScope) : [];
+            const orders = (pt && typeof pt.getOrders === 'function') ? pt.getOrders(targetId, effectiveScope) : [];
+            const history = (this.paperPagedHistory && this.paperPagedHistory.key === `${targetId}::${effectiveScope}::${this.paperHistoryPage}`)
+                ? this.paperPagedHistory.items
+                : ((pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : []);
+            const mappedAccounts = accountsRaw.map(a => {
+                const s = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(a.id) : { balance: a.initialBalance || 100000, equity: a.initialBalance || 100000 };
+                return {
+                    ...a,
+                    nickname: a.name || a.id,
+                    balance: s.balance,
+                    equity: s.equity,
+                    positions: (pt && typeof pt.getPositions === 'function') ? pt.getPositions(a.id) : [],
+                    orders: (pt && typeof pt.getOrders === 'function') ? pt.getOrders(a.id) : [],
+                    connected: true
+                };
+            });
+            const targetAccount = mappedAccounts.find(a => a.id === targetId) || mappedAccounts[0];
             const unrealizedPnl = positions.reduce((s, p) => s + Number(p.profit || 0), 0);
             const balance = Number(summary.balance || 0);
             const equity = positions.length > 0 ? (balance + unrealizedPnl) : Number(summary.equity || balance);
             const margin = Number(summary.usedMargin || 0);
             const freeMargin = Number(summary.freeMargin != null ? summary.freeMargin : Math.max(0, equity - margin));
+            const curCode = String((targetMeta && targetMeta.currency) || summary.currency || 'USD').toUpperCase();
+            const currencySym = curCode === 'INR' ? '₹' : (curCode === 'EUR' ? '€' : (curCode === 'GBP' ? '£' : (curCode === 'JPY' ? '¥' : '$')));
             return {
                 brokerKey: 'paper',
                 connected: true,
-                accounts: [{ id: 'paper_default', nickname: 'Paper Simulator', balance, equity, currency: summary.currency || 'USD', connected: true }],
-                targetAccount: { id: 'paper_default', nickname: 'Paper Simulator', currency: summary.currency || 'USD' },
-                activeAccountId: 'paper_default',
-                isInspectingOther: false,
+                accounts: mappedAccounts,
+                targetAccount,
+                activeAccountId: tabActiveId,
+                isInspectingOther: targetId !== tabActiveId,
+                paperScope: effectiveScope,
                 positions, orders, history,
+                totalHistoryCount: Number(summary.closedTradesCount || history.length || 0),
                 balance, equity, unrealizedPnl, margin, freeMargin,
                 marginPct: margin > 0 ? (equity / margin) * 100 : 100,
-                currencySym: summary.currency === 'INR' ? '₹' : '$'
+                currencySym
             };
         }
 
@@ -1573,16 +1607,18 @@
             const paperSnap = this.getBrokerSnapshot('paper');
             const paperCnt = paperSnap.positions.length + paperSnap.orders.length;
             const paperPnl = Number(paperSnap.unrealizedPnl || 0);
-            const paperPnlTxt = Math.abs(paperPnl) >= 0.005 ? ` (${fmtSignedMoney(paperPnl, '$')})` : '';
-            const paperEqTxt = `$${fmtNum(paperSnap.equity)}${paperPnlTxt}`;
-            const showPaperLive = Boolean(dock.activeTabId === 'paper' || paperCnt > 0);
+            const pSym = paperSnap.currencySym || '$';
+            const paperPnlTxt = Math.abs(paperPnl) >= 0.005 ? ` (${fmtSignedMoney(paperPnl, pSym)})` : '';
+            const paperEqTxt = `${pSym}${fmtNum(paperSnap.equity)}${paperPnlTxt}`;
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
             dock.updateTabLiveText('paper', {
                 liveText: showPaperLive ? paperEqTxt : '',
                 openLiveText: paperEqTxt,
                 closedLiveText: showPaperLive ? paperEqTxt : '',
-                liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : theme.text,
-                liveTitle: `Paper Trading · Equity ${paperEqTxt}`,
-                badge: paperCnt > 0 ? String(paperCnt) : ''
+                liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : (isTabPaper ? '#8b5cf6' : theme.text),
+                liveTitle: `Paper (${paperSnap.targetAccount?.name || 'Sim'}) · Equity ${paperEqTxt}`,
+                badge: paperCnt > 0 ? String(paperCnt) : (isTabPaper ? 'TAB' : '')
             });
 
             if (!this._syncingAvailability && typeof dock.syncActiveTabForAvailability === 'function') {
@@ -2215,10 +2251,20 @@
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'paper') {
+                const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode() && targetId === snap.activeAccountId);
+                const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
+                    ? `<button type="button" class="tv-bp-btn tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger" style="background:${snap.paperScope === 'replay' ? 'rgba(139,92,246,0.18)' : 'transparent'};color:${snap.paperScope === 'replay' ? '#a78bfa' : theme.text};border-color:${snap.paperScope === 'replay' ? '#7c3aed' : theme.border};">${snap.paperScope === 'replay' ? 'Replay Sub-Ledger' : 'Live Ledger'}</button>`
+                    : '';
                 controlsRight = `
-                    <input class="tv-bp-paper-dep-in" type="number" min="1" placeholder="+Deposit $" style="width:86px;height:26px;padding:0 7px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:11px;">
-                    <button type="button" class="tv-bp-btn tv-bp-paper-dep" style="background:${theme.accent};color:#fff;">Deposit</button>
-                    <button type="button" class="tv-bp-btn tv-bp-paper-reset" style="background:transparent;color:${theme.text};border-color:${theme.border};">Reset</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-tablock" style="background:${isTabPaper ? '#7c3aed' : 'rgba(124,58,237,0.12)'};color:${isTabPaper ? '#fff' : '#a78bfa'};border-color:#7c3aed;" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? '✓ Tab Paper ON' : 'Use Tab Here'}</button>
+                    ${scopeBtnHtml}
+                    <button type="button" class="tv-bp-btn tv-bp-paper-new" style="background:transparent;color:${theme.text};border-color:${theme.border};">+ New</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-edit" style="background:transparent;color:${theme.text};border-color:${theme.border};">⚙ Rules</button>
+                    <input class="tv-bp-paper-dep-in" type="number" step="100" placeholder="Amount" style="width:74px;height:26px;padding:0 6px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:11px;">
+                    <button type="button" class="tv-bp-btn tv-bp-paper-dep" style="background:#089981;color:#fff;" title="Add funds">+Add</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-wdr" style="background:rgba(245,158,11,0.14);color:#f59e0b;border-color:rgba(245,158,11,0.4);" title="Remove funds">−Sub</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-reset" style="background:transparent;color:${theme.text};border-color:${theme.border};" title="Reset balance to initial amount">Reset</button>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-wipe" style="background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);" title="Clean wipe all trades & history preserving account settings">Clean</button>
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'fyers') {
@@ -2578,7 +2624,8 @@
                     ? [
                         { id: 'positions', label: `Positions (${snap.positions.length})` },
                         { id: 'orders', label: `Orders (${snap.orders.length})` },
-                        { id: 'history', label: `History (${snap.history.length})` },
+                        { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
+                        { id: 'ledger', label: 'Ledger' },
                         { id: 'activity', label: 'Activity' }
                     ]
                     : [{ id: 'positions', label: 'Session & Accounts' }]);
@@ -2606,6 +2653,28 @@
                     ` : ''}
                     ${this._histChartHighlightIds.length > 0 ? `<button type="button" class="tv-bp-btn tv-bp-hist-clear-hl" style="background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);" title="Remove trade highlight from chart">✕ Clear Mark</button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-load-history" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};" title="Sync latest deals from MT5">↻ Sync</button>
+                `;
+            } else if ((activeSub === 'history' || activeSub === 'ledger') && brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
+                const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
+                const pScope = snap.paperScope || 'main';
+                const isLed = activeSub === 'ledger';
+                const pageIdx = isLed ? (this.paperLedgerPage || 0) : (this.paperHistoryPage || 0);
+                const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
+                const wantKey = `${targetId}::${pScope}::${pageIdx}`;
+                if (!cacheObj || cacheObj.key !== wantKey) {
+                    const fn = isLed ? window.PaperTrading.queryLedgerPaged : window.PaperTrading.queryHistoryPaged;
+                    fn.call(window.PaperTrading, pageIdx, 100, targetId, pScope).then((res) => {
+                        if (isLed) this.paperPagedLedger = { key: wantKey, ...res };
+                        else this.paperPagedHistory = { key: wantKey, ...res };
+                        this.renderOrPatch('paper', true);
+                    }).catch(() => {});
+                }
+                const tot = cacheObj ? Number(cacheObj.totalCount || 0) : Number(snap.totalHistoryCount || 0);
+                const maxPg = Math.max(0, Math.ceil(tot / 100) - 1);
+                historyControlsHtml = `
+                    <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="background:${theme.bg};color:${theme.text};border-color:${theme.border};">‹ Prev</button>
+                    <span style="font-size:11px;color:${theme.muted};font-variant-numeric:tabular-nums;">Page ${pageIdx + 1}/${maxPg + 1} (${tot})</span>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="background:${theme.bg};color:${theme.text};border-color:${theme.border};">Next ›</button>
                 `;
             }
 
@@ -3225,7 +3294,39 @@
                                         <td style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>
                                         <td style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</td>
                                         <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(prof, snap.currencySym)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(this.formatHistoryTime(h.closeTime || h.time, snap, h))}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(this.formatHistoryTime(h.closeTime || h.close_ts || h.close_time || h.time, snap, h))}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            if (activeSub === 'ledger' && brokerKey === 'paper') {
+                const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
+                const pScope = snap.paperScope || 'main';
+                const pgData = (this.paperPagedLedger && this.paperPagedLedger.key === `${targetId}::${pScope}::${this.paperLedgerPage || 0}`)
+                    ? this.paperPagedLedger.items
+                    : [];
+                if (!pgData || !pgData.length) {
+                    return `<div style="padding:28px;text-align:center;color:${theme.muted};">No ledger entries recorded for this scope yet.</div>`;
+                }
+                return `
+                    <table class="tv-bp-table">
+                        <thead><tr>
+                            <th style="${thStyle}">Time</th><th style="${thStyle}">Type</th><th style="${thStyle}">Amount</th><th style="${thStyle}">Balance After</th><th style="${thStyle}">Note</th>
+                        </tr></thead>
+                        <tbody>
+                            ${pgData.map((l) => {
+                                const amt = Number(l.amount || 0);
+                                return `
+                                    <tr>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(this.formatHistoryTime(l.ts || l.time, snap))}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(String(l.kind || 'entry').toUpperCase())}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${amt >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(amt, snap.currencySym)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-weight:700;">${snap.currencySym}${fmtNum(l.balanceAfter || 0)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(l.note || '—')}</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -3872,6 +3973,17 @@
                                 window.MT5API.fetchOrders(id)
                             ]).then(() => this.scheduleRefresh('mt5'));
                         }
+                    } else if (brokerKey === 'paper') {
+                        this.inspectedPaperAccountId = id;
+                        this.paperHistoryPage = 0;
+                        this.paperLedgerPage = 0;
+                        this.paperPagedHistory = null;
+                        this.paperPagedLedger = null;
+                        if (window.PaperTrading && typeof window.PaperTrading.hydrateScope === 'function') {
+                            window.PaperTrading.hydrateScope(id);
+                        }
+                        this.renderOrPatch('paper', true);
+                        this.syncBadgesToDock();
                     } else if (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.setActiveAccount === 'function') {
                         await window.FyersAPI.setActiveAccount(id);
                         this.renderOrPatch('fyers', true);
@@ -4190,27 +4302,122 @@
                 };
             });
 
-            const depBtn = slot.querySelector('.tv-bp-paper-dep');
-            const depIn = slot.querySelector('.tv-bp-paper-dep-in');
-            if (depBtn && depIn && window.PaperTrading) {
-                depBtn.onclick = () => {
-                    const amt = parseFloat(depIn.value);
-                    if (amt > 0) {
-                        window.PaperTrading.setBalance((window.PaperTrading.state.balance || 100000) + amt);
-                        if (ui) ui.logActivity('Paper Deposit', `Deposited $${amt.toFixed(2)}`);
-                        this.renderOrPatch('paper', true);
+            const targetPaperId = (snap && snap.targetAccount && snap.targetAccount.id) ? snap.targetAccount.id : (window.PaperTrading ? window.PaperTrading.getTabAccountId() : 'paper_default');
+            const targetPaperScope = (snap && snap.paperScope) ? snap.paperScope : 'main';
+            const getPaperAmt = () => Math.abs(parseFloat(slot.querySelector('.tv-bp-paper-dep-in')?.value || '0'));
+
+            const tabLockBtn = slot.querySelector('.tv-bp-paper-tablock');
+            if (tabLockBtn && window.TradingEngine) {
+                tabLockBtn.onclick = () => {
+                    const isSameActive = Boolean(window.PaperTrading?.isTabPaperMode?.() && window.PaperTrading.getTabAccountId() === targetPaperId);
+                    if (isSameActive) {
+                        window.TradingEngine.setBrokerMode('auto');
+                        window.FyersAPI?.showToast?.('Returned this tab to Live Broker execution', 'success');
+                    } else {
+                        if (window.PaperTrading?.selectTabAccount) window.PaperTrading.selectTabAccount(targetPaperId, true);
+                        window.TradingEngine.setBrokerMode('paper', targetPaperId);
+                        window.FyersAPI?.showToast?.(`Tab locked to Paper (${snap.targetAccount?.name || targetPaperId})`, 'info');
                     }
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            }
+
+            const scopeBtn = slot.querySelector('.tv-bp-paper-scope');
+            if (scopeBtn) {
+                scopeBtn.onclick = () => {
+                    this.inspectedPaperScope = scopeBtn.getAttribute('data-scope') || 'main';
+                    this.paperHistoryPage = 0;
+                    this.paperLedgerPage = 0;
+                    this.paperPagedHistory = null;
+                    this.paperPagedLedger = null;
+                    window.PaperTrading?.hydrateScope?.(targetPaperId, this.inspectedPaperScope);
+                    this.renderOrPatch('paper', true);
+                };
+            }
+
+            const newAccBtn = slot.querySelector('.tv-bp-paper-new');
+            if (newAccBtn) newAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(null);
+
+            const editAccBtn = slot.querySelector('.tv-bp-paper-edit');
+            if (editAccBtn) editAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(targetPaperId);
+
+            const depBtn = slot.querySelector('.tv-bp-paper-dep');
+            if (depBtn && window.PaperTrading) {
+                depBtn.onclick = () => {
+                    const amt = getPaperAmt();
+                    if (!(amt > 0)) return;
+                    if (typeof window.PaperTrading.adjustBalance === 'function') {
+                        window.PaperTrading.adjustBalance(amt, targetPaperId, targetPaperScope, 'Dock Deposit');
+                    } else {
+                        window.PaperTrading.setBalance((window.PaperTrading.state.balance || 100000) + amt);
+                    }
+                    if (ui) ui.logActivity('Paper Deposit', `+${snap.currencySym}${amt.toFixed(2)}`);
+                    this.paperPagedLedger = null;
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            }
+
+            const wdrBtn = slot.querySelector('.tv-bp-paper-wdr');
+            if (wdrBtn && window.PaperTrading) {
+                wdrBtn.onclick = () => {
+                    const amt = getPaperAmt();
+                    if (!(amt > 0)) return;
+                    if (typeof window.PaperTrading.adjustBalance === 'function') {
+                        window.PaperTrading.adjustBalance(-amt, targetPaperId, targetPaperScope, 'Dock Withdrawal');
+                    } else {
+                        window.PaperTrading.setBalance(Math.max(0, (window.PaperTrading.state.balance || 0) - amt));
+                    }
+                    if (ui) ui.logActivity('Paper Withdraw', `−${snap.currencySym}${amt.toFixed(2)}`);
+                    this.paperPagedLedger = null;
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
                 };
             }
 
             const resetBtn = slot.querySelector('.tv-bp-paper-reset');
             if (resetBtn && window.PaperTrading) {
                 resetBtn.onclick = () => {
-                    window.PaperTrading.reset();
+                    window.PaperTrading.resetAccount(null, targetPaperId, targetPaperScope);
+                    this.paperPagedLedger = null;
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
                 };
             }
+
+            const wipeBtn = slot.querySelector('.tv-bp-paper-wipe');
+            if (wipeBtn && window.PaperTrading) {
+                wipeBtn.onclick = async () => {
+                    if (!confirm(`Clean Wipe "${snap.targetAccount?.name || targetPaperId}" (${targetPaperScope})?\nAll open trades, orders & historical trades will be cleared while preserving the exact same account details.`)) return;
+                    if (typeof window.PaperTrading.cleanWipeAccount === 'function') {
+                        await window.PaperTrading.cleanWipeAccount(targetPaperId, targetPaperScope);
+                    } else {
+                        window.PaperTrading.resetAccount();
+                    }
+                    this.paperHistoryPage = 0;
+                    this.paperLedgerPage = 0;
+                    this.paperPagedHistory = null;
+                    this.paperPagedLedger = null;
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            }
+
+            slot.querySelectorAll('.tv-bp-paper-page').forEach((pBtn) => {
+                pBtn.onclick = () => {
+                    const dir = Number(pBtn.getAttribute('data-dir') || 0);
+                    const kind = pBtn.getAttribute('data-kind') || 'history';
+                    if (kind === 'ledger') {
+                        this.paperLedgerPage = Math.max(0, (this.paperLedgerPage || 0) + dir);
+                        this.paperPagedLedger = null;
+                    } else {
+                        this.paperHistoryPage = Math.max(0, (this.paperHistoryPage || 0) + dir);
+                        this.paperPagedHistory = null;
+                    }
+                    this.renderOrPatch('paper', true);
+                };
+            });
 
             slot.querySelectorAll('.tv-bp-pos-row, .tv-bp-ord-row').forEach((row) => {
                 const tAttr = row.getAttribute('data-ticket');

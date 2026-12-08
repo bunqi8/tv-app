@@ -1719,6 +1719,25 @@ const Datafeed = {
 
     getBars: async (symbolInfo, resolution, periodParams, onHistoryCallback, onErrorCallback) => {
         let { from, to, countBack, firstDataRequest } = periodParams;
+        const _rb = window.TVBarReplayBridge;
+        const _isReplaying = Boolean(_rb && typeof _rb.isCuttingHistory === 'function' && _rb.isCuttingHistory(symbolInfo));
+        if (_isReplaying) {
+            const cutSec = Number(_rb.getCutoffSec() || 0);
+            const cutMs = cutSec * 1000;
+            if (cutSec > 0) {
+                to = Math.min(Number(to || cutSec), cutSec);
+                if (from && Number(from) > cutSec) {
+                    setTimeout(() => onHistoryCallback([], { noData: true }), 0);
+                    return;
+                }
+            }
+            const _origHistCb = onHistoryCallback;
+            onHistoryCallback = (resBars, meta) => {
+                const filtered = (Array.isArray(resBars) && cutMs > 0) ? resBars.filter(b => b && Number(b.time) <= cutMs) : resBars;
+                if (typeof _rb.onCutBarsDelivered === 'function') _rb.onCutBarsDelivered(symbolInfo, resolution, filtered);
+                return _origHistCb(filtered, meta);
+            };
+        }
         const rawFrom = from;
         const rawTo = to;
         countBack = countBack || 300;
@@ -1732,7 +1751,7 @@ const Datafeed = {
         if (!window._barsCache) window._barsCache = {};
 
         // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
-        if (firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length > 0) {
+        if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length > 0) {
             let cachedBars = window._barsCache[generalCacheKey];
             const maxAllowedTime = Date.now() + 300000;
             cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
@@ -2491,6 +2510,11 @@ const Datafeed = {
     subscribeBars: (symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) => {
         DFLog.info('subscribeBars', `UID: ${subscriberUID}`);
         window._tvResetCache = onResetCacheNeededCallback;
+        if (window.TVBarReplayBridge && typeof window.TVBarReplayBridge.onSubscribe === 'function') {
+            if (window.TVBarReplayBridge.onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback)) {
+                return;
+            }
+        }
 
         // MT5 Live Real-Time Subscription Hook
         const isMt5Sub = (symbolInfo.exchange && symbolInfo.exchange.includes('MT5')) ||
@@ -2963,6 +2987,9 @@ const Datafeed = {
 
     unsubscribeBars: (subscriberUID) => {
         DFLog.info('unsubscribeBars', `UID: ${subscriberUID}`);
+        if (window.TVBarReplayBridge && typeof window.TVBarReplayBridge.onUnsubscribe === 'function') {
+            window.TVBarReplayBridge.onUnsubscribe(subscriberUID);
+        }
         if (window._mt5Subscribers && window._mt5Subscribers.has(subscriberUID)) {
             const sub = window._mt5Subscribers.get(subscriberUID);
             const cb = (sub && sub.cb) ? sub.cb : sub;

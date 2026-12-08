@@ -1,0 +1,1837 @@
+/**
+ * Multi-Account Paper Trading Engine + IndexedDB History/Ledger Store + Account Manager UI
+ * Lazy-loaded immediately in Wave 2 (zero <head> boot-budget impact).
+ * Scales cleanly to 100,000+ backtest trades (1m 1990 -> now) using IndexedDB + paginated cursors,
+ * while keeping tab Paper-Mode locks isolated per browser tab (sessionStorage).
+ */
+(function (window) {
+    'use strict';
+    if (window.__tvPaperAccountsLoaded) return;
+    window.__tvPaperAccountsLoaded = true;
+
+    const DB_NAME = 'tv_paper_trading_db';
+    const DB_VERSION = 1;
+    const META_KEY = 'tv_paper_meta_v2';
+    const LEGACY_KEY = 'tv_paper_trading_account_v1';
+    const HOT_CACHE_KEY = 'tv_paper_hot_v2';
+    const TAB_MODE_KEY = 'tv_tab_paper_mode';
+    const TAB_ACC_KEY = 'tv_tab_paper_account_id';
+    const SYNC_CHANNEL = 'tv_paper_sync_v1';
+
+    function cleanSym(sym) {
+        return String(sym || '').split(':').pop().toUpperCase().trim();
+    }
+
+    function escHtml(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function currencySymbol(cur) {
+        const c = String(cur || 'USD').toUpperCase();
+        if (c === 'INR') return '₹';
+        if (c === 'EUR') return '€';
+        if (c === 'GBP') return '£';
+        if (c === 'JPY') return '¥';
+        return '$';
+    }
+
+    function fmtMoney(val, cur = 'USD') {
+        const n = Number(val || 0);
+        const sym = currencySymbol(cur);
+        return `${sym}${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function wildcardMatch(pattern, fullSymbol) {
+        const p = String(pattern || '').toUpperCase().trim();
+        if (!p || p === '*' || p === 'ALL') return true;
+        const full = String(fullSymbol || '').toUpperCase().trim();
+        const shortSym = cleanSym(full);
+        if (p === full || p === shortSym) return true;
+        const rx = new RegExp('^' + p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i');
+        return rx.test(full) || rx.test(shortSym);
+    }
+
+    // =========================================================
+    // IndexedDB Wrapper for Unlimited Backtest Scale
+    // =========================================================
+    class PaperIndexedDB {
+        constructor() {
+            this.dbPromise = null;
+        }
+
+        open() {
+            if (this.dbPromise) return this.dbPromise;
+            this.dbPromise = new Promise((resolve) => {
+                if (typeof indexedDB === 'undefined') {
+                    resolve(null);
+                    return;
+                }
+                let done = false;
+                const finish = (res) => { if (!done) { done = true; resolve(res); } };
+                const timer = setTimeout(() => finish(null), 1500);
+                try {
+                    const req = indexedDB.open(DB_NAME, DB_VERSION);
+                    req.onupgradeneeded = () => {
+                        const db = req.result;
+                        if (!db.objectStoreNames.contains('open_state')) {
+                            db.createObjectStore('open_state', { keyPath: 'scopeKey' });
+                        }
+                        if (!db.objectStoreNames.contains('history')) {
+                            const h = db.createObjectStore('history', { keyPath: 'id', autoIncrement: true });
+                            h.createIndex('by_scope', ['accountId', 'scope'], { unique: false });
+                            h.createIndex('by_scope_time', ['accountId', 'scope', 'close_ts'], { unique: false });
+                        }
+                        if (!db.objectStoreNames.contains('ledger')) {
+                            const l = db.createObjectStore('ledger', { keyPath: 'id', autoIncrement: true });
+                            l.createIndex('by_scope', ['accountId', 'scope'], { unique: false });
+                            l.createIndex('by_scope_ts', ['accountId', 'scope', 'ts'], { unique: false });
+                        }
+                    };
+                    req.onsuccess = () => { clearTimeout(timer); finish(req.result || null); };
+                    req.onerror = req.onblocked = () => { clearTimeout(timer); finish(null); };
+                } catch (_) {
+                    clearTimeout(timer);
+                    finish(null);
+                }
+            });
+            return this.dbPromise;
+        }
+
+        async getOpenState(scopeKey) {
+            const db = await this.open();
+            if (!db) return null;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('open_state', 'readonly');
+                    const rq = tx.objectStore('open_state').get(scopeKey);
+                    rq.onsuccess = () => resolve(rq.result || null);
+                    rq.onerror = () => resolve(null);
+                } catch (_) { resolve(null); }
+            });
+        }
+
+        async putOpenState(record) {
+            const db = await this.open();
+            if (!db || !record) return false;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('open_state', 'readwrite');
+                    tx.objectStore('open_state').put(record);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (_) { resolve(false); }
+            });
+        }
+
+        async addHistory(row) {
+            const db = await this.open();
+            if (!db) return null;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('history', 'readwrite');
+                    const rq = tx.objectStore('history').add(row);
+                    rq.onsuccess = () => resolve(rq.result);
+                    rq.onerror = () => resolve(null);
+                } catch (_) { resolve(null); }
+            });
+        }
+
+        async bulkAddHistory(rows) {
+            const db = await this.open();
+            if (!db || !rows || !rows.length) return false;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('history', 'readwrite');
+                    const st = tx.objectStore('history');
+                    for (const r of rows) st.add(r);
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (_) { resolve(false); }
+            });
+        }
+
+        async addLedger(row) {
+            const db = await this.open();
+            if (!db) return null;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('ledger', 'readwrite');
+                    const rq = tx.objectStore('ledger').add(row);
+                    rq.onsuccess = () => resolve(rq.result);
+                    rq.onerror = () => resolve(null);
+                } catch (_) { resolve(null); }
+            });
+        }
+
+        async queryPaged(storeName, accountId, scope, page = 0, pageSize = 100) {
+            const db = await this.open();
+            if (!db) return { totalCount: 0, items: [], page, pageSize };
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const idxName = storeName === 'history' ? 'by_scope_time' : 'by_scope_ts';
+                    const idx = tx.objectStore(storeName).index(idxName);
+                    const range = IDBKeyRange.bound([accountId, scope, -Infinity], [accountId, scope, Infinity]);
+                    let totalCount = 0;
+                    const items = [];
+                    const countReq = idx.count(range);
+                    countReq.onsuccess = () => { totalCount = Number(countReq.result || 0); };
+                    const curReq = idx.openCursor(range, 'prev');
+                    let skipped = false;
+                    const skipCount = Math.max(0, page * pageSize);
+                    curReq.onsuccess = () => {
+                        const cursor = curReq.result;
+                        if (!cursor) {
+                            resolve({ totalCount, items, page, pageSize });
+                            return;
+                        }
+                        if (!skipped && skipCount > 0) {
+                            skipped = true;
+                            cursor.advance(skipCount);
+                            return;
+                        }
+                        items.push(cursor.value);
+                        if (items.length >= pageSize) {
+                            resolve({ totalCount, items, page, pageSize });
+                            return;
+                        }
+                        cursor.continue();
+                    };
+                    curReq.onerror = () => resolve({ totalCount, items, page, pageSize });
+                } catch (_) {
+                    resolve({ totalCount: 0, items: [], page, pageSize });
+                }
+            });
+        }
+
+        async getAllForScope(storeName, accountId, scope, limit = 5000) {
+            const db = await this.open();
+            if (!db) return [];
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const idxName = storeName === 'history' ? 'by_scope_time' : 'by_scope_ts';
+                    const idx = tx.objectStore(storeName).index(idxName);
+                    const range = IDBKeyRange.bound([accountId, scope, -Infinity], [accountId, scope, Infinity]);
+                    const out = [];
+                    const curReq = idx.openCursor(range, 'prev');
+                    curReq.onsuccess = () => {
+                        const cursor = curReq.result;
+                        if (!cursor || out.length >= limit) { resolve(out); return; }
+                        out.push(cursor.value);
+                        cursor.continue();
+                    };
+                    curReq.onerror = () => resolve(out);
+                } catch (_) { resolve([]); }
+            });
+        }
+
+        async deleteScopeRows(storeName, accountId, scope) {
+            const db = await this.open();
+            if (!db) return false;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    const idx = tx.objectStore(storeName).index('by_scope');
+                    const range = IDBKeyRange.only([accountId, scope]);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const cursor = curReq.result;
+                        if (!cursor) return;
+                        cursor.delete();
+                        cursor.continue();
+                    };
+                    tx.oncomplete = () => resolve(true);
+                    tx.onerror = () => resolve(false);
+                } catch (_) { resolve(false); }
+            });
+        }
+
+        async deleteAfterTs(accountId, scope, cutoffMs) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                let removed = 0;
+                try {
+                    const tx = db.transaction('history', 'readwrite');
+                    const idx = tx.objectStore('history').index('by_scope_time');
+                    const range = IDBKeyRange.bound([accountId, scope, cutoffMs], [accountId, scope, Infinity], true, false);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) return;
+                        c.delete();
+                        removed++;
+                        c.continue();
+                    };
+                    tx.oncomplete = () => resolve(removed);
+                    tx.onerror = () => resolve(removed);
+                } catch (_) { resolve(removed); }
+            });
+        }
+
+        async countHistoryAfterTs(accountId, scope, cutoffMs) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                try {
+                    const tx = db.transaction('history', 'readonly');
+                    const idx = tx.objectStore('history').index('by_scope_time');
+                    const range = IDBKeyRange.bound([accountId, scope, cutoffMs], [accountId, scope, Infinity], true, false);
+                    const rq = idx.count(range);
+                    rq.onsuccess = () => resolve(Number(rq.result || 0));
+                    rq.onerror = () => resolve(0);
+                } catch (_) { resolve(0); }
+            });
+        }
+
+        async deleteAccountAll(accountId) {
+            const db = await this.open();
+            if (!db) return false;
+            await Promise.all([
+                this.deleteScopeRows('history', accountId, 'main'),
+                this.deleteScopeRows('history', accountId, 'replay'),
+                this.deleteScopeRows('ledger', accountId, 'main'),
+                this.deleteScopeRows('ledger', accountId, 'replay'),
+                new Promise((resolve) => {
+                    try {
+                        const tx = db.transaction('open_state', 'readwrite');
+                        const st = tx.objectStore('open_state');
+                        st.delete(`${accountId}::main`);
+                        st.delete(`${accountId}::replay`);
+                        tx.oncomplete = () => resolve(true);
+                        tx.onerror = () => resolve(false);
+                    } catch (_) { resolve(false); }
+                })
+            ]);
+            return true;
+        }
+
+        async computeStats(accountId, scope) {
+            const db = await this.open();
+            if (!db) return { totalTrades: 0, wins: 0, losses: 0, netProfit: 0, grossProfit: 0, grossLoss: 0, maxDrawdown: 0 };
+            return new Promise((resolve) => {
+                const stats = { totalTrades: 0, wins: 0, losses: 0, netProfit: 0, grossProfit: 0, grossLoss: 0, maxDrawdown: 0 };
+                try {
+                    const tx = db.transaction('history', 'readonly');
+                    const idx = tx.objectStore('history').index('by_scope_time');
+                    const range = IDBKeyRange.bound([accountId, scope, -Infinity], [accountId, scope, Infinity]);
+                    let running = 0;
+                    let peak = 0;
+                    const curReq = idx.openCursor(range, 'next');
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) {
+                            stats.netProfit = Math.round(stats.netProfit * 100) / 100;
+                            stats.grossProfit = Math.round(stats.grossProfit * 100) / 100;
+                            stats.grossLoss = Math.round(stats.grossLoss * 100) / 100;
+                            stats.maxDrawdown = Math.round(stats.maxDrawdown * 100) / 100;
+                            resolve(stats);
+                            return;
+                        }
+                        const p = Number(c.value.profit || 0);
+                        stats.totalTrades++;
+                        stats.netProfit += p;
+                        if (p >= 0) {
+                            stats.wins++;
+                            stats.grossProfit += p;
+                        } else {
+                            stats.losses++;
+                            stats.grossLoss += Math.abs(p);
+                        }
+                        running += p;
+                        if (running > peak) peak = running;
+                        const dd = peak - running;
+                        if (dd > stats.maxDrawdown) stats.maxDrawdown = dd;
+                        c.continue();
+                    };
+                    curReq.onerror = () => resolve(stats);
+                } catch (_) { resolve(stats); }
+            });
+        }
+    }
+
+    const dbStore = new PaperIndexedDB();
+
+    // =========================================================
+    // Upgrade / Hydrate window.PaperTrading with Multi-Account + IDB
+    // =========================================================
+    const engine = window.PaperTrading;
+    if (!engine) return;
+
+    const bc = (typeof BroadcastChannel !== 'undefined') ? new BroadcastChannel(SYNC_CHANNEL) : null;
+
+    function createDefaultAccountMeta(overrides = {}) {
+        const now = Date.now();
+        return Object.assign({
+            id: overrides.id || `paper_${now}_${Math.random().toString(36).slice(2, 6)}`,
+            name: 'Paper Simulator',
+            currency: 'USD',
+            initialBalance: 100000,
+            leverage: 100,
+            commissionPerLot: 0,
+            spreadPips: 0,
+            replayPermission: 'forward_only', // 'forward_only' | 'replay_dedicated' | 'both_isolated'
+            tickerMode: 'all', // 'all' | 'whitelist'
+            allowedTickers: [],
+            customSpecs: {},
+            createdAt: now,
+            updatedAt: now
+        }, overrides);
+    }
+
+    function readMetaRegistry() {
+        try {
+            const raw = localStorage.getItem(META_KEY);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && Array.isArray(parsed.accounts) && parsed.accounts.length > 0) {
+                    return parsed;
+                }
+            }
+        } catch (_) {}
+        const def = createDefaultAccountMeta({ id: 'paper_default', name: 'Paper Simulator' });
+        return { accounts: [def], defaultAccountId: 'paper_default' };
+    }
+
+    function writeMetaRegistry(meta) {
+        try {
+            localStorage.setItem(META_KEY, JSON.stringify(meta));
+        } catch (_) {}
+    }
+
+    function readHotCache() {
+        try {
+            return JSON.parse(localStorage.getItem(HOT_CACHE_KEY) || '{}') || {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function writeHotCache(cache) {
+        try {
+            localStorage.setItem(HOT_CACHE_KEY, JSON.stringify(cache));
+        } catch (_) {}
+    }
+
+    // Attach enhanced state onto the singleton engine
+    engine._db = dbStore;
+    engine._meta = readMetaRegistry();
+    engine._hotCache = readHotCache();
+    engine._historyMemCache = new Map(); // scopeKey -> recent <= 500 items for synchronous getHistory() callers
+    engine._dynRulesMap = new Map();
+    engine._stealthTargetsMap = new Map();
+    engine._statsCache = new Map();
+    engine._hydratedScopes = new Set();
+    engine._scopeMutationSeq = new Map();
+
+    // Sync initial URL query params for per-tab mode
+    try {
+        const qp = new URLSearchParams(window.location.search || '');
+        const urlPaperAcc = qp.get('paper_account');
+        const urlPaperMode = qp.get('paper');
+        if (urlPaperAcc && engine._meta.accounts.some(a => a.id === urlPaperAcc)) {
+            sessionStorage.setItem(TAB_ACC_KEY, urlPaperAcc);
+            sessionStorage.setItem(TAB_MODE_KEY, '1');
+        } else if (urlPaperMode === '1' || urlPaperMode === 'true') {
+            sessionStorage.setItem(TAB_MODE_KEY, '1');
+        }
+    } catch (_) {}
+
+    engine.isTabPaperMode = function () {
+        try {
+            if (sessionStorage.getItem(TAB_MODE_KEY) === '1') return true;
+        } catch (_) {}
+        return Boolean(window.TradingEngine && window.TradingEngine.activeBrokerMode === 'paper');
+    };
+
+    engine.getTabAccountId = function () {
+        try {
+            const sid = sessionStorage.getItem(TAB_ACC_KEY);
+            if (sid && this._meta.accounts.some(a => a.id === sid)) return sid;
+        } catch (_) {}
+        return (this._meta.defaultAccountId && this._meta.accounts.some(a => a.id === this._meta.defaultAccountId))
+            ? this._meta.defaultAccountId
+            : (this._meta.accounts[0] ? this._meta.accounts[0].id : 'paper_default');
+    };
+
+    engine.setTabPaperMode = function (enabled, accountId = null) {
+        try {
+            if (enabled) {
+                sessionStorage.setItem(TAB_MODE_KEY, '1');
+                if (accountId && this._meta.accounts.some(a => a.id === accountId)) {
+                    sessionStorage.setItem(TAB_ACC_KEY, accountId);
+                } else if (!sessionStorage.getItem(TAB_ACC_KEY)) {
+                    sessionStorage.setItem(TAB_ACC_KEY, this.getTabAccountId());
+                }
+            } else {
+                sessionStorage.removeItem(TAB_MODE_KEY);
+            }
+        } catch (_) {}
+        this._syncEngineActiveState();
+        this.notifyListeners();
+        if (window.TradingEngine) {
+            window.TradingEngine.activeBrokerMode = enabled ? 'paper' : (localStorage.getItem('tv_trading_broker_mode') || 'auto');
+            if (window.TradingEngine.activeBrokerMode === 'paper' && !enabled) window.TradingEngine.activeBrokerMode = 'auto';
+            window.TradingEngine.notifyPositionListeners();
+        }
+        if (window.TradeUIInstance) {
+            window.TradeUIInstance.detectSymbolChange?.();
+            window.TradeUIInstance.clearAllNativeChartLines?.();
+            window.TradeUIInstance.syncNativeChartLines?.();
+            window.TradeUIInstance.renderOnChartWidget?.();
+            window.TradeUIInstance.renderHeader?.();
+            if (window.TradeUIInstance.isOrderTicketOpen) window.TradeUIInstance.renderSideOrderTicket?.();
+        }
+        if (window.TVBrokerPanel && typeof window.TVBrokerPanel.renderAll === 'function') {
+            window.TVBrokerPanel.syncBadgesToDock?.();
+            window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        }
+    };
+
+    engine.selectTabAccount = function (accountId, enablePaperMode = false) {
+        if (!accountId || !this._meta.accounts.some(a => a.id === accountId)) return false;
+        try {
+            sessionStorage.setItem(TAB_ACC_KEY, accountId);
+            if (enablePaperMode) sessionStorage.setItem(TAB_MODE_KEY, '1');
+        } catch (_) {}
+        this.hydrateScope(accountId, this.getActiveScope(accountId));
+        this._syncEngineActiveState();
+        if (enablePaperMode && window.TradingEngine) {
+            window.TradingEngine.activeBrokerMode = 'paper';
+            window.TradingEngine.notifyPositionListeners();
+        }
+        this.notifyListeners();
+        if (window.TradeUIInstance) {
+            window.TradeUIInstance.clearAllNativeChartLines?.();
+            window.TradeUIInstance.syncNativeChartLines?.();
+            window.TradeUIInstance.renderOnChartWidget?.();
+            window.TradeUIInstance.renderHeader?.();
+        }
+        if (window.TVBrokerPanel) {
+            window.TVBrokerPanel.syncBadgesToDock?.();
+            window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        }
+        return true;
+    };
+
+    engine.getAccounts = function () {
+        return (this._meta.accounts || []).map(a => ({ ...a }));
+    };
+
+    engine.getAccountById = function (accountId = null) {
+        const id = accountId || this.getTabAccountId();
+        return (this._meta.accounts || []).find(a => a.id === id) || (this._meta.accounts || [])[0];
+    };
+
+    engine.getActiveScope = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return 'main';
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        if (isReplay && acc.replayPermission === 'both_isolated') {
+            return 'replay';
+        }
+        return 'main';
+    };
+
+    engine._scopeKey = function (accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return `${accId}::${sc}`;
+    };
+
+    engine._ensureScopeHot = function (accountId, scope) {
+        const key = `${accountId}::${scope}`;
+        const acc = this.getAccountById(accountId) || createDefaultAccountMeta({ id: accountId });
+        if (!this._hotCache[key]) {
+            this._hotCache[key] = {
+                scopeKey: key,
+                accountId,
+                scope,
+                balance: Number(acc.initialBalance || 100000),
+                initialBalance: Number(acc.initialBalance || 100000),
+                positions: [],
+                orders: [],
+                nextTicket: 100101,
+                dynRules: {},
+                stealthTargets: {},
+                replayCursorSec: null,
+                replaySymbol: '',
+                replayResolution: ''
+            };
+        }
+        return this._hotCache[key];
+    };
+
+    engine._syncEngineActiveState = function () {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc ? acc.id : 'paper_default');
+        const hot = this._ensureScopeHot(acc ? acc.id : 'paper_default', sc);
+        this.state = {
+            currency: acc ? acc.currency : 'USD',
+            initialBalance: Number(hot.initialBalance ?? (acc ? acc.initialBalance : 100000)),
+            balance: Number(hot.balance ?? (acc ? acc.initialBalance : 100000)),
+            positions: Array.isArray(hot.positions) ? hot.positions : [],
+            orders: Array.isArray(hot.orders) ? hot.orders : [],
+            history: this._historyMemCache.get(hot.scopeKey) || [],
+            nextTicket: Number(hot.nextTicket || 100101)
+        };
+        return { acc, scope: sc, hot };
+    };
+
+    engine._persistHot = function (scopeKey = null, broadcastReason = 'state') {
+        const { acc, scope, hot } = this._syncEngineActiveState();
+        const targetKey = scopeKey || hot.scopeKey;
+        this._scopeMutationSeq.set(targetKey, (this._scopeMutationSeq.get(targetKey) || 0) + 1);
+        const rec = this._hotCache[targetKey] || hot;
+        if (targetKey === hot.scopeKey) {
+            rec.balance = this.state.balance;
+            rec.initialBalance = this.state.initialBalance;
+            rec.positions = this.state.positions;
+            rec.orders = this.state.orders;
+            rec.nextTicket = this.state.nextTicket;
+        }
+        writeHotCache(this._hotCache);
+        dbStore.putOpenState({ ...rec }).catch(() => {});
+        if (bc) {
+            try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, ts: Date.now() }); } catch (_) {}
+        }
+        this.notifyListeners();
+    };
+
+    engine.hydrateScope = async function (accountId, scope = null) {
+        const sc = scope || this.getActiveScope(accountId);
+        const key = `${accountId}::${sc}`;
+        const seqBefore = this._scopeMutationSeq.get(key) || 0;
+        const [openRec, recentHist, stats] = await Promise.all([
+            dbStore.getOpenState(key),
+            dbStore.getAllForScope('history', accountId, sc, 400),
+            dbStore.computeStats(accountId, sc)
+        ]);
+        const seqAfter = this._scopeMutationSeq.get(key) || 0;
+        if (openRec && seqBefore === seqAfter) {
+            this._hotCache[key] = Object.assign(this._ensureScopeHot(accountId, sc), openRec);
+        }
+        if (seqBefore === seqAfter || !this._historyMemCache.has(key)) {
+            this._historyMemCache.set(key, recentHist || []);
+        }
+        this._statsCache.set(key, stats);
+        this._hydratedScopes.add(key);
+        if (accountId === this.getTabAccountId() && sc === this.getActiveScope(accountId)) {
+            this._syncEngineActiveState();
+            this.notifyListeners();
+            if (window.TradeUIInstance) {
+                window.TradeUIInstance.syncNativeChartLines?.();
+                window.TradeUIInstance.renderOnChartWidget?.();
+            }
+            if (window.TVBrokerPanel) {
+                window.TVBrokerPanel.renderOrPatch?.('paper', true);
+                window.TVBrokerPanel.syncBadgesToDock?.();
+            }
+        }
+    };
+
+    // One-time migration from legacy single-account localStorage
+    (async function migrateLegacy() {
+        await dbStore.open();
+        try {
+            const legacyRaw = localStorage.getItem(LEGACY_KEY);
+            if (legacyRaw) {
+                const legacy = JSON.parse(legacyRaw);
+                if (legacy && typeof legacy === 'object') {
+                    const defAcc = engine.getAccountById('paper_default') || engine.getAccounts()[0];
+                    if (defAcc) {
+                        defAcc.currency = legacy.currency || defAcc.currency || 'USD';
+                        defAcc.initialBalance = Number(legacy.initialBalance || defAcc.initialBalance || 100000);
+                        writeMetaRegistry(engine._meta);
+                        const hot = engine._ensureScopeHot(defAcc.id, 'main');
+                        hot.balance = Number(legacy.balance ?? hot.balance);
+                        hot.initialBalance = defAcc.initialBalance;
+                        hot.positions = Array.isArray(legacy.positions) ? legacy.positions : [];
+                        hot.orders = Array.isArray(legacy.orders) ? legacy.orders : [];
+                        hot.nextTicket = Number(legacy.nextTicket || 100101);
+                        await dbStore.putOpenState({ ...hot });
+                        if (Array.isArray(legacy.history) && legacy.history.length > 0) {
+                            const rows = legacy.history.map(h => ({
+                                ...h,
+                                accountId: defAcc.id,
+                                scope: 'main',
+                                close_ts: h.close_ts || (h.close_time ? Date.parse(h.close_time) : Date.now()) || Date.now()
+                            }));
+                            await dbStore.bulkAddHistory(rows);
+                        }
+                        writeHotCache(engine._hotCache);
+                    }
+                }
+                localStorage.removeItem(LEGACY_KEY);
+            }
+        } catch (_) {}
+        await engine.hydrateScope(engine.getTabAccountId(), engine.getActiveScope());
+    })();
+
+    // Cross-tab BroadcastChannel sync
+    if (bc) {
+        bc.onmessage = (ev) => {
+            const msg = ev && ev.data;
+            if (!msg) return;
+            engine._meta = readMetaRegistry();
+            engine._hotCache = readHotCache();
+            if (msg.scopeKey && msg.accountId) {
+                if (msg.type === 'wipe' || msg.type === 'history_changed') {
+                    const [a, s] = String(msg.scopeKey).split('::');
+                    if (a && s) engine.hydrateScope(a, s);
+                }
+            }
+            engine._syncEngineActiveState();
+            engine.notifyListeners();
+            if (window.TradeUIInstance) {
+                window.TradeUIInstance.syncNativeChartLines?.();
+                window.TradeUIInstance.renderOnChartWidget?.();
+            }
+            if (window.TVBrokerPanel) {
+                window.TVBrokerPanel.renderOrPatch?.('paper', true);
+                window.TVBrokerPanel.syncBadgesToDock?.();
+            }
+        };
+    }
+
+    // =========================================================
+    // Permissions, Ticker Whitelist & Flexible Symbol Specs
+    // =========================================================
+    engine.canTradeSymbol = function (symbol, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: true };
+        if (acc.tickerMode !== 'whitelist') return { ok: true };
+        const list = Array.isArray(acc.allowedTickers) ? acc.allowedTickers.filter(Boolean) : [];
+        if (list.length === 0) return { ok: true };
+        const sym = String(symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '');
+        const matched = list.some(pat => wildcardMatch(pat, sym));
+        if (!matched) {
+            return {
+                ok: false,
+                reason: `Account "${acc.name}" allows only: ${list.join(', ')}`
+            };
+        }
+        return { ok: true };
+    };
+
+    engine.canTradeLive = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: false, reason: 'No paper account selected' };
+        if (acc.replayPermission === 'replay_dedicated') {
+            return {
+                ok: false,
+                reason: `"${acc.name}" is Replay-Dedicated — start Bar Replay to place backtest trades.`
+            };
+        }
+        return { ok: true };
+    };
+
+    engine.canTradeReplay = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: false, reason: 'No paper account selected' };
+        if (acc.replayPermission === 'replay_dedicated' || acc.replayPermission === 'both_isolated') {
+            return { ok: true, mode: acc.replayPermission };
+        }
+        return {
+            ok: false,
+            reason: `Replay trading is locked on "${acc.name}" (Forward-Only). Enable Replay Permission in Account Settings or switch account.`
+        };
+    };
+
+    engine.getSymbolSpec = function (symbol, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const clean = cleanSym(symbol);
+        const custom = acc && acc.customSpecs && acc.customSpecs[clean];
+        const mt5Info = (window.MT5API && typeof window.MT5API.getSymbolInfo === 'function')
+            ? window.MT5API.getSymbolInfo(clean)
+            : null;
+        let contractSize = 1;
+        let pipUnit = 0.01;
+        let minLot = 0.01;
+        let lotStep = 0.01;
+
+        if (mt5Info && Number(mt5Info.trade_contract_size) > 0) {
+            contractSize = Number(mt5Info.trade_contract_size);
+            minLot = Number(mt5Info.volume_min || 0.01);
+            lotStep = Number(mt5Info.volume_step || 0.01);
+            const digits = Number(mt5Info.digits != null ? mt5Info.digits : 2);
+            pipUnit = digits >= 5 ? 0.0001 : (digits === 3 ? 0.01 : Math.pow(10, -Math.max(1, digits)));
+        } else if (clean.includes('XAU') || clean.includes('GOLD')) {
+            contractSize = 100; pipUnit = 0.01;
+        } else if (clean.includes('XAG')) {
+            contractSize = 5000; pipUnit = 0.001;
+        } else if (clean.includes('BTC') || clean.includes('ETH') || clean.includes('SOL')) {
+            contractSize = 1; pipUnit = 0.01;
+        } else if (clean.includes('US30') || clean.includes('NAS') || clean.includes('USTEC') || clean.includes('US500') || clean.includes('GER') || clean.includes('NIFTY') || clean.includes('BANKNIFTY')) {
+            contractSize = 1; pipUnit = 1.0;
+        } else if (String(symbol || '').toUpperCase().startsWith('NSE:') || String(symbol || '').toUpperCase().startsWith('BSE:')) {
+            contractSize = 1; pipUnit = 0.05; minLot = 1; lotStep = 1;
+        } else if (/^[A-Z]{6}$/.test(clean)) {
+            contractSize = 100000;
+            pipUnit = clean.includes('JPY') ? 0.01 : 0.0001;
+        }
+
+        if (custom) {
+            if (Number(custom.contractSize) > 0) contractSize = Number(custom.contractSize);
+            if (Number(custom.pipUnit) > 0) pipUnit = Number(custom.pipUnit);
+            if (Number(custom.minLot) > 0) minLot = Number(custom.minLot);
+            if (Number(custom.lotStep) > 0) lotStep = Number(custom.lotStep);
+        }
+
+        const leverage = Math.max(1, Number((acc && acc.leverage) || 100));
+        return {
+            symbol: clean,
+            contractSize,
+            pipUnit,
+            minLot,
+            lotStep,
+            leverage,
+            commissionPerLot: Number((acc && acc.commissionPerLot) || 0),
+            spreadPips: Number((acc && acc.spreadPips) || 0)
+        };
+    };
+
+    engine._computePositionPnL = function (pos, priceNow, spec) {
+        const diff = pos.type === 'BUY' ? (priceNow - pos.open_price) : (pos.open_price - priceNow);
+        const clean = cleanSym(pos.symbol);
+        let raw = diff * Number(pos.lots || 0) * Number(spec.contractSize || 1);
+        // Normalize USD conversion for quote-currency non-USD FX pairs (e.g., USDJPY, USDCAD)
+        if (/^USD[A-Z]{3}$/.test(clean) && priceNow > 0 && spec.contractSize >= 1000) {
+            raw = raw / priceNow;
+        }
+        return {
+            pips: Math.round((diff / (spec.pipUnit || 0.01)) * 10) / 10,
+            profit: Math.round(raw * 100) / 100
+        };
+    };
+
+    engine._computeMargin = function (symbol, lots, price, spec) {
+        const clean = cleanSym(symbol);
+        const notional = /^USD[A-Z]{3}$/.test(clean) && spec.contractSize >= 1000
+            ? Number(lots || 0) * Number(spec.contractSize || 1)
+            : Number(lots || 0) * Number(spec.contractSize || 1) * Number(price || 0);
+        return Math.round((notional / Math.max(1, Number(spec.leverage || 100))) * 100) / 100;
+    };
+
+    engine._nowIso = function (tickTimeMs = null) {
+        const replayMs = (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive())
+            ? window.TVBarReplay.getCurrentTimeMs()
+            : null;
+        const ts = Number(tickTimeMs || replayMs || Date.now());
+        return { ts, iso: new Date(ts).toISOString() };
+    };
+
+    // =========================================================
+    // Enhanced Trading Operations (Multi-Account + Replay-Aware)
+    // =========================================================
+    engine.saveState = function () {
+        this._persistHot(null, 'state');
+    };
+
+    engine.getPositions = function (accountId = null, scope = null) {
+        if (!accountId && !scope) {
+            this._syncEngineActiveState();
+            return this.state.positions || [];
+        }
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return (this._ensureScopeHot(accId, sc).positions) || [];
+    };
+
+    engine.getOrders = function (accountId = null, scope = null) {
+        if (!accountId && !scope) {
+            this._syncEngineActiveState();
+            return this.state.orders || [];
+        }
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return (this._ensureScopeHot(accId, sc).orders) || [];
+    };
+
+    engine.getHistory = function (accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return this._historyMemCache.get(`${accId}::${sc}`) || [];
+    };
+
+    engine.queryHistoryPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return dbStore.queryPaged('history', accId, sc, page, pageSize);
+    };
+
+    engine.queryLedgerPaged = function (page = 0, pageSize = 100, accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        return dbStore.queryPaged('ledger', accId, sc, page, pageSize);
+    };
+
+    engine.getBacktestStats = async function (accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        const key = `${accId}::${sc}`;
+        const st = await dbStore.computeStats(accId, sc);
+        this._statsCache.set(key, st);
+        return st;
+    };
+
+    engine.getAccountSummary = function (accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId) || createDefaultAccountMeta({ id: 'paper_default' });
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        let floatingPnl = 0;
+        let usedMargin = 0;
+        for (const p of (hot.positions || [])) {
+            floatingPnl += Number(p.profit || 0);
+            usedMargin += Number(p.margin || 0);
+        }
+        const bal = Number(hot.balance ?? acc.initialBalance ?? 100000);
+        const equity = Math.round((bal + floatingPnl) * 100) / 100;
+        const freeMargin = Math.round(Math.max(0, equity - usedMargin) * 100) / 100;
+        const marginLevel = usedMargin > 0 ? Math.round((equity / usedMargin) * 1000) / 10 : 0;
+        const st = this._statsCache.get(`${acc.id}::${sc}`);
+        return {
+            connected: true,
+            brokerName: 'Paper Trading',
+            accountId: acc.id,
+            nickname: acc.name,
+            scope: sc,
+            isReplayScope: sc === 'replay' || acc.replayPermission === 'replay_dedicated',
+            replayPermission: acc.replayPermission,
+            tickerMode: acc.tickerMode,
+            allowedTickers: acc.allowedTickers || [],
+            leverage: acc.leverage || 100,
+            balance: bal,
+            initialBalance: Number(hot.initialBalance ?? acc.initialBalance ?? 100000),
+            equity,
+            floatingPnl: Math.round(floatingPnl * 100) / 100,
+            usedMargin: Math.round(usedMargin * 100) / 100,
+            freeMargin,
+            marginLevel,
+            currency: acc.currency || 'USD',
+            openPositionsCount: (hot.positions || []).length,
+            pendingOrdersCount: (hot.orders || []).length,
+            closedTradesCount: st ? st.totalTrades : (this.getHistory(acc.id, sc).length)
+        };
+    };
+
+    engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
+        if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
+        const acc = this.getAccountById();
+        if (!acc) return;
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        // Outside Replay, NEVER advance a replay-dedicated account off live ticks; during Replay, require replayPermission
+        if (isReplay && !this.canTradeReplay(acc.id).ok) return;
+        if (!isReplay && acc.replayPermission === 'replay_dedicated') return;
+
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const spec = this.getSymbolSpec(symbol, acc.id);
+        let adjBid = Number(bid);
+        let adjAsk = Number(ask);
+        if (spec.spreadPips > 0) {
+            const half = (spec.spreadPips * spec.pipUnit) / 2;
+            const mid = (adjBid + adjAsk) / 2;
+            adjBid = mid - half;
+            adjAsk = mid + half;
+        }
+        const cSym = cleanSym(symbol);
+        let dirty = false;
+        const { ts, iso } = this._nowIso(tickTimeMs);
+
+        const nextPositions = [];
+        for (const pos of (hot.positions || [])) {
+            if (cleanSym(pos.symbol) !== cSym) {
+                nextPositions.push(pos);
+                continue;
+            }
+            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
+            const pnl = this._computePositionPnL(pos, curPx, spec);
+            if (pos.current_price !== curPx || pos.profit !== pnl.profit) {
+                pos.current_price = curPx;
+                pos.pips = pnl.pips;
+                pos.profit = pnl.profit;
+                dirty = true;
+            }
+            // TP then SL (conservative checks)
+            if (pos.tp && pos.tp > 0) {
+                const tpHit = pos.type === 'BUY' ? (adjBid >= pos.tp) : (adjAsk <= pos.tp);
+                if (tpHit) {
+                    const tpPnl = this._computePositionPnL(pos, pos.tp, spec);
+                    pos.profit = tpPnl.profit;
+                    pos.pips = tpPnl.pips;
+                    this._finalizeClose(acc.id, sc, hot, pos, pos.tp, 'Take Profit', ts, iso);
+                    dirty = true;
+                    continue;
+                }
+            }
+            if (pos.sl && pos.sl > 0) {
+                const slHit = pos.type === 'BUY' ? (adjBid <= pos.sl) : (adjAsk >= pos.sl);
+                if (slHit) {
+                    const slPnl = this._computePositionPnL(pos, pos.sl, spec);
+                    pos.profit = slPnl.profit;
+                    pos.pips = slPnl.pips;
+                    this._finalizeClose(acc.id, sc, hot, pos, pos.sl, 'Stop Loss', ts, iso);
+                    dirty = true;
+                    continue;
+                }
+            }
+            nextPositions.push(pos);
+        }
+        hot.positions = nextPositions;
+
+        const nextOrders = [];
+        for (const ord of (hot.orders || [])) {
+            if (cleanSym(ord.symbol) !== cSym) {
+                nextOrders.push(ord);
+                continue;
+            }
+            let trig = false;
+            let fillPx = ord.price;
+            if (ord.type === 'BUY_LIMIT' && adjAsk <= ord.price) { trig = true; fillPx = adjAsk; }
+            else if (ord.type === 'SELL_LIMIT' && adjBid >= ord.price) { trig = true; fillPx = adjBid; }
+            else if (ord.type === 'BUY_STOP' && adjAsk >= ord.price) { trig = true; fillPx = adjAsk; }
+            else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = adjBid; }
+            if (trig) {
+                this._executeFillOnScope(acc.id, sc, hot, {
+                    symbol: ord.symbol,
+                    type: ord.type.startsWith('BUY') ? 'BUY' : 'SELL',
+                    lots: ord.lots,
+                    price: fillPx,
+                    sl: ord.sl,
+                    tp: ord.tp,
+                    comment: `Order #${ord.ticket} Filled`,
+                    ts,
+                    iso
+                });
+                dirty = true;
+            } else {
+                nextOrders.push(ord);
+            }
+        }
+        hot.orders = nextOrders;
+
+        if (isReplay) {
+            hot.replayCursorSec = Math.floor(ts / 1000);
+        }
+
+        if (dirty) {
+            this._persistHot(hot.scopeKey, 'tick_exec');
+        }
+    };
+
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso }) {
+        const spec = this.getSymbolSpec(symbol, accountId);
+        const comm = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
+        if (comm > 0) {
+            hot.balance = Math.round((Number(hot.balance) - comm) * 100) / 100;
+        }
+        const pos = {
+            ticket: ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1),
+            account_id: accountId,
+            scope,
+            symbol: cleanSym(symbol),
+            type: String(type || 'BUY').toUpperCase(),
+            lots: Number(lots),
+            open_price: Number(price),
+            current_price: Number(price),
+            sl: Number(sl || 0),
+            tp: Number(tp || 0),
+            profit: 0,
+            pips: 0,
+            commission: comm,
+            margin: this._computeMargin(symbol, lots, price, spec),
+            open_ts: ts,
+            open_time: iso,
+            comment: comment || (scope === 'replay' ? 'Replay Paper Trade' : 'Paper Trade')
+        };
+        hot.positions = hot.positions || [];
+        hot.positions.unshift(pos);
+        return pos;
+    };
+
+    engine._finalizeClose = function (accountId, scope, hot, pos, exitPrice, reason, ts, iso) {
+        const pnl = Number(pos.profit || 0);
+        hot.balance = Math.round((Number(hot.balance || 0) + pnl) * 100) / 100;
+        const row = {
+            accountId,
+            scope,
+            ticket: pos.ticket,
+            symbol: pos.symbol,
+            type: pos.type,
+            lots: pos.lots,
+            open_price: pos.open_price,
+            close_price: exitPrice,
+            open_time: pos.open_time,
+            open_ts: pos.open_ts || Date.parse(pos.open_time) || ts,
+            close_time: iso,
+            close_ts: ts,
+            profit: pnl,
+            commission: pos.commission || 0,
+            pips: pos.pips || 0,
+            reason: reason || 'Closed',
+            comment: pos.comment || ''
+        };
+        const list = this._historyMemCache.get(hot.scopeKey) || [];
+        list.unshift(row);
+        if (list.length > 400) list.length = 400;
+        this._historyMemCache.set(hot.scopeKey, list);
+        dbStore.addHistory(row).then(() => {
+            dbStore.computeStats(accountId, scope).then(st => this._statsCache.set(hot.scopeKey, st));
+        }).catch(() => {});
+        dbStore.addLedger({
+            accountId,
+            scope,
+            ts,
+            time: iso,
+            kind: 'trade_pnl',
+            amount: pnl,
+            balanceAfter: hot.balance,
+            note: `${row.type} ${row.lots} ${row.symbol} #${row.ticket} (${reason})`
+        }).catch(() => {});
+    };
+
+    engine.placeOrder = function (params = {}) {
+        const acc = this.getAccountById(params.accountId || null);
+        if (!acc) return { success: false, error: 'No active paper account' };
+        const symCheck = this.canTradeSymbol(params.symbol, acc.id);
+        if (!symCheck.ok) return { success: false, error: symCheck.reason };
+
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        if (isReplay) {
+            const repCheck = this.canTradeReplay(acc.id);
+            if (!repCheck.ok) return { success: false, error: repCheck.reason };
+        } else {
+            const liveCheck = this.canTradeLive(acc.id);
+            if (!liveCheck.ok) return { success: false, error: liveCheck.reason };
+        }
+
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cSym = cleanSym(params.symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || 'XAUUSD');
+        const ticket = Number(hot.nextTicket || 100101);
+        hot.nextTicket = ticket + 1;
+        const { ts, iso } = this._nowIso();
+        const sideU = String(params.type || params.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const ordType = String(params.orderType || 'market').toLowerCase();
+        const lots = Number(params.lots || 0.01);
+        const targetPx = Number(params.price || 0);
+        const sl = Number(params.sl || 0);
+        const tp = Number(params.tp || 0);
+        const comment = params.comment || (isReplay ? 'Replay Trade' : 'Paper Order');
+
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const liveAsk = Number((ui && ui.currentAsk) || targetPx || 1);
+        const liveBid = Number((ui && ui.currentBid) || targetPx || 1);
+
+        if (ordType === 'exact_limit') {
+            const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
+            if (favorable) {
+                const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso });
+                this._persistHot(hot.scopeKey, 'place');
+                return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
+            }
+            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, time: iso, ts, comment };
+            hot.orders.push(ord);
+            this._persistHot(hot.scopeKey, 'place');
+            return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
+        }
+        if (ordType === 'market') {
+            const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
+            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso });
+            this._persistHot(hot.scopeKey, 'place');
+            return { success: true, ticket: pos.ticket, fillPrice: fillPx };
+        }
+        const pendingType = `${sideU}_${ordType.toUpperCase()}`;
+        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, time: iso, ts, comment };
+        hot.orders.push(ord);
+        this._persistHot(hot.scopeKey, 'place');
+        return { success: true, ticket: ord.ticket, pending: true };
+    };
+
+    engine.executeFill = function ({ ticket, symbol, type, lots, price, sl, tp, comment }) {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const { ts, iso } = this._nowIso();
+        const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso });
+        this._persistHot(hot.scopeKey, 'fill');
+        return pos;
+    };
+
+    engine.closePosition = function (ticket, closeLots = null) {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const idx = (hot.positions || []).findIndex(p => Number(p.ticket) === Number(ticket));
+        if (idx === -1) return { success: false, error: 'Position not found' };
+        const pos = hot.positions[idx];
+        const curPx = pos.current_price || pos.open_price;
+        const { ts, iso } = this._nowIso();
+
+        if (closeLots && Number(closeLots) < Number(pos.lots)) {
+            const ratio = Number(closeLots) / Number(pos.lots);
+            const realizedPnl = Math.round((Number(pos.profit || 0) * ratio) * 100) / 100;
+            hot.balance = Math.round((Number(hot.balance) + realizedPnl) * 100) / 100;
+            const partPos = { ...pos, lots: Number(closeLots), profit: realizedPnl };
+            this._finalizeClose(acc.id, sc, hot, partPos, curPx, 'Partial Close', ts, iso);
+            pos.lots = Math.round((Number(pos.lots) - Number(closeLots)) * 100) / 100;
+            pos.profit = Math.round((Number(pos.profit || 0) * (1 - ratio)) * 100) / 100;
+            this._persistHot(hot.scopeKey, 'close');
+            return { success: true, partial: true, remainingLots: pos.lots, realized_profit: realizedPnl };
+        }
+
+        hot.positions.splice(idx, 1);
+        this._finalizeClose(acc.id, sc, hot, pos, curPx, 'Manual Close', ts, iso);
+        this._persistHot(hot.scopeKey, 'close');
+        return { success: true, ticket, profit: pos.profit, fill_price: curPx, realized_profit: pos.profit };
+    };
+
+    engine.cancelOrder = function (ticket) {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(ticket));
+        if (idx === -1) return { success: false, error: 'Order not found' };
+        hot.orders.splice(idx, 1);
+        this._persistHot(hot.scopeKey, 'cancel');
+        return { success: true };
+    };
+
+    engine.modifyPosition = function ({ ticket, sl, tp }) {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
+        if (!pos) return { success: false, error: 'Position not found' };
+        if (sl != null) pos.sl = Number(sl);
+        if (tp != null) pos.tp = Number(tp);
+        this._persistHot(hot.scopeKey, 'modify');
+        return { success: true, sl: pos.sl, tp: pos.tp };
+    };
+
+    engine.modifyOrder = function ({ ticket, price, sl, tp, lots }) {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
+        if (!ord) return { success: false, error: 'Order not found' };
+        if (price != null) ord.price = Number(price);
+        if (sl != null) ord.sl = Number(sl);
+        if (tp != null) ord.tp = Number(tp);
+        if (lots != null) ord.lots = Number(lots);
+        this._persistHot(hot.scopeKey, 'modify');
+        return { success: true, order: ord };
+    };
+
+    // =========================================================
+    // Account Lifecycle: Add, Edit, Set, +/- Funds, Reset, Wipe, Delete
+    // =========================================================
+    engine.createAccount = async function (opts = {}) {
+        const acc = createDefaultAccountMeta({
+            name: String(opts.name || `Paper #${this._meta.accounts.length + 1}`).trim(),
+            currency: String(opts.currency || 'USD').toUpperCase(),
+            initialBalance: Math.max(10, Number(opts.initialBalance || 100000)),
+            leverage: Math.max(1, Number(opts.leverage || 100)),
+            commissionPerLot: Math.max(0, Number(opts.commissionPerLot || 0)),
+            spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
+            replayPermission: opts.replayPermission || 'forward_only',
+            tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
+            allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : []
+        });
+        this._meta.accounts.push(acc);
+        writeMetaRegistry(this._meta);
+
+        const now = Date.now();
+        for (const sc of ['main', 'replay']) {
+            const hot = this._ensureScopeHot(acc.id, sc);
+            hot.balance = acc.initialBalance;
+            hot.initialBalance = acc.initialBalance;
+            await dbStore.putOpenState({ ...hot });
+            if (sc === 'main' || acc.replayPermission === 'both_isolated') {
+                await dbStore.addLedger({
+                    accountId: acc.id,
+                    scope: sc,
+                    ts: now,
+                    time: new Date(now).toISOString(),
+                    kind: 'deposit',
+                    amount: acc.initialBalance,
+                    balanceAfter: acc.initialBalance,
+                    note: 'Initial Account Balance'
+                });
+            }
+        }
+        writeHotCache(this._hotCache);
+        if (opts.switchTab !== false) {
+            this.selectTabAccount(acc.id, this.isTabPaperMode());
+        } else {
+            this.notifyListeners();
+        }
+        return { success: true, account: acc };
+    };
+
+    engine.updateAccount = async function (accountId, patch = {}) {
+        const acc = this._meta.accounts.find(a => a.id === accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        if (patch.name != null) acc.name = String(patch.name).trim() || acc.name;
+        if (patch.currency != null) acc.currency = String(patch.currency).toUpperCase();
+        if (patch.initialBalance != null && Number(patch.initialBalance) > 0) acc.initialBalance = Number(patch.initialBalance);
+        if (patch.leverage != null && Number(patch.leverage) >= 1) acc.leverage = Number(patch.leverage);
+        if (patch.commissionPerLot != null) acc.commissionPerLot = Math.max(0, Number(patch.commissionPerLot));
+        if (patch.spreadPips != null) acc.spreadPips = Math.max(0, Number(patch.spreadPips));
+        if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
+        if (patch.tickerMode != null) acc.tickerMode = patch.tickerMode === 'whitelist' ? 'whitelist' : 'all';
+        if (Array.isArray(patch.allowedTickers)) acc.allowedTickers = patch.allowedTickers;
+        acc.updatedAt = Date.now();
+        writeMetaRegistry(this._meta);
+        this._syncEngineActiveState();
+        this.notifyListeners();
+        if (window.TradeUIInstance) window.TradeUIInstance.renderOnChartWidget?.();
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        if (bc) try { bc.postMessage({ type: 'meta', accountId }); } catch (_) {}
+        return { success: true, account: acc };
+    };
+
+    engine.setBalance = function (amount, accountId = null, scope = null, note = 'Set Balance') {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const nextBal = Math.max(0, Math.round(Number(amount || 0) * 100) / 100);
+        const delta = Math.round((nextBal - Number(hot.balance || 0)) * 100) / 100;
+        hot.balance = nextBal;
+        const now = Date.now();
+        dbStore.addLedger({
+            accountId: acc.id,
+            scope: sc,
+            ts: now,
+            time: new Date(now).toISOString(),
+            kind: 'set_balance',
+            amount: delta,
+            balanceAfter: nextBal,
+            note
+        }).catch(() => {});
+        this._persistHot(hot.scopeKey, 'balance');
+        return { success: true, balance: nextBal };
+    };
+
+    engine.adjustBalance = function (delta, accountId = null, scope = null, note = '') {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const d = Number(delta || 0);
+        const nextBal = Math.max(0, Math.round((Number(hot.balance || 0) + d) * 100) / 100);
+        hot.balance = nextBal;
+        const now = Date.now();
+        dbStore.addLedger({
+            accountId: acc.id,
+            scope: sc,
+            ts: now,
+            time: new Date(now).toISOString(),
+            kind: d >= 0 ? 'deposit' : 'withdraw',
+            amount: d,
+            balanceAfter: nextBal,
+            note: note || (d >= 0 ? 'Deposit Funds' : 'Withdraw Funds')
+        }).catch(() => {});
+        this._persistHot(hot.scopeKey, 'balance');
+        return { success: true, balance: nextBal };
+    };
+
+    engine.resetAccount = function (newBalance = null, accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const target = newBalance != null ? Math.max(10, Number(newBalance)) : Number(hot.initialBalance || acc.initialBalance || 100000);
+        hot.initialBalance = target;
+        hot.balance = target;
+        hot.positions = [];
+        hot.orders = [];
+        hot.replayCursorSec = null;
+        if (sc === 'main' && newBalance != null) {
+            acc.initialBalance = target;
+            writeMetaRegistry(this._meta);
+        }
+        const now = Date.now();
+        dbStore.addLedger({
+            accountId: acc.id,
+            scope: sc,
+            ts: now,
+            time: new Date(now).toISOString(),
+            kind: 'reset',
+            amount: 0,
+            balanceAfter: target,
+            note: `Reset Balance to ${fmtMoney(target, acc.currency)}`
+        }).catch(() => {});
+        this._persistHot(hot.scopeKey, 'reset');
+        return { success: true, balance: target };
+    };
+
+    // Full clean wipe: removes ALL open positions, pending orders, closed history, ledger, replay cursor while preserving account profile!
+    engine.cleanWipeAccount = async function (accountId = null, scope = 'all') {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const scopes = scope === 'all' ? ['main', 'replay'] : [scope];
+        const now = Date.now();
+        for (const sc of scopes) {
+            const key = `${acc.id}::${sc}`;
+            await dbStore.deleteScopeRows('history', acc.id, sc);
+            await dbStore.deleteScopeRows('ledger', acc.id, sc);
+            const cleanHot = {
+                scopeKey: key,
+                accountId: acc.id,
+                scope: sc,
+                balance: Number(acc.initialBalance || 100000),
+                initialBalance: Number(acc.initialBalance || 100000),
+                positions: [],
+                orders: [],
+                nextTicket: 100101,
+                dynRules: {},
+                stealthTargets: {},
+                replayCursorSec: null,
+                replaySymbol: '',
+                replayResolution: ''
+            };
+            this._hotCache[key] = cleanHot;
+            this._historyMemCache.set(key, []);
+            this._statsCache.set(key, { totalTrades: 0, wins: 0, losses: 0, netProfit: 0, grossProfit: 0, grossLoss: 0, maxDrawdown: 0 });
+            await dbStore.putOpenState(cleanHot);
+            if (sc === 'main' || acc.replayPermission === 'both_isolated') {
+                await dbStore.addLedger({
+                    accountId: acc.id,
+                    scope: sc,
+                    ts: now,
+                    time: new Date(now).toISOString(),
+                    kind: 'wipe',
+                    amount: Number(acc.initialBalance || 100000),
+                    balanceAfter: Number(acc.initialBalance || 100000),
+                    note: 'Clean Wipe — fresh start with original account settings'
+                });
+            }
+        }
+        writeHotCache(this._hotCache);
+        this._syncEngineActiveState();
+        this.notifyListeners();
+        if (bc) try { bc.postMessage({ type: 'wipe', scopeKey: `${acc.id}::${scopes[0]}`, accountId: acc.id }); } catch (_) {}
+        if (window.TradeUIInstance) {
+            window.TradeUIInstance.clearAllNativeChartLines?.();
+            window.TradeUIInstance.syncNativeChartLines?.();
+            window.TradeUIInstance.renderOnChartWidget?.();
+        }
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        return { success: true };
+    };
+
+    engine.deleteAccount = async function (accountId) {
+        if (!accountId) return { success: false, error: 'Missing account ID' };
+        if (this._meta.accounts.length <= 1) {
+            return { success: false, error: 'At least 1 Paper account must exist — use Clean Wipe instead.' };
+        }
+        const idx = this._meta.accounts.findIndex(a => a.id === accountId);
+        if (idx === -1) return { success: false, error: 'Account not found' };
+        this._meta.accounts.splice(idx, 1);
+        if (this._meta.defaultAccountId === accountId) {
+            this._meta.defaultAccountId = this._meta.accounts[0].id;
+        }
+        writeMetaRegistry(this._meta);
+        delete this._hotCache[`${accountId}::main`];
+        delete this._hotCache[`${accountId}::replay`];
+        this._historyMemCache.delete(`${accountId}::main`);
+        this._historyMemCache.delete(`${accountId}::replay`);
+        this._statsCache.delete(`${accountId}::main`);
+        this._statsCache.delete(`${accountId}::replay`);
+        writeHotCache(this._hotCache);
+        await dbStore.deleteAccountAll(accountId);
+
+        if (this.getTabAccountId() === accountId || sessionStorage.getItem(TAB_ACC_KEY) === accountId) {
+            this.selectTabAccount(this._meta.accounts[0].id, this.isTabPaperMode());
+        } else {
+            this.notifyListeners();
+        }
+        if (bc) try { bc.postMessage({ type: 'delete', accountId }); } catch (_) {}
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        return { success: true };
+    };
+
+    engine.clearHistory = function () {
+        const acc = this.getAccountById();
+        const sc = this.getActiveScope(acc.id);
+        this.cleanWipeAccount(acc.id, sc);
+        return { success: true };
+    };
+
+    // Replay Rewind Guard Helpers
+    engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !this.canTradeReplay(acc.id).ok) {
+            return { hasConflict: false, futureOpen: 0, futurePending: 0, futureClosed: 0 };
+        }
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cutoffMs = Number(targetCutoffSec) * 1000;
+        const futureOpen = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) > cutoffMs).length;
+        const futurePending = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) > cutoffMs).length;
+        const futureClosed = await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
+        return {
+            hasConflict: (futureOpen + futurePending + futureClosed) > 0,
+            futureOpen,
+            futurePending,
+            futureClosed
+        };
+    };
+
+    engine.rewindReplayAfter = async function (targetCutoffSec, mode = 'revert_future', accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = this.getActiveScope(acc.id);
+        if (mode === 'wipe_replay') {
+            await this.cleanWipeAccount(acc.id, sc);
+            return { success: true };
+        }
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cutoffMs = Number(targetCutoffSec) * 1000;
+        // Sum future trade profits being undone so account balance reverts cleanly to pre-future state
+        const futureHist = (await dbStore.getAllForScope('history', acc.id, sc, 5000))
+            .filter(h => Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
+        const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
+        hot.positions = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
+        hot.orders = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
+        hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
+        await dbStore.deleteAfterTs(acc.id, sc, cutoffMs);
+        hot.replayCursorSec = Number(targetCutoffSec);
+        this._persistHot(hot.scopeKey, 'history_changed');
+        await this.hydrateScope(acc.id, sc);
+        return { success: true };
+    };
+
+    engine.saveReplayCursor = function (cutoffSec, symbol = '', resolution = '') {
+        if (!this.isTabPaperMode()) return;
+        const acc = this.getAccountById();
+        if (!acc || !this.canTradeReplay(acc.id).ok) return;
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        hot.replayCursorSec = Number(cutoffSec || 0) || null;
+        if (symbol) hot.replaySymbol = symbol;
+        if (resolution) hot.replayResolution = resolution;
+        this._persistHot(hot.scopeKey, 'cursor');
+    };
+
+    // =========================================================
+    // Account Switcher Popover Section + Paper Account CRUD Modal
+    // =========================================================
+    const PaperAccountsUI = {
+        renderPopoverSection(pop, opts = {}) {
+            const { cleanSym = '', isDark = false, border = '#2a2e39', cardBg = '#1a1e2b', fg = '#e5e7eb', muted = '#9ca3af', bg = '#131722' } = opts;
+            const isTabPaper = engine.isTabPaperMode();
+            const activePaperId = engine.getTabAccountId();
+            const accounts = engine.getAccounts();
+            const replayActive = Boolean(window.TVBarReplay && window.TVBarReplay.isActive());
+
+            const rows = accounts.map(acc => {
+                const isCur = isTabPaper && acc.id === activePaperId;
+                const sum = engine.getAccountSummary(acc.id);
+                const symOk = engine.canTradeSymbol(cleanSym, acc.id).ok;
+                const repOk = !replayActive || engine.canTradeReplay(acc.id).ok;
+                const permBadge = acc.replayPermission === 'replay_dedicated'
+                    ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(139,92,246,0.18);color:#a78bfa;font-size:9px;font-weight:700;">REPLAY</span>'
+                    : (acc.replayPermission === 'both_isolated'
+                        ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(14,165,233,0.18);color:#38bdf8;font-size:9px;font-weight:700;">FWD+RPL</span>'
+                        : '');
+                const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`
+                    : '';
+                const rowBorder = isCur ? '#8b5cf6' : border;
+                const rowBg = isCur ? (isDark ? 'rgba(139,92,246,0.18)' : 'rgba(139,92,246,0.09)') : cardBg;
+                const warnTxt = !symOk ? `Restricts ${escHtml(cleanSym)}` : (!repOk ? 'No Replay Perm' : `${acc.leverage}:1 · ${acc.currency}`);
+                return `
+                    <div class="tv-paper-sw-row" data-paper-id="${escHtml(acc.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin-bottom:4px;border-radius:7px;border:1px solid ${rowBorder};background:${rowBg};cursor:pointer;opacity:${symOk ? '1' : '0.68'};">
+                        <div style="min-width:0;">
+                            <div style="display:flex;align-items:center;gap:5px;font-weight:800;font-size:11px;">
+                                <span style="width:7px;height:7px;border-radius:50%;background:${isCur ? '#8b5cf6' : '#64748b'};flex-shrink:0;"></span>
+                                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(acc.name)}</span>
+                                ${isCur ? '<span style="padding:1px 5px;border-radius:3px;background:#7c3aed;color:#fff;font-size:8.5px;font-weight:800;">TAB ACTIVE</span>' : ''}
+                                ${permBadge}${tickBadge}
+                            </div>
+                            <div style="font-size:9.5px;color:${symOk && repOk ? muted : '#f59e0b'};margin-top:2px;">${warnTxt}</div>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                            <div style="text-align:right;font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;">${fmtMoney(sum.equity, acc.currency)}</div>
+                            <button type="button" class="tv-paper-sw-edit" data-paper-id="${escHtml(acc.id)}" title="Edit / Clean / Reset" style="height:22px;padding:0 6px;border-radius:4px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;cursor:pointer;">⚙</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div id="tv-acc-sw-paper-box" style="margin-bottom:8px;padding:8px;border-radius:8px;border:1px solid ${isTabPaper ? '#7c3aed' : border};background:${isTabPaper ? (isDark ? 'rgba(124,58,237,0.12)' : 'rgba(124,58,237,0.06)') : cardBg};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <span style="padding:1px 5px;border-radius:4px;background:#7c3aed;color:#fff;font-size:9px;font-weight:900;letter-spacing:0.3px;">PAPER</span>
+                            <span style="font-weight:800;font-size:11px;">This Tab Execution</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:5px;">
+                            ${isTabPaper
+                                ? `<button id="tv-paper-sw-exit" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid #10b981;background:rgba(16,185,129,0.14);color:#10b981;font-size:10px;font-weight:800;cursor:pointer;">Switch Tab to Live</button>`
+                                : `<button id="tv-paper-sw-enter" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid #7c3aed;background:#7c3aed;color:#fff;font-size:10px;font-weight:800;cursor:pointer;">Use Paper Here</button>`}
+                            <button id="tv-paper-sw-add" type="button" title="New Paper Account" style="padding:3px 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;">+ New</button>
+                        </div>
+                    </div>
+                    ${rows}
+                </div>
+            `;
+        },
+
+        bindPopoverEvents(pop) {
+            if (!pop) return;
+            const enterBtn = pop.querySelector('#tv-paper-sw-enter');
+            if (enterBtn) {
+                enterBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    pop.style.display = 'none';
+                    engine.setTabPaperMode(true, engine.getTabAccountId());
+                    window.FyersAPI?.showToast?.(`Tab locked to Paper Mode (${engine.getAccountById()?.name})`, 'info');
+                };
+            }
+            const exitBtn = pop.querySelector('#tv-paper-sw-exit');
+            if (exitBtn) {
+                exitBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    pop.style.display = 'none';
+                    engine.setTabPaperMode(false);
+                    window.FyersAPI?.showToast?.('Returned this tab to Live Broker routing', 'success');
+                };
+            }
+            const addBtn = pop.querySelector('#tv-paper-sw-add');
+            if (addBtn) {
+                addBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    pop.style.display = 'none';
+                    this.openAccountModal(null);
+                };
+            }
+            pop.querySelectorAll('.tv-paper-sw-edit').forEach(btn => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const id = btn.getAttribute('data-paper-id');
+                    pop.style.display = 'none';
+                    this.openAccountModal(id);
+                };
+            });
+            pop.querySelectorAll('.tv-paper-sw-row').forEach(row => {
+                row.onclick = (e) => {
+                    if (e.target && e.target.closest('.tv-paper-sw-edit')) return;
+                    e.stopPropagation();
+                    const id = row.getAttribute('data-paper-id');
+                    pop.style.display = 'none';
+                    engine.selectTabAccount(id, true);
+                    const acc = engine.getAccountById(id);
+                    window.FyersAPI?.showToast?.(`Paper Mode active: ${acc ? acc.name : id}`, 'info');
+                };
+            });
+        },
+
+        openAccountModal(accountId = null) {
+            const existing = document.getElementById('tv-paper-account-modal');
+            if (existing) existing.remove();
+            const isEdit = Boolean(accountId);
+            const acc = isEdit ? engine.getAccountById(accountId) : null;
+            const curTheme = (window.TradeUIInstance && window.TradeUIInstance.getTheme) ? window.TradeUIInstance.getTheme() : { isDark: true };
+            const isDark = Boolean(curTheme && curTheme.isDark);
+            const bg = isDark ? '#131722' : '#ffffff';
+            const cardBg = isDark ? '#1e222d' : '#f8fafc';
+            const border = isDark ? '#2a2e39' : '#d1d5db';
+            const fg = isDark ? '#e5e7eb' : '#131722';
+            const muted = isDark ? '#9ca3af' : '#64748b';
+            const sum = isEdit ? engine.getAccountSummary(acc.id) : null;
+
+            const overlay = document.createElement('div');
+            overlay.id = 'tv-paper-account-modal';
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:100095;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+            overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+
+            const vals = {
+                name: acc ? acc.name : `Paper Account ${engine.getAccounts().length + 1}`,
+                currency: acc ? acc.currency : 'USD',
+                initialBalance: acc ? acc.initialBalance : 100000,
+                balanceNow: sum ? sum.balance : 100000,
+                leverage: acc ? acc.leverage : 100,
+                commissionPerLot: acc ? (acc.commissionPerLot || 0) : 0,
+                spreadPips: acc ? (acc.spreadPips || 0) : 0,
+                replayPermission: acc ? acc.replayPermission : 'forward_only',
+                tickerMode: acc ? acc.tickerMode : 'all',
+                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : ''
+            };
+
+            overlay.innerHTML = `
+                <div style="width:450px;max-width:100%;max-height:90vh;overflow-y:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 22px 48px rgba(0,0,0,0.45);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid ${border};">
+                        <div style="font-weight:800;font-size:14px;display:flex;align-items:center;gap:7px;">
+                            <span style="padding:2px 6px;border-radius:4px;background:#7c3aed;color:#fff;font-size:10px;">PAPER</span>
+                            <span>${isEdit ? 'Manage Paper Account' : 'Create Paper Account'}</span>
+                        </div>
+                        <button type="button" id="tv-pm-close" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;">✕</button>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
+                        <div style="grid-column:span 2;">
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Account Name</label>
+                            <input id="tv-pm-name" type="text" value="${escHtml(vals.name)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Currency</label>
+                            <select id="tv-pm-cur" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                                ${['USD', 'INR', 'EUR', 'GBP', 'JPY'].map(c => `<option value="${c}" ${vals.currency === c ? 'selected' : ''}>${c}</option>`).join('')}
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">${isEdit ? 'Reset Default Balance' : 'Starting Balance'}</label>
+                            <input id="tv-pm-initbal" type="number" min="10" step="100" value="${vals.initialBalance}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Leverage (e.g. 100 = 1:100)</label>
+                            <input id="tv-pm-lev" type="number" min="1" max="2000" value="${vals.leverage}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                        </div>
+                        <div>
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Comm / Lot · Synthetic Spread (pips)</label>
+                            <div style="display:flex;gap:6px;">
+                                <input id="tv-pm-comm" type="number" min="0" step="0.5" value="${vals.commissionPerLot}" title="Commission per lot" style="width:50%;box-sizing:border-box;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                                <input id="tv-pm-spread" type="number" min="0" step="0.1" value="${vals.spreadPips}" title="Fixed Spread Pips (0 = chart spread)" style="width:50%;box-sizing:border-box;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                            </div>
+                        </div>
+
+                        <div style="grid-column:span 2;">
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Bar Replay Trading Permission</label>
+                            <select id="tv-pm-replay" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                                <option value="forward_only" ${vals.replayPermission === 'forward_only' ? 'selected' : ''}>Forward Live-Market Only (Replay Trading Blocked)</option>
+                                <option value="replay_dedicated" ${vals.replayPermission === 'replay_dedicated' ? 'selected' : ''}>Replay Dedicated Backtest (Main Ledger = Replay)</option>
+                                <option value="both_isolated" ${vals.replayPermission === 'both_isolated' ? 'selected' : ''}>Both — Live + Isolated Replay Sub-Ledger</option>
+                            </select>
+                        </div>
+
+                        <div style="grid-column:span 2;">
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Tradable Ticker Restriction</label>
+                            <select id="tv-pm-tickmode" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;margin-bottom:6px;">
+                                <option value="all" ${vals.tickerMode === 'all' ? 'selected' : ''}>Any / All Tickers Allowed</option>
+                                <option value="whitelist" ${vals.tickerMode === 'whitelist' ? 'selected' : ''}>Specific Tickers Only (comma-separated, * wildcards supported)</option>
+                            </select>
+                            <input id="tv-pm-ticklist" type="text" placeholder="e.g. XAUUSD, EURUSD, NSE:*" value="${escHtml(vals.allowedTickers)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;display:${vals.tickerMode === 'whitelist' ? 'block' : 'none'};">
+                        </div>
+                    </div>
+
+                    ${isEdit ? `
+                        <div style="margin-top:12px;padding:10px;border-radius:8px;border:1px solid ${border};background:${cardBg};">
+                            <div style="font-size:11px;font-weight:800;margin-bottom:7px;">Balance Adjustments & Maintenance (Current: ${fmtMoney(vals.balanceNow, vals.currency)})</div>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                                <input id="tv-pm-amt" type="number" step="100" placeholder="Amount" style="flex:1;min-width:95px;padding:6px 8px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:12px;">
+                                <button type="button" id="tv-pm-dep" style="padding:6px 9px;border-radius:6px;border:1px solid #10b981;background:rgba(16,185,129,0.14);color:#10b981;font-size:11px;font-weight:800;cursor:pointer;">+ Add</button>
+                                <button type="button" id="tv-pm-wdr" style="padding:6px 9px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:#f59e0b;font-size:11px;font-weight:800;cursor:pointer;">− Remove</button>
+                                <button type="button" id="tv-pm-setbal" style="padding:6px 9px;border-radius:6px;border:1px solid #2962ff;background:rgba(41,98,255,0.14);color:#60a5fa;font-size:11px;font-weight:800;cursor:pointer;">Set Exact</button>
+                            </div>
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                <button type="button" id="tv-pm-reset" style="padding:6px 9px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;">↺ Reset Balance</button>
+                                <button type="button" id="tv-pm-wipe" style="padding:6px 9px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-size:11px;font-weight:800;cursor:pointer;">🧹 Clean Wipe All History</button>
+                                ${engine.getAccounts().length > 1 ? `<button type="button" id="tv-pm-del" style="padding:6px 9px;border-radius:6px;border:1px solid #f23645;background:rgba(242,54,69,0.14);color:#f23645;font-size:11px;font-weight:800;cursor:pointer;margin-left:auto;">🗑 Delete Account</button>` : ''}
+                            </div>
+                        </div>
+                    ` : ''}
+
+                    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+                        <button type="button" id="tv-pm-cancel" style="padding:7px 14px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-size:12px;font-weight:700;cursor:pointer;">Cancel</button>
+                        <button type="button" id="tv-pm-save" style="padding:7px 16px;border-radius:6px;border:none;background:#7c3aed;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">${isEdit ? 'Save Changes' : 'Create & Switch Tab'}</button>
+                    </div>
+                </div>
+            `;
+
+            document.body.appendChild(overlay);
+            overlay.querySelector('#tv-pm-close').onclick = () => overlay.remove();
+            overlay.querySelector('#tv-pm-cancel').onclick = () => overlay.remove();
+            const tickModeSel = overlay.querySelector('#tv-pm-tickmode');
+            const tickListIn = overlay.querySelector('#tv-pm-ticklist');
+            tickModeSel.onchange = () => { tickListIn.style.display = tickModeSel.value === 'whitelist' ? 'block' : 'none'; };
+
+            overlay.querySelector('#tv-pm-save').onclick = async () => {
+                const payload = {
+                    name: overlay.querySelector('#tv-pm-name').value.trim(),
+                    currency: overlay.querySelector('#tv-pm-cur').value,
+                    initialBalance: Number(overlay.querySelector('#tv-pm-initbal').value || 100000),
+                    leverage: Number(overlay.querySelector('#tv-pm-lev').value || 100),
+                    commissionPerLot: Number(overlay.querySelector('#tv-pm-comm').value || 0),
+                    spreadPips: Number(overlay.querySelector('#tv-pm-spread').value || 0),
+                    replayPermission: overlay.querySelector('#tv-pm-replay').value,
+                    tickerMode: tickModeSel.value,
+                    allowedTickers: tickListIn.value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
+                };
+                if (isEdit) {
+                    await engine.updateAccount(acc.id, payload);
+                    window.FyersAPI?.showToast?.(`Saved "${payload.name}"`, 'success');
+                } else {
+                    await engine.createAccount({ ...payload, switchTab: true });
+                    engine.setTabPaperMode(true);
+                    window.FyersAPI?.showToast?.(`Created "${payload.name}" & activated Paper Mode`, 'success');
+                }
+                overlay.remove();
+            };
+
+            if (isEdit) {
+                const getAmt = () => Number(overlay.querySelector('#tv-pm-amt')?.value || 0);
+                overlay.querySelector('#tv-pm-dep').onclick = () => {
+                    const v = Math.abs(getAmt());
+                    if (!(v > 0)) return;
+                    engine.adjustBalance(v, acc.id, null, 'Manual Deposit');
+                    overlay.remove();
+                    this.openAccountModal(acc.id);
+                };
+                overlay.querySelector('#tv-pm-wdr').onclick = () => {
+                    const v = Math.abs(getAmt());
+                    if (!(v > 0)) return;
+                    engine.adjustBalance(-v, acc.id, null, 'Manual Withdrawal');
+                    overlay.remove();
+                    this.openAccountModal(acc.id);
+                };
+                overlay.querySelector('#tv-pm-setbal').onclick = () => {
+                    const v = getAmt();
+                    if (!Number.isFinite(v) || v < 0) return;
+                    engine.setBalance(v, acc.id, null, 'Manual Set Balance');
+                    overlay.remove();
+                    this.openAccountModal(acc.id);
+                };
+                overlay.querySelector('#tv-pm-reset').onclick = () => {
+                    if (!confirm(`Reset "${acc.name}" balance to ${fmtMoney(acc.initialBalance, acc.currency)} and close open positions?`)) return;
+                    engine.resetAccount(acc.initialBalance, acc.id);
+                    window.FyersAPI?.showToast?.(`Reset "${acc.name}" balance`, 'info');
+                    overlay.remove();
+                };
+                overlay.querySelector('#tv-pm-wipe').onclick = async () => {
+                    if (!confirm(`Clean Wipe "${acc.name}"?\n\nAll open trades, pending orders, closed trade history & ledger entries will be erased permanently, keeping the exact same account settings.`)) return;
+                    await engine.cleanWipeAccount(acc.id, 'all');
+                    window.FyersAPI?.showToast?.(`Clean wiped "${acc.name}"`, 'success');
+                    overlay.remove();
+                };
+                const delBtn = overlay.querySelector('#tv-pm-del');
+                if (delBtn) {
+                    delBtn.onclick = async () => {
+                        if (!confirm(`Permanently delete Paper account "${acc.name}" and all its trade history?`)) return;
+                        const r = await engine.deleteAccount(acc.id);
+                        if (!r.success) window.FyersAPI?.showToast?.(r.error, 'error');
+                        else window.FyersAPI?.showToast?.(`Deleted "${acc.name}"`, 'info');
+                        overlay.remove();
+                    };
+                }
+            }
+        }
+    };
+
+    window.PaperAccountsUI = PaperAccountsUI;
+
+    // Initial sync & refresh UI after IndexedDB hydration kicks off
+    engine._syncEngineActiveState();
+    engine.notifyListeners();
+})(window);

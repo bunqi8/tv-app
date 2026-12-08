@@ -15,13 +15,13 @@
     { src: 'flight_recorder.js?v=20261208cdn1' },
     { src: 'bar_limit_ui.js?v=20261023tvbtn5' },
     { src: 'mt5_parquet.js?v=20261205hfdisabled1' },
-    { src: 'datafeed.js?v=20261207fastboot5' },
+    { src: 'datafeed.js?v=20261209p1' },
     { src: 'cache.js?v=20261207fastboot3' },
     { src: 'script_repo_manager.js?v=20261207fastboot4' },
     { src: 'custom_indicators.js?v=20261021b' },
     { src: 'fyers_api.js?v=20261207notif3' },
     { src: 'mt5_api.js?v=20261207fastboot5' },
-    { src: 'main.js?v=20261208dbl1' }
+    { src: 'main.js?v=20261209p1' }
   ];
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
@@ -35,10 +35,10 @@
     { src: 'fyers_ui.js?v=20261021zb' },
     { src: 'mt5_ui.js?v=20261207notif3' },
     { src: 'build_status.js?v=20261208cdn1' },
-    { src: 'paper_trading.js?v=20261207slip1' },
-    { src: 'trade_manager.js?v=20261207stealth1' },
+    { src: 'paper_trading.js?v=20261209p1' },
+    { src: 'trade_manager.js?v=20261209p1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261208rev1' },
+    { src: 'trade_ui.js?v=20261209p1' },
     { src: 'watchlist_ui.js?v=20261125exec1' }
   ];
   if (!hasInd) {

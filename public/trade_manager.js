@@ -13,8 +13,8 @@
         constructor() {
             this.adapters = {};
             const savedMode = localStorage.getItem('tv_trading_broker_mode') || 'auto';
-            // Paper trading fallback is disabled for live MT5; coerce stale 'paper' preference back to 'auto'
-            this.activeBrokerMode = (savedMode === 'paper') ? 'auto' : savedMode; // 'auto', 'mt5', 'fyers'
+            const tabPaper = Boolean(window.PaperTrading && typeof window.PaperTrading.isTabPaperMode === 'function' && window.PaperTrading.isTabPaperMode());
+            this.activeBrokerMode = tabPaper ? 'paper' : ((savedMode === 'paper') ? 'auto' : savedMode); // 'paper' (per-tab), 'auto', 'mt5', 'fyers'
             this.positionListeners = new Set();
             this.initAdapters();
         }
@@ -248,15 +248,21 @@
             this.adapters[name.toLowerCase()] = adapter;
         }
 
-        setBrokerMode(mode) {
+        setBrokerMode(mode, accountId = null) {
             if (mode === 'paper') {
-                // Paper trading is deferred until explicitly enabled; keep live routing active
-                return;
+                this.activeBrokerMode = 'paper';
+                if (window.PaperTrading && typeof window.PaperTrading.setTabPaperMode === 'function') {
+                    window.PaperTrading.setTabPaperMode(true, accountId);
+                }
+            } else {
+                this.activeBrokerMode = mode;
+                if (window.PaperTrading && typeof window.PaperTrading.setTabPaperMode === 'function') {
+                    window.PaperTrading.setTabPaperMode(false);
+                }
+                try {
+                    localStorage.setItem('tv_trading_broker_mode', mode);
+                } catch (_) {}
             }
-            this.activeBrokerMode = mode;
-            try {
-                localStorage.setItem('tv_trading_broker_mode', mode);
-            } catch (_) {}
             this.notifyPositionListeners();
             if (window.TradeUI) {
                 window.TradeUI.renderOnChartWidget();
@@ -289,16 +295,15 @@
         }
 
         getActiveBrokerKey(symbol = null) {
+            if (this.activeBrokerMode === 'paper' || (window.PaperTrading && typeof window.PaperTrading.isTabPaperMode === 'function' && window.PaperTrading.isTabPaperMode())) {
+                return 'paper';
+            }
             if (this.activeBrokerMode === 'mt5') return 'mt5';
             if (this.activeBrokerMode === 'fyers') return 'fyers';
 
-            // 'auto' mode: strictly route to real live broker for chart market (Paper disabled for MT5 live)
+            // 'auto' mode: strictly route to real live broker for chart market
             const market = this.getMarketType(symbol);
-            if (market === 'indian') {
-                return 'fyers';
-            } else {
-                return 'mt5';
-            }
+            return market === 'indian' ? 'fyers' : 'mt5';
         }
 
         getActiveAdapter(symbol = null) {
@@ -313,7 +318,11 @@
         }
 
         async placeOrder(params) {
-            const adapter = this.getActiveAdapter(params.symbol);
+            const sym = params ? params.symbol : null;
+            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey(sym) !== 'paper') {
+                return { success: false, error: 'Bar Replay is active — switch this tab to Paper Mode or exit Replay to trade live.' };
+            }
+            const adapter = this.getActiveAdapter(sym);
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             const enriched = (params && !params.entryTimeframe && window.MT5API && window.MT5API.activeResolution)
                 ? { ...params, entryTimeframe: window.MT5API.activeResolution }
@@ -322,6 +331,9 @@
         }
 
         async modifyPosition(params) {
+            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey() !== 'paper') {
+                return { success: false, error: 'Bar Replay active — live modifications disabled.' };
+            }
             const adapter = this.getActiveAdapter();
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             return await adapter.modifyPosition(params);
@@ -402,6 +414,9 @@
         }
 
         async closePosition(params) {
+            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey() !== 'paper') {
+                return { success: false, error: 'Bar Replay active — live close disabled.' };
+            }
             const adapter = this.getActiveAdapter();
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             return await adapter.closePosition(params);
