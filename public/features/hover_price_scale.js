@@ -878,7 +878,7 @@
             const groups = [];
             let cur = [items[0]];
             for (let i = 1; i < items.length; i++) {
-                if (Math.abs(items[i].y - items[i - 1].y) <= 22) {
+                if (Math.abs(items[i].y - items[i - 1].y) <= 22 && Math.abs(items[i].y - cur[0].y) <= 28) {
                     cur.push(items[i]);
                 } else {
                     groups.push(cur);
@@ -1014,8 +1014,45 @@
 
     function formatClusterQty(bundle) {
         if (!bundle) return '';
-        if (bundle.isMixed) return `+${bundle.buyLots}/-${bundle.sellLots}`;
+        if (bundle.isMixed) return `+${bundle.buyLots} -${bundle.sellLots}`;
         return `${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}`;
+    }
+
+    function subsetClusterBundle(bundle, dir = 'all') {
+        if (!bundle || !Array.isArray(bundle.members)) return bundle;
+        const d = String(dir || 'all').toLowerCase();
+        if (d !== 'buy' && d !== 'sell') return bundle;
+        const wantBuy = d === 'buy';
+        const members = bundle.members.filter((m) => {
+            const p = (m.data && m.data.pos) || m.pos || (m.data && m.data.ord);
+            const mb = m.isBuy != null ? Boolean(m.isBuy) : String((p && p.type) || 'BUY').toUpperCase().includes('BUY');
+            return mb === wantBuy;
+        });
+        if (members.length === 0) return null;
+        let buyLots = 0, sellLots = 0, totalPnl = 0;
+        for (const m of members) {
+            const l = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
+            if (wantBuy) buyLots += l; else sellLots += l;
+            totalPnl += Number((m.pos && m.pos.profit) || 0);
+        }
+        buyLots = Number(buyLots.toFixed(4));
+        sellLots = Number(sellLots.toFixed(4));
+        const totalLots = Number((buyLots + sellLots).toFixed(4));
+        return {
+            ...bundle,
+            key: `${bundle.key}:${d}`,
+            isBuy: wantBuy,
+            isMixed: false,
+            buyLots,
+            sellLots,
+            buyCount: wantBuy ? members.length : 0,
+            sellCount: wantBuy ? 0 : members.length,
+            count: members.length,
+            totalLots,
+            totalPnl: Number(totalPnl.toFixed(2)),
+            tickets: members.map(m => String(m.ticket)),
+            members,
+        };
     }
 
     function formatClusterLabel(ui, subj, role, overridePx = null) {
@@ -1318,59 +1355,104 @@
         renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT);
     }
 
+    function collapseExpandedCluster(ui) {
+        if (!ui) return;
+        ui._tvExpandedClusterKey = null;
+        ui._tvExpandedNoticeSig = '';
+        ui._hoveredClusterKey = null;
+        ui._activeClusterSelection = null;
+        ui._mobileClusterKey = null;
+        ui._touchHoverPinned = false;
+        ui._touchPinnedTicket = null;
+        hideDesktopClusterPicker(ui);
+        hideMobileOrderHud(ui);
+        if (window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
+            window.TVNotify.dismiss('tv-expanded-cluster-bar');
+        }
+        const bar = document.getElementById('tv-expanded-cluster-bar');
+        if (bar) bar.style.display = 'none';
+        if (typeof ui._applyChartHoverState === 'function' && ui._hoveredOrderTicket != null) {
+            ui._applyChartHoverState(null, null, null, null);
+        }
+        layoutOverlappingChartLines(ui);
+        refreshOrderGroupHighlight(ui);
+        if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+    }
+
     function syncExpandedClusterBar(ui) {
-        let bar = document.getElementById('tv-expanded-cluster-bar');
         const expKey = ui && ui._tvExpandedClusterKey ? String(ui._tvExpandedClusterKey) : '';
         const expCluster = (expKey && ui._tvAllEntryClustersByKey) ? ui._tvAllEntryClustersByKey.get(expKey) : null;
+        const barFallback = document.getElementById('tv-expanded-cluster-bar');
         if (!expCluster || (ui && ui._pendingTargetConfirm)) {
             if (expKey && !expCluster && ui) ui._tvExpandedClusterKey = null;
-            if (bar) bar.style.display = 'none';
+            if (ui) ui._tvExpandedNoticeSig = '';
+            if (window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
+                window.TVNotify.dismiss('tv-expanded-cluster-bar');
+            }
+            if (barFallback) barFallback.style.display = 'none';
             return;
         }
+        const sig = `${expCluster.key}:${expCluster.count}`;
+        if (window.TVNotify && typeof window.TVNotify.show === 'function') {
+            if (barFallback) barFallback.style.display = 'none';
+            const existing = document.querySelector('.tv-nb-bar[data-notice-id="tv-expanded-cluster-bar"]');
+            if (ui._tvExpandedNoticeSig === sig && existing) return;
+            ui._tvExpandedNoticeSig = sig;
+            const roleLbl = expCluster.role === 'tp' ? 'TPs' : (expCluster.role === 'sl' ? 'SLs' : (expCluster.role === 'dyn' ? 'Dyn SLs' : 'orders'));
+            window.TVNotify.show({
+                id: 'tv-expanded-cluster-bar',
+                message: `Showing ×${expCluster.count} ${roleLbl} (${formatClusterQty(expCluster)})`,
+                type: expCluster.isMixed ? 'info' : (expCluster.isBuy ? 'info' : 'error'),
+                priority: 'normal',
+                durationMs: 0,
+                closable: false,
+                replaceMessage: true,
+                icon: '⊞',
+                actions: [{
+                    label: `Bundle ×${expCluster.count}`,
+                    primary: true,
+                    onClick: () => collapseExpandedCluster(ui),
+                }],
+            });
+            return;
+        }
+        let bar = barFallback;
         if (!bar) {
             bar = document.createElement('div');
             bar.id = 'tv-expanded-cluster-bar';
             document.body.appendChild(bar);
         }
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-        const sideCol = expCluster.isBuy ? '#2962ff' : '#f23645';
-        const bgCol = isDark ? 'rgba(26,30,40,0.94)' : 'rgba(255,255,255,0.96)';
-        const textCol = isDark ? '#e2e8f0' : '#131722';
+        const sideCol = expCluster.isMixed ? '#2962ff' : (expCluster.isBuy ? '#2962ff' : '#f23645');
+        const bgCol = isDark ? 'rgba(30,34,45,0.96)' : 'rgba(255,255,255,0.98)';
+        const textCol = isDark ? '#d1d4dc' : '#131722';
         bar.style.cssText = `
             position: fixed;
-            left: 50%;
+            right: 14px;
             top: calc(env(safe-area-inset-top, 0px) + 52px);
-            transform: translateX(-50%);
             z-index: 10042;
             display: inline-flex;
             align-items: center;
-            gap: 8px;
-            padding: 5px 8px 5px 12px;
-            border-radius: 999px;
+            gap: 10px;
+            padding: 6px 10px;
+            border-radius: 8px;
             background: ${bgCol};
-            border: 1px solid ${sideCol}55;
-            box-shadow: ${isDark ? '0 8px 22px rgba(0,0,0,0.45)' : '0 6px 18px rgba(15,23,42,0.14)'};
+            border: 1.5px solid ${sideCol};
+            border-left: 5px solid ${sideCol};
+            box-shadow: ${isDark ? '0 4px 14px rgba(0,0,0,0.45)' : '0 4px 14px rgba(15,23,42,0.14)'};
             color: ${textCol};
             font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
             font-size: 12px;
             font-weight: 700;
-            backdrop-filter: blur(10px);
-            -webkit-backdrop-filter: blur(10px);
         `;
+        if (ui._tvExpandedNoticeSig === sig && bar.querySelector('#tv-expanded-cluster-collapse')) return;
+        ui._tvExpandedNoticeSig = sig;
         bar.innerHTML = `
-            <span style="width:8px;height:8px;border-radius:999px;background:${sideCol};display:inline-block;"></span>
-            <span>Showing ×${expCluster.count} cluster</span>
-            <button id="tv-expanded-cluster-collapse" type="button" style="height:28px;padding:0 10px;border:none;border-radius:999px;background:${sideCol};color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;touch-action:manipulation;">Bundle ×${expCluster.count}</button>
+            <span>Showing &#215;${expCluster.count} (${formatClusterQty(expCluster)})</span>
+            <button id="tv-expanded-cluster-collapse" type="button" style="height:24px;padding:0 10px;border:none;border-radius:6px;background:${sideCol};color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;touch-action:manipulation;">Bundle &#215;${expCluster.count}</button>
         `;
         const btn = bar.querySelector('#tv-expanded-cluster-collapse');
-        if (btn) {
-            btn.onclick = () => {
-                ui._tvExpandedClusterKey = null;
-                bar.style.display = 'none';
-                layoutOverlappingChartLines(ui);
-                refreshOrderGroupHighlight(ui);
-            };
-        }
+        if (btn) btn.onclick = () => collapseExpandedCluster(ui);
     }
 
     function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null) {
@@ -1397,6 +1479,22 @@
         const pillLeft = originLeft + c.left;
         const pillRight = originLeft + c.right;
         const pillTop = originTop + c.top;
+        if (String(ui._hoveredClusterKey || '') !== String(bundle.key)) {
+            ui._clusterSideFilter = 'all';
+        }
+        const curFilter = (bundle.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell'))
+            ? ui._clusterSideFilter
+            : 'all';
+        ui._clusterSideFilter = curFilter;
+        const filteredMembers = curFilter === 'all'
+            ? bundle.members
+            : bundle.members.filter(mem => {
+                const p = mem.pos || {};
+                const mb = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
+                return curFilter === 'buy' ? mb : !mb;
+            });
+        const actionBundle = subsetClusterBundle(bundle, curFilter) || bundle;
+
         ui._hoveredClusterKey = bundle.key;
         ui._hoveredClusterAnchorRect = {
             key: bundle.key,
@@ -1445,7 +1543,7 @@
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
         const accent = bundle.accent || (bundle.isBuy ? '#2962ff' : '#f23645');
         const cardBg = isDark ? '#1e222d' : '#ffffff';
-        const wrapBg = isDark ? 'rgba(22,26,35,0.95)' : 'rgba(255,255,255,0.96)';
+        const wrapBg = isDark ? 'rgba(22,26,35,0.96)' : 'rgba(255,255,255,0.97)';
         const textCol = isDark ? '#d1d4dc' : '#131722';
         const mutedCol = isDark ? '#787b86' : '#6a6d78';
         const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
@@ -1458,14 +1556,27 @@
             ? `<span style="display:inline-flex;border-radius:3px;overflow:hidden;font-size:10px;font-weight:700;"><span style="padding:1px 4px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:1px 4px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
             : `<span style="padding:1px 5px;border-radius:3px;background:${accent};color:#fff;font-size:10px;font-weight:700;">${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots}</span>`;
 
-        const headerSum = (bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn')
+        const dispBundle = actionBundle;
+        const headerSum = (dispBundle.role === 'tp' || dispBundle.role === 'sl' || dispBundle.role === 'dyn')
             ? (() => {
-                const tot = ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(bundle, bundle.role) : 0;
+                const tot = ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(dispBundle, dispBundle.role) : 0;
                 return `${tot >= 0 ? '+' : '-'}$${Math.abs(tot).toFixed(2)}`;
             })()
-            : (bundle.isPending ? `${bundle.count} Pending` : `${bundle.totalPnl >= 0 ? '+' : '-'}$${Math.abs(bundle.totalPnl).toFixed(2)}`);
+            : (dispBundle.isPending ? `${dispBundle.count} Pending` : `${dispBundle.totalPnl >= 0 ? '+' : '-'}$${Math.abs(dispBundle.totalPnl).toFixed(2)}`);
 
-        const rowsHtml = bundle.members.map((mem) => {
+        const tabStyle = (k, col) => {
+            const on = curFilter === k;
+            return `height:17px;padding:0 5px;border:1px solid ${on ? col : hairCol};border-radius:3px;background:${on ? `${col}1f` : 'transparent'};color:${on ? col : mutedCol};font-size:10px;font-weight:${on ? 800 : 600};cursor:pointer;`;
+        };
+        const filterTabsHtml = bundle.isMixed
+            ? `<div style="display:flex;align-items:center;gap:3px;padding:1px 2px 2px;">
+                <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">All &#215;${bundle.count}</button>
+                <button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">Buy +${bundle.buyLots}</button>
+                <button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">Sell -${bundle.sellLots}</button>
+            </div>`
+            : '';
+
+        const rowsHtml = filteredMembers.map((mem) => {
             const p = mem.pos || {};
             const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
             const memColor = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
@@ -1478,7 +1589,7 @@
             const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
             const rowBg = isActiveRow ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
             return `
-                <div class="tv-cp-row" data-ticket="${rawT}" style="height:22px;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
+                <div class="tv-cp-row" data-ticket="${rawT}" style="height:22px;min-height:22px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                     <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;">
                         <span style="height:100%;padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                         <span style="font-size:9px;color:${memColor};line-height:1;">${symDot}</span>
@@ -1491,6 +1602,19 @@
             `;
         }).join('');
 
+        const closeVerb = bundle.role === 'pos' ? (bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const closeMainLabel = curFilter === 'buy'
+            ? `${closeVerb} Buy &#215;${actionBundle.count}`
+            : (curFilter === 'sell' ? `${closeVerb} Sell &#215;${actionBundle.count}` : `${closeVerb} &#215;${bundle.count}${bundle.isMixed ? ' &#9662;' : ''}`);
+
+        const closeMenuHtml = bundle.isMixed
+            ? `<div id="tv-cp-close-menu" style="display:none;flex-direction:column;gap:2px;position:absolute;right:0;top:100%;margin-top:2px;padding:3px;min-width:128px;background:${cardBg};border:1px solid ${hairCol};border-radius:4px;box-shadow:0 4px 12px rgba(0,0,0,0.22);z-index:10050;">
+                <button type="button" class="tv-cp-close-scope" data-dir="all" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:${textCol};font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} All (&#215;${bundle.count})</button>
+                <button type="button" class="tv-cp-close-scope" data-dir="buy" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#2962ff;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Buy (+${bundle.buyLots})</button>
+                <button type="button" class="tv-cp-close-scope" data-dir="sell" style="height:20px;padding:0 6px;border:none;border-radius:3px;background:transparent;color:#f23645;font-size:10.5px;font-weight:700;text-align:left;cursor:pointer;">${closeVerb} Sell (-${bundle.sellLots})</button>
+            </div>`
+            : '';
+
         const editBtnHtml = activeRowT
             ? `<button id="tv-cp-edit-cur" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Edit</button>`
             : `<button id="tv-cp-fanout" type="button" style="height:17px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;">Fan Out</button>`;
@@ -1499,8 +1623,8 @@
             position: fixed;
             left: -9999px;
             top: -9999px;
-            min-width: 244px;
-            max-width: 300px;
+            min-width: 256px;
+            max-width: 310px;
             z-index: 10046;
             display: flex;
             flex-direction: column;
@@ -1518,16 +1642,50 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;">
                 <span style="display:flex;align-items:center;gap:5px;font-weight:700;">
                     ${volHtml}
-                    <span>&#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}</span>
+                    <span>&#215;${dispBundle.count}${roleTag ? ' ' + roleTag : ''}</span>
                     <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${headerSum}</span>
                 </span>
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;">
                     ${editBtnHtml}
-                    <button id="tv-cp-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${bundle.role === 'pos' ? (bundle.isPending ? `Cancel &#215;${bundle.count}` : `Close &#215;${bundle.count}`) : `Clear &#215;${bundle.count}`}</button>
+                    <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
+                        <button id="tv-cp-closeall" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${closeMainLabel}</button>
+                        ${closeMenuHtml}
+                    </span>
                 </span>
             </div>
-            <div style="display:flex;flex-direction:column;gap:3px;max-height:208px;overflow-y:auto;">${rowsHtml}</div>
+            ${filterTabsHtml}
+            <div id="tv-cp-list" style="display:flex;flex-direction:column;gap:3px;max-height:196px;overflow-y:auto;overscroll-behavior:contain;">${rowsHtml}</div>
         `;
+        const cpList = picker.querySelector('#tv-cp-list');
+        if (cpList) cpList.onwheel = (ev) => { if (ev) ev.stopPropagation(); };
+
+        const closeWrap = picker.querySelector('#tv-cp-close-wrap');
+        const closeMenu = picker.querySelector('#tv-cp-close-menu');
+        if (closeWrap && closeMenu) {
+            closeWrap.onmouseenter = () => { closeMenu.style.display = 'flex'; };
+            closeWrap.onmouseleave = () => { closeMenu.style.display = 'none'; };
+            closeMenu.querySelectorAll('.tv-cp-close-scope').forEach((sb) => {
+                sb.onmouseenter = () => { sb.style.background = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)'; };
+                sb.onmouseleave = () => { sb.style.background = 'transparent'; };
+                sb.onclick = () => {
+                    const dir = sb.getAttribute('data-dir') || 'all';
+                    const subB = subsetClusterBundle(bundle, dir) || bundle;
+                    hideDesktopClusterPicker(ui);
+                    if (typeof ui._queueClusterActionConfirm === 'function') {
+                        ui._queueClusterActionConfirm(subB, 0, subB.leaderAdapter);
+                    } else {
+                        _closeClusterOrders(ui, subB);
+                    }
+                };
+            });
+        }
+        picker.querySelectorAll('.tv-cp-tab').forEach((tb) => {
+            tb.onclick = () => {
+                ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
+                ui._isPointerInClusterPicker = true;
+                renderDesktopClusterPicker(ui, bundle, adapter, docRef, activeTicketOverride);
+            };
+        });
 
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
@@ -1626,9 +1784,9 @@
             btnCloseAll.onclick = () => {
                 hideDesktopClusterPicker(ui);
                 if (typeof ui._queueClusterActionConfirm === 'function') {
-                    ui._queueClusterActionConfirm(bundle, 0, bundle.leaderAdapter);
+                    ui._queueClusterActionConfirm(actionBundle, 0, actionBundle.leaderAdapter);
                 } else {
-                    _closeClusterOrders(ui, bundle);
+                    _closeClusterOrders(ui, actionBundle);
                 }
             };
         }
@@ -2397,6 +2555,12 @@
             };
             if (oQ) r._quantityWidth = function (c) {
                 const la = this._tvLineAdapter;
+                if (la && la._tvMixedBuySell) {
+                    const f = this._adapter?.getQuantityFont?.() || 'bold 11px sans-serif';
+                    const wB = measure(c, f, `+${la._tvMixedBuySell.buyLots}`);
+                    const wS = measure(c, f, `-${la._tvMixedBuySell.sellLots}`);
+                    return Math.round(Math.max(this._height(), wB + wS + 20));
+                }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
                 const q = this._getQuantity?.() || '';
@@ -2567,18 +2731,26 @@
                             buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
                             ctx.clip();
                             if (mixOrd) {
-                                const splitW = Math.round(qtyW * Number(mixOrd.ratio || 0.5));
+                                const bStr = `+${mixOrd.buyLots}`, sStr = `-${mixOrd.sellLots}`;
+                                ctx.save();
+                                ctx.font = la.getQuantityFont();
+                                const wB = Math.max(12, ctx.measureText(bStr).width);
+                                const wS = Math.max(12, ctx.measureText(sStr).width);
+                                const splitW = Math.round(qtyW * (wB / (wB + wS)));
                                 ctx.fillStyle = '#2962ff';
                                 ctx.fillRect(xQty, by, splitW, bh);
                                 ctx.fillStyle = '#f23645';
                                 ctx.fillRect(xQty + splitW, by, Math.max(0, qtyW - splitW), bh);
+                                ctx.fillStyle = 'rgba(255,255,255,0.28)';
+                                ctx.fillRect(xQty + splitW - 0.5, by + 2, 1, Math.max(0, bh - 4));
                                 ctx.restore();
                                 ctx.save();
                                 ctx.textAlign = 'center';
                                 ctx.textBaseline = 'middle';
                                 ctx.font = la.getQuantityFont();
                                 ctx.fillStyle = '#ffffff';
-                                ctx.fillText(String(this._getQuantity()), xQty + qtyW / 2, top + h / 2);
+                                ctx.fillText(bStr, xQty + splitW / 2, top + h / 2);
+                                ctx.fillText(sStr, xQty + splitW + (qtyW - splitW) / 2, top + h / 2);
                                 ctx.restore();
                             } else {
                                 ctx.fillStyle = la.getQuantityBackgroundColor();
@@ -2652,21 +2824,39 @@
                     ctx.fill();
                     if (qtyW > 0) {
                         const mixPos = laDraw && laDraw._tvMixedBuySell;
-                        ctx.save();
-                        buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
-                        ctx.clip();
                         if (mixPos) {
-                            const splitW = Math.round(qtyW * Number(mixPos.ratio || 0.5));
+                            const bStr = `+${mixPos.buyLots}`, sStr = `-${mixPos.sellLots}`;
+                            ctx.save();
+                            buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                            ctx.clip();
+                            ctx.font = la.getQuantityFont();
+                            const wB = Math.max(12, ctx.measureText(bStr).width);
+                            const wS = Math.max(12, ctx.measureText(sStr).width);
+                            const splitW = Math.round(qtyW * (wB / (wB + wS)));
                             ctx.fillStyle = '#2962ff';
                             ctx.fillRect(xQty, by, splitW, bh);
                             ctx.fillStyle = '#f23645';
                             ctx.fillRect(xQty + splitW, by, Math.max(0, qtyW - splitW), bh);
+                            ctx.fillStyle = 'rgba(255,255,255,0.28)';
+                            ctx.fillRect(xQty + splitW - 0.5, by + 2, 1, Math.max(0, bh - 4));
+                            ctx.restore();
+                            ctx.save();
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            ctx.font = la.getQuantityFont();
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fillText(bStr, xQty + splitW / 2, top + h / 2);
+                            ctx.fillText(sStr, xQty + splitW + (qtyW - splitW) / 2, top + h / 2);
+                            ctx.restore();
                         } else {
+                            ctx.save();
+                            buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                            ctx.clip();
                             ctx.fillStyle = la.getQuantityBackgroundColor();
                             ctx.fillRect(xQty, by, qtyW - (slotSide === 'left_of_qty' ? 0 : 0.5), bh);
+                            ctx.restore();
+                            this._drawQuantityText(ctx, xQty, top);
                         }
-                        ctx.restore();
-                        this._drawQuantityText(ctx, xQty, top);
                     }
                     if (bodyW > 0) {
                         this._drawBodyText(ctx, xBody, top);
@@ -3372,7 +3562,24 @@
             -webkit-tap-highlight-color: transparent;
         `;
 
-        const rowsHtml = bundle.members.map((mem) => {
+        if (String(ui._mobLastClusterKey || '') !== String(bundle.key)) {
+            ui._mobLastClusterKey = bundle.key;
+            ui._clusterSideFilter = 'all';
+        }
+        const mobFilter = (bundle.isMixed && (ui._clusterSideFilter === 'buy' || ui._clusterSideFilter === 'sell'))
+            ? ui._clusterSideFilter
+            : 'all';
+        ui._clusterSideFilter = mobFilter;
+        const mobFilteredMembers = mobFilter === 'all'
+            ? bundle.members
+            : bundle.members.filter(mem => {
+                const p = mem.pos || {};
+                const mb = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
+                return mobFilter === 'buy' ? mb : !mb;
+            });
+        const mobActionBundle = subsetClusterBundle(bundle, mobFilter) || bundle;
+
+        const rowsHtml = mobFilteredMembers.map((mem) => {
             const p = mem.pos || {};
             const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
             const memCol = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
@@ -3382,7 +3589,7 @@
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const prot = bundle.role === 'pos' && ui._getOrderProtectionTag ? ui._getOrderProtectionTag(p) : '';
             return `
-                <button type="button" class="tv-mob-cluster-row" data-ticket="${rawT}" style="width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
+                <button type="button" class="tv-mob-cluster-row" data-ticket="${rawT}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
                     <span style="display:flex;align-items:center;gap:7px;min-width:0;">
                         <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
                         <span style="font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
@@ -3395,28 +3602,53 @@
             `;
         }).join('');
 
+        const mobTabStyle = (k, col) => {
+            const on = mobFilter === k;
+            return `flex:1 1 0;min-height:36px;border:1px solid ${on ? col : hairCol};border-radius:8px;background:${on ? `${col}1e` : 'transparent'};color:${on ? col : mutedCol};font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;`;
+        };
+        const mobTabsHtml = bundle.isMixed
+            ? `<div style="display:flex;align-items:center;gap:6px;padding:0 10px 8px;">
+                <button type="button" class="tv-mob-cluster-tab" data-filter="all" style="${mobTabStyle('all', textCol)}">All &#215;${bundle.count}</button>
+                <button type="button" class="tv-mob-cluster-tab" data-filter="buy" style="${mobTabStyle('buy', '#2962ff')}">Buy +${bundle.buyLots}</button>
+                <button type="button" class="tv-mob-cluster-tab" data-filter="sell" style="${mobTabStyle('sell', '#f23645')}">Sell -${bundle.sellLots}</button>
+            </div>`
+            : '';
+
         const mobBadgeHtml = bundle.isMixed
             ? `<span style="display:inline-flex;border-radius:6px;overflow:hidden;font-size:11px;font-weight:800;"><span style="padding:2px 6px;background:#2962ff;color:#fff;">+${bundle.buyLots}</span><span style="padding:2px 6px;background:#f23645;color:#fff;">-${bundle.sellLots}</span></span>`
             : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span>`;
+
+        const mobCloseVerb = bundle.role === 'pos' ? (bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const mobCloseBtnText = mobFilter === 'buy'
+            ? `${mobCloseVerb} Buy +${mobActionBundle.buyLots}`
+            : (mobFilter === 'sell' ? `${mobCloseVerb} Sell -${mobActionBundle.sellLots}` : `${mobCloseVerb} &#215;${bundle.count}`);
 
         hud.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                         ${mobBadgeHtml}
-                        <span style="font-size:12.5px;font-weight:800;">&#215;${bundle.count} Clustered</span>
+                        <span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count} Clustered</span>
                         <span style="font-size:12.5px;font-weight:800;color:${totPnlCol};font-variant-numeric:tabular-nums;">${totPnlStr}</span>
                     </div>
                     <span style="color:${mutedCol};font-size:11px;">Tap an order to edit, or unpack all onto chart</span>
                 </div>
                 <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss cluster summary" style="width:44px;height:44px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">&#10005;</button>
             </div>
-            <div style="max-height:min(36vh, 210px);overflow-y:auto;">${rowsHtml}</div>
+            ${mobTabsHtml}
+            <div id="tv-mob-cluster-list" style="display:flex;flex-direction:column;max-height:min(36vh, 210px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">${rowsHtml}</div>
             <div id="tv-mob-cluster-footer" style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
                 <button id="tv-mob-cluster-unpack" type="button" style="flex:1.25 1 0;min-height:44px;border:none;border-radius:10px;background:${sideColor};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">Unpack &#215;${bundle.count}</button>
-                <button id="tv-mob-cluster-closeall" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">${bundle.role === 'pos' ? (bundle.isPending ? `Cancel &#215;${bundle.count}` : `Close All &#215;${bundle.count}`) : `Clear &#215;${bundle.count}`}</button>
+                <button id="tv-mob-cluster-closeall" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">${mobCloseBtnText}</button>
             </div>
         `;
+
+        hud.querySelectorAll('.tv-mob-cluster-tab').forEach((tb) => {
+            tb.onclick = () => {
+                ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
+                syncMobileClusterHud(ui, bundle, m);
+            };
+        });
 
         const btnDismiss = hud.querySelector('#tv-mob-hud-dismiss');
         if (btnDismiss) {
@@ -3462,23 +3694,36 @@
             btnCloseAll.onclick = () => {
                 const footer = hud.querySelector('#tv-mob-cluster-footer');
                 if (!footer) return;
-                footer.innerHTML = `
-                    <button id="tv-mob-cluster-keep" type="button" style="flex:1 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
-                    <button id="tv-mob-cluster-confirm" type="button" style="flex:1.4 1 0;min-height:44px;border:none;border-radius:10px;background:#f23645;color:#fff;font-size:13px;font-weight:800;cursor:pointer;touch-action:manipulation;">Confirm &#215;${bundle.count}</button>
-                `;
+                const execMobClose = (dir) => {
+                    const subB = subsetClusterBundle(bundle, dir) || bundle;
+                    hideMobileOrderHud(ui);
+                    if (typeof ui._queueClusterActionConfirm === 'function') {
+                        ui._queueClusterActionConfirm(subB, 0, subB.leaderAdapter);
+                    } else {
+                        _closeClusterOrders(ui, subB);
+                    }
+                };
+                if (bundle.isMixed && mobFilter === 'all') {
+                    footer.innerHTML = `
+                        <button id="tv-mob-cluster-keep" type="button" style="flex:0.8 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
+                        <button id="tv-mob-close-buy" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#2962ff;color:#fff;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">Buy &#215;${bundle.buyCount}</button>
+                        <button id="tv-mob-close-sell" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#f23645;color:#fff;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">Sell &#215;${bundle.sellCount}</button>
+                        <button id="tv-mob-cluster-confirm" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#334155;color:#fff;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">All &#215;${bundle.count}</button>
+                    `;
+                    const btnBuyC = footer.querySelector('#tv-mob-close-buy');
+                    if (btnBuyC) btnBuyC.onclick = () => execMobClose('buy');
+                    const btnSellC = footer.querySelector('#tv-mob-close-sell');
+                    if (btnSellC) btnSellC.onclick = () => execMobClose('sell');
+                } else {
+                    footer.innerHTML = `
+                        <button id="tv-mob-cluster-keep" type="button" style="flex:1 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
+                        <button id="tv-mob-cluster-confirm" type="button" style="flex:1.4 1 0;min-height:44px;border:none;border-radius:10px;background:#f23645;color:#fff;font-size:13px;font-weight:800;cursor:pointer;touch-action:manipulation;">Confirm &#215;${mobActionBundle.count}</button>
+                    `;
+                }
                 const btnKeep = footer.querySelector('#tv-mob-cluster-keep');
                 if (btnKeep) btnKeep.onclick = () => syncMobileClusterHud(ui, bundle, m);
                 const btnConf = footer.querySelector('#tv-mob-cluster-confirm');
-                if (btnConf) {
-                    btnConf.onclick = () => {
-                        hideMobileOrderHud(ui);
-                        if (typeof ui._queueClusterActionConfirm === 'function') {
-                            ui._queueClusterActionConfirm(bundle, 0, bundle.leaderAdapter);
-                        } else {
-                            _closeClusterOrders(ui, bundle);
-                        }
-                    };
-                }
+                if (btnConf) btnConf.onclick = () => execMobClose(mobFilter);
             };
         }
         return true;
@@ -5771,6 +6016,7 @@
         sumClusterTargetPnl,
         formatClusterLabel,
         formatClusterQty,
+        collapseExpandedCluster,
         queueClusterActionConfirm,
         executeClusterConfirm,
         syncMobileOrderHud,

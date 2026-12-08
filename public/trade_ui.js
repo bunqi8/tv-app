@@ -11966,7 +11966,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const bundle = this._getActiveClusterBundle(pos && pos.ticket, 'pos');
             if (data.lastPosTip !== (bundle ? '' : 'd')) {
                 data.lastPosTip = bundle ? '' : 'd';
-                try { posLine.setTooltip?.(bundle ? '' : 'Drag up/down to set TP / SL'); } catch (_) {}
+                try { posLine.setTooltip?.(bundle ? '' : 'Drag up/down to set TP / SL'); posLine.setProtectTooltip?.(bundle ? '' : 'Double-click to edit SL / TP'); } catch (_) {}
             }
             const posQtyText = this._fmtClusterQty(bundle, pos.lots, isBuy);
             const dispPnl = bundle ? Number(bundle.totalPnl || 0) : pnl;

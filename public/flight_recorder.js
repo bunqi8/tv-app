@@ -1514,7 +1514,7 @@
             const esc = CSS && CSS.escape ? CSS.escape(groupKey) : groupKey;
             return Boolean(document.querySelector(`.tv-nb-bar[data-group-key="${esc}"]`));
         };
-        const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', priority = null, durationMs = null, icon, actions } = {}) => {
+        const show = ({ id, groupKey, batchTitle, mergeItem, replaceMessage = false, message, type = 'info', priority = null, durationMs = null, icon, actions, closable = true } = {}) => {
             if (typeof document === 'undefined' || !document.body) return null;
             const stack = getStack();
             if (!stack) return null;
@@ -1708,7 +1708,7 @@
                     scheduleBarDismiss(key);
                 }
             };
-            actWrap.appendChild(pinBtn);
+            if (closable !== false) actWrap.appendChild(pinBtn);
 
             const layerBtn = document.createElement('button');
             layerBtn.type = 'button';
@@ -1733,7 +1733,7 @@
             cls.title = 'Dismiss';
             cls.textContent = '✕';
             cls.onclick = () => dismiss(key);
-            actWrap.appendChild(cls);
+            if (closable !== false) actWrap.appendChild(cls);
 
             bar.append(msgWrap, actWrap);
             restartBarProgress(bar, st.durationMs, pal.accent);
