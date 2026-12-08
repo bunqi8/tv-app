@@ -1280,7 +1280,7 @@
             const paneH = Math.max(0, Math.round(cRect.height));
             const hSt = ui._hoverScaleState;
             let zoneCfg = null;
-            if (hoverTicketForZone != null && !(hSt && hSt.restoring) && !(hSt && hSt.userModifiedScale)) {
+            if (hoverTicketForZone != null && !ui._touchHoverPinned && !(hSt && hSt.restoring) && !(hSt && hSt.userModifiedScale)) {
                 const zb = getOrderCorridorBounds(ui, hoverTicketForZone);
                 if (zb && paneW > 40 && paneH > 40) {
                     const bx = Math.max(2, Math.round(zb.corrLeft));
@@ -1925,10 +1925,20 @@
             }
 
             if (!match) {
-                if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._hoveredOrderTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null)) {
+                if (ui._pendingTargetConfirm && ui._pendingTargetConfirm.status === 'idle') {
+                    const pType = ui._pendingTargetConfirm.actionType;
+                    const isDestructMob = pType === 'close_position' || pType === 'cancel_order' || ui._pendingTargetConfirm.nextPrice === 0;
+                    if (isDestructMob && typeof ui._dismissTargetConfirmBar === 'function') {
+                        ui._dismissTargetConfirmBar({ revert: false });
+                        return { action: 'dismiss_destructive' };
+                    }
+                }
+                if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._hoveredOrderTicket != null || ui._touchPinnedTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null)) {
                     ui._touchHoverPinned = false;
                     ui._touchPinnedKind = null;
+                    ui._touchPinnedTicket = null;
                     ui._hoveredLineTarget = null;
+                    hideMobileOrderHud(ui);
                     if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
                     if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, iframeDoc, null);
                     return { action: 'clear_hover' };
@@ -1943,6 +1953,7 @@
                 ui._touchHoverPinned = true;
                 ui._touchPinnedKind = kind;
                 ui._hoveredLineTarget = null;
+                hideMobileOrderHud(ui);
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
                 const alreadyOpenDraft = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === '__DRAFT__' && ui._pendingTargetConfirm.actionType === 'edit_pending_order');
                 if (!alreadyOpenDraft) ui._draftHoverAutoOpened = false;
@@ -1958,22 +1969,20 @@
             if (!wasSameTicket || !wasSameKind) {
                 ui._touchHoverPinned = true;
                 ui._touchPinnedKind = kind;
-                if (projTarget && kind !== 'main') {
-                    ui._hoveredLineTarget = projTarget;
-                    if (typeof ui._renderLineHoverProjection === 'function') ui._renderLineHoverProjection(projTarget);
-                } else {
-                    ui._hoveredLineTarget = null;
-                    if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
-                }
+                ui._touchPinnedTicket = ticket;
+                ui._hoveredLineTarget = (projTarget && kind !== 'main') ? projTarget : null;
+                if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
                 if (typeof ui._applyChartHoverState === 'function') {
                     ui._applyChartHoverState(ticket, stealthTarget, iframeDoc, adapter);
                 }
+                syncMobileOrderHud(ui);
                 return { action: 'pin_hover', ticket, kind };
             }
 
             // Second tap on the already-pinned pill opens the matching editor directly (replaces mobile dblclick)
             ui._touchHoverPinned = true;
             ui._touchPinnedKind = kind;
+            hideMobileOrderHud(ui);
             if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
             if (data.pos) {
                 if (kind === 'tp' || kind === 'sl' || kind === 'dyn_sl') {
@@ -2328,12 +2337,248 @@
         } catch (_) {}
     }
 
+    function _getMobileViewportMetrics(ui) {
+        const vw = window.innerWidth || 1200;
+        const vh = window.innerHeight || 800;
+        const vv = window.visualViewport;
+        const kbInset = vv ? Math.max(0, Math.round(vh - (vv.offsetTop + vv.height))) : 0;
+        const dockEl = window.TVBottomDock && window.TVBottomDock.root;
+        const dockH = (dockEl && typeof dockEl.getBoundingClientRect === 'function')
+            ? Math.max(0, Math.round(dockEl.getBoundingClientRect().height))
+            : 36;
+        const bottomOffset = kbInset > 60 ? (kbInset + 6) : (Math.max(36, dockH) + 8);
+        const isCoarse = Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        return {
+            vw,
+            vh,
+            dockH,
+            kbInset,
+            bottomOffset,
+            isCoarse,
+            isMobileLayout: vw <= 680,
+            isTouchMode: Boolean((ui && ui._touchHoverPinned) || (ui && ui._isTouchConfirmNoFocus && ui._isTouchConfirmNoFocus()) || isCoarse)
+        };
+    }
+
+    function _bindMobileVisualViewport(ui) {
+        if (window._tvMobVvBound || !window.visualViewport) return;
+        window._tvMobVvBound = true;
+        const onVv = () => {
+            const mgr = window.TradeUI || ui;
+            if (!mgr) return;
+            const bar = document.getElementById('tv-target-confirm-bar');
+            if (bar && mgr._pendingTargetConfirm && typeof mgr._positionTargetConfirmBar === 'function') {
+                mgr._positionTargetConfirmBar(bar, mgr._pendingTargetConfirm);
+            }
+            if (mgr._touchHoverPinned && !mgr._pendingTargetConfirm) {
+                syncMobileOrderHud(mgr);
+            }
+        };
+        try {
+            window.visualViewport.addEventListener('resize', onVv);
+            window.visualViewport.addEventListener('scroll', onVv);
+        } catch (_) {}
+    }
+
+    function hideMobileOrderHud(ui) {
+        const hud = document.getElementById('tv-mobile-order-hud');
+        if (hud) hud.style.display = 'none';
+        if (ui) ui._mobHudTicket = null;
+    }
+
+    function syncMobileOrderHud(ui) {
+        try {
+            if (!ui) return false;
+            const m = _getMobileViewportMetrics(ui);
+            const activeT = ui._hoveredOrderTicket ?? ui._touchPinnedTicket;
+            if (!ui._touchHoverPinned || activeT == null || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || (!m.isMobileLayout && !m.isTouchMode)) {
+                hideMobileOrderHud(ui);
+                return false;
+            }
+            const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
+            const pair = entries.find(([t, d]) => d && !d.destroyed && String(t) === String(activeT));
+            const data = pair && pair[1];
+            if (!data || data.destroyed) {
+                hideMobileOrderHud(ui);
+                return false;
+            }
+            const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
+            if (!posLike || posLike.isDraft || String(posLike.ticket) === '__DRAFT__') {
+                hideMobileOrderHud(ui);
+                return false;
+            }
+            ensureConfirmCardCss();
+            _bindMobileVisualViewport(ui);
+
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const isOrd = Boolean(data.isPendingOrderData && data.ord);
+            const curKind = ui._touchPinnedKind || 'main';
+            const isBuy = String(posLike.type || 'BUY').toUpperCase().includes('BUY');
+            const sideColor = isBuy ? '#2962ff' : '#f23645';
+            const accent = curKind === 'tp' ? '#089981' : (curKind === 'sl' ? '#f97316' : (curKind === 'dyn_sl' ? '#8b5cf6' : sideColor));
+            const bgCol = isDark ? 'rgba(26,30,40,0.97)' : 'rgba(255,255,255,0.98)';
+            const textCol = isDark ? '#e2e8f0' : '#131722';
+            const mutedCol = isDark ? '#8b92a5' : '#64748b';
+            const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.09)';
+
+            const sym = posLike.symbol || ui.currentSymbol;
+            const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
+            const rawT = String(posLike.ticket || '');
+            const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
+            const lotsVal = Number(posLike.lots || 0);
+            const signedLots = isBuy ? `+${lotsVal}` : `-${lotsVal}`;
+            const sideLabel = isOrd ? String(data.ord.type || 'LIMIT').toUpperCase().replace('_', ' ') : (isBuy ? 'BUY' : 'SELL');
+            const entryPx = Number(posLike.open_price || 0);
+
+            const tpPx = ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(posLike, 'tp') : 0;
+            const slPx = ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(posLike, 'sl') : 0;
+            const dynRule = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(posLike) : null;
+            const dynPx = dynRule && Number(dynRule.trigger_price) > 0 ? Number(dynRule.trigger_price) : 0;
+
+            let metricPx = entryPx;
+            let metricLbl = isOrd ? 'Entry' : 'Open';
+            if (curKind === 'tp' && tpPx > 0) { metricPx = tpPx; metricLbl = 'TP'; }
+            else if (curKind === 'sl' && slPx > 0) { metricPx = slPx; metricLbl = 'SL'; }
+            else if (curKind === 'dyn_sl' && dynPx > 0) { metricPx = dynPx; metricLbl = '⚡ Trig'; }
+
+            let pnlProjHtml = '';
+            try {
+                if (typeof ui._computeAccountProjectionAtPrice === 'function') {
+                    const projAtPx = (curKind === 'tp' || curKind === 'sl' || curKind === 'dyn_sl') && metricPx > 0 ? metricPx : 0;
+                    const pr = ui._computeAccountProjectionAtPrice(posLike, projAtPx);
+                    if (pr) {
+                        const pnlVal = projAtPx > 0 ? pr.totalPnl : pr.nowTotalPnl;
+                        const balVal = projAtPx > 0 ? pr.projBal : pr.nowBal;
+                        const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
+                        const pct = pr.balance > 0 ? (pnlVal / pr.balance) * 100 : 0;
+                        const pnlTxt = `${pnlVal >= 0 ? '+' : '-'}${ui._formatMoneyPlain ? ui._formatMoneyPlain(Math.abs(pnlVal), pr.currencySym) : Math.abs(pnlVal).toFixed(2)}`;
+                        pnlProjHtml = `<span style="color:${pnlCol};font-weight:800;font-variant-numeric:tabular-nums;">${pnlTxt}</span><span style="color:${mutedCol};font-size:11px;font-variant-numeric:tabular-nums;">Eq ${ui._formatMoneyPlain ? ui._formatMoneyPlain(balVal, pr.currencySym) : balVal.toFixed(0)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+                    }
+                }
+            } catch (_) {}
+
+            const chipBtnStyle = (c) => `height:32px;padding:0 10px;border-radius:8px;border:1px solid ${c}44;background:${c}18;color:${c};font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;touch-action:manipulation;white-space:nowrap;`;
+            const targetChips = [];
+            if (tpPx > 0) targetChips.push(`<button type="button" data-mob-jump="tp" style="${chipBtnStyle('#089981')}">TP ${tpPx.toFixed(dec)}</button>`);
+            if (slPx > 0) targetChips.push(`<button type="button" data-mob-jump="sl" style="${chipBtnStyle('#f97316')}">SL ${slPx.toFixed(dec)}</button>`);
+            if (dynPx > 0) targetChips.push(`<button type="button" data-mob-jump="dyn_sl" style="${chipBtnStyle('#8b5cf6')}">⚡ ${dynPx.toFixed(dec)}</button>`);
+            const chipsRowHtml = targetChips.length
+                ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 12px 8px;">${targetChips.join('')}</div>`
+                : '';
+
+            const editTitle = curKind === 'tp' ? 'Edit TP' : (curKind === 'sl' ? 'Edit SL' : (curKind === 'dyn_sl' ? 'Edit ⚡ Dyn SL' : (isOrd ? 'Edit Order' : 'Edit TP / SL')));
+            const closeTitle = curKind === 'tp' ? 'Remove TP' : (curKind === 'sl' ? 'Remove SL' : (curKind === 'dyn_sl' ? 'Remove Dyn SL' : (isOrd ? 'Cancel Order' : 'Close')));
+            const cardW = Math.max(260, Math.min(m.vw - 12, 440));
+
+            let hud = document.getElementById('tv-mobile-order-hud');
+            if (!hud) {
+                hud = document.createElement('div');
+                hud.id = 'tv-mobile-order-hud';
+                hud.setAttribute('role', 'region');
+                hud.setAttribute('aria-label', 'Selected order controls');
+                document.body.appendChild(hud);
+            }
+            hud.style.cssText = `
+                position: fixed;
+                left: 50%;
+                transform: translateX(-50%);
+                bottom: calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px));
+                width: ${cardW}px;
+                max-width: calc(100vw - 12px);
+                z-index: 10045;
+                display: block;
+                background: ${bgCol};
+                backdrop-filter: blur(12px);
+                -webkit-backdrop-filter: blur(12px);
+                border: 1px solid ${accent}66;
+                border-top: 2.5px solid ${accent};
+                border-radius: 14px;
+                box-shadow: ${isDark ? '0 10px 28px rgba(0,0,0,0.52)' : '0 8px 24px rgba(15,23,42,0.16)'};
+                color: ${textCol};
+                font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+                overflow: hidden;
+                box-sizing: border-box;
+                -webkit-tap-highlight-color: transparent;
+            `;
+            hud.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
+                    <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;letter-spacing:0.2px;">${sideLabel} ${signedLots}</span>
+                            <span style="font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
+                            <span style="color:${mutedCol};font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${metricLbl} ${metricPx > 0 ? metricPx.toFixed(dec) : ''}</span>
+                        </div>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;">
+                            ${pnlProjHtml || `<span style="color:${mutedCol};font-size:11px;">Hold line to drag · Tap below to edit</span>`}
+                        </div>
+                    </div>
+                    <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss order summary" style="width:40px;height:40px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">&#10005;</button>
+                </div>
+                ${chipsRowHtml}
+                <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
+                    <button id="tv-mob-hud-edit" type="button" style="flex:1.3 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;touch-action:manipulation;">&#9998; ${editTitle}</button>
+                    <button id="tv-mob-hud-close" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">${closeTitle}</button>
+                </div>
+            `;
+
+            const openKind = (k) => {
+                hideMobileOrderHud(ui);
+                if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                const mapAd = k === 'tp' ? data.tpLine : (k === 'sl' ? data.slLine : (k === 'dyn_sl' ? data.dynSlLine : (data.posLine || data.line)));
+                if (data.pos) {
+                    if (k === 'tp' || k === 'sl' || k === 'dyn_sl') ui._openTargetPriceEditor(data, data.pos, k, mapAd);
+                    else ui._openProtectionModalSafe(data.pos, data, data.posLine);
+                } else if (data.ord) {
+                    if (k === 'tp' || k === 'sl' || k === 'dyn_sl') ui._openPendingTargetPriceEditor(data, data.ord, k, mapAd);
+                    else ui.openPendingOrderInlineEditor(data.ord, data, data.line, { force: true });
+                }
+            };
+
+            const btnDismiss = hud.querySelector('#tv-mob-hud-dismiss');
+            if (btnDismiss) {
+                btnDismiss.onclick = () => {
+                    ui._touchHoverPinned = false;
+                    ui._touchPinnedKind = null;
+                    ui._hoveredLineTarget = null;
+                    hideMobileOrderHud(ui);
+                    if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, null, null);
+                };
+            }
+            const btnEdit = hud.querySelector('#tv-mob-hud-edit');
+            if (btnEdit) btnEdit.onclick = () => openKind(curKind);
+            const btnClose = hud.querySelector('#tv-mob-hud-close');
+            if (btnClose) {
+                btnClose.onclick = () => {
+                    hideMobileOrderHud(ui);
+                    if (curKind === 'dyn_sl' && data.dynSlLine && typeof ui._queueDynSlConfirm === 'function') {
+                        ui._queueDynSlConfirm(data, posLike, 0, data.dynSlLine);
+                    } else if ((curKind === 'tp' || curKind === 'sl') && typeof ui._queueTargetConfirm === 'function') {
+                        const tLine = curKind === 'tp' ? data.tpLine : data.slLine;
+                        ui._queueTargetConfirm(data, posLike, curKind === 'tp' ? { tp: 0 } : { sl: 0 }, tLine);
+                    } else if (isOrd && typeof ui._queueCancelOrderConfirm === 'function') {
+                        ui._queueCancelOrderConfirm(data, data.ord, data.line);
+                    } else if (data.pos && typeof ui._queueClosePositionConfirm === 'function') {
+                        ui._queueClosePositionConfirm(data, data.pos, data.posLine);
+                    }
+                };
+            }
+            hud.querySelectorAll('[data-mob-jump]').forEach((chip) => {
+                chip.onclick = () => openKind(chip.getAttribute('data-mob-jump'));
+            });
+            ui._mobHudTicket = activeT;
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
     function positionCompactConfirmBar(ui, bar, actionsEl, coords, hasActions) {
         try {
             if (!bar) return false;
             ensureConfirmCardCss();
+            _bindMobileVisualViewport(ui);
             const prevStyle = document.getElementById('tv-confirm-mobile-styles');
-            const cssVersion = 'mobcard2';
+            const cssVersion = 'mobcard3';
             if ((!prevStyle || prevStyle.dataset.v !== cssVersion) && document.head) {
                 const st = prevStyle || document.createElement('style');
                 st.id = 'tv-confirm-mobile-styles';
@@ -2343,76 +2588,220 @@
                         flex-wrap: wrap !important;
                         white-space: normal !important;
                         height: auto !important;
-                        min-height: 34px !important;
-                        max-height: calc(100vh - 108px) !important;
-                        padding: 6px 8px !important;
-                        gap: 6px 5px !important;
+                        min-height: 44px !important;
+                        max-height: calc(100vh - 130px) !important;
+                        padding: 10px 12px 10px !important;
+                        gap: 8px 6px !important;
                         overflow-y: auto !important;
                         overflow-x: hidden !important;
                         align-content: flex-start !important;
+                        align-items: center !important;
                         overscroll-behavior: contain;
                         -webkit-overflow-scrolling: touch;
+                        -webkit-tap-highlight-color: transparent;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact[data-mob-title]::before {
+                        content: attr(data-mob-title);
+                        flex: 1 1 100%;
+                        display: block;
+                        font-size: 12px;
+                        font-weight: 800;
+                        letter-spacing: 0.2px;
+                        padding-bottom: 6px;
+                        margin-bottom: 2px;
+                        border-bottom: 1px solid rgba(128,134,148,0.18);
+                        opacity: 0.88;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-slot-hide-tag {
+                        display: none !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact input {
-                        height: 28px !important;
-                        font-size: 12px !important;
-                        min-width: 60px !important;
+                        height: 42px !important;
+                        min-height: 42px !important;
+                        font-size: 16px !important;
+                        font-weight: 700 !important;
+                        min-width: 72px !important;
                         max-width: 100% !important;
-                        border-radius: 4px !important;
+                        padding: 0 10px !important;
+                        border-radius: 10px !important;
+                        flex: 1 1 115px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-target-rr-input {
+                        flex: 0 1 78px !important;
+                        min-width: 64px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact select {
-                        height: 28px !important;
-                        font-size: 11.5px !important;
+                        height: 42px !important;
+                        min-height: 42px !important;
+                        font-size: 13.5px !important;
+                        font-weight: 700 !important;
                         max-width: 100% !important;
-                        border-radius: 4px !important;
+                        padding: 0 8px !important;
+                        border-radius: 10px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact button {
-                        height: 28px !important;
-                        font-size: 11px !important;
-                        border-radius: 4px !important;
+                        height: 40px !important;
+                        min-height: 40px !important;
+                        font-size: 13px !important;
+                        font-weight: 700 !important;
+                        padding: 0 12px !important;
+                        border-radius: 10px !important;
                         touch-action: manipulation;
                         transition: background 0.14s ease, transform 0.08s ease;
                     }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group {
+                        height: 44px !important;
+                        border-radius: 10px !important;
+                        flex: 1 1 100% !important;
+                        width: 100% !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group > :not(:first-child) {
+                        border-left: 1px solid rgba(128,134,148,0.18) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group input {
+                        height: 100% !important;
+                        min-height: 0 !important;
+                        flex: 1 1 90px !important;
+                        width: auto !important;
+                        border-radius: 0 !important;
+                        padding: 0 10px !important;
+                        font-size: 16px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group button,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group select {
+                        height: 100% !important;
+                        min-height: 0 !important;
+                        border-radius: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-tp > button:first-child,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-sl > button:first-child,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-sl > span:first-child,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-px > span:first-child {
+                        min-width: 52px !important;
+                        justify-content: center !important;
+                        display: inline-flex !important;
+                        align-items: center !important;
+                        font-size: 12.5px !important;
+                        padding: 0 10px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-stealth {
+                        min-width: 66px !important;
+                        padding: 0 12px !important;
+                        justify-content: center !important;
+                        font-size: 12.5px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-leg button,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-dyn-cfg > select,
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-dyn-cfg > button {
+                        flex: 1 1 0 !important;
+                        min-width: 0 !important;
+                        max-width: none !important;
+                        width: auto !important;
+                        justify-content: center !important;
+                        text-align: center !important;
+                        font-size: 13px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group {
+                        flex: 1 1 100% !important;
+                        height: 44px !important;
+                        gap: 8px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group > span:last-child {
+                        flex: 1 1 auto !important;
+                        height: 44px !important;
+                        border-radius: 10px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group button {
+                        width: 44px !important;
+                        height: 100% !important;
+                        min-height: 0 !important;
+                        border-radius: 0 !important;
+                        font-size: 16px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-lots {
+                        flex: 1 1 auto !important;
+                        width: auto !important;
+                        height: 100% !important;
+                        min-height: 0 !important;
+                        font-size: 16px !important;
+                    }
                     #tv-target-confirm-bar.tv-confirm-compact button:active,
                     #tv-target-confirm-actions.tv-confirm-compact button:active {
-                        transform: scale(0.96) !important;
-                        opacity: 0.9;
+                        transform: scale(0.97) !important;
+                        opacity: 0.92;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact {
-                        height: 36px !important;
-                        padding: 0 !important;
+                        min-height: 56px !important;
+                        height: auto !important;
+                        padding: 7px 10px 9px !important;
+                        gap: 8px !important;
                         justify-content: space-between !important;
+                        align-items: center !important;
+                        flex-wrap: wrap !important;
                         overflow: hidden !important;
+                        -webkit-tap-highlight-color: transparent;
                     }
-                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-apply {
-                        flex: 1 1 auto !important;
-                        height: 100% !important;
-                        font-size: 12px !important;
+                    #tv-target-confirm-actions.tv-confirm-compact[data-mob-solo="1"]::before {
+                        content: attr(data-mob-title);
+                        flex: 1 1 100%;
+                        display: block;
+                        font-size: 12px;
+                        font-weight: 800;
+                        padding: 2px 2px 6px;
+                        border-bottom: 1px solid rgba(128,134,148,0.18);
+                        opacity: 0.9;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact button {
+                        height: 44px !important;
+                        min-height: 44px !important;
+                        border-radius: 10px !important;
+                        border: none !important;
+                        font-size: 13.5px !important;
+                        font-weight: 800 !important;
                         padding: 0 14px !important;
+                        gap: 6px !important;
                         touch-action: manipulation;
                     }
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-apply {
+                        flex: 1.4 1 110px !important;
+                        background: var(--tv-apply-hover-bg, #2962ff) !important;
+                        color: #ffffff !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact.tv-confirm-card-ui #tv-target-confirm-apply {
+                        background: #f23645 !important;
+                        color: #ffffff !important;
+                    }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-cancel,
+                    #tv-target-confirm-actions.tv-confirm-compact .tv-mob-keep-btn {
+                        flex: 0.85 1 78px !important;
+                        background: rgba(128,134,148,0.14) !important;
+                    }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-edit,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-reject-unlink,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-remove-both-sl-btn,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-close-last-close {
-                        height: 100% !important;
-                        padding: 0 13px !important;
-                        font-size: 11.5px !important;
-                        touch-action: manipulation;
+                        flex: 1 1 92px !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact button[data-mob-lbl]:not([data-mob-lbl=""])::after {
+                        content: attr(data-mob-lbl);
                     }
                 `;
                 if (!prevStyle) document.head.appendChild(st);
             }
 
             const hasBar = Boolean(bar && bar.style.display !== 'none');
-            const vw = window.innerWidth || 1200;
-            const vh = window.innerHeight || 800;
+            const m = _getMobileViewportMetrics(ui);
+            const vw = m.vw;
             bar.classList.remove('tv-confirm-compact');
             bar.classList.remove('tv-confirm-in-card');
+            bar.removeAttribute('data-mob-title');
             if (actionsEl) {
                 actionsEl.classList.remove('tv-confirm-compact');
                 actionsEl.classList.remove('tv-confirm-in-card');
+                actionsEl.removeAttribute('data-mob-solo');
+                actionsEl.removeAttribute('data-mob-title');
+                const strayKeep = actionsEl.querySelector('.tv-mob-keep-btn');
+                if (strayKeep) strayKeep.remove();
             }
             bar.style.width = '';
             if (actionsEl) actionsEl.style.width = '';
@@ -2432,65 +2821,100 @@
                 return false;
             }
 
+            hideMobileOrderHud(ui);
             const isDarkPos = Boolean(ui && ui.getTheme && ui.getTheme().isDark);
             const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
-            const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
+            const dockBg = (bar.dataset && bar.dataset.bgColor) || (isDarkPos ? '#1e222d' : '#ffffff');
+            const borderC = (bar.dataset && (bar.dataset.outerBorderColor || bar.dataset.borderColor)) || '#d1d4dc';
             const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
-            const btnCount = hasActions ? (actionsEl.querySelectorAll('button').length || 1) : 0;
-            const cardW = hasBar
-                ? Math.max(240, Math.min(vw - 16, vw <= 680 ? 440 : 520))
-                : Math.max(btnCount > 1 ? 180 : 96, Math.min(vw - 24, btnCount > 1 ? 260 : 128));
-            const startLeft = Math.max(8, Math.round((vw - cardW) / 2));
+            const cardW = Math.max(260, Math.min(vw - 12, vw <= 680 ? 440 : 520));
+            const sheetShadow = isDarkPos ? '0 10px 30px rgba(0,0,0,0.55)' : '0 8px 26px rgba(15,23,42,0.16)';
 
-            if (hasBar) {
-                bar.classList.add('tv-confirm-compact');
-                bar.style.width = `${cardW}px`;
-                bar.style.maxWidth = `${cardW}px`;
-                bar.style.left = `${startLeft}px`;
-                bar.style.transform = 'none';
-                bar.style.bottom = 'auto';
-                bar.style.flexDirection = 'row';
-                bar.style.borderRadius = hasActions ? '6px 6px 0px 0px' : '6px';
-                bar.style.borderLeft = `1px solid ${borderC}`;
-                bar.style.borderRight = `1px solid ${borderC}`;
-                bar.style.borderTop = `1px solid ${borderC}`;
-                bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+            const pend = ui && ui._pendingTargetConfirm;
+            const rawT = pend && pend.ticket != null ? String(pend.ticket) : '';
+            const shortT = rawT === '__DRAFT__' ? 'DRAFT' : (rawT.length > 4 ? `#${rawT.slice(-4)}` : (rawT ? `#${rawT}` : ''));
+            let mobTitle = shortT || 'Order';
+            if (pend) {
+                const aT = pend.actionType;
+                if (aT === 'close_position') mobTitle = `Close Position ${shortT}`;
+                else if (aT === 'cancel_order') mobTitle = `Cancel Order ${shortT}`;
+                else if (aT === 'edit_both') mobTitle = `Edit TP / SL · ${shortT}`;
+                else if (aT === 'edit_pending_order') mobTitle = rawT === '__DRAFT__' ? 'Place Draft Order' : `Edit Order ${shortT}`;
+                else if (aT === 'modify_dyn_sl' || pend.slMode === 'dyn') mobTitle = pend.nextPrice === 0 ? `Remove Dyn SL · ${shortT}` : `⚡ Dynamic SL · ${shortT}`;
+                else mobTitle = pend.nextPrice === 0 ? `Remove ${pend.isTpEdit ? 'TP' : 'SL'} · ${shortT}` : `${pend.mode === 'confirm' ? 'Confirm' : 'Edit'} ${pend.isTpEdit ? 'TP' : 'SL'} · ${shortT}`;
+            }
+
+            if (hasActions && !hasBar && !actionsEl.querySelector('#tv-target-confirm-cancel') && !(pend && pend.status === 'error')) {
+                const keepBtn = document.createElement('button');
+                keepBtn.type = 'button';
+                keepBtn.className = 'tv-mob-keep-btn';
+                keepBtn.textContent = 'Keep';
+                keepBtn.style.color = isDarkPos ? '#cbd5e1' : '#334155';
+                keepBtn.onclick = () => { if (ui && typeof ui._dismissTargetConfirmBar === 'function') ui._dismissTargetConfirmBar({ revert: false }); };
+                actionsEl.insertBefore(keepBtn, actionsEl.firstChild);
+            }
+
+            if (hasActions && actionsEl) {
+                const bCancel = actionsEl.querySelector('#tv-target-confirm-cancel');
+                if (bCancel && !bCancel.textContent.trim()) bCancel.dataset.mobLbl = (pend && pend.mode === 'confirm') ? 'Undo' : 'Cancel';
+                const bEdit = actionsEl.querySelector('#tv-target-confirm-edit');
+                if (bEdit && !bEdit.textContent.trim()) bEdit.dataset.mobLbl = 'Edit';
+                const bApply = actionsEl.querySelector('#tv-target-confirm-apply');
+                if (bApply) {
+                    if (!bApply.textContent.trim() && pend) {
+                        const aT = pend.actionType;
+                        bApply.dataset.mobLbl = aT === 'close_position' ? 'Close Mkt'
+                            : (aT === 'cancel_order' ? 'Cancel Ord'
+                            : ((aT === 'edit_both' || aT === 'edit_pending_order') ? 'Save'
+                            : (pend.nextPrice === 0 ? 'Remove'
+                            : ((aT === 'modify_dyn_sl' || pend.slMode === 'dyn') ? 'Arm Dyn' : 'Apply'))));
+                    } else {
+                        bApply.dataset.mobLbl = '';
+                    }
+                }
             }
 
             if (hasActions) {
                 actionsEl.classList.add('tv-confirm-compact');
+                if (!hasBar) {
+                    actionsEl.setAttribute('data-mob-solo', '1');
+                    actionsEl.setAttribute('data-mob-title', mobTitle);
+                }
                 actionsEl.style.width = `${cardW}px`;
                 actionsEl.style.maxWidth = `${cardW}px`;
-                actionsEl.style.left = `${startLeft}px`;
-                actionsEl.style.transform = 'none';
-                actionsEl.style.bottom = 'auto';
-                actionsEl.style.flexDirection = 'row-reverse';
-                actionsEl.style.borderRadius = hasBar ? '0px 0px 6px 6px' : '6px';
+                actionsEl.style.left = '50%';
+                actionsEl.style.transform = 'translateX(-50%)';
+                actionsEl.style.top = 'auto';
+                actionsEl.style.bottom = `calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px))`;
+                actionsEl.style.flexDirection = 'row';
+                actionsEl.style.background = dockBg;
+                actionsEl.style.boxShadow = sheetShadow;
+                actionsEl.style.borderRadius = hasBar ? '0px 0px 14px 14px' : '14px';
                 actionsEl.style.borderLeft = `1px solid ${actBorderC}`;
                 actionsEl.style.borderRight = `1px solid ${actBorderC}`;
                 actionsEl.style.borderBottom = `1px solid ${actBorderC}`;
-                actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `1px solid ${actBorderC}`;
+                actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `2.5px solid ${actBorderC}`;
             }
 
-            const barH = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || 40) : 0;
-            const actH = hasActions ? 36 : 0;
-            const totalH = barH + actH;
-            const dockEl = window.TVBottomDock && window.TVBottomDock.root;
-            const dockH = (dockEl && typeof dockEl.getBoundingClientRect === 'function') ? Math.round(dockEl.getBoundingClientRect().height) : 36;
-            const minTop = (coords && Number.isFinite(coords.minTop)) ? coords.minTop : 46;
-            const maxBottom = Math.max(minTop + totalH, vh - Math.max(36, dockH) - 8);
-            let topPos = maxBottom - totalH;
-            if (coords && Number.isFinite(coords.boxBottom) && Number.isFinite(coords.boxTop)) {
-                if (coords.boxBottom + 10 + totalH <= maxBottom) {
-                    topPos = Math.round(coords.boxBottom + 10);
-                } else if (coords.boxTop - 10 - totalH >= minTop) {
-                    topPos = Math.round(coords.boxTop - 10 - totalH);
-                }
-            }
-            topPos = Math.max(minTop, Math.min(maxBottom - totalH, Math.round(topPos)));
-            if (hasBar) bar.style.top = `${topPos}px`;
-            if (hasActions) {
-                actionsEl.style.top = hasBar ? `${topPos + barH - 1}px` : `${topPos}px`;
+            const actH = hasActions ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().height : 0) || 56) : 0;
+
+            if (hasBar) {
+                bar.classList.add('tv-confirm-compact');
+                bar.setAttribute('data-mob-title', mobTitle);
+                bar.style.width = `${cardW}px`;
+                bar.style.maxWidth = `${cardW}px`;
+                bar.style.left = '50%';
+                bar.style.transform = 'translateX(-50%)';
+                bar.style.top = 'auto';
+                bar.style.bottom = `calc(${m.bottomOffset + Math.max(0, actH - 1)}px + env(safe-area-inset-bottom, 0px))`;
+                bar.style.flexDirection = 'row';
+                bar.style.background = dockBg;
+                bar.style.boxShadow = sheetShadow;
+                bar.style.borderRadius = hasActions ? '14px 14px 0px 0px' : '14px';
+                bar.style.borderLeft = `1px solid ${borderC}`;
+                bar.style.borderRight = `1px solid ${borderC}`;
+                bar.style.borderTop = `2.5px solid ${borderC}`;
+                bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
             }
             return true;
         } catch (_) {
@@ -2957,6 +3381,11 @@
         if (!isWide || !lineObj) {
             el.classList.remove('tv-hover-proj-in-card');
             clearPrevProjSlot();
+            if (ui._touchHoverPinned) {
+                el.style.display = 'none';
+                syncMobileOrderHud(ui);
+                return true;
+            }
             return false;
         }
         el.classList.add('tv-hover-proj-in-card');
@@ -3917,6 +4346,7 @@
         const bracketTicket = activePendingTicket
             ?? (dragActiveTicket ?? hoverTicket ?? (multi ? focusedTicket : null) ?? (ui._hoveredStealthTarget ? ui._hoveredStealthTarget.ticket : null));
         ui._renderOrderGroupBracket(iframeDoc, bracketTicket);
+        syncMobileOrderHud(ui);
     }
 
     window.TVHoverPriceScale = {
@@ -3941,6 +4371,8 @@
         collectOrderScalePrices,
         handleChartTouchTap,
         ensureConfirmCardCss,
+        syncMobileOrderHud,
+        hideMobileOrderHud,
         positionCompactConfirmBar,
         applyConfirmCardExpandSlot,
         positionDesktopConfirmSlot,
