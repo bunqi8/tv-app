@@ -2641,7 +2641,7 @@
             backdrop-filter: blur(8px);
         `;
         picker.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;flex-wrap:wrap;">
+            <div id="tv-cp-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;flex-wrap:wrap;">
                 ${leftHeaderHtml}
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;">
                     <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${bundle.isUniversal ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
@@ -2815,7 +2815,41 @@
         picker.style.top = `${Math.round(top)}px`;
         if (docRef) _syncSafeZoneDockOverlap(docRef, null, null);
 
+        const clearRowHoverPreview = () => {
+            if (picker._tvClearPreviewTimer) {
+                clearTimeout(picker._tvClearPreviewTimer);
+                picker._tvClearPreviewTimer = null;
+            }
+            if (!ui._activeClusterSelection && ui._hoveredOrderTicket == null) return;
+            ui._activeClusterSelection = null;
+            picker._tvActiveRowT = null;
+            if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, docRef, null);
+            syncClusterSideRail(ui, docRef);
+            renderDesktopClusterPicker(ui, bundle, adapter, docRef, null, picker._tvAnchorRect || anchorRectOverride);
+        };
+
+        ['#tv-cp-hdr', '#tv-cp-subbar'].forEach((sel) => {
+            const area = picker.querySelector(sel);
+            if (!area) return;
+            area.onmouseenter = () => {
+                ui._isPointerInClusterPicker = true;
+                clearRowHoverPreview();
+            };
+        });
+        if (cpList) {
+            cpList.onmouseleave = (ev) => {
+                const rel = ev && ev.relatedTarget;
+                if (rel && picker.contains(rel) && !(rel.closest && rel.closest('.tv-cp-row'))) {
+                    clearRowHoverPreview();
+                }
+            };
+        }
+
         const activateMember = (mem, { openEditor = false } = {}) => {
+            if (picker._tvClearPreviewTimer) {
+                clearTimeout(picker._tvClearPreviewTimer);
+                picker._tvClearPreviewTimer = null;
+            }
             if (!mem || !mem.data) return;
             ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
             if (!ui._clusterPickerLockPos) {
@@ -2845,6 +2879,20 @@
                 }
             }
         };
+
+        picker.querySelectorAll('.tv-cp-row').forEach((rowWrap) => {
+            rowWrap.onmouseleave = (ev) => {
+                const rel = ev && ev.relatedTarget;
+                if (rel && rel.closest && rel.closest('.tv-cp-row')) return;
+                if (picker._tvClearPreviewTimer) clearTimeout(picker._tvClearPreviewTimer);
+                picker._tvClearPreviewTimer = setTimeout(() => {
+                    picker._tvClearPreviewTimer = null;
+                    if (picker.style.display !== 'none' && picker.matches(':hover') && !picker.querySelector('.tv-cp-row:hover')) {
+                        clearRowHoverPreview();
+                    }
+                }, 55);
+            };
+        });
 
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
             rowBtn.onmouseenter = () => {
@@ -3871,83 +3919,57 @@
         };
     }
 
-    function _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder, isDark, mix, baseFont, qtyFont }) {
+    function _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder, isDark, mix, baseFont, qtyFont, squeezeTier = 0 }) {
         const ml = _getMixedCardRowLabels(mix);
         if (!ml) return;
-        const halfH = Math.round(bh / 2);
-        const row1Cy = by + halfH / 2;
-        const row2Cy = by + halfH + (bh - halfH) / 2;
-        const famBody = _extractFontFamily(baseFont);
-        const famQty = _extractFontFamily(qtyFont || baseFont);
+        const centerY = top + h / 2;
+        const bFont = baseFont || qtyFont || "700 11px -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif";
+        const qFont = qtyFont || bFont;
         const clipPath = () => isOrder ? buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW) : buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
 
         if (qtyW > 0) {
+            const padSide = squeezeTier >= 1 ? 8 : 12;
+            ctx.save();
+            ctx.font = qFont;
+            const wB = ctx.measureText(ml.bQty).width + padSide;
+            const wS = ctx.measureText(ml.sQty).width + padSide;
+            ctx.restore();
+            const splitX = xQty + Math.round(qtyW * (wB / Math.max(1, wB + wS)));
+            const rightQtyW = Math.max(0, (xQty + qtyW) - splitX);
+
             ctx.save();
             clipPath();
             ctx.clip();
             ctx.fillStyle = '#2962ff';
-            ctx.fillRect(xQty, by, qtyW, halfH);
+            ctx.fillRect(xQty, by, Math.max(0, splitX - xQty), bh);
             ctx.fillStyle = '#f23645';
-            ctx.fillRect(xQty, by + halfH, qtyW, Math.max(0, bh - halfH));
-            ctx.fillStyle = 'rgba(255,255,255,0.22)';
-            ctx.fillRect(xQty + 1, by + halfH - 0.5, Math.max(0, qtyW - 2), 1);
+            ctx.fillRect(splitX, by, rightQtyW, bh);
+            ctx.fillStyle = 'rgba(255,255,255,0.26)';
+            ctx.fillRect(splitX - 0.5, by + 1, 1, Math.max(0, bh - 2));
             ctx.restore();
 
             ctx.save();
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.font = `700 10.5px ${famQty}`;
+            ctx.font = qFont;
             ctx.fillStyle = '#ffffff';
-            ctx.fillText(ml.bQty, xQty + qtyW / 2, row1Cy + 0.5);
-            ctx.fillText(ml.sQty, xQty + qtyW / 2, row2Cy + 0.5);
+            ctx.fillText(ml.bQty, xQty + (splitX - xQty) / 2, centerY + 0.5);
+            ctx.fillText(ml.sQty, splitX + rightQtyW / 2, centerY + 0.5);
             ctx.restore();
         }
         if (bodyW > 0) {
-            const xPad = isOrder ? (xBody + 4) : (xBody + 6);
-            const cntFont = `700 10px ${famBody}`;
-            const valFont = `700 11px ${famBody}`;
-            const totFont = `700 12px ${famBody}`;
+            const xPad = xBody + (isOrder ? 4 : 6);
             const cntCol = isDark ? '#94a3b8' : '#787b86';
-            const sepCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
 
             ctx.save();
-            ctx.font = totFont;
-            const swPnl = ctx.measureText(ml.sumPnl).width;
-            const sumColW = Math.round(swPnl + 14);
-            const rightReserve = (tipW || 0) + sumColW;
-            const midRightX = xBody + Math.max(24, bodyW - rightReserve);
-
-            ctx.fillStyle = sepCol;
-            ctx.fillRect(xBody + 2, by + halfH - 0.5, Math.max(0, midRightX - xBody - 4), 1);
-            ctx.fillRect(midRightX - 0.5, by + 3, 1, Math.max(0, bh - 6));
-
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-            ctx.font = cntFont;
+            ctx.font = bFont;
             ctx.fillStyle = cntCol;
-            ctx.fillText(ml.bTitle, xPad, row1Cy + 0.5);
-            const bw1 = ctx.measureText(ml.bTitle).width;
-            if (ml.bPnl) {
-                ctx.font = valFont;
-                ctx.fillStyle = ml.bPnlCol;
-                ctx.fillText(ml.bPnl, xPad + bw1 + 5, row1Cy + 0.5);
-            }
-
-            ctx.font = cntFont;
-            ctx.fillStyle = cntCol;
-            ctx.fillText(ml.sTitle, xPad, row2Cy + 0.5);
-            const bw2 = ctx.measureText(ml.sTitle).width;
-            if (ml.sPnl) {
-                ctx.font = valFont;
-                ctx.fillStyle = ml.sPnlCol;
-                ctx.fillText(ml.sPnl, xPad + bw2 + 5, row2Cy + 0.5);
-            }
-
-            const sumRightX = xBody + bodyW - (tipW ? tipW + 3 : 6);
-            ctx.textAlign = 'right';
-            ctx.font = totFont;
+            ctx.fillText(ml.sumCount, xPad, centerY + 0.5);
+            const wCnt = ctx.measureText(ml.sumCount).width;
             ctx.fillStyle = ml.sumPnlCol;
-            ctx.fillText(ml.sumPnl, sumRightX, by + bh / 2 + 0.5);
+            ctx.fillText(ml.sumPnl, xPad + wCnt + 5, centerY + 0.5);
             ctx.restore();
         }
     }
@@ -3973,10 +3995,6 @@
             r._height = function () {
                 if (isEditExpanded(this)) return Math.max(24, Number(oH.apply(this, arguments)) || 24);
                 const la = this._tvLineAdapter;
-                if (la && la._tvMixedBuySell) {
-                    const tierM = (la._tvSqueezeTier || 0);
-                    return tierM >= 1 ? 28 : 32;
-                }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
                 if (tier >= 2) return 14;
@@ -3987,15 +4005,11 @@
                 const la = this._tvLineAdapter;
                 if (la && la._tvMixedBuySell) {
                     const ml = _getMixedCardRowLabels(la._tvMixedBuySell);
-                    const fam = _extractFontFamily(this._adapter?.getBodyFont?.());
-                    const f = `700 11px ${fam}`;
-                    const fCnt = `700 10px ${fam}`;
-                    const fTot = `700 12px ${fam}`;
-                    const w1 = measure(c, fCnt, ml.bTitle) + (ml.bPnl ? 5 + measure(c, f, ml.bPnl) : 0);
-                    const w2 = measure(c, fCnt, ml.sTitle) + (ml.sPnl ? 5 + measure(c, f, ml.sPnl) : 0);
-                    const midW = Math.max(w1, w2);
-                    const sumW = measure(c, fTot, ml.sumPnl) + 14;
-                    return Math.round(midW + 14 + sumW + (isOrder ? 4 : 0));
+                    const bFont = this._adapter?.getBodyFont?.() || this._adapter?.getQuantityFont?.();
+                    const tierM = (la._tvSqueezeTier || 0);
+                    const wCnt = measure(c, bFont, ml.sumCount);
+                    const wTot = measure(c, bFont, ml.sumPnl);
+                    return Math.round((tierM >= 1 ? 10 : 14) + wCnt + 5 + wTot + (isOrder ? 4 : 0));
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -4007,11 +4021,12 @@
             if (oQ) r._quantityWidth = function (c) {
                 const la = this._tvLineAdapter;
                 if (la && la._tvMixedBuySell) {
-                    const fam = _extractFontFamily(this._adapter?.getQuantityFont?.() || this._adapter?.getBodyFont?.());
-                    const f = `700 10.5px ${fam}`;
-                    const wB = measure(c, f, `+${la._tvMixedBuySell.buyLots}`);
-                    const wS = measure(c, f, `-${la._tvMixedBuySell.sellLots}`);
-                    return Math.round(Math.max(38, Math.max(wB, wS) + 12));
+                    const tierM = (la._tvSqueezeTier || 0);
+                    const qFont = this._adapter?.getQuantityFont?.() || this._adapter?.getBodyFont?.();
+                    const padSide = tierM >= 1 ? 8 : 12;
+                    const wB = measure(c, qFont, `+${la._tvMixedBuySell.buyLots}`) + padSide;
+                    const wS = measure(c, qFont, `-${la._tvMixedBuySell.sellLots}`) + padSide;
+                    return Math.round(wB + wS);
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -4245,7 +4260,7 @@
                     const mixOrd = laDraw && laDraw._tvMixedBuySell;
                     if (mixOrd && !isEditExpanded(this)) {
                         const isDarkCard = Boolean(mgrDraw && mgrDraw.getTheme && mgrDraw.getTheme().isDark);
-                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder: true, isDark: isDarkCard, mix: mixOrd, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.() });
+                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder: true, isDark: isDarkCard, mix: mixOrd, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.(), squeezeTier: (laDraw && laDraw._tvSqueezeTier) || 0 });
                     } else {
                         if (qtyW > 0) {
                             if (isDraftMktOrDisc) {
@@ -4360,7 +4375,7 @@
                     const mixPos = laDraw && laDraw._tvMixedBuySell;
                     if (mixPos && !isEditExpanded(this)) {
                         const isDarkCard = Boolean(mgrDraw && mgrDraw.getTheme && mgrDraw.getTheme().isDark);
-                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW: 0, isOrder: false, isDark: isDarkCard, mix: mixPos, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.() });
+                        _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW: 0, isOrder: false, isDark: isDarkCard, mix: mixPos, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.(), squeezeTier: (laDraw && laDraw._tvSqueezeTier) || 0 });
                     } else {
                         if (qtyW > 0) {
                             ctx.save();
@@ -4422,6 +4437,10 @@
             const origHit = r.hitTest;
             r._tvSs2HitPatched = true;
             r.hitTest = function (pt) {
+                if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
+                    || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool({ chartLocalPoint: pt })))) {
+                    return null;
+                }
                 const c = this._cache;
                 if (!c || !pt || !Number.isFinite(c._uiQtyRight) || !Number.isFinite(c._uiBodyRight)) {
                     return origHit.apply(this, arguments);
@@ -4473,6 +4492,10 @@
             if (!ui || !e) return null;
             ui._lastTouchInteractAt = Date.now();
             if (ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return null;
+            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
+                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
+                return null;
+            }
             if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) {
                 return null;
             }
@@ -5386,34 +5409,37 @@
             const pendBadge = bundle.pendingCount > 0
                 ? `<span style="color:#6366f1;font-variant-numeric:tabular-nums;">${bundle.execCount > 0 ? `·${bundle.pendingCount}P` : 'Pend'}</span>`
                 : '';
-            const totFontSz = bundle.isMixed ? (m.isMobileLayout ? '11.5px' : '12.5px') : (m.isMobileLayout ? '11px' : '11.5px');
+            const totFontSz = bundle.isMixed ? (m.isMobileLayout ? '12.5px' : '13.5px') : (m.isMobileLayout ? '11.5px' : '12px');
             const valHtml = bundle.execCount > 0
-                ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-size:${totFontSz};font-weight:700;font-variant-numeric:tabular-nums;">${pnlStr}</span>`
+                ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-size:${totFontSz};font-weight:800;font-variant-numeric:tabular-nums;">${pnlStr}</span>`
                 : '';
             const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
             if (pill._tvBodySig !== bodySig) {
                 pill._tvBodySig = bodySig;
                 if (bundle.isMixed) {
                     const divCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
-                    const lotW = m.isMobileLayout ? '36px' : '42px';
+                    const lotW = m.isMobileLayout ? '38px' : '44px';
                     const padSide = m.isMobileLayout ? '5px' : '7px';
-                    const rowFontSz = m.isMobileLayout ? '10px' : '11px';
+                    const rowFontSz = m.isMobileLayout ? '10.5px' : '11px';
+                    const cntFontSz = m.isMobileLayout ? '9.5px' : '10px';
                     pill.innerHTML = `
+                        <span style="display:inline-flex;flex-direction:column;min-width:${lotW};flex-shrink:0;font-variant-numeric:tabular-nums;line-height:1.15;">
+                            <span style="flex:1;display:flex;align-items:center;justify-content:center;padding:2px 6px;background:#2962ff;color:#fff;font-size:${rowFontSz};font-weight:700;border-bottom:1px solid rgba(255,255,255,0.22);">+${bundle.buyLots}</span>
+                            <span style="flex:1;display:flex;align-items:center;justify-content:center;padding:2px 6px;background:#f23645;color:#fff;font-size:${rowFontSz};font-weight:700;">-${bundle.sellLots}</span>
+                        </span>
                         <span style="display:inline-flex;flex-direction:column;font-variant-numeric:tabular-nums;line-height:1.15;min-width:0;">
-                            <span style="display:flex;align-items:center;gap:5px;padding:2px ${padSide} 2px 0;border-bottom:1px solid ${divCol};">
-                                <span style="min-width:${lotW};padding:1px 4px;background:#2962ff;color:#fff;text-align:center;font-size:${rowFontSz};font-weight:700;border-radius:0 2px 2px 0;">+${bundle.buyLots}</span>
-                                <span style="color:${mutedNeutralCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;white-space:nowrap;">&#215;${bundle.buyCount}</span>
+                            <span style="flex:1;display:flex;align-items:center;gap:5px;padding:2px ${padSide};border-bottom:1px solid ${divCol};">
+                                <span style="color:${mutedNeutralCol};font-size:${cntFontSz};font-weight:700;white-space:nowrap;">&#215;${bundle.buyCount}</span>
                                 ${bundle.buyExec > 0 ? `<span id="tv-uop-buypnl" style="color:${buyPnlCol};font-size:${rowFontSz};font-weight:700;white-space:nowrap;">${buyPnlStr}</span>` : ''}
                             </span>
-                            <span style="display:flex;align-items:center;gap:5px;padding:2px ${padSide} 2px 0;">
-                                <span style="min-width:${lotW};padding:1px 4px;background:#f23645;color:#fff;text-align:center;font-size:${rowFontSz};font-weight:700;border-radius:0 2px 2px 0;">-${bundle.sellLots}</span>
-                                <span style="color:${mutedNeutralCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;white-space:nowrap;">&#215;${bundle.sellCount}</span>
+                            <span style="flex:1;display:flex;align-items:center;gap:5px;padding:2px ${padSide};">
+                                <span style="color:${mutedNeutralCol};font-size:${cntFontSz};font-weight:700;white-space:nowrap;">&#215;${bundle.sellCount}</span>
                                 ${bundle.sellExec > 0 ? `<span id="tv-uop-sellpnl" style="color:${sellPnlCol};font-size:${rowFontSz};font-weight:700;white-space:nowrap;">${sellPnlStr}</span>` : ''}
                             </span>
                         </span>
-                        <span style="display:inline-flex;align-items:center;gap:5px;padding:0 ${m.isMobileLayout ? '6px' : '8px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0;">
+                        <span style="display:inline-flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:1px;padding:2px ${m.isMobileLayout ? '7px' : '9px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0;">
                             ${valHtml}
-                            <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9px' : '9.5px'};font-weight:700;color:${mutedNeutralCol};"><span>&#215;${bundle.count}</span>${pendBadge}</span>
+                            <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;color:${mutedNeutralCol};"><span>&#215;${bundle.count}</span>${pendBadge}</span>
                         </span>
                     `;
                 } else {
@@ -5442,6 +5468,10 @@
             const openPickerFromPill = () => {
                 const liveB = _buildUniversalAllOrdersBundle(ui);
                 if (!liveB) return;
+                ui._activeClusterSelection = null;
+                if (typeof ui._applyChartHoverState === 'function' && ui._hoveredOrderTicket != null) {
+                    ui._applyChartHoverState(null, null, docRef, null);
+                }
                 if (m.isMobileLayout || m.isTouchMode) {
                     ui._mobileClusterKey = 'universal:all';
                     ui._touchHoverPinned = true;
@@ -6926,6 +6956,9 @@
         if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
             return null;
         }
+        if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool()) {
+            return null;
+        }
 
         const itemList = [];
         for (const [ticket, data] of entries) {
@@ -7009,6 +7042,9 @@
         try {
             if (!ui || !e || e.pointerType !== 'touch' || e.isPrimary === false) return false;
             if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) return false;
+            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)) {
+                return false;
+            }
             if (ui._touchDragSession) {
                 _clearTouchHoldTimer(ui._touchDragSession);
                 ui._touchDragSession = null;
@@ -7229,7 +7265,8 @@
                 return;
             }
             ui._lastParentMouse = null;
-            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
+            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
+                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
                 ui._hoveredOrderTicket = null;
                 ui._hoveredClusterKey = null;
                 ui._clearOrderHoverDwell();
@@ -8741,6 +8778,20 @@
     function bindIframeInteractions(ui, iframeDoc) {
         if (!ui || !iframeDoc || iframeDoc._tvHoverScaleBound) return;
         iframeDoc._tvHoverScaleBound = true;
+        if (typeof ui._getLineCanvasHitMetrics === 'function' && !ui._tvHitMetricsToolWrapped) {
+            const origGetHitMetrics = ui._getLineCanvasHitMetrics.bind(ui);
+            ui._tvHitMetricsToolWrapped = true;
+            ui._getLineCanvasHitMetrics = function () {
+                const m = origGetHitMetrics.apply(this, arguments);
+                if (!m || !m.cache) return m;
+                const d = window.TVDraftOrderModes;
+                if (d && ((typeof d.isCleanChartMode === 'function' && d.isCleanChartMode())
+                    || (typeof d.isPointerBlockedByDrawingTool === 'function' && d.isPointerBlockedByDrawingTool()))) {
+                    return { ...m, cache: null };
+                }
+                return m;
+            };
+        }
         let downEmptyPt = null;
         let downRevHit = null;
         iframeDoc.addEventListener('wheel', () => {
@@ -8756,6 +8807,12 @@
             if (!shouldBlockTouchScroll(ui)) notifyChartScroll(ui, true);
         }, { passive: true });
         iframeDoc.addEventListener('mousedown', (e) => {
+            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
+                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
+                downRevHit = null;
+                downEmptyPt = null;
+                return;
+            }
             const onMain = e && e.button === 0 && typeof ui._isMainChartCanvasTarget === 'function' && ui._isMainChartCanvasTarget(e.target);
             downRevHit = onMain ? isReverseBtnHit(ui, e) : null;
             if (downRevHit) {

@@ -1087,6 +1087,38 @@
                             td.price-axis-container {
                                 transition: opacity 0.14s ease !important;
                             }
+                            .chart-controls-bar {
+                                display: flex !important;
+                                align-items: center !important;
+                                justify-content: space-between !important;
+                                gap: 4px !important;
+                                overflow-x: auto !important;
+                                overflow-y: hidden !important;
+                                scrollbar-width: none !important;
+                                padding: 0 4px !important;
+                                box-sizing: border-box !important;
+                            }
+                            .chart-controls-bar::-webkit-scrollbar {
+                                display: none !important;
+                            }
+                            .chart-controls-bar > div,
+                            .chart-controls-bar [class*="dateRangeWrapper-"],
+                            .chart-controls-bar [class*="seriesControlWrapper-"] {
+                                position: static !important;
+                                inset: auto !important;
+                                display: inline-flex !important;
+                                align-items: center !important;
+                                flex: 0 0 auto !important;
+                            }
+                            .chart-controls-bar [class*="separator-"] {
+                                margin: 0 2px !important;
+                            }
+                            @media (max-width: 480px) {
+                                .chart-controls-bar [data-name="time-zone-menu"],
+                                .chart-controls-bar [class*="timezone-"] {
+                                    display: none !important;
+                                }
+                            }
                             .tv-mob-pin-btn {
                                 position: fixed !important;
                                 top: 52% !important;
@@ -1157,6 +1189,7 @@
                         const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));
                         const cw = ch && ch._chartWidget;
                         if (!cw) return null;
+                        let newlyHooked = false;
                         const pws = typeof cw.paneWidgets === 'function'
                             ? (cw.paneWidgets() || [])
                             : (Array.isArray(cw._paneWidgets)
@@ -1165,15 +1198,23 @@
                         const hookRightContainerObj = (rhs) => {
                             if (!rhs || rhs._tvMobHideHooked) return;
                             rhs._tvMobHideHooked = true;
+                            newlyHooked = true;
                             const origOpt = rhs.optimalWidths;
                             const origGetW = rhs.getWidth;
                             if (typeof origOpt === 'function') {
                                 rhs.optimalWidths = function () {
-                                    const arr = origOpt.apply(this, arguments);
-                                    if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-right')) {
-                                        return Array.isArray(arr) ? arr.map(() => 0) : 0;
+                                    const hideR = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-right'));
+                                    if (hideR && Array.isArray(this._priceAxisWidgets) && this._priceAxisWidgets.length > 0) {
+                                        return this._priceAxisWidgets.map(() => 0);
                                     }
-                                    return arr;
+                                    try {
+                                        const arr = origOpt.apply(this, arguments);
+                                        if (hideR) return Array.isArray(arr) ? arr.map(() => 0) : 0;
+                                        return arr;
+                                    } catch (_) {
+                                        const cnt = Array.isArray(this._priceAxisWidgets) ? this._priceAxisWidgets.length : 1;
+                                        return hideR ? new Array(cnt).fill(0) : new Array(cnt).fill(52);
+                                    }
                                 };
                             }
                             if (typeof origGetW === 'function') {
@@ -1193,6 +1234,7 @@
                         }
                         if (cw && !cw._tvMobAdjHooked && typeof cw._adjustSize === 'function') {
                             cw._tvMobAdjHooked = true;
+                            newlyHooked = true;
                             const origAdj = cw._adjustSize;
                             cw._adjustSize = function () {
                                 try {
@@ -1212,9 +1254,10 @@
                         }
                         if (cw && !cw._tvMobWidthHooked && typeof cw._width === 'function') {
                             cw._tvMobWidthHooked = true;
+                            newlyHooked = true;
                             const origWidthFn = cw._width;
                             cw._width = function () {
-                                if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-left') && isMobileOrTouchEnv()) {
+                                if (iframeDoc.body && (iframeDoc.body.classList.contains('tv-mob-hide-left') || iframeDoc.body.classList.contains('tv-mob-hide-right')) && isMobileOrTouchEnv()) {
                                     const borderEl = iframeDoc.querySelector('.layout__area--center .chart-container-border') || iframeDoc.querySelector('.chart-container-border');
                                     const contEl = iframeDoc.querySelector('.layout__area--center .chart-container') || iframeDoc.querySelector('.chart-container');
                                     const wEl = borderEl || contEl;
@@ -1224,7 +1267,7 @@
                                 return origWidthFn.apply(this, arguments);
                             };
                         }
-                        return { w, cw };
+                        return { w, cw, pws, newlyHooked };
                     } catch (_) {
                         return null;
                     }
@@ -1317,14 +1360,12 @@
                         const runStableAxisPass = (ctx) => {
                             try {
                                 if (!ctx || !ctx.cw) return;
-                                if (!hideRight) {
-                                    const pList = typeof ctx.cw.paneWidgets === 'function'
-                                        ? (ctx.cw.paneWidgets() || [])
-                                        : (Array.isArray(ctx.cw._paneWidgets) ? ctx.cw._paneWidgets : []);
-                                    for (let k = 0; k < pList.length; k++) {
-                                        if (pList[k] && typeof pList[k].updatePriceAxisWidgets === 'function') {
-                                            pList[k].updatePriceAxisWidgets();
-                                        }
+                                const pList = typeof ctx.cw.paneWidgets === 'function'
+                                    ? (ctx.cw.paneWidgets() || [])
+                                    : (Array.isArray(ctx.cw._paneWidgets) ? ctx.cw._paneWidgets : []);
+                                for (let k = 0; k < pList.length; k++) {
+                                    if (pList[k] && typeof pList[k].updatePriceAxisWidgets === 'function') {
+                                        pList[k].updatePriceAxisWidgets();
                                     }
                                 }
                                 applyChartContainerWidthSync(ctx);
@@ -1335,8 +1376,9 @@
                             } catch (_) {}
                         };
 
-                        if (triggerResize || prevL !== hideLeft || prevR !== hideRight) {
-                            const tvCtx = hookRightAxisOptimalWidths();
+                        const preCtx = hookRightAxisOptimalWidths();
+                        if (triggerResize || prevL !== hideLeft || prevR !== hideRight || (preCtx && preCtx.newlyHooked && (hideLeft || hideRight))) {
+                            const tvCtx = preCtx || hookRightAxisOptimalWidths();
                             try {
                                 const iw = iframe.contentWindow;
                                 if (iw) iw.dispatchEvent(new Event('resize'));
@@ -1347,9 +1389,14 @@
                                 }
                             } catch (_) {}
                             runStableAxisPass(tvCtx);
-                            for (const delayMs of [35, 170]) {
+                            for (const delayMs of [45, 180, 320]) {
                                 setTimeout(() => {
                                     const tvCtxN = hookRightAxisOptimalWidths();
+                                    try {
+                                        if (tvCtxN && tvCtxN.w && typeof tvCtxN.w._autoResizeChart === 'function') {
+                                            tvCtxN.w._autoResizeChart();
+                                        }
+                                    } catch (_) {}
                                     runStableAxisPass(tvCtxN);
                                     syncPlotCenter();
                                     if (window.TVHoverPriceScale) {
@@ -1522,6 +1569,27 @@
 
                 ensurePinButtons();
                 syncPinLayoutMetrics(false);
+
+                let pinBootPollCount = 0;
+                const runPinBootPoll = () => {
+                    pinBootPollCount++;
+                    const ctx = hookRightAxisOptimalWidths();
+                    if (ctx && ctx.cw && ctx.pws && ctx.pws.length > 0) {
+                        if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
+                            syncPinLayoutMetrics(true);
+                        }
+                        return;
+                    }
+                    if (pinBootPollCount < 40) setTimeout(runPinBootPoll, 150);
+                };
+                runPinBootPoll();
+                try {
+                    window.tvWidget?.onChartReady?.(() => {
+                        if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
+                            syncPinLayoutMetrics(true);
+                        }
+                    });
+                } catch (_) {}
 
                 const scheduleHide = () => {
                     if (mobHideTimer) clearTimeout(mobHideTimer);
@@ -2025,17 +2093,97 @@
             }
         };
 
-        const syncSelectedTool = () => {
+        const getChartModelCtx = () => {
             try {
                 const w = window.tvWidget;
                 const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));
+                const cw = ch && ch._chartWidget;
+                const mWrap = cw && typeof cw.model === 'function' ? cw.model() : null;
+                const model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : null;
+                return { w, ch, cw, mWrap, model };
+            } catch (_) {
+                return { w: null, ch: null, cw: null, mWrap: null, model: null };
+            }
+        };
+
+        const resolvePaneLocalPoint = (evOrOpt, cw) => {
+            try {
+                if (evOrOpt && evOrOpt.chartLocalPoint && Number.isFinite(evOrOpt.chartLocalPoint.x) && Number.isFinite(evOrOpt.chartLocalPoint.y)) {
+                    return evOrOpt.chartLocalPoint;
+                }
+                const ui = window.TradeUIInstance;
+                const cv = (ui && typeof ui._getMainChartPaneCanvas === 'function')
+                    ? ui._getMainChartPaneCanvas(iframeDoc)
+                    : (cw && cw._paneWidgets && cw._paneWidgets[0] && (cw._paneWidgets[0]._canvas || (typeof cw._paneWidgets[0].canvas === 'function' && cw._paneWidgets[0].canvas())));
+                const rect = cv && typeof cv.getBoundingClientRect === 'function' ? cv.getBoundingClientRect() : null;
+                if (evOrOpt && Number.isFinite(evOrOpt.clientX) && Number.isFinite(evOrOpt.clientY) && rect) {
+                    return { x: evOrOpt.clientX - rect.left, y: evOrOpt.clientY - rect.top };
+                }
+                const t0 = evOrOpt && evOrOpt.touches && evOrOpt.touches[0];
+                if (t0 && Number.isFinite(t0.clientX) && Number.isFinite(t0.clientY) && rect) {
+                    return { x: t0.clientX - rect.left, y: t0.clientY - rect.top };
+                }
+                if (ui && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
+                    return { x: ui._lastChartLocalX, y: ui._lastChartLocalY };
+                }
+            } catch (_) {}
+            return null;
+        };
+
+        const isPointNearSelectedDrawingHandle = (evOrOpt) => {
+            try {
+                const { cw, mWrap, model } = getChartModelCtx();
+                if (!cw || !mWrap || !model || typeof mWrap.selection !== 'function') return false;
+                const sel = mWrap.selection();
+                const all = sel && typeof sel.allSources === 'function' ? (sel.allSources() || []) : [];
+                const userSel = Array.isArray(all) ? all.filter(isUserDrawingSource) : [];
+                if (userSel.length === 0) return false;
+                const pt = resolvePaneLocalPoint(evOrOpt, cw);
+                if (!pt) return false;
+                const ts = typeof model.timeScale === 'function' ? model.timeScale() : null;
+                const pws = typeof cw.paneWidgets === 'function'
+                    ? (cw.paneWidgets() || [])
+                    : (Array.isArray(cw._paneWidgets) ? cw._paneWidgets : []);
+                for (let i = 0; i < userSel.length; i++) {
+                    const src = userSel[i];
+                    if (src && src._anchorsPaneView && src._anchorsPaneView._data && Array.isArray(src._anchorsPaneView._data.items)) {
+                        for (const item of src._anchorsPaneView._data.items) {
+                            const ax = item && item.point ? item.point.x : (item && item.x);
+                            const ay = item && item.point ? item.point.y : (item && item.y);
+                            if (Number.isFinite(ax) && Number.isFinite(ay) && Math.hypot(pt.x - ax, pt.y - ay) <= 22) {
+                                return true;
+                            }
+                        }
+                    }
+                    const paneState = (typeof model.paneForSource === 'function' ? model.paneForSource(src) : null)
+                        || (pws[0] && pws[0]._state);
+                    const ps = (typeof src.priceScale === 'function' && src.priceScale())
+                        || (paneState && typeof paneState.defaultPriceScale === 'function' && paneState.defaultPriceScale());
+                    const firstVal = ps && typeof ps.firstValue === 'function' ? ps.firstValue() : null;
+                    const pts = typeof src.points === 'function' ? src.points() : null;
+                    if (ts && ps && firstVal != null && Array.isArray(pts)) {
+                        for (let j = 0; j < pts.length; j++) {
+                            const pObj = pts[j];
+                            if (!pObj) continue;
+                            const px = typeof ts.indexToCoordinate === 'function' ? ts.indexToCoordinate(pObj.index) : NaN;
+                            const py = typeof ps.priceToCoordinate === 'function' ? ps.priceToCoordinate(pObj.price, firstVal) : NaN;
+                            if (Number.isFinite(px) && Number.isFinite(py) && Math.hypot(pt.x - px, pt.y - py) <= 22) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            } catch (_) {}
+            return false;
+        };
+
+        const syncSelectedTool = (evOpt = null) => {
+            try {
+                const { w, ch, model } = getChartModelCtx();
                 const tool = ch && typeof ch.selectedLineTool === 'function'
                     ? ch.selectedLineTool()
                     : (w && typeof w.selectedLineTool === 'function' ? w.selectedLineTool() : 'cursor');
                 const nextToolActive = isDrawingToolNameActive(tool);
-                const model = ch && ch._chartWidget && typeof ch._chartWidget.model === 'function'
-                    ? (ch._chartWidget.model() && typeof ch._chartWidget.model().model === 'function' ? ch._chartWidget.model().model() : null)
-                    : null;
                 let nextPlacing = false;
                 let nextEditing = false;
                 if (model) {
@@ -2047,6 +2195,13 @@
                         if (ed && isUserDrawingSource(ed)) nextEditing = true;
                         const moved = typeof model.sourcesBeingMoved === 'function' ? (model.sourcesBeingMoved() || []) : [];
                         if (!nextEditing && Array.isArray(moved) && moved.some(isUserDrawingSource)) {
+                            nextEditing = true;
+                        }
+                        const hoveredSrc = typeof model.hoveredSource === 'function' ? model.hoveredSource() : null;
+                        if (!nextEditing && hoveredSrc && isUserDrawingSource(hoveredSrc)) {
+                            nextEditing = true;
+                        }
+                        if (!nextEditing && isPointNearSelectedDrawingHandle(evOpt)) {
                             nextEditing = true;
                         }
                     }
@@ -2110,15 +2265,15 @@
 
         iframeDoc.addEventListener('pointerdown', (e) => {
             state.pointerDownInChart = true;
-            syncSelectedTool();
-            setTimeout(syncSelectedTool, 20);
+            syncSelectedTool(e);
+            setTimeout(() => syncSelectedTool(e), 20);
             if (!e || (e.pointerType !== 'touch' && e.pointerType !== 'pen')) return;
             beginHoldCandidate(e.clientX, e.clientY, e.target, e.pointerId, false);
         }, true);
 
         iframeDoc.addEventListener('pointermove', (e) => {
             if (!e) return;
-            if (state.pointerDownInChart) syncSelectedTool();
+            syncSelectedTool(e);
             if (state.crosshairHold || state.active) {
                 stripRevealedClasses();
             }
@@ -2128,7 +2283,7 @@
         }, true);
 
         iframeDoc.addEventListener('touchstart', (e) => {
-            syncSelectedTool();
+            syncSelectedTool(e);
             if (!e || !e.touches) return;
             if (e.touches.length > 1) {
                 endCrosshairHold();
@@ -2140,7 +2295,7 @@
         }, { passive: true, capture: true });
 
         iframeDoc.addEventListener('touchmove', (e) => {
-            syncSelectedTool();
+            syncSelectedTool(e);
             if (state.crosshairHold || state.active) {
                 stripRevealedClasses();
             }
@@ -2183,6 +2338,23 @@
         syncSelectedTool();
 
         window.TVDraftOrderModes.isCleanChartMode = () => Boolean(state.active);
+        window.TVDraftOrderModes.isPointerBlockedByDrawingTool = (evOpt) => {
+            try {
+                if (state.toolActive || state.toolPlacing || state.toolEditing) return true;
+                if (!isDraggingOrderLine()) {
+                    const { model } = getChartModelCtx();
+                    if (model) {
+                        if (model.lineBeingCreated && model.lineBeingCreated()) return true;
+                        if (isUserDrawingSource(model.lineBeingEdited && model.lineBeingEdited())) return true;
+                        if (isUserDrawingSource(model.hoveredSource && model.hoveredSource())) return true;
+                        const moved = model.sourcesBeingMoved ? model.sourcesBeingMoved() : null;
+                        if (Array.isArray(moved) && moved.some(isUserDrawingSource)) return true;
+                    }
+                    if (isPointNearSelectedDrawingHandle(evOpt)) return true;
+                }
+            } catch (_) {}
+            return false;
+        };
         window.TVDraftOrderModes.syncCleanChartMode = () => {
             syncSelectedTool();
             syncCleanLock();
