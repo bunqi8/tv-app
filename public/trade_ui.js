@@ -4506,14 +4506,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _getOrderProtectionTag(pos) {
             if (!pos) return '';
-            const hasDyn = Boolean(this._getDynamicSlRuleForPos(pos));
-            const hasSl = Number(pos.sl || 0) > 0;
-            const hasTp = Number(pos.tp || 0) > 0;
+            const dec = this._getSymbolDecimals(pos.symbol || this.currentSymbol);
+            const dyn = this._getDynamicSlRuleForPos(pos);
+            const sl = Number(pos.sl || 0);
+            const tp = Number(pos.tp || 0);
             const parts = [];
-            if (hasDyn) parts.push('⚡');
-            if (hasSl) parts.push('SL');
-            if (hasTp) parts.push('TP');
-            return parts.join(' ');
+            if (dyn) {
+                const tf = dyn.timeframe ? `${dyn.timeframe}` : 'Dyn';
+                const trig = Number(dyn.trigger_price) > 0 ? ` ${Number(dyn.trigger_price).toFixed(dec)}` : '';
+                parts.push(`${dyn.stealth ? '🥷' : ''}⚡${tf}${trig}`);
+            }
+            if (sl > 0) parts.push(`${pos.hide_sl ? '🥷' : ''}SL ${sl.toFixed(dec)}`);
+            if (tp > 0) parts.push(`${pos.hide_tp ? '🥷' : ''}TP ${tp.toFixed(dec)}`);
+            return parts.join(' · ');
         }
 
         _getOrderTicketTag(pos) {
@@ -4551,7 +4556,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!this._isCardHoveredOrActive(pos.ticket)) {
                 return pnlStr;
             }
-            const prot = this._getOrderProtectionTag(pos);
+            const isEditingThis = Boolean(this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(pos.ticket));
+            const prot = isEditingThis ? '' : this._getOrderProtectionTag(pos);
             return `${this._getOrderTicketTag(pos)}${pnlStr}${prot ? ` · ${prot}` : ''}`;
         }
 
@@ -7342,6 +7348,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     // Dock with clean breathing gap next to ss2 rounded/chevron card corners
                     const slotLeft = Number.isFinite(metrics.cache._uiSlotLeft) ? (paneLeft + metrics.cache._uiSlotLeft) : null;
                     const slotRight = Number.isFinite(metrics.cache._uiSlotRight) ? (paneLeft + metrics.cache._uiSlotRight) : null;
+                    const slotSide = metrics.cache._uiSlotSide || 'before_actions';
                     if (badgeLeft - barW - dockGap >= minLeft) {
                         return {
                             top: dockedTop,
@@ -7352,6 +7359,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             badgeRight,
                             slotLeft,
                             slotRight,
+                            slotSide,
                             boxTop,
                             boxBottom,
                             rawBoxTop,
@@ -7372,6 +7380,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             badgeRight,
                             slotLeft,
                             slotRight,
+                            slotSide,
                             boxTop,
                             boxBottom,
                             rawBoxTop,
@@ -7395,6 +7404,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         badgeRight,
                         slotLeft,
                         slotRight,
+                        slotSide,
                         boxTop,
                         boxBottom,
                         rawBoxTop,
@@ -9744,117 +9754,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
             if (coords) {
-                const hPx = `${hasBar ? Math.max(22, Math.min(24, Math.round(coords.lineH || 22))) : Math.max(18, Math.round(coords.lineH || 21))}px`;
-                const isDarkPos = Boolean(this.getTheme && this.getTheme().isDark);
-                const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
-                const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
-                const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
-                const barRect = (hasBar && typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
-                const barW = (barRect && barRect.width > 0) ? barRect.width : 170;
-
-                if (hasActions && !hasBar) {
-                    const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
-                    const actW = (actRect && actRect.width > 0) ? actRect.width : 32;
-                    const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
-                    const isLeftCard = Boolean(pending.data && this._isLeftSideOrderData(pending.data));
-                    const minLeft = coords.minLeft || 6;
-                    const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
-                    setIf(actionsEl, 'width', 'auto');
-                    if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
-                        // Pre-canvas-frame fallback: anchor right next to stationary × on its left (never shift × away!)
-                        const closeBtnEstW = 22;
-                        const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
-                        const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
-                        const actLeft = Math.max(minLeft, Math.round(coords.badgeRight - closeBtnEstW - actW));
-                        setIf(actionsEl, 'top', `${actTop}px`);
-                        setIf(actionsEl, 'left', `${actLeft}px`);
-                        setIf(actionsEl, 'height', `${cardH}px`);
-                        setIf(actionsEl, 'bottom', 'auto');
-                        setIf(actionsEl, 'transform', 'none');
-                        setIf(actionsEl, 'borderRadius', '0px');
-                        setIf(actionsEl, 'border', 'none');
-                        setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                        setIf(actionsEl, 'flexDirection', 'row');
-                        return;
-                    }
-                    // Left-side pending orders near left edge: dock cleanly immediately right of stationary ×
-                    const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
-                    const actLeft = hasBadge
-                        ? Math.round(Math.min(winRight - actW, coords.badgeRight + 4))
-                        : coords.left;
-                    setIf(actionsEl, 'top', `${actTop}px`);
-                    setIf(actionsEl, 'left', `${actLeft}px`);
-                    setIf(actionsEl, 'height', hPx);
-                    setIf(actionsEl, 'bottom', 'auto');
-                    setIf(actionsEl, 'transform', 'none');
-                    setIf(actionsEl, 'borderRadius', '4px');
-                    setIf(actionsEl, 'border', `1px solid ${actBorderC}`);
-                    setIf(actionsEl, 'flexDirection', 'row-reverse');
-                    return;
-                }
-
-                if (hasActions && Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight)) {
-                    const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
-                    const actW = (actRect && actRect.width > 0) ? actRect.width : 48;
-                    const dockedTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop));
-                    // Dock actions cleanly 5px left of ss2 card as a unified rounded capsule ([Info][Apply|Edit|Undo])
-                    const actLeft = Math.max(coords.minLeft || 6, Math.round(coords.badgeLeft - actW - 5));
-                    const infoLeft = Math.max(coords.minLeft || 6, Math.round(actLeft - barW + 1));
-                    setIf(actionsEl, 'top', `${dockedTop}px`);
-                    setIf(actionsEl, 'left', `${actLeft}px`);
-                    setIf(actionsEl, 'height', hPx);
-                    setIf(actionsEl, 'bottom', 'auto');
-                    setIf(actionsEl, 'transform', 'none');
-                    setIf(actionsEl, 'borderRadius', '0px 4px 4px 0px');
-                    setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
-                    const dockedActDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.safeDefaultFirst === '1') ? 'row' : 'row-reverse';
-                    if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDir;
-                    setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                    setIf(actionsEl, 'flexDirection', dockedActDir);
-
-                    setIf(bar, 'top', `${dockedTop}px`);
-                    setIf(bar, 'left', `${infoLeft}px`);
-                    setIf(bar, 'height', hPx);
-                    setIf(bar, 'bottom', 'auto');
-                    setIf(bar, 'transform', 'none');
-                    setIf(bar, 'borderRadius', '4px 0px 0px 4px');
-                    setIf(bar, 'borderRight', 'none');
-                    setIf(bar, 'borderLeft', `1px solid ${borderC}`);
-                    setIf(bar, 'flexDirection', 'row');
-                    return;
-                }
-
-                const topPx = `${coords.top}px`;
-                const leftPx = `${coords.left}px`;
-                if (bar.style.top !== topPx) bar.style.top = topPx;
-                if (bar.style.left !== leftPx) bar.style.left = leftPx;
-                if (bar.style.height !== hPx) bar.style.height = hPx;
-                if (bar.style.bottom !== 'auto') bar.style.bottom = 'auto';
-                if (bar.style.transform !== 'none') bar.style.transform = 'none';
-                if (hasActions) {
-                    const actLeft = Math.round(coords.left + barW - 1);
-                    bar.style.borderRadius = '4px 0px 0px 4px';
-                    bar.style.borderRight = 'none';
-                    bar.style.borderLeft = `1px solid ${borderC}`;
-                    bar.style.flexDirection = 'row';
-                    actionsEl.style.top = topPx;
-                    actionsEl.style.left = `${actLeft}px`;
-                    actionsEl.style.height = hPx;
-                    actionsEl.style.bottom = 'auto';
-                    actionsEl.style.transform = 'none';
-                    actionsEl.style.borderRadius = '0px 4px 4px 0px';
-                    actionsEl.style.borderRight = `1px solid ${actBorderC}`;
-                    actionsEl.style.borderLeft = `1px solid ${hairC}`;
-                    const dockedActDirR = (actionsEl && actionsEl.dataset && actionsEl.dataset.safeDefaultFirst === '1') ? 'row' : 'row-reverse';
-                    if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDirR;
-                    actionsEl.style.flexDirection = dockedActDirR;
-                } else {
-                    if (bar.style.borderRadius !== '4px') bar.style.borderRadius = '4px';
-                    const flexDir = coords.dockSide === 'right' ? 'row-reverse' : 'row';
-                    if (bar.style.flexDirection !== flexDir) bar.style.flexDirection = flexDir;
-                    bar.style.borderRight = `1px solid ${borderC}`;
-                    bar.style.borderLeft = `1px solid ${borderC}`;
-                }
+                setIf(bar, 'top', `${coords.top}px`);
+                setIf(bar, 'left', `${coords.left}px`);
+                setIf(bar, 'bottom', 'auto');
+                setIf(bar, 'transform', 'none');
             } else {
                 const isDarkFb = Boolean(this.getTheme && this.getTheme().isDark);
                 const hairCFb = isDarkFb ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
@@ -9991,6 +9894,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (bar.dataset) {
                 bar.dataset.borderColor = activeBorderColor;
                 bar.dataset.draftIndKey = '';
+                bar.dataset.theme = isDark ? 'dark' : 'light';
             }
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.ensureConfirmCardCss === 'function') {
                 window.TVHoverPriceScale.ensureConfirmCardCss();
@@ -10013,7 +9917,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : ((isDynActive || isDynLineEdit) ? '#8b5cf6' : (pending.isTpEdit ? '#089981' : '#f97316'));
             const isCardMatchedClose = Boolean(isDestructive && !isErr && pending.status === 'idle');
             const actToneColor = isCardMatchedClose ? cardMatchColor : activeBorderColor;
-            if (actionsEl.dataset) actionsEl.dataset.borderColor = actToneColor;
+            if (actionsEl.dataset) {
+                actionsEl.dataset.borderColor = actToneColor;
+                actionsEl.dataset.theme = isDark ? 'dark' : 'light';
+            }
             actionsEl.classList.toggle('tv-confirm-card-ui', isCardMatchedClose);
             const cardHairDivider = this._hexWithAlpha(cardMatchColor, isDark ? 0.36 : 0.28);
             const bgColor = isMktConfirm
@@ -10024,6 +9931,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const dividerColor = this._hexWithAlpha(activeBorderColor, isDark ? 0.30 : 0.22);
             const closeDivider = isCardMatchedClose ? cardHairDivider : dividerColor;
             const outerBorderColor = isMktConfirm ? '#d97706' : activeBorderColor;
+            if (bar.dataset) {
+                bar.dataset.outerBorderColor = outerBorderColor;
+                bar.dataset.bgColor = bgColor;
+            }
             const barHeight = 22;
 
             const baseCss = `
@@ -10062,6 +9973,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return false;
             };
             const scheduleSlotReposition = () => {
+                this._refreshOrderGroupHighlight();
                 this._renderOrderGroupBracket(null, this._hoveredOrderTicket ?? pending.ticket);
                 if (typeof requestAnimationFrame === 'function') {
                     requestAnimationFrame(() => {
@@ -10081,7 +9993,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const iconStealthSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
             const pillInStyle = (col, wPx, bg = null) => `width:${wPx}px;height:18px;border:1px solid ${this._hexWithAlpha(col, 0.45)};border-radius:4px;padding:0 5px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;outline:none;background:${bg || (isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc')};color:${textColor};box-sizing:border-box;`;
             const seedChipStyle = (hasVal, col) => `height:18px;padding:0 5px;border:1px solid ${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.45)};border-radius:4px;background:${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.12)};color:${col};font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;`;
-            const stealthBtnStyle = (on, extra = '') => `height:18px;padding:0 5px;border:1px solid ${on ? 'rgba(13,148,136,0.55)' : dividerColor};border-radius:4px;background:${on ? 'rgba(13,148,136,0.16)' : (isDark ? 'rgba(255,255,255,0.04)' : 'rgba(19,23,34,0.03)')};color:${on ? '#0d9488' : mutedColor};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${on ? '1' : '0.68'};${extra}`;
+            const stealthBtnStyle = (on, extra = '') => `height:18px;padding:0 7px;border:none;background:${on ? 'rgba(13,148,136,0.16)' : 'transparent'};color:${on ? '#0d9488' : mutedColor};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;opacity:${on ? '1' : '0.78'};${extra}`;
 
             const rawTicketStr = String(pending.ticket || '');
             const shortTicketStr = rawTicketStr.length > 4 ? rawTicketStr.slice(-4) : rawTicketStr;
@@ -10097,14 +10009,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (pending.nextPrice === 0) {
                     return `<span style="padding:0 3px;display:inline-flex;align-items:center;">${ticketTag}</span>`;
                 }
-                const rrInfo = this._computeRRGuideTargets(curPos, pending.data, pending.field, pending.nextPrice);
+                const rrInfo = (!isDynActive && !isDynLineEdit) ? this._computeRRGuideTargets(curPos, pending.data, pending.field, pending.nextPrice) : null;
                 const targetKind = pending.isTpEdit ? 'TP' : 'SL';
                 const rrTintBg = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(19,23,34,0.04)';
                 const rrBadge = (rrInfo && Number.isFinite(rrInfo.liveRatio) && rrInfo.liveRatio > 0)
                     ? `<button id="tv-target-confirm-rr" type="button" title="Click to type custom ${targetKind} risk-reward multiple" style="color:${badgeColor};font-weight:800;font-size:10px;font-variant-numeric:tabular-nums;cursor:pointer;padding:0 5px;height:18px;display:inline-flex;align-items:center;border:1px solid ${dividerColor};border-radius:5px;background:${rrTintBg};user-select:none;-webkit-user-select:none;line-height:1;outline:none;">${rrInfo.liveRatio.toFixed(1)}x</button>`
                     : '';
                 if (pending.prevPrice > 0) {
-                    return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:600;">${ticketTag}<span class="tv-slot-hide-tag" style="color:${mutedColor};">&middot;</span><span><span style="color:${mutedColor};">${prevStr}</span> <span style="color:${mutedColor};">&rarr;</span> <strong style="color:${badgeColor};">${nextStr}</strong></span>${rrBadge}</span>`;
+                    return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;font-weight:600;">${ticketTag}<span class="tv-slot-hide-tag" style="color:${mutedColor};">&middot;</span><span><span class="tv-slot-hide-prev" style="color:${mutedColor};">${prevStr} &rarr; </span><strong style="color:${badgeColor};">${nextStr}</strong></span>${rrBadge}</span>`;
                 }
                 return `<span style="padding:0 2px;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;font-weight:700;color:${badgeColor};">${ticketTag}<span class="tv-slot-hide-tag" style="color:${mutedColor};">&middot;</span><span>${nextStr}</span>${rrBadge}</span>`;
             };
@@ -10213,13 +10125,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const qtyNoteHtml = pending.stagedQtyNote ? `<span style="padding:0 5px;height:18px;display:inline-flex;align-items:center;border-radius:5px;background:${pending.stagedQtyNote.includes('⚠') ? 'rgba(245,158,11,0.18)' : 'rgba(59,130,246,0.14)'};color:${pending.stagedQtyNote.includes('⚠') ? '#f59e0b' : '#60a5fa'};font-size:9.5px;font-weight:800;white-space:nowrap;">${String(pending.stagedQtyNote).replace(/</g, '&lt;')}</span>` : '';
                 bar.innerHTML = `
                     ${ticketTag}
-                    <button id="tv-prot-inline-dyn" type="button" title="Configure Dynamic Candle-Close SL (on chart + inline panel)" style="height:19px;padding:0 6px;border:1px solid rgba(139,92,246,0.45);border-radius:5px;background:${isDark ? 'rgba(139,92,246,0.20)' : 'rgba(139,92,246,0.10)'};color:#8b5cf6;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Dyn SL</button>
-                    <button id="tv-prot-inline-tp-seed" type="button" title="${tpInit ? 'Focus TP or drop line' : 'Click to drop draggable TP line on chart (no typing)'}" style="${seedChipStyle(tpInit, '#089981')}">${tpInit ? 'TP' : '+TP'}</button>
-                    <input id="tv-prot-inline-tp" type="number" step="any" inputmode="decimal" value="${tpInit}" placeholder="None" style="${pillInStyle('#089981', 66)}" />
-                    <button id="tv-prot-inline-hide-tp" type="button" title="${hideTpOn ? 'Stealth ON: TP hidden from broker until arm zone' : 'Stealth OFF: TP visible on MT5 broker'}" style="${stealthBtnStyle(hideTpOn)}">${iconStealthSvg}</button>
-                    <button id="tv-prot-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
-                    <input id="tv-prot-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 66)}" />
-                    <button id="tv-prot-inline-hide-sl" type="button" title="${hideSlOn ? 'Stealth ON: SL hidden from broker until arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
+                    <button id="tv-prot-inline-dyn" type="button" class="tv-seg-btn tv-seg-dyn" title="Configure Dynamic Candle-Close SL (on chart + inline panel)" style="height:19px;padding:0 6px;border:none;border-radius:4px;background:${isDark ? 'rgba(139,92,246,0.16)' : 'rgba(139,92,246,0.09)'};color:#8b5cf6;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">&#9889; Dyn</button>
+                    <span class="tv-seg-group tv-seg-tp">
+                        <button id="tv-prot-inline-tp-seed" type="button" title="${tpInit ? 'Focus TP or drop line' : 'Click to drop draggable TP line on chart (no typing)'}" style="${seedChipStyle(tpInit, '#089981')}">${tpInit ? 'TP' : '+TP'}</button>
+                        <input id="tv-prot-inline-tp" type="number" step="any" inputmode="decimal" value="${tpInit}" placeholder="None" style="${pillInStyle('#089981', 58)}" />
+                        <button id="tv-prot-inline-hide-tp" type="button" class="tv-seg-stealth${hideTpOn ? ' is-on' : ''}" title="${hideTpOn ? 'Stealth ON: TP hidden from broker until arm zone' : 'Stealth OFF: TP visible on MT5 broker'}" style="${stealthBtnStyle(hideTpOn)}">${iconStealthSvg}</button>
+                    </span>
+                    <span class="tv-seg-group tv-seg-sl">
+                        <button id="tv-prot-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
+                        <input id="tv-prot-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 58)}" />
+                        <button id="tv-prot-inline-hide-sl" type="button" class="tv-seg-stealth${hideSlOn ? ' is-on' : ''}" title="${hideSlOn ? 'Stealth ON: SL hidden from broker until arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
+                    </span>
                     ${qtyNoteHtml}${errHint}
                 `;
                 renderActionPair({
@@ -10392,15 +10308,21 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : null;
                 bar.innerHTML = `
                     ${draftFlipBtnHtml}
-                    <button id="tv-pend-inline-dyn" type="button" title="Configure Dynamic Candle-Close SL for this pending order (arms on fill)" style="height:19px;padding:0 6px;border:1px solid rgba(139,92,246,0.45);border-radius:5px;background:${isDark ? 'rgba(139,92,246,0.20)' : 'rgba(139,92,246,0.10)'};color:#8b5cf6;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">Dyn SL</button>
-                    <span id="tv-pend-inline-px-lbl" style="font-size:10px;font-weight:700;color:${pxBorderCol};">${isDraftMode ? pxLblTxt : 'Px'}</span>
-                    <input id="tv-pend-inline-price" type="number" step="any" inputmode="decimal" value="${pxInit}" placeholder="Entry" style="${pillInStyle(pxBorderCol, 66, pxBgCol)}" />
-                    <button id="tv-pend-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or re-drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
-                    <input id="tv-pend-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 62)}" />
-                    <button id="tv-pend-inline-hide-sl" type="button" title="${hideSlOn ? 'Stealth ON: SL hidden until fill/arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
-                    <button id="tv-pend-inline-tp-seed" type="button" title="${tpInit ? 'Focus TP or re-drop line' : 'Click to drop draggable TP line on chart (no typing)'}" style="${seedChipStyle(tpInit, '#089981')}">${tpInit ? 'TP' : '+TP'}</button>
-                    <input id="tv-pend-inline-tp" type="number" step="any" inputmode="decimal" value="${tpInit}" placeholder="None" style="${pillInStyle('#089981', 62)}" />
-                    <button id="tv-pend-inline-hide-tp" type="button" title="${hideTpOn ? 'Stealth ON: TP hidden until fill/arm zone' : 'Stealth OFF: TP visible on MT5 broker'}" style="${stealthBtnStyle(hideTpOn)}">${iconStealthSvg}</button>
+                    <button id="tv-pend-inline-dyn" type="button" class="tv-seg-btn tv-seg-dyn" title="Configure Dynamic Candle-Close SL for this pending order (arms on fill)" style="height:19px;padding:0 6px;border:none;border-radius:4px;background:${isDark ? 'rgba(139,92,246,0.16)' : 'rgba(139,92,246,0.09)'};color:#8b5cf6;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;">&#9889; Dyn</button>
+                    <span class="tv-seg-group tv-seg-px">
+                        <span id="tv-pend-inline-px-lbl" style="padding:0 5px;font-size:10px;font-weight:800;color:${pxBorderCol};">${isDraftMode ? pxLblTxt : 'Px'}</span>
+                        <input id="tv-pend-inline-price" type="number" step="any" inputmode="decimal" value="${pxInit}" placeholder="Entry" style="${pillInStyle(pxBorderCol, 60, pxBgCol)}" />
+                    </span>
+                    <span class="tv-seg-group tv-seg-sl">
+                        <button id="tv-pend-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or re-drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
+                        <input id="tv-pend-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 56)}" />
+                        <button id="tv-pend-inline-hide-sl" type="button" class="tv-seg-stealth${hideSlOn ? ' is-on' : ''}" title="${hideSlOn ? 'Stealth ON: SL hidden until fill/arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
+                    </span>
+                    <span class="tv-seg-group tv-seg-tp">
+                        <button id="tv-pend-inline-tp-seed" type="button" title="${tpInit ? 'Focus TP or re-drop line' : 'Click to drop draggable TP line on chart (no typing)'}" style="${seedChipStyle(tpInit, '#089981')}">${tpInit ? 'TP' : '+TP'}</button>
+                        <input id="tv-pend-inline-tp" type="number" step="any" inputmode="decimal" value="${tpInit}" placeholder="None" style="${pillInStyle('#089981', 56)}" />
+                        <button id="tv-pend-inline-hide-tp" type="button" class="tv-seg-stealth${hideTpOn ? ' is-on' : ''}" title="${hideTpOn ? 'Stealth ON: TP hidden until fill/arm zone' : 'Stealth OFF: TP visible on MT5 broker'}" style="${stealthBtnStyle(hideTpOn)}">${iconStealthSvg}</button>
+                    </span>
                     <span id="tv-pend-inline-qty-group" style="display:inline-flex;align-items:center;gap:3px;"><span style="font-size:10px;font-weight:700;color:${mutedColor};">Qty</span><span style="display:inline-flex;align-items:center;height:19px;border:1px solid rgba(41,98,255,0.45);border-radius:5px;overflow:hidden;background:${isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc'};"><button id="tv-pend-inline-lot-dec" type="button" title="Decrease volume (-${volSpec.lot_step})" style="width:16px;height:100%;border:none;border-right:1px solid ${dividerColor};background:transparent;color:${mutedColor};font-weight:700;font-size:11px;line-height:1;padding:0;cursor:pointer;">&minus;</button><input id="tv-pend-inline-lots" type="number" min="${volSpec.min_lot}" max="${volSpec.max_lot}" step="${volSpec.lot_step}" inputmode="decimal" value="${lotsInit}" style="width:42px;height:100%;border:none;padding:0 2px;font-size:11px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;outline:none;background:transparent;color:${textColor};" /><button id="tv-pend-inline-lot-inc" type="button" title="Increase volume (+${volSpec.lot_step})" style="width:16px;height:100%;border:none;border-left:1px solid ${dividerColor};background:transparent;color:${mutedColor};font-weight:700;font-size:11px;line-height:1;padding:0;cursor:pointer;">+</button></span></span>
                     ${pending.stagedQtyNote ? `<span style="padding:0 5px;height:18px;display:inline-flex;align-items:center;border-radius:5px;background:${pending.stagedQtyNote.includes('⚠') ? 'rgba(245,158,11,0.18)' : 'rgba(59,130,246,0.14)'};color:${pending.stagedQtyNote.includes('⚠') ? '#f59e0b' : '#60a5fa'};font-size:9.5px;font-weight:800;white-space:nowrap;">${String(pending.stagedQtyNote).replace(/</g, '&lt;')}</span>` : ''}
                     ${errHint}
@@ -10763,36 +10685,30 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const fmtOptPx = (v) => (v > 0 ? ` (${Number(v).toFixed(pending.decimals)})` : '');
                 const trigExitOpts = wickTrailOn
                     ? [
-                        ['specific_price:final_trigger', 'Px: Final Trig'],
-                        ['specific_price:initial_trigger', `Px: Init Trig${fmtOptPx(initTrigAnchor)}`]
+                        ['specific_price:final_trigger', '@Final'],
+                        ['specific_price:initial_trigger', '@Init']
                     ]
                     : [
-                        ['specific_price:initial_trigger', `Px: Trig${fmtOptPx(pending.nextPrice)}`]
+                        ['specific_price:initial_trigger', '@Trig']
                     ];
                 const exitOpts = [
-                    ['market', 'Exit: Mkt'],
-                    ['specific_price:last_candle_close', 'Px: Last Close'],
+                    ['market', 'Mkt'],
+                    ['specific_price:last_candle_close', '@Close'],
                     ...trigExitOpts,
-                    ['specific_price:cost_to_cost', `Px: C2C${fmtOptPx(c2cPreview)}`],
-                    ['specific_price:initial_entry', `Px: Entry${fmtOptPx(entryPreview)}`],
-                    ['specific_price:custom', 'Px: Custom']
+                    ['specific_price:cost_to_cost', 'C2C'],
+                    ['specific_price:initial_entry', 'Entry'],
+                    ['specific_price:custom', 'Custom']
                 ].map(([v, lbl]) => `<option value="${v}"${v === exitVal ? ' selected' : ''}>${lbl}</option>`).join('');
-                const wickBtnHtml = `<button id="tv-dyn-wick-toggle" type="button" title="${wickTrailOn ? 'Follow Wick ON: shifts trigger to closed candle low/high if wicked without closing beyond' : 'Follow Wick OFF: trigger stays fixed'}" style="cursor:pointer;height:19px;padding:0 6px;border-radius:5px;border:1px solid ${wickTrailOn ? 'rgba(139,92,246,0.55)' : dividerColor};background:${wickTrailOn ? 'rgba(139,92,246,0.18)' : (isDark ? 'rgba(255,255,255,0.05)' : 'rgba(19,23,34,0.04)')};color:${wickTrailOn ? '#8b5cf6' : mutedColor};font-size:10px;font-weight:700;display:inline-flex;align-items:center;">Wick</button>`;
-                const selStyle = `height:19px;border:1px solid ${dividerColor};border-radius:5px;background:${isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc'};color:${textColor};font-size:10px;font-weight:600;padding:0 3px;outline:none;`;
-                const inStyle = `${pillInStyle('#8b5cf6', 58)}`;
+                const wickBtnHtml = `<button id="tv-dyn-wick-toggle" type="button" class="tv-seg-btn tv-seg-mode${wickTrailOn ? ' is-on' : ''}" title="${wickTrailOn ? 'Follow Wick ON: shifts trigger to closed candle low/high if wicked without closing beyond' : 'Follow Wick OFF: trigger stays fixed'}" style="cursor:pointer;color:${wickTrailOn ? '#8b5cf6' : mutedColor};display:inline-flex;align-items:center;">Wick</button>`;
+                const selStyle = `color:${textColor};font-weight:600;outline:none;`;
+                const inStyle = `${pillInStyle('#8b5cf6', 50)}`;
                 const customExitHtml = (pending.dynExitMode === 'specific_price' && pending.dynExitPreset === 'custom')
                     ? `<input id="tv-dyn-exit-input" type="number" step="any" inputmode="decimal" value="${pending.dynExitPrice > 0 ? pending.dynExitPrice.toFixed(pending.decimals) : ''}" placeholder="Exit Px" title="Target exit price after candle closes" style="${inStyle}" />`
                     : '';
-                const dynamicExitHintHtml = (pending.dynExitMode === 'specific_price' && pending.dynExitPreset === 'last_candle_close')
-                    ? `<span title="Projected Next TP cannot be plotted until the breach candle closes — it will become that candle's close price" style="color:#0d9488;font-size:10px;font-weight:700;padding:0 5px;height:18px;display:inline-flex;align-items:center;border-radius:5px;background:${isDark ? 'rgba(13,148,136,0.16)' : 'rgba(13,148,136,0.10)'};">TP:@Close</span>`
-                    : ((pending.dynExitMode === 'specific_price' && pending.dynExitPreset === 'final_trigger' && wickTrailOn)
-                        ? `<span title="Final Trigger cannot be known ahead of time while Follow Wick is ON — it becomes the last ratcheted trigger price when a candle closes beyond it" style="color:#0d9488;font-size:10px;font-weight:700;padding:0 5px;height:18px;display:inline-flex;align-items:center;border-radius:5px;background:${isDark ? 'rgba(13,148,136,0.16)' : 'rgba(13,148,136,0.10)'};">TP:@Final</span>`
-                        : '');
-                const hardSlReqHtml = `<span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag red line or type to custom-lock)" style="color:#f23645;font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle('#f23645', 58)}" />`;
                 const dynStealthOn = Boolean(pending.dynStealth);
-                const dynStealthBtnHtml = `<button id="tv-dyn-stealth-toggle" type="button" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button>`;
-                const dynErrHtml = (includeErr && pending.statusText) ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10px;font-weight:700;max-width:220px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
-                return `<select id="tv-dyn-tf-select" title="Candle close timeframe" style="${selStyle}">${tfOpts}</select>${wickBtnHtml}<select id="tv-dyn-exit-select" title="Action once candle closes beyond SL" style="${selStyle}">${exitOpts}</select>${customExitHtml}${dynamicExitHintHtml}${hardSlReqHtml}${dynStealthBtnHtml}${dynErrHtml}`;
+                const hardSlReqHtml = `<span class="tv-seg-group tv-seg-sl"><span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag red line or type to custom-lock)" style="padding:0 4px;color:#f23645;font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle('#f23645', 48)}" /><button id="tv-dyn-stealth-toggle" type="button" class="tv-seg-stealth${dynStealthOn ? ' is-on' : ''}" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button></span>`;
+                const dynErrHtml = (includeErr && pending.statusText) ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10px;font-weight:700;max-width:180px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
+                return `<span class="tv-seg-group tv-seg-dyn-cfg"><select id="tv-dyn-tf-select" title="Candle close timeframe" style="${selStyle}">${tfOpts}</select>${wickBtnHtml}<select id="tv-dyn-exit-select" title="Action once candle closes beyond SL" style="${selStyle}">${exitOpts}</select></span>${customExitHtml}${hardSlReqHtml}${dynErrHtml}`;
             };
 
             const bindDynControls = (onEnterSubmit) => {
@@ -10880,13 +10796,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             };
 
             const slModeChipHtml = (isSlToggleable && (pending.mode === 'edit' || pending.nextPrice > 0))
-                ? `<button id="tv-sl-mode-toggle" type="button" title="${isDynActive ? 'Switch back to Hard MT5 SL' : 'Switch to Dynamic Candle-Close SL'}" style="cursor:pointer;padding:0 6px;height:19px;border-radius:5px;border:1px solid ${isDynActive ? '#8b5cf6' : dividerColor};background:${isDynActive ? '#8b5cf6' : (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)')};color:${isDynActive ? '#fff' : textColor};font-size:10px;font-weight:700;display:inline-flex;align-items:center;">${isDynActive ? 'Dyn' : 'Hard'}</button>`
+                ? `<button id="tv-sl-mode-toggle" type="button" class="tv-seg-btn tv-seg-mode${isDynActive ? ' is-on' : ''}" title="${isDynActive ? 'Switch back to Hard MT5 SL' : 'Switch to Dynamic Candle-Close SL'}" style="cursor:pointer;color:${isDynActive ? '#8b5cf6' : textColor};display:inline-flex;align-items:center;">${isDynActive ? '&#9889; Dyn' : 'Hard'}</button>`
                 : '';
 
             const isStealthEligible = Boolean(!isClosePos && !isCancelOrder && !isEditBoth && !isDynActive && !isDynLineEdit && (pending.mode === 'edit' || pending.nextPrice > 0) && (pending.actionType === 'modify_target' || isPendTargetEdit));
             const isHideLegOn = Boolean(pending.hideTarget);
             const stealthChipHtml = isStealthEligible
-                ? `<button id="tv-stealth-leg-toggle" type="button" title="${isHideLegOn ? 'Stealth ON: Hidden from MT5 until price enters arm zone' : 'Stealth OFF: Sent directly to MT5 broker'}" style="${stealthBtnStyle(isHideLegOn)}">${iconStealthSvg}<span>${isHideLegOn ? 'Hide' : 'MT5'}</span></button>`
+                ? `<button id="tv-stealth-leg-toggle" type="button" class="tv-seg-btn tv-seg-stealth${isHideLegOn ? ' is-on' : ''}" title="${isHideLegOn ? 'Stealth ON: Hidden from MT5 until price enters arm zone' : 'Stealth OFF: Sent directly to MT5 broker'}" style="${stealthBtnStyle(isHideLegOn)}">${iconStealthSvg}<span>${isHideLegOn ? 'Hide' : 'MT5'}</span></button>`
                 : '';
 
             const bindLegModeAndStealth = (editPriceInp = null) => {
@@ -10951,12 +10867,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : '';
                 const dynEditControlsHtml = isDynActive ? buildDynControlsHtml(false) : '';
                 const errHint = pending.statusText ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10.5px;font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
+                const editLegHtml = (stealthChipHtml || (!isDynActive && slModeChipHtml))
+                    ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${!isDynActive ? slModeChipHtml : ''}</span>`
+                    : '';
                 bar.innerHTML = `
                     ${ticketTag}
-                    <input id="tv-target-price-input" type="number" step="any" inputmode="decimal" value="${initVal}" placeholder="${isDynActive ? 'Trigger px' : '0 = clear'}" style="${pillInStyle(badgeColor, 76)}" />
+                    <input id="tv-target-price-input" type="number" step="any" inputmode="decimal" value="${initVal}" placeholder="${isDynActive ? 'Trigger px' : '0 = clear'}" style="${pillInStyle(badgeColor, 64)}" />
                     ${rrInputHtml}
-                    ${stealthChipHtml}
-                    ${!isDynActive ? slModeChipHtml : ''}
+                    ${editLegHtml}
                     ${dynEditControlsHtml}
                     ${errHint}
                 `;
@@ -11206,6 +11124,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const dynControlsHtml = buildDynControlsHtml(true);
 
+            const legTogglesHtml = (stealthChipHtml || slModeChipHtml)
+                ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${slModeChipHtml}</span>`
+                : '';
             if (isDestructive) {
                 if (isErr) {
                     bar.innerHTML = `${inlineErrBadge}`;
@@ -11216,8 +11137,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             } else {
                 bar.innerHTML = `
                     ${compactPriceHtml()}
-                    ${stealthChipHtml}
-                    ${slModeChipHtml}
+                    ${legTogglesHtml}
                     ${dynControlsHtml}
                     ${!isDynActive ? inlineErrBadge : ''}
                     ${marketHintTag}
@@ -12665,24 +12585,38 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!ord.isDraft) {
                 const shortKind = baseTxt;
                 const minKind = shortKind.replace(/^(BUY|SELL)\s+/i, '').trim() || shortKind;
-                if (isHovered || isEditingPendPx) {
+                const isEditingAnyPend = Boolean(
+                    this._pendingTargetConfirm &&
+                    String(this._pendingTargetConfirm.ticket) === String(ord.ticket)
+                );
+                if (isHovered && !isEditingAnyPend) {
                     const targetParts = [];
-                    if (Number(ord.tp) > 0) targetParts.push(`TP${ord.hide_tp ? ' 🥷' : ''}`);
-                    if (Number(ord.sl) > 0) targetParts.push(`SL${ord.hide_sl ? ' 🥷' : ''}`);
                     const dynR = this._getDynamicSlRuleForPos(ordLike);
-                    if (dynR && Number(dynR.trigger_price) > 0) {
-                        targetParts.push('⚡');
+                    if (dynR) {
+                        const tfP = dynR.timeframe ? `${dynR.timeframe}` : 'Dyn';
+                        const trigP = Number(dynR.trigger_price) > 0 ? ` ${Number(dynR.trigger_price).toFixed(dec)}` : '';
+                        targetParts.push(`${dynR.stealth ? '🥷' : ''}⚡${tfP}${trigP}`);
                     }
+                    if (Number(ord.sl) > 0) targetParts.push(`${ord.hide_sl ? '🥷' : ''}SL ${Number(ord.sl).toFixed(dec)}`);
+                    if (Number(ord.tp) > 0) targetParts.push(`${ord.hide_tp ? '🥷' : ''}TP ${Number(ord.tp).toFixed(dec)}`);
                     ordText = targetParts.length > 0
-                        ? `${ordTag}${minKind} · ${targetParts.join(' ')}`
+                        ? `${ordTag}${minKind} · ${targetParts.join(' · ')}`
                         : `${ordTag}${minKind}`;
+                } else if (isEditingAnyPend) {
+                    ordText = `${ordTag}${minKind}`;
                 } else {
                     ordText = minKind;
                 }
             } else {
+                const isEditingDraft = Boolean(
+                    this._pendingTargetConfirm &&
+                    String(this._pendingTargetConfirm.ticket) === String(ord.ticket)
+                );
                 const targetParts = [];
-                if (Number(ord.tp) > 0) targetParts.push(`TP ${Number(ord.tp).toFixed(dec)}${ord.hide_tp ? ' 🥷' : ''}`);
-                if (Number(ord.sl) > 0) targetParts.push(`SL ${Number(ord.sl).toFixed(dec)}${ord.hide_sl ? ' 🥷' : ''}`);
+                if (!isEditingDraft) {
+                    if (Number(ord.tp) > 0) targetParts.push(`TP ${Number(ord.tp).toFixed(dec)}${ord.hide_tp ? ' 🥷' : ''}`);
+                    if (Number(ord.sl) > 0) targetParts.push(`SL ${Number(ord.sl).toFixed(dec)}${ord.hide_sl ? ' 🥷' : ''}`);
+                }
                 ordText = (draftKind && draftKind.isMarketNow)
                     ? (targetParts.length > 0 ? `${baseTxt} · ${targetParts.join(' · ')}` : `${baseTxt}`)
                     : (targetParts.length > 0 ? `${ordTag}${baseTxt} · ${targetParts.join(' · ')}` : `${ordTag}${baseTxt}`);

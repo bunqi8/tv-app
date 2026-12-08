@@ -1567,10 +1567,16 @@
                 const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
                 const projSlot = mgrDraw && mgrDraw._hoverProjectionSlot;
                 let targetSlotW = 0;
+                let slotSide = 'before_actions';
                 if (pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
                     targetSlotW = Number(pendDraw._shiftRightPx) || 0;
+                    slotSide = 'before_actions';
                 } else if (projSlot && projSlot.width > 0 && laDraw && (projSlot.lineObj === laDraw || (projSlot.lineObj && projSlot.lineObj._line === la))) {
                     targetSlotW = Number(projSlot.width) || 0;
+                    const lenUnitDraw = la && typeof la.getLineLengthUnit === 'function' ? la.getLineLengthUnit() : 'pixel';
+                    const lenValDraw = la && typeof la.getLineLength === 'function' ? Number(la.getLineLength()) : 16;
+                    const isLeftAnc = Boolean(isOrder || (lenUnitDraw === 'pixel' && lenValDraw < 0));
+                    slotSide = isLeftAnc ? 'right_of_qty' : 'left_of_qty';
                 }
                 const slotW = targetSlotW > 0
                     ? Math.min(targetSlotW, Math.max(0, availW - (qtyW + bodyW + revW + closeW) - 24))
@@ -1585,22 +1591,29 @@
                 const tipW = isOrder ? Math.min(6, Math.max(4, Math.round(h * 0.34))) : 0;
                 this._tvSs2TipW = tipW;
 
+                const xSlot = slotSide === 'left_of_qty' ? left : (slotSide === 'right_of_qty' ? (left + qtyW) : (left + qtyW + bodyW));
+                const xQty = slotSide === 'left_of_qty' ? (left + slotW) : left;
+                const xBody = slotSide === 'right_of_qty' ? (left + qtyW + slotW) : (xQty + qtyW);
+                const xRev = (slotW > 0 && slotSide === 'before_actions') ? (left + qtyW + bodyW + slotW) : (xBody + bodyW);
+                const xClose = xRev + revW;
+
                 // Keep _cache.left/_cache.right exact for chart layout + populate mapped hitTest offsets
                 this._cache.left = left;
                 this._cache.right = right;
                 this._cache.top = top;
                 this._cache.bottom = top + h;
-                this._cache._uiQtyLeft = left;
-                this._cache._uiQtyRight = left + qtyW;
-                this._cache._uiBodyRight = left + qtyW + bodyW;
+                this._cache._uiQtyLeft = xQty;
+                this._cache._uiQtyRight = xQty + qtyW;
+                this._cache._uiBodyRight = xBody + bodyW;
                 this._cache._uiBodyW = bodyW;
                 this._cache._uiQtyW = qtyW;
                 this._cache._uiHasClose = closeW > 0;
-                this._cache._uiSlotLeft = slotW > 0 ? (left + qtyW + bodyW) : null;
-                this._cache._uiSlotRight = slotW > 0 ? (left + qtyW + bodyW + slotW) : null;
+                this._cache._uiSlotLeft = slotW > 0 ? xSlot : null;
+                this._cache._uiSlotRight = slotW > 0 ? (xSlot + slotW) : null;
+                this._cache._uiSlotSide = slotW > 0 ? slotSide : null;
                 this._cache.bodyRight = left + bodyW;
                 this._cache.quantityRight = left + bodyW + qtyW;
-                this._cache.reverseButtonRight = left + qtyW + bodyW + slotW + revW;
+                this._cache.reverseButtonRight = xRev + revW;
 
                 // Ensure Quantity and Price/PnL pills always stay on top of other order/target horizontal lines
                 const paneHDraw = (target.mediaSize && Number.isFinite(target.mediaSize.height)) ? target.mediaSize.height : 2000;
@@ -1646,11 +1659,6 @@
                     this._drawLines(ctx, left, right, centerY, availW);
                 }
 
-                const xQty = left;
-                const xBody = left + qtyW;
-                const xRev = left + qtyW + bodyW + slotW;
-                const xClose = xRev + revW;
-
                 if (isOrder) {
                     const bx = left + 0.5;
                     const by = top + 0.5;
@@ -1675,7 +1683,7 @@
                             buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
                             ctx.clip();
                             ctx.fillStyle = la.getQuantityBackgroundColor();
-                            ctx.fillRect(bx, by, qtyW - 0.5, bh);
+                            ctx.fillRect(xQty, by, qtyW - 0.5, bh);
                             ctx.restore();
                             this._drawQuantityText(ctx, xQty, top);
                         } else {
@@ -1694,8 +1702,12 @@
                             ctx.globalAlpha = 0.32;
                             ctx.lineWidth = 1;
                             ctx.beginPath();
-                            ctx.moveTo(xBody + 0.5, top + 4);
-                            ctx.lineTo(xBody + 0.5, top + h - 4);
+                            ctx.moveTo(xQty + qtyW + 0.5, top + 4);
+                            ctx.lineTo(xQty + qtyW + 0.5, top + h - 4);
+                            if (slotW > 0 && slotSide === 'right_of_qty') {
+                                ctx.moveTo(xBody + 0.5, top + 4);
+                                ctx.lineTo(xBody + 0.5, top + h - 4);
+                            }
                             ctx.stroke();
                             ctx.restore();
                         }
@@ -1743,7 +1755,7 @@
                         buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
                         ctx.clip();
                         ctx.fillStyle = la.getQuantityBackgroundColor();
-                        ctx.fillRect(bx, by, qtyW - 0.5, bh);
+                        ctx.fillRect(xQty, by, qtyW - (slotSide === 'left_of_qty' ? 0 : 0.5), bh);
                         ctx.restore();
                         this._drawQuantityText(ctx, xQty, top);
                     }
@@ -1796,13 +1808,18 @@
                 if (pt.y < c.top || pt.y > c.bottom || pt.x < c.left || pt.x > c.right) {
                     return null;
                 }
-                if (pt.x < c._uiQtyRight) {
-                    const mapped = { x: c.bodyRight + (pt.x - c.left), y: pt.y };
+                const qtyL = Number.isFinite(c._uiQtyLeft) ? c._uiQtyLeft : c.left;
+                const bodyL = c._uiBodyRight - (Number.isFinite(c._uiBodyW) ? c._uiBodyW : 0);
+                if (pt.x >= qtyL && pt.x < c._uiQtyRight) {
+                    const mapped = { x: c.bodyRight + (pt.x - qtyL), y: pt.y };
                     return origHit.call(this, mapped);
                 }
-                if (pt.x < c._uiBodyRight) {
-                    const mapped = { x: c.left + (pt.x - c._uiQtyRight), y: pt.y };
+                if (pt.x >= bodyL && pt.x < c._uiBodyRight) {
+                    const mapped = { x: c.left + (pt.x - bodyL), y: pt.y };
                     return origHit.call(this, mapped);
+                }
+                if (Number.isFinite(c._uiSlotLeft) && Number.isFinite(c._uiSlotRight) && pt.x >= c._uiSlotLeft && pt.x < c._uiSlotRight) {
+                    return origHit.call(this, { x: c.left + 2, y: pt.y });
                 }
                 if (!c._uiHasClose && pt.x >= c.reverseButtonRight) {
                     return null;
@@ -1977,7 +1994,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v5';
+            const cardCssVer = 'v7';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -1997,11 +2014,7 @@
                     }
                     #tv-target-confirm-bar input,
                     #tv-target-confirm-bar select {
-                        transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
-                    }
-                    #tv-target-confirm-bar input:focus,
-                    #tv-target-confirm-bar select:focus {
-                        box-shadow: 0 0 0 1px currentColor;
+                        transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card {
                         overflow: hidden !important;
@@ -2015,16 +2028,59 @@
                     #tv-target-confirm-bar.tv-confirm-in-card select {
                         height: var(--tv-slot-ctl-h, 15px) !important;
                         min-height: 0 !important;
-                        border-radius: 3px !important;
+                        border: none !important;
+                        border-bottom: 1.5px solid rgba(128,134,148,0.34) !important;
+                        border-radius: 3px 3px 0 0 !important;
+                        background: rgba(128,134,148,0.08) !important;
                         font-size: var(--tv-slot-fs, 10px) !important;
                         line-height: 1 !important;
                         padding: 0 calc(4px * var(--tv-slot-scale, 1)) !important;
                         outline: none !important;
+                        box-shadow: none !important;
                         box-sizing: border-box !important;
                         margin: 0 !important;
                         vertical-align: middle !important;
                         flex-shrink: 1 !important;
                         min-width: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card[data-theme="dark"] input,
+                    #tv-target-confirm-bar.tv-confirm-in-card[data-theme="dark"] select {
+                        background: rgba(255,255,255,0.06) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card input:focus,
+                    #tv-target-confirm-bar.tv-confirm-in-card select:focus {
+                        border-bottom-color: currentColor !important;
+                        background: rgba(128,134,148,0.14) !important;
+                        outline: none !important;
+                        box-shadow: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-prot-inline-tp,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-tp {
+                        border-bottom-color: rgba(8,153,129,0.52) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-prot-inline-tp:focus,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-tp:focus {
+                        border-bottom-color: #089981 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-prot-inline-sl,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-sl,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-hardsl-input {
+                        border-bottom-color: rgba(242,54,69,0.52) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-prot-inline-sl:focus,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-sl:focus,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-hardsl-input:focus {
+                        border-bottom-color: #f23645 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-price {
+                        border-bottom-color: rgba(41,98,255,0.52) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-price:focus {
+                        border-bottom-color: #2962ff !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card input::placeholder {
+                        font-weight: 500 !important;
+                        opacity: 0.48 !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card input::-webkit-outer-spin-button,
                     #tv-target-confirm-bar.tv-confirm-in-card input::-webkit-inner-spin-button {
@@ -2032,12 +2088,25 @@
                         margin: 0 !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card select {
+                        border-radius: 3px !important;
+                        border-bottom: none !important;
                         padding: 0 calc(2px * var(--tv-slot-scale, 1)) !important;
-                        max-width: calc(82px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(68px * var(--tv-slot-scale, 1)) !important;
+                        cursor: pointer !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-tf-select {
+                        max-width: calc(42px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-exit-select {
+                        max-width: calc(62px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-hardsl-input {
+                        width: calc(46px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card button {
                         height: var(--tv-slot-ctl-h, 15px) !important;
                         min-height: 0 !important;
+                        border: none !important;
                         border-radius: 3px !important;
                         font-size: var(--tv-slot-fs, 10px) !important;
                         line-height: 1 !important;
@@ -2045,9 +2114,104 @@
                         box-sizing: border-box !important;
                         flex-shrink: 0 !important;
                     }
+                    #tv-target-confirm-bar .tv-seg-group {
+                        display: inline-flex !important;
+                        align-items: center !important;
+                        height: 18px !important;
+                        border-radius: 4px !important;
+                        overflow: hidden !important;
+                        background: rgba(128,134,148,0.06) !important;
+                        box-shadow: inset 0 0 0 1px rgba(128,134,148,0.16) !important;
+                        flex-shrink: 0 !important;
+                    }
+                    #tv-target-confirm-bar[data-theme="dark"] .tv-seg-group {
+                        background: rgba(255,255,255,0.04) !important;
+                        box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-group {
+                        height: var(--tv-slot-ctl-h, 15px) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-group > :not(:first-child) {
+                        border-left: 1px solid rgba(128,134,148,0.18) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-group button {
+                        height: 100% !important;
+                        border: none !important;
+                        border-radius: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-group input {
+                        height: 100% !important;
+                        border-radius: 0 !important;
+                        background: transparent !important;
+                        border-bottom-width: 1.5px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-group button {
+                        padding: 0 calc(4px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-stealth {
+                        background: transparent !important;
+                        padding: 0 8px !important;
+                        min-width: 26px !important;
+                        gap: 4px !important;
+                        opacity: 0.78;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-stealth {
+                        padding: 0 calc(6px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-stealth:hover {
+                        background: rgba(128,134,148,0.12) !important;
+                        opacity: 0.96;
+                    }
+                    #tv-target-confirm-bar .tv-seg-stealth.is-on {
+                        background: rgba(13,148,136,0.18) !important;
+                        color: #0d9488 !important;
+                        box-shadow: inset 0 -1.5px 0 #0d9488 !important;
+                        opacity: 1 !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-mode {
+                        background: transparent !important;
+                        padding: 0 8px !important;
+                        font-weight: 700 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-mode {
+                        padding: 0 calc(5px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-leg button {
+                        padding: 0 9px !important;
+                        min-width: 38px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card .tv-seg-leg button {
+                        padding: 0 calc(8px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(36px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-mode:hover {
+                        background: rgba(128,134,148,0.12) !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-mode.is-on {
+                        background: rgba(139,92,246,0.20) !important;
+                        color: #8b5cf6 !important;
+                        box-shadow: inset 0 -1.5px 0 #8b5cf6 !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-dyn-cfg {
+                        gap: 0 !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-dyn-cfg > select,
+                    #tv-target-confirm-bar .tv-seg-dyn-cfg > button {
+                        border: none !important;
+                        border-radius: 0 !important;
+                        background: transparent !important;
+                        box-shadow: none !important;
+                        height: 100% !important;
+                    }
+                    #tv-target-confirm-bar .tv-seg-dyn-cfg > :not(:first-child) {
+                        border-left: 1px solid rgba(128,134,148,0.18) !important;
+                    }
                     #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-qty-group > span:last-child {
                         height: var(--tv-slot-ctl-h, 15px) !important;
-                        border-radius: 3px !important;
+                        border: none !important;
+                        box-shadow: inset 0 0 0 1px rgba(41,98,255,0.22) !important;
+                        border-radius: 4px !important;
+                        background: rgba(41,98,255,0.06) !important;
                         box-sizing: border-box !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-qty-group button {
@@ -2061,13 +2225,41 @@
                         width: calc(34px * var(--tv-slot-scale, 1)) !important;
                         border: none !important;
                         box-shadow: none !important;
+                        background: transparent !important;
                         padding: 0 2px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed input {
-                        max-width: calc(54px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(52px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-hardsl-input {
+                        width: calc(42px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed select {
-                        max-width: calc(64px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(56px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-tf-select {
+                        max-width: calc(36px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-exit-select {
+                        max-width: calc(50px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-wick-toggle {
+                        padding: 0 calc(4px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed #tv-dyn-stealth-toggle {
+                        min-width: calc(20px * var(--tv-slot-scale, 1)) !important;
+                        padding: 0 calc(4px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed .tv-seg-sl > span:first-child {
+                        padding: 0 2px !important;
+                        font-size: calc(8.5px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed .tv-slot-hide-prev {
+                        display: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed .tv-seg-leg button {
+                        min-width: 0 !important;
+                        padding: 0 calc(5px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-actions.tv-confirm-in-card {
                         overflow: hidden !important;
@@ -2226,7 +2418,10 @@
             const rawActW = hasActions
                 ? Math.max((rawActRect && rawActRect.width > 0) ? rawActRect.width : 60, (actionsEl && actionsEl.scrollWidth) || 0)
                 : 0;
-            if (!(vw <= 680 || (rawBarW + rawActW + 20 > vw))) {
+            const hasDesktopSlot = vw > 680
+                && Boolean(ui && ui._pendingTargetConfirm && Number(ui._pendingTargetConfirm._shiftRightPx || 0) > 0)
+                && Boolean(coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight));
+            if (hasDesktopSlot || !(vw <= 680 || (rawBarW + rawActW + 20 > vw))) {
                 return false;
             }
 
@@ -2298,6 +2493,9 @@
 
     function _resolveShiftLineForPending(pending, opts = {}) {
         if (!pending) return null;
+        if ((pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') && pending.data && pending.data.dynSlLine) {
+            return pending.data.dynSlLine;
+        }
         let shiftLine = pending.lineObj;
         if (shiftLine && shiftLine._line && shiftLine._line._removed) shiftLine = null;
         if (!shiftLine && pending.data) {
@@ -2484,7 +2682,7 @@
             const padX = Math.max(3, Math.round(5 * sm.scale));
             const gapX = Math.max(2, Math.round(3 * sm.scale));
             const actDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.flexDir) ? actionsEl.dataset.flexDir : 'row-reverse';
-            const isLimitOrder = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target');
+            const isLimitOrder = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target' || (isLeftCard && pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order'));
 
             if (hasBar) {
                 bar.classList.add('tv-confirm-in-card');
@@ -2515,6 +2713,8 @@
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
                 setIf(bar, 'background', 'transparent');
                 setIf(bar, 'boxShadow', 'none');
+                setIf(bar, 'maxWidth', 'none');
+                setIf(bar, 'overflowX', 'hidden');
                 setIf(bar, 'flexDirection', 'row');
 
                 setIf(actionsEl, 'top', cardTop);
@@ -2545,6 +2745,8 @@
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
                 setIf(bar, 'background', 'transparent');
                 setIf(bar, 'boxShadow', 'none');
+                setIf(bar, 'maxWidth', 'none');
+                setIf(bar, 'overflowX', 'hidden');
                 setIf(bar, 'flexDirection', 'row');
                 return true;
             }
@@ -2564,7 +2766,162 @@
                 return true;
             }
         }
-        return false;
+        // Desktop docked / pre-canvas fallback when card slot is unavailable or pending frame 0
+        const hPx = `${hasBar ? Math.max(22, Math.min(24, Math.round(coords.lineH || 22))) : Math.max(18, Math.round(coords.lineH || 21))}px`;
+        const borderC = (bar.dataset && (bar.dataset.outerBorderColor || bar.dataset.borderColor)) || '#d1d4dc';
+        const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
+        const dockBg = (bar.dataset && bar.dataset.bgColor) || (isDarkPos ? '#1e222d' : '#ffffff');
+        const dockShadow = isDarkPos ? '0 2px 10px rgba(0,0,0,0.38)' : '0 2px 8px rgba(19,23,34,0.10)';
+        const restoreDockedChrome = (el, sideBorderC) => {
+            if (!el) return;
+            setIf(el, 'background', dockBg);
+            setIf(el, 'boxShadow', dockShadow);
+            setIf(el, 'borderTop', `1px solid ${sideBorderC}`);
+            setIf(el, 'borderBottom', `1px solid ${sideBorderC}`);
+        };
+        const barRect = (hasBar && typeof bar.getBoundingClientRect === 'function') ? bar.getBoundingClientRect() : null;
+        const barW = (barRect && barRect.width > 0) ? barRect.width : 170;
+
+        if (hasActions && !hasBar) {
+            const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
+            const actW = (actRect && actRect.width > 0) ? actRect.width : 32;
+            const hasBadge = Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight);
+            const minLeft = coords.minLeft || 6;
+            const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
+            setIf(actionsEl, 'width', 'auto');
+            if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
+                const closeBtnEstW = 22;
+                const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
+                const actLeft = Math.max(minLeft, Math.round(coords.badgeRight - closeBtnEstW - actW));
+                setIf(actionsEl, 'top', `${actTop}px`);
+                setIf(actionsEl, 'left', `${actLeft}px`);
+                setIf(actionsEl, 'height', cardH);
+                setIf(actionsEl, 'bottom', 'auto');
+                setIf(actionsEl, 'transform', 'none');
+                setIf(actionsEl, 'borderRadius', '0px');
+                setIf(actionsEl, 'border', 'none');
+                setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(actionsEl, 'flexDirection', 'row');
+                return true;
+            }
+            const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
+            const actLeft = hasBadge ? Math.round(Math.min(winRight - actW, coords.badgeRight + 4)) : coords.left;
+            setIf(actionsEl, 'top', `${actTop}px`);
+            setIf(actionsEl, 'left', `${actLeft}px`);
+            setIf(actionsEl, 'height', hPx);
+            setIf(actionsEl, 'bottom', 'auto');
+            setIf(actionsEl, 'transform', 'none');
+            setIf(actionsEl, 'borderRadius', '4px');
+            setIf(actionsEl, 'border', `1px solid ${actBorderC}`);
+            setIf(actionsEl, 'flexDirection', 'row-reverse');
+            return true;
+        }
+
+        const dockedActDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.safeDefaultFirst === '1') ? 'row' : 'row-reverse';
+        if (hasActions && Number.isFinite(coords.badgeLeft) && Number.isFinite(coords.badgeRight)) {
+            const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
+            const actW = (actRect && actRect.width > 0) ? actRect.width : 48;
+            const dockedTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop));
+            const viewMaxR = (coords.viewRight || (window.innerWidth || 1200)) - 6;
+            const minL = coords.minLeft || 6;
+            const isLimitPend = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target' || (isLeftCard && pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order'));
+            const dockRightSide = coords.dockSide === 'right' || (isLeftCard && coords.badgeLeft - barW - actW - 8 < minL);
+            if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDir;
+            restoreDockedChrome(bar, borderC);
+            restoreDockedChrome(actionsEl, actBorderC);
+            if (dockRightSide) {
+                const startX = Math.max(minL, Math.round(coords.badgeRight + 5));
+                const firstEl = isLimitPend ? actionsEl : bar;
+                const secondEl = isLimitPend ? bar : actionsEl;
+                const firstW = isLimitPend ? actW : barW;
+                const secondW = isLimitPend ? barW : actW;
+                const availBarMax = Math.max(96, viewMaxR - startX - actW + 1);
+                const effBarW = Math.min(barW, availBarMax);
+                const effFirstW = isLimitPend ? actW : effBarW;
+                const effSecondW = isLimitPend ? effBarW : actW;
+                const clampedStart = isLeftCard ? startX : Math.max(minL, Math.min(viewMaxR - effFirstW - effSecondW + 1, startX));
+                const secondLeft = Math.round(clampedStart + effFirstW - 1);
+                setIf(bar, 'maxWidth', `${availBarMax}px`);
+                setIf(bar, 'overflowX', 'auto');
+                setIf(firstEl, 'top', `${dockedTop}px`);
+                setIf(firstEl, 'left', `${clampedStart}px`);
+                setIf(firstEl, 'height', hPx);
+                setIf(firstEl, 'bottom', 'auto');
+                setIf(firstEl, 'transform', 'none');
+                setIf(firstEl, 'borderRadius', '4px 0px 0px 4px');
+                setIf(firstEl, 'borderRight', 'none');
+                setIf(firstEl, 'borderLeft', `1px solid ${isLimitPend ? actBorderC : borderC}`);
+                setIf(firstEl, 'flexDirection', isLimitPend ? dockedActDir : 'row');
+
+                setIf(secondEl, 'top', `${dockedTop}px`);
+                setIf(secondEl, 'left', `${secondLeft}px`);
+                setIf(secondEl, 'height', hPx);
+                setIf(secondEl, 'bottom', 'auto');
+                setIf(secondEl, 'transform', 'none');
+                setIf(secondEl, 'borderRadius', '0px 4px 4px 0px');
+                setIf(secondEl, 'borderRight', `1px solid ${isLimitPend ? borderC : actBorderC}`);
+                setIf(secondEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(secondEl, 'flexDirection', isLimitPend ? 'row' : dockedActDir);
+                return true;
+            }
+            const actLeft = Math.max(minL, Math.round(coords.badgeLeft - actW - 5));
+            const availLeftBarMax = Math.max(96, actLeft - minL + 1);
+            const effLeftBarW = Math.min(barW, availLeftBarMax);
+            const infoLeft = Math.max(minL, Math.round(actLeft - effLeftBarW + 1));
+            setIf(bar, 'maxWidth', `${availLeftBarMax}px`);
+            setIf(bar, 'overflowX', 'auto');
+            setIf(actionsEl, 'top', `${dockedTop}px`);
+            setIf(actionsEl, 'left', `${actLeft}px`);
+            setIf(actionsEl, 'height', hPx);
+            setIf(actionsEl, 'bottom', 'auto');
+            setIf(actionsEl, 'transform', 'none');
+            setIf(actionsEl, 'borderRadius', '0px 4px 4px 0px');
+            setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
+            setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+            setIf(actionsEl, 'flexDirection', dockedActDir);
+
+            setIf(bar, 'top', `${dockedTop}px`);
+            setIf(bar, 'left', `${infoLeft}px`);
+            setIf(bar, 'height', hPx);
+            setIf(bar, 'bottom', 'auto');
+            setIf(bar, 'transform', 'none');
+            setIf(bar, 'borderRadius', '4px 0px 0px 4px');
+            setIf(bar, 'borderRight', 'none');
+            setIf(bar, 'borderLeft', `1px solid ${borderC}`);
+            setIf(bar, 'flexDirection', 'row');
+            return true;
+        }
+
+        const topPx = `${coords.top}px`;
+        const leftPx = `${coords.left}px`;
+        setIf(bar, 'top', topPx);
+        setIf(bar, 'left', leftPx);
+        setIf(bar, 'height', hPx);
+        setIf(bar, 'bottom', 'auto');
+        setIf(bar, 'transform', 'none');
+        if (hasActions) {
+            const actLeft = Math.round(coords.left + barW - 1);
+            if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDir;
+            bar.style.borderRadius = '4px 0px 0px 4px';
+            bar.style.borderRight = 'none';
+            bar.style.borderLeft = `1px solid ${borderC}`;
+            bar.style.flexDirection = 'row';
+            actionsEl.style.top = topPx;
+            actionsEl.style.left = `${actLeft}px`;
+            actionsEl.style.height = hPx;
+            actionsEl.style.bottom = 'auto';
+            actionsEl.style.transform = 'none';
+            actionsEl.style.borderRadius = '0px 4px 4px 0px';
+            actionsEl.style.borderRight = `1px solid ${actBorderC}`;
+            actionsEl.style.borderLeft = `1px solid ${hairC}`;
+            actionsEl.style.flexDirection = dockedActDir;
+        } else {
+            bar.style.borderRadius = '4px';
+            bar.style.flexDirection = coords.dockSide === 'right' ? 'row-reverse' : 'row';
+            bar.style.borderRight = `1px solid ${borderC}`;
+            bar.style.borderLeft = `1px solid ${borderC}`;
+        }
+        return true;
     }
 
     function positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor) {
@@ -2616,6 +2973,7 @@
         if (coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16) {
             const smLive = _getSlotMetricsFromCard(ui, lineObj, coords);
             const bTop = Number.isFinite(smLive.boxTop) ? smLive.boxTop : coords.boxTop;
+            const sSide = coords.slotSide || 'before_actions';
             el.style.top = `${Math.round(bTop + 1)}px`;
             el.style.left = `${Math.round(coords.slotLeft)}px`;
             el.style.width = `${Math.round(coords.slotRight - coords.slotLeft)}px`;
@@ -2624,7 +2982,8 @@
             el.style.transform = 'none';
             el.style.borderRadius = '0px';
             el.style.border = 'none';
-            el.style.borderLeft = `1px solid ${hairC}`;
+            el.style.borderLeft = (sSide === 'right_of_qty' || sSide === 'before_actions') ? `1px solid ${hairC}` : 'none';
+            el.style.borderRight = (sSide === 'left_of_qty' || sSide === 'right_of_qty') ? `1px solid ${hairC}` : 'none';
             el.style.background = 'transparent';
             el.style.boxShadow = 'none';
             el.style.fontSize = `${smLive.fs}px`;
@@ -2694,8 +3053,9 @@
             return { inPill: false, inQty: false };
         }
         const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
+        const qtyLeft = Number.isFinite(c._uiQtyLeft) ? c._uiQtyLeft : c.left;
         const inQty = Number.isFinite(c._uiQtyRight)
-            ? (localX >= c.left && localX < c._uiQtyRight)
+            ? (localX >= qtyLeft && localX < c._uiQtyRight)
             : (Number.isFinite(c.bodyRight) && Number.isFinite(c.quantityRight) && localX >= c.bodyRight && localX < c.quantityRight);
         return { inPill, inQty };
     }
@@ -3438,13 +3798,18 @@
                 width = 1;
                 opacity = 1;
             }
-            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}`;
+            const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? 1 : 0}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${isDark ? 1 : 0}`;
 
             if (data._groupVisKey !== visKey) {
                 data._groupVisKey = visKey;
                 const isBuy = String((posLike && posLike.type) || 'BUY').toUpperCase() === 'BUY';
                 try {
                     if (data.posLine) {
+                        if (data.pos && typeof ui._formatPositionBodyText === 'function' && typeof data.posLine.getText === 'function' && typeof data.posLine.setText === 'function') {
+                            const nextPosTxt = ui._formatPositionBodyText(data.pos);
+                            if (nextPosTxt !== data.posLine.getText()) data.posLine.setText(nextPosTxt);
+                        }
                         if (typeof data.posLine.setLineWidth === 'function') data.posLine.setLineWidth(width);
                         ui._stylePositionLine(data.posLine, isBuy, opacity);
                         ui._patchLineOrderIdCanvasRenderer(data.posLine, ticket, opacity, 'main');
@@ -3452,6 +3817,9 @@
                     }
                     if (data.line && !isDraft) {
                         data.line._tvIsEntryLine = true;
+                        if (data.ord && typeof ui.applyPendingOrderLineProperties === 'function') {
+                            ui.applyPendingOrderLineProperties(data.line, data.ord, data);
+                        }
                         if (typeof data.line.setLineWidth === 'function') data.line.setLineWidth(width);
                         ui._styleOrderTargetLine(data.line, isBuy ? '#2962ff' : '#f23645', opacity);
                         const pendPillBg = opacity <= 0.01
