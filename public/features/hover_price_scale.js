@@ -1720,6 +1720,8 @@
         const picker = document.getElementById('tv-cluster-picker');
         if (picker) picker.style.display = 'none';
         if (ui) {
+            const docHide = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+            if (docHide) _syncSafeZoneDockOverlap(docHide, null, null);
             ui._hoveredClusterKey = null;
             ui._isPointerInClusterPicker = false;
             ui._clusterPickerLockPos = null;
@@ -2530,6 +2532,7 @@
         }
         picker.style.left = `${Math.round(left)}px`;
         picker.style.top = `${Math.round(top)}px`;
+        if (docRef) _syncSafeZoneDockOverlap(docRef, null, null);
 
         const activateMember = (mem, { openEditor = false } = {}) => {
             if (!mem || !mem.data) return;
@@ -3091,23 +3094,57 @@
 
     function _syncSafeZoneDockOverlap(iframeDoc, zoneCfg, cRect) {
         try {
-            const dockW = iframeDoc && iframeDoc.getElementById ? iframeDoc.getElementById('tv-mt5-onchart-widget') : null;
-            if (!dockW) return;
-            let hideDock = false;
-            if (zoneCfg && cRect) {
-                const dr = typeof dockW.getBoundingClientRect === 'function' ? dockW.getBoundingClientRect() : null;
-                if (dr && dr.width > 0 && dr.height > 0) {
-                    const zL = cRect.left + zoneCfg.bx;
-                    const zR = zL + zoneCfg.bw;
-                    const zT = cRect.top + zoneCfg.by;
-                    const zB = zT + zoneCfg.bh;
-                    hideDock = !(zR < dr.left - 6 || zL > dr.right + 6 || zB < dr.top - 6 || zT > dr.bottom + 6);
+            if (!iframeDoc || !iframeDoc.getElementById) return;
+            const docks = ['tv-native-onchart-trade-widget', 'tv-mt5-onchart-widget']
+                .map(id => iframeDoc.getElementById(id))
+                .filter(Boolean);
+            if (!docks.length) return;
+            const picker = document.getElementById('tv-cluster-picker');
+            const pRect = (picker && picker.style.display !== 'none' && picker.getBoundingClientRect) ? picker.getBoundingClientRect() : null;
+            const ifr = document.querySelector('iframe[id^="tradingview_"]');
+            const ifRect = ifr && ifr.getBoundingClientRect ? ifr.getBoundingClientRect() : { left: 0, top: 0 };
+            let effZone = zoneCfg;
+            let effCRect = cRect;
+            if (!effZone) {
+                const zEl = iframeDoc.getElementById('tv-hover-safe-zone');
+                const brk = iframeDoc.getElementById('tv-order-group-bracket');
+                if (zEl && zEl.style.display !== 'none' && brk && brk.style.display !== 'none') {
+                    const zr = zEl.getBoundingClientRect();
+                    if (zr && zr.width > 0 && zr.height > 0) {
+                        effZone = { bx: zr.left, by: zr.top, bw: zr.width, bh: zr.height };
+                        effCRect = { left: 0, top: 0 };
+                    }
                 }
             }
-            dockW._tvHiddenBySafeZone = hideDock;
-            dockW.style.transition = 'opacity 0.14s ease';
-            dockW.style.opacity = hideDock ? '0' : '1';
-            dockW.style.visibility = hideDock ? 'hidden' : 'visible';
+            for (const dockW of docks) {
+                let hideDock = false;
+                const dr = typeof dockW.getBoundingClientRect === 'function' ? dockW.getBoundingClientRect() : null;
+                if (dr && dr.width > 0 && dr.height > 0) {
+                    if (effZone && effCRect) {
+                        const zL = effCRect.left + effZone.bx;
+                        const zR = zL + effZone.bw;
+                        const zT = effCRect.top + effZone.by;
+                        const zB = zT + effZone.bh;
+                        if (!(zR < dr.left - 6 || zL > dr.right + 6 || zB < dr.top - 6 || zT > dr.bottom + 6)) {
+                            hideDock = true;
+                        }
+                    }
+                    if (!hideDock && pRect && pRect.width > 0 && pRect.height > 0) {
+                        const pkL = pRect.left - ifRect.left;
+                        const pkR = pRect.right - ifRect.left;
+                        const pkT = pRect.top - ifRect.top;
+                        const pkB = pRect.bottom - ifRect.top;
+                        if (!(pkR < dr.left - 4 || pkL > dr.right + 4 || pkB < dr.top - 4 || pkT > dr.bottom + 4)) {
+                            hideDock = true;
+                        }
+                    }
+                }
+                dockW._tvHiddenBySafeZone = hideDock;
+                dockW.style.transition = 'opacity 0.14s ease';
+                dockW.style.opacity = hideDock ? '0' : '1';
+                dockW.style.visibility = hideDock ? 'hidden' : 'visible';
+                dockW.style.pointerEvents = hideDock ? 'none' : '';
+            }
         } catch (_) {}
     }
 
@@ -5700,7 +5737,7 @@
         const isErr = Boolean(opts.isErr || pending.status === 'error');
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
         const isWide = (window.innerWidth || 1200) > 680;
-        if (isErr || pending.status === 'sending' || pending.status === 'done' || !isWide || (isLeftCard && isDestructive)) {
+        if (isErr || !isWide || (isLeftCard && isDestructive)) {
             clearPrevShift();
             return false;
         }
@@ -6063,8 +6100,11 @@
             actionsEl.style.borderLeft = `1px solid ${hairC}`;
             actionsEl.style.flexDirection = dockedActDir;
         } else {
+            restoreDockedChrome(bar, borderC);
+            bar.style.maxWidth = 'calc(100vw - 16px)';
+            bar.style.overflowX = 'visible';
             bar.style.borderRadius = '4px';
-            bar.style.flexDirection = coords.dockSide === 'right' ? 'row-reverse' : 'row';
+            bar.style.flexDirection = 'row';
             bar.style.borderRight = `1px solid ${borderC}`;
             bar.style.borderLeft = `1px solid ${borderC}`;
         }
@@ -7325,7 +7365,7 @@
             const m = ui._getLineCanvasHitMetrics(ad);
             const c = m && m.cache;
             if (!c || !Number.isFinite(c._uiRevLeft) || !Number.isFinite(c._uiRevRight)) continue;
-            if (localX >= c._uiRevLeft - 1 && localX <= c._uiRevRight + 1 && localY >= c.top - 5 && localY <= c.bottom + 5) {
+            if (localX >= c._uiRevLeft - 2 && localX <= c._uiRevRight + 2 && localY >= c.top - 5 && localY <= c.bottom + 5) {
                 return { ticket: String(ticket), data, adapter: ad };
             }
         }
@@ -7568,23 +7608,34 @@
             actionsEl.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
             document.body.appendChild(actionsEl);
         }
+        ensureConfirmCardCss();
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
         const bgCol = isDark ? '#1e222d' : '#ffffff';
         const txtCol = isDark ? '#d1d4dc' : '#131722';
         const mutedCol = isDark ? '#787b86' : '#6a6d78';
-        const hairCol = isDark ? 'rgba(255,255,255,0.14)' : 'rgba(19,23,34,0.12)';
         const accentCol = pending.status === 'done' ? '#089981' : (pending.status === 'error' ? '#f23645' : '#2962ff');
-        const baseStyle = `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10062;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;background:${bgCol};border:1px solid ${accentCol};border-radius:6px;box-shadow:${isDark ? '0 6px 20px rgba(0,0,0,0.48)' : '0 4px 14px rgba(19,23,34,0.14)'};color:${txtCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;`;
-        bar.classList.remove('tv-confirm-in-card', 'tv-slot-squeezed', 'tv-confirm-compact');
-        bar.style.cssText = baseStyle;
+        if (bar.dataset) {
+            bar.dataset.borderColor = accentCol;
+            bar.dataset.outerBorderColor = accentCol;
+            bar.dataset.bgColor = bgCol;
+            bar.dataset.theme = isDark ? 'dark' : 'light';
+        }
+        const baseCss = `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10062;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;background:${bgCol};border:1px solid ${accentCol};border-radius:4px;box-shadow:${isDark ? '0 2px 10px rgba(0,0,0,0.38)' : '0 2px 8px rgba(19,23,34,0.10)'};color:${txtCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;line-height:1;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;overflow:hidden;`;
+        bar.style.cssText = baseCss;
         actionsEl.style.display = 'none';
-        const btnSt = (col, fill = false) => `height:20px;padding:0 7px;border:${fill ? 'none' : `1px solid ${col}66`};border-radius:4px;background:${fill ? col : `${col}14`};color:${fill ? '#fff' : col};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;`;
+        const btnSt = (col, fill = false) => `height:17px;padding:0 5px;border:${fill ? 'none' : `1px solid ${col}66`};border-radius:3px;background:${fill ? col : `${col}14`};color:${fill ? '#fff' : col};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;`;
+        const placeInlineOrDock = () => {
+            applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, { isErr: pending.status === 'error' });
+            if (typeof ui._positionTargetConfirmBar === 'function') ui._positionTargetConfirmBar(bar, pending);
+            if (typeof ui._startConfirmAnchorTracker === 'function') ui._startConfirmAnchorTracker();
+            refreshOrderGroupHighlight(ui);
+        };
 
         if (pending.status === 'sending' || pending.status === 'done' || pending.status === 'error') {
-            bar.innerHTML = `<span style="font-weight:700;color:${accentCol};">${pending.statusText || 'Working…'}</span>${pending.status === 'error' ? `<button id="tv-custom-cancel" type="button" style="${btnSt(mutedCol)}">Close</button>` : ''}`;
+            bar.innerHTML = `<span style="font-weight:700;color:${accentCol};padding:0 2px;">${pending.statusText || 'Updating…'}</span>${pending.status === 'error' ? `<button id="tv-custom-cancel" type="button" style="${btnSt(mutedCol)}">Close</button>` : ''}`;
             const bC = bar.querySelector('#tv-custom-cancel');
             if (bC) bC.onclick = () => ui._dismissTargetConfirmBar({ revert: false });
-            refreshOrderGroupHighlight(ui);
+            placeInlineOrDock();
             return true;
         }
 
@@ -7593,16 +7644,14 @@
             const dec = pending.decimals || 2;
             const oppMktPx = pending.oppSide === 'BUY' ? Number(ui.currentAsk || ui.currentBid || pending.origPrice) : Number(ui.currentBid || ui.currentAsk || pending.origPrice);
             const oppCol = pending.oppSide === 'BUY' ? '#2962ff' : '#f23645';
-            const shortT = String(pending.ticket || '').slice(-4);
             const pxStr = Number(pending.origPrice || 0).toFixed(dec);
             const mktStr = Number(oppMktPx || 0).toFixed(dec);
             if (pending.revStep === 'choose') {
                 bar.innerHTML = `
-                    <span style="font-weight:800;color:${txtCol};">&#8644; Reverse #${shortT}</span>
-                    <span style="color:${mutedCol};font-weight:700;">${pending.origSide} ${pending.lots} &#8594; <b style="color:${oppCol};">${pending.oppSide}</b></span>
-                    <button id="tv-rev-exact" type="button" style="${btnSt('#0d9488')}">@ Exact ${pxStr}</button>
-                    <button id="tv-rev-market" type="button" style="${btnSt(oppCol, true)}">At Market (~${mktStr})</button>
-                    <button id="tv-rev-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+                    <span style="font-weight:800;color:${oppCol};">&#8644; ${pending.oppSide}</span>
+                    <button id="tv-rev-exact" type="button" style="${btnSt('#0d9488')}">@ ${pxStr}</button>
+                    <button id="tv-rev-market" type="button" style="${btnSt(oppCol, true)}">Mkt ~${mktStr}</button>
+                    <button id="tv-rev-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
                 `;
                 bar.querySelector('#tv-rev-exact').onclick = () => { pending.revMode = 'exact'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
                 bar.querySelector('#tv-rev-market').onclick = () => { pending.revMode = 'market'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
@@ -7610,20 +7659,18 @@
             } else {
                 const isMkt = pending.revMode === 'market';
                 const kind = (!isMkt && typeof ui._resolveDraftOrderKind === 'function') ? ui._resolveDraftOrderKind(pending.oppSide, pending.origPrice, null, { forcePending: true }) : null;
-                const ordLbl = isMkt ? `${pending.oppSide} @ Market (~${mktStr})` : `${(kind && kind.kindLabel) || `${pending.oppSide} LMT`} @ ${pxStr}`;
-                const verb1 = pending.isPending ? `Cancel #${shortT}` : `Close ${pending.origSide} #${shortT}`;
+                const ordLbl = isMkt ? `${pending.oppSide} Mkt ~${mktStr}` : `${(kind && kind.kindLabel) || `${pending.oppSide} LMT`} ${pxStr}`;
                 bar.innerHTML = `
-                    <span style="font-weight:800;color:#f59e0b;">Confirm Reverse:</span>
-                    <span style="font-weight:700;color:${txtCol};">${verb1} &amp; Place <b style="color:${oppCol};">${ordLbl}</b>?</span>
-                    <button id="tv-rev-back" type="button" style="${btnSt(mutedCol)}">&#8592; Back</button>
-                    <button id="tv-rev-go" type="button" style="${btnSt('#f23645', true)}">Confirm Reverse</button>
-                    <button id="tv-rev-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+                    <span style="font-weight:700;color:${oppCol};">&#8644; ${ordLbl}?</span>
+                    <button id="tv-rev-back" type="button" style="${btnSt(mutedCol)}">&#8592;</button>
+                    <button id="tv-rev-go" type="button" style="${btnSt('#f23645', true)}">Confirm</button>
+                    <button id="tv-rev-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
                 `;
                 bar.querySelector('#tv-rev-back').onclick = () => { pending.revStep = 'choose'; renderCustomConfirmBar(ui, pending, renderOpts); };
                 bar.querySelector('#tv-rev-go').onclick = () => executeReverseOrder(ui, pending);
                 bar.querySelector('#tv-rev-cancel').onclick = () => ui._dismissTargetConfirmBar({ revert: false });
             }
-            refreshOrderGroupHighlight(ui);
+            placeInlineOrDock();
             return true;
         }
 
@@ -7633,17 +7680,17 @@
             const bLbl = `Buy ${pending.buyRole.toUpperCase()} &#215;${b.buyCount}`;
             const sLbl = `Sell ${pending.sellRole.toUpperCase()} &#215;${b.sellCount}`;
             bar.innerHTML = `
-                <span style="font-weight:800;color:${txtCol};">Set @ ${pxStr}:</span>
+                <strong style="font-weight:800;color:${txtCol};font-variant-numeric:tabular-nums;">${pxStr}</strong>
                 <button id="tv-mxd-buy" type="button" style="${btnSt('#2962ff')}">${bLbl}</button>
                 <button id="tv-mxd-sell" type="button" style="${btnSt('#f23645')}">${sLbl}</button>
                 <button id="tv-mxd-both" type="button" style="${btnSt('#089981', true)}">Both &#215;${b.count}</button>
-                <button id="tv-mxd-cancel" type="button" style="${btnSt(mutedCol)}">Cancel</button>
+                <button id="tv-mxd-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
             `;
             bar.querySelector('#tv-mxd-buy').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'buy');
             bar.querySelector('#tv-mxd-sell').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'sell');
             bar.querySelector('#tv-mxd-both').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'both');
             bar.querySelector('#tv-mxd-cancel').onclick = () => ui._dismissTargetConfirmBar({ revert: false });
-            refreshOrderGroupHighlight(ui);
+            placeInlineOrDock();
             return true;
         }
         return false;
@@ -7668,11 +7715,16 @@
                 downRevHit.x = e.clientX;
                 downRevHit.y = e.clientY;
                 downEmptyPt = null;
+                ui._pendingLineClick = null;
+                ui._pendingQtyClick = null;
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                 return;
             }
             const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine);
             downEmptyPt = (onMain && !hasActive) ? { x: e.clientX, y: e.clientY } : null;
-        }, false);
+        }, true);
         iframeDoc.addEventListener('mousemove', () => {
             if (ui._mouseIsDownInChart && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
                 notifyChartScroll(ui, false);
@@ -7681,8 +7733,13 @@
         iframeDoc.addEventListener('mouseup', (e) => {
             const rHit = downRevHit;
             downRevHit = null;
-            if (rHit && e && e.button === 0 && Math.abs((e.clientX || 0) - rHit.x) < 6 && Math.abs((e.clientY || 0) - rHit.y) < 6) {
+            if (rHit && e && e.button === 0 && Math.abs((e.clientX || 0) - rHit.x) < 8 && Math.abs((e.clientY || 0) - rHit.y) < 8) {
                 downEmptyPt = null;
+                ui._pendingLineClick = null;
+                ui._pendingQtyClick = null;
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
                 openReverseFlow(ui, rHit.ticket);
                 return;
             }
@@ -7694,7 +7751,7 @@
                     dismissClusterAndHover(ui, iframeDoc);
                 }
             }
-        }, false);
+        }, true);
         iframeDoc.addEventListener('keydown', (e) => {
             if (!e || e.key !== 'Escape') return;
             if (ui._pendingTargetConfirm) return;

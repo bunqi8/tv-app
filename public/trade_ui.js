@@ -1776,6 +1776,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         return;
                     }
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.isReverseBtnHit === 'function' && window.TVHoverPriceScale.isReverseBtnHit(this, e)) {
+                        return;
+                    }
                     this._onPosLineDragStart(e, iframeDoc);
                     if (!this._posDragSession) {
                         this._detectOrderLineClickStart(e, iframeDoc);
@@ -10080,16 +10083,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (isSending) {
                 actionsEl.style.display = 'none';
                 this._hideRRGuides();
-                const shortVia = String(pending.statusText || '').includes('WS') || String(pending.statusText || '').includes('WebSocket')
-                    ? 'WS…'
-                    : 'Sending…';
-                bar.innerHTML = `
-                    <span style="display:inline-flex;align-items:center;gap:4px;padding:0 7px;height:100%;border-right:1px solid ${dividerColor};background:${isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.09)'};color:#2962ff;font-weight:700;font-size:10.5px;">
-                        <span style="width:5px;height:5px;border-radius:50%;background:#2962ff;display:inline-block;"></span>
-                        ${shortVia}
-                    </span>
-                    ${compactPriceHtml() || `<span style="padding:0 7px;">${ticketTag}</span>`}
-                `;
+                const sendLabel = pending.actionType === 'close_position' ? 'Closing…' : (pending.actionType === 'cancel_order' ? 'Cancelling…' : 'Updating…');
+                const targetVal = (!isClosePos && !isCancelOrder && !isEditBoth && pending.nextPrice > 0) ? `<strong style="color:${badgeColor};margin-left:4px;font-variant-numeric:tabular-nums;">${nextStr}</strong>` : '';
+                bar.innerHTML = `<span style="display:inline-flex;align-items:center;gap:4px;color:${badgeColor};font-weight:700;font-size:10.5px;"><span style="width:5px;height:5px;border-radius:50%;background:${badgeColor};display:inline-block;"></span>${sendLabel}</span>${targetVal}`;
                 applyCardExpandSlot({ isErr: false });
                 this._positionTargetConfirmBar(bar, pending);
                 this._startConfirmAnchorTracker();
@@ -10101,11 +10097,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._hideRRGuides();
                 const m = String(pending.statusText || '').match(/(\d+ms)/);
                 const shortDone = m ? `✓ ${m[1]}` : '✓ Done';
-                bar.innerHTML = `
-                    <span style="padding:0 7px;height:100%;display:inline-flex;align-items:center;border-right:1px solid ${dividerColor};color:#089981;font-weight:700;font-size:10.5px;">${shortDone}</span>
-                    <button id="tv-target-confirm-cancel" type="button" title="Dismiss" style="cursor:pointer;border:none;border-right:1px solid ${dividerColor};height:100%;padding:0 6px;background:transparent;color:${mutedColor};font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center;">&#10005;</button>
-                    ${compactPriceHtml() || `<span style="padding:0 7px;">${ticketTag}</span>`}
-                `;
+                const doneVal = (!isClosePos && !isCancelOrder && !isEditBoth && pending.nextPrice > 0) ? `<strong style="color:${badgeColor};margin-left:4px;font-variant-numeric:tabular-nums;">${nextStr}</strong>` : '';
+                bar.innerHTML = `<span style="color:#089981;font-weight:800;font-size:10.5px;">${shortDone}</span>${doneVal}<button id="tv-target-confirm-cancel" type="button" title="Dismiss" style="cursor:pointer;border:none;height:18px;padding:0 4px;margin-left:2px;background:transparent;color:${mutedColor};font-weight:700;font-size:11px;display:inline-flex;align-items:center;justify-content:center;">&#10005;</button>`;
                 const btnClose = queryBoth('#tv-target-confirm-cancel');
                 if (btnClose) btnClose.onclick = () => this._dismissTargetConfirmBar({ revert: false });
                 applyCardExpandSlot({ isErr: false });
