@@ -1833,9 +1833,9 @@ const Datafeed = {
                 return;
             }
 
-            // Ensure MT5 accounts are loaded before resolving target account (bounded wait)
+            // Ensure MT5 accounts are loaded before resolving target account (bounded fast-boot wait)
             if (window.MT5API && typeof window.MT5API.whenAccountsReady === 'function') {
-                await window.MT5API.whenAccountsReady(2500);
+                await window.MT5API.whenAccountsReady(firstDataRequest ? 1500 : 2500);
             }
 
             const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
@@ -1874,7 +1874,8 @@ const Datafeed = {
                 e => e && e.enabled && (e.gistId || !window.MT5API._isPlaceholderEndpointUrl?.(e.url))
             );
             if (!targetAcc && hasActiveEp) {
-                for (let i = 0; i < 10; i++) {
+                const maxAccWaitLoops = firstDataRequest ? 5 : 10;
+                for (let i = 0; i < maxAccWaitLoops; i++) {
                     await new Promise(r => setTimeout(r, 100));
                     if (resolveTargetAcc()) break;
                 }
@@ -2041,9 +2042,10 @@ const Datafeed = {
                         delete window._tvPendingTailStitch[stitchUnifiedKey];
                     }
                 } else {
-                    // Parquet miss: fallback to live bridge (on firstDataRequest fetch full fallbackCount ending at rawTo via copy_rates_from so viewport + indicators fill in 1 call)
+                    // Parquet miss: fallback to live bridge (on firstDataRequest fetch full 2000-bar batch with fastBoot bounded timeout so chartReady never stalls >5.5s)
+                    const firstBarReqStartMs = Date.now();
                     const fallbackCount = firstDataRequest ? Math.max(countBack || 500, 2000) : (countBack || 500);
-                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, firstDataRequest ? null : rawFrom, rawTo, fallbackCount, accId);
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, firstDataRequest ? null : rawFrom, rawTo, fallbackCount, accId, { fastBoot: Boolean(firstDataRequest) });
 
                     // Enqueue background archival only when MT5 HF Sync is explicitly enabled
                     if (window.MT5_HF_SYNC_ENABLED === true && window.MT5API && typeof window.MT5API.triggerHFSync === 'function') {
@@ -2064,18 +2066,12 @@ const Datafeed = {
                     });
                 }
 
-                // If fetchBars returned empty on firstDataRequest, retry up to 3 times with progressive backoff (accommodates worker restart & MT5 history download)
+                // If fetchBars returned empty on firstDataRequest and didn't already burn the fast-boot budget, try one quick retry before handing off to background sync watcher
                 if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest) {
-                    const retryDelays = [500, 900, 1400];
-                    for (let idx = 0; idx < retryDelays.length; idx++) {
-                        const delayMs = retryDelays[idx];
-                        console.log(`[datafeed] Retrying initial bar fetch for ${cleanSym} in ${delayMs}ms (worker sync)...`);
-                        if (idx === 1 && targetAcc && targetAcc.is_connected && window.MT5UI && typeof window.MT5UI.showChartSyncingBanner === 'function') {
-                            window.MT5UI.showChartSyncingBanner({ acc: targetAcc, symbol: cleanSym, resolution, attempt: 1 });
-                        }
-                        await new Promise(r => setTimeout(r, delayMs));
-                        mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, countBack || 500, accId);
-                        if (mt5Bars && mt5Bars.length > 0) break;
+                    const bootWaitElapsed = (typeof firstBarReqStartMs === 'number') ? (Date.now() - firstBarReqStartMs) : 0;
+                    if (bootWaitElapsed < 3500) {
+                        await new Promise(r => setTimeout(r, 400));
+                        mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, Math.min(400, countBack || 400), accId, { fastBoot: true });
                     }
                 } else if ((!mt5Bars || mt5Bars.length === 0) && window.MT5API && window.MT5API.wasDisconnected) {
                     await new Promise(r => setTimeout(r, 350));

@@ -1539,7 +1539,8 @@
                         const connectingAge = now - (sock._createdAt || now);
                         if (connectingAge >= 4000 && !sock._hedgedRetrySpawned) {
                             sock._hedgedRetrySpawned = true;
-                            if (ep.gistId && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > 3000))) {
+                            const pastBootGrace = (now - (this._bootedAt || 0)) > 10000;
+                            if (ep.gistId && (!ep.url || (pastBootGrace && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > 3000))))) {
                                 ep._lastGistAutoCheck = now;
                                 this.syncEndpointFromGist(ep.id, false).then((r) => {
                                     if (!r || !r.changed) this._openEndpointWebSocket(ep, { replaceConnecting: true });
@@ -4748,7 +4749,8 @@
             }
         }
 
-        async fetchBars(symbol, resolution, from = null, to = null, count = 500, accountId = null) {
+        async fetchBars(symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
+            const isFastBoot = Boolean(opts && opts.fastBoot);
             const cleanSym = (symbol || 'EURUSD').split(':').pop();
             const acc = accountId 
                 ? (this.accounts.find(a => String(a.id) === String(accountId)) || this.getActiveAccount())
@@ -4764,7 +4766,9 @@
             // 1. Try WebSocket RPC first
             if (ep && wsOpen) {
                 try {
-                    const wsTimeout = (Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 13000 : 9000;
+                    const wsTimeout = isFastBoot
+                        ? 4500
+                        : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 13000 : 9000);
                     const wsRes = await this.wsRequest(ep.id, {
                         action: 'get_bars',
                         symbol: cleanSym,
@@ -4799,14 +4803,19 @@
                     rangeParams = `&from=${Math.floor(from)}&to=${Math.ceil(to)}`;
                 }
                 const pathAndQuery = `/api/bars?symbol=${encodeURIComponent(cleanSym)}&resolution=${encodeURIComponent(resolution)}&count=${count}${rangeParams}${accParam}`;
-                const httpTimeout = (Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000;
+                const httpTimeout = isFastBoot
+                    ? 5500
+                    : ((Number(count) > 1000 || (to && from && (to - from) > 86400 * 2)) ? 15000 : 12000);
                 const doFetchBars = (base) => fetch(`${String(base).replace(/\/+$/, '')}${pathAndQuery}`, {
                     headers: this.getReqHeaders(ep),
                     signal: AbortSignal.timeout(httpTimeout)
                 });
                 let res = await doFetchBars(ep.url);
                 if ((res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) && ep.gistId) {
-                    const sync = await this.syncEndpointFromGist(ep.id, false).catch(() => null);
+                    const sync = await Promise.race([
+                        this.syncEndpointFromGist(ep.id, false).catch(() => null),
+                        new Promise(r => setTimeout(() => r(null), isFastBoot ? 1500 : 4000))
+                    ]);
                     if (sync && sync.changed && sync.url) {
                         this.ensureWebSocket();
                         res = await doFetchBars(sync.url);
@@ -6415,6 +6424,9 @@
                     const rawLocal = localStorage.getItem(`mt5_symbols_${targetId}`);
                     if (rawLocal) {
                         const parsed = JSON.parse(rawLocal);
+                        if (Array.isArray(parsed) && parsed.length > 0 && this._accountSymbolsCache) {
+                            this._accountSymbolsCache.set(targetId, parsed);
+                        }
                         const hit = findInList(parsed);
                         if (hit) return this._normalizeSymbolSpec(hit);
                     }

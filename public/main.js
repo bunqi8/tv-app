@@ -503,7 +503,7 @@ function bootWidget() {
             if (!window.__tvChartReady && typeof window.__tvLoadWave2 === 'function') {
                 window.__tvLoadWave2();
             }
-        }, 3000);
+        }, 7500);
     }
 
     widget.chartReady().then(() => {
