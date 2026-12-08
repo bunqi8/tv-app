@@ -108,6 +108,9 @@ const TRANSIENT_TRADING_TOOL_TYPES = new Set([
 /** Strips ephemeral broker position/order lines from saved chart layouts so ghost "position | 0" lines never accumulate across reloads. */
 function stripTransientTradingPrimitives(rawContent) {
     if (!rawContent) return { content: rawContent, changed: false };
+    if (typeof rawContent === 'string' && !rawContent.includes('LineToolPosition') && !rawContent.includes('LineToolOrder') && !rawContent.includes('LineToolExecution')) {
+        return { content: rawContent, changed: false };
+    }
     try {
         const wasString = typeof rawContent === 'string';
         const parsed = wasString ? JSON.parse(rawContent) : rawContent;
@@ -460,6 +463,7 @@ function bootWidget() {
         ]
     };
 
+    window.__tvBootWidgetCalled = 1;
     window.__tvChartReady = false;
     try {
         if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
@@ -503,7 +507,7 @@ function bootWidget() {
             if (!window.__tvChartReady && typeof window.__tvLoadWave2 === 'function') {
                 window.__tvLoadWave2();
             }
-        }, 7500);
+        }, 12000);
     }
 
     widget.chartReady().then(() => {

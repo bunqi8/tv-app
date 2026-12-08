@@ -5603,8 +5603,9 @@
 
                             const now = Date.now();
                             const gistInterval = Math.min(20000, Math.round(3500 * Math.pow(1.5, Math.min(ep._reconnectAttempts - 1, 5))));
+                            const pastBootGrace = Boolean(window.__tvChartReady || (now - (this._bootedAt || 0)) > 12000);
 
-                            if (ep.gistId && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > gistInterval))) {
+                            if (ep.gistId && (!ep.url || pastBootGrace) && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > gistInterval))) {
                                 ep._lastGistAutoCheck = now;
                                 this.syncEndpointFromGist(ep.id, false).then((syncRes) => {
                                     if (!syncRes || !syncRes.changed) {
