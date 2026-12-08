@@ -4090,8 +4090,8 @@
                 const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
 
-                // Scroll fade (more translucent on mobile/touch) & unhovered solid main line stroke translucency
-                const scrollAlpha = (mgrDraw && mgrDraw._tvChartScrolling) ? (mgrDraw._tvChartScrollMobile ? 0.24 : 0.45) : 1;
+                // Scroll fade applies ONLY on mobile/touch (never dim order cards on desktop) & unhovered solid main line translucency
+                const scrollAlpha = (mgrDraw && mgrDraw._tvChartScrolling && mgrDraw._tvChartScrollMobile) ? 0.24 : 1;
                 const laT = laDraw && laDraw._tvGroupTicket != null ? String(laDraw._tvGroupTicket) : '';
                 const isCardHoveredActive = Boolean(
                     laT && mgrDraw && (
@@ -5346,6 +5346,8 @@
             const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + (m.isMobileLayout ? 6 : 8)));
             const hPx = bundle.isMixed ? (m.isMobileLayout ? 36 : 36) : (m.isMobileLayout ? 24 : 23);
             const maxMobW = m.isMobileLayout ? `max-width:${Math.max(120, Math.round(cvRect.width - 12))}px;` : '';
+            const pillFadeOp = (ui._tvChartScrolling && ui._tvChartScrollMobile) ? '0.24' : '1';
+            const pillFadePe = (ui._tvChartScrolling && ui._tvChartScrollMobile) ? 'none' : 'auto';
             pill.style.cssText = `
                 position: fixed;
                 top: ${topPx}px;
@@ -5366,6 +5368,9 @@
                 font-weight: 700;
                 cursor: pointer;
                 overflow: hidden;
+                opacity: ${pillFadeOp};
+                pointer-events: ${pillFadePe};
+                transition: opacity 0.14s ease;
                 box-shadow: ${isDark ? '0 2px 10px rgba(0,0,0,0.42)' : '0 2px 8px rgba(19,23,34,0.12)'};
                 backdrop-filter: blur(6px);
                 user-select: none;
@@ -7903,11 +7908,30 @@
         }
     }
 
+    function _syncUniversalPillScrollFade(ui) {
+        const pill = document.getElementById('tv-universal-orders-pill');
+        if (!pill || pill.style.display === 'none') return;
+        const faded = Boolean(ui && ui._tvChartScrolling && ui._tvChartScrollMobile);
+        pill.style.opacity = faded ? '0.24' : '1';
+        pill.style.pointerEvents = faded ? 'none' : 'auto';
+    }
+
     function notifyChartScroll(ui, isMobileOrTouch = false) {
         if (!ui) return;
+        const mobMode = Boolean(isMobileOrTouch || _getMobileViewportMetrics(ui).isMobileLayout);
+        if (!mobMode) {
+            ui._tvChartScrolling = false;
+            ui._tvChartScrollMobile = false;
+            if (ui._tvChartScrollTimer) {
+                clearTimeout(ui._tvChartScrollTimer);
+                ui._tvChartScrollTimer = null;
+            }
+            _syncUniversalPillScrollFade(ui);
+            return;
+        }
         const wasScrolling = Boolean(ui._tvChartScrolling);
         ui._tvChartScrolling = true;
-        ui._tvChartScrollMobile = Boolean(isMobileOrTouch || _getMobileViewportMetrics(ui).isMobileLayout);
+        ui._tvChartScrollMobile = true;
         if (ui._tvChartScrollTimer) {
             clearTimeout(ui._tvChartScrollTimer);
             ui._tvChartScrollTimer = null;
@@ -7917,9 +7941,11 @@
             if (!ui._tvChartScrolling) return;
             ui._tvChartScrolling = false;
             _redrawVisibleOrderLines(ui);
+            _syncUniversalPillScrollFade(ui);
         }, 280);
         if (!wasScrolling) {
             _redrawVisibleOrderLines(ui);
+            _syncUniversalPillScrollFade(ui);
         }
     }
 
@@ -7934,7 +7960,7 @@
                 const origAxisDraw = rndr.draw;
                 rndr.draw = function (target) {
                     const ctx = target && target.context;
-                    const sa = (ui._tvChartScrolling && ctx) ? (ui._tvChartScrollMobile ? 0.24 : 0.45) : 1;
+                    const sa = (ui._tvChartScrolling && ui._tvChartScrollMobile && ctx) ? 0.24 : 1;
                     if (sa < 1 && ctx) {
                         ctx.save();
                         ctx.globalAlpha *= sa;
