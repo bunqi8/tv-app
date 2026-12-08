@@ -1656,11 +1656,14 @@
                 };
                 runPinBootPoll();
                 try {
-                    window.tvWidget?.onChartReady?.(() => {
-                        if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
-                            syncPinLayoutMetrics(true);
-                        }
-                    });
+                    const readyPromise = window.tvWidget && typeof window.tvWidget.chartReady === 'function' ? window.tvWidget.chartReady() : null;
+                    if (readyPromise && typeof readyPromise.then === 'function') {
+                        readyPromise.then(() => {
+                            if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
+                                syncPinLayoutMetrics(true);
+                            }
+                        }).catch(() => {});
+                    }
                 } catch (_) {}
 
                 const scheduleHide = () => {
