@@ -528,6 +528,8 @@
         let paneH = 0;
         let count = 0;
 
+        const entryRects = [];
+        const cardRects = [];
         for (const a of adapters) {
             if (!a) continue;
             const m = ui._getLineCanvasHitMetrics(a);
@@ -550,6 +552,11 @@
             if (c.bottom > maxBottom) maxBottom = c.bottom;
             if (c.left < minLeft) minLeft = c.left;
             if (c.right > maxRight) maxRight = c.right;
+            const box = { left: c.left - 24, right: c.right + 30, top: c.top - 16, bottom: c.bottom + 16 };
+            cardRects.push(box);
+            if (a === data.posLine || a === data.line) {
+                entryRects.push({ left: c.left, right: c.right, top: c.top, bottom: c.bottom });
+            }
         }
 
         // Union entry hover pill bounds so unstaggering a stacked order never leaves the cursor outside the safe zone
@@ -559,6 +566,7 @@
             if (Number.isFinite(origRect.right) && origRect.right > maxRight) maxRight = origRect.right;
             if (Number.isFinite(origRect.top) && origRect.top < minTop) minTop = origRect.top;
             if (Number.isFinite(origRect.bottom) && origRect.bottom > maxBottom) maxBottom = origRect.bottom;
+            entryRects.push({ left: origRect.left, right: origRect.right, top: origRect.top, bottom: origRect.bottom });
         }
 
         // Also include exact price->Y coordinates for all order targets so off-screen/unpainted TP/SL anchors still guard corridor
@@ -582,10 +590,28 @@
         if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
         if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
 
-        let floatMinLeft = Infinity;
-        let floatMaxRight = -Infinity;
-        let floatMinTop = Infinity;
-        let floatMaxBottom = -Infinity;
+        const padX = isLeft ? (isExpanded ? 40 : 32) : (isExpanded ? 46 : 36);
+        const padY = isExpanded ? 32 : 28;
+        const floatPad = 14;
+        const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
+        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
+        const cardTop = minTop - padY;
+        const cardBottom = maxBottom + padY;
+
+        let floatCardLeft = Infinity;
+        let floatCardRight = -Infinity;
+        let floatCardTop = Infinity;
+        let floatCardBottom = -Infinity;
+        const safeRegions = [
+            { left: baseLeft, right: baseRight, top: cardTop, bottom: cardBottom },
+            ...cardRects,
+        ];
+        const anchorEntry = entryRects[0] || {
+            left: minLeft,
+            right: maxRight,
+            top: minTop,
+            bottom: minTop + 22,
+        };
         try {
             const iframe = document.querySelector('#tv_chart_container iframe')
                 || document.querySelector('iframe[id^="tradingview_"]')
@@ -612,53 +638,42 @@
                     const rx = r.right - originLeft;
                     const ty = r.top - originTop;
                     const by = r.bottom - originTop;
-                    if (lx < floatMinLeft) floatMinLeft = lx;
-                    if (rx > floatMaxRight) floatMaxRight = rx;
-                    if (ty < floatMinTop) floatMinTop = ty;
-                    if (by > floatMaxBottom) floatMaxBottom = by;
+                    safeRegions.push({ left: lx - floatPad, right: rx + floatPad, top: ty - 12, bottom: by + 12 });
+                    // Bridge only horizontally/vertically between this floating UI and the entry card (never across distant TP/SL)
+                    if (id === 'tv-cluster-picker') {
+                        const brT = Math.min(ty - 10, anchorEntry.top - 18);
+                        const brB = Math.max(by + 10, anchorEntry.bottom + 18);
+                        const brL = Math.min(lx - 12, anchorEntry.left - 18);
+                        const brR = Math.max(rx + 12, anchorEntry.right + 18);
+                        safeRegions.push({ left: brL, right: brR, top: brT, bottom: brB });
+                    } else {
+                        if (lx < floatCardLeft) floatCardLeft = lx;
+                        if (rx > floatCardRight) floatCardRight = rx;
+                        if (ty < floatCardTop) floatCardTop = ty;
+                        if (by > floatCardBottom) floatCardBottom = by;
+                    }
                 }
             }
         } catch (_) {}
 
-        const padX = isLeft ? (isExpanded ? 52 : 40) : (isExpanded ? 64 : 44);
-        const padY = isExpanded ? 52 : 42;
-        const floatPad = 18;
-        const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
-        const corrLeft = Number.isFinite(floatMinLeft)
-            ? Math.max(0, Math.min(baseLeft, floatMinLeft - floatPad))
-            : baseLeft;
-        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
-        const corrRight = Number.isFinite(floatMaxRight)
-            ? (isLeft ? Math.min(paneW, Math.max(baseRight, floatMaxRight + floatPad)) : Math.max(baseRight, floatMaxRight + floatPad))
+        const corrLeft = Number.isFinite(floatCardLeft) ? Math.max(0, Math.min(baseLeft, floatCardLeft - floatPad)) : baseLeft;
+        const corrRight = Number.isFinite(floatCardRight)
+            ? (isLeft ? Math.min(paneW, Math.max(baseRight, floatCardRight + floatPad)) : Math.max(baseRight, floatCardRight + floatPad))
             : baseRight;
-        const corrTopRaw = Number.isFinite(floatMinTop)
-            ? Math.min(minTop - padY, floatMinTop - floatPad)
-            : (minTop - padY);
-        const corrBottomRaw = Number.isFinite(floatMaxBottom)
-            ? Math.max(maxBottom + padY, floatMaxBottom + floatPad)
-            : (maxBottom + padY);
+        const corrTopRaw = Number.isFinite(floatCardTop) ? Math.min(cardTop, floatCardTop - floatPad) : cardTop;
+        const corrBottomRaw = Number.isFinite(floatCardBottom) ? Math.max(cardBottom, floatCardBottom + floatPad) : cardBottom;
 
         let outLeft = corrLeft;
         let outRight = corrRight;
         let outTop = corrTopRaw;
         let outBottom = corrBottomRaw;
         const latch = ui._latchedHoverZone;
-        if (latch && String(latch.ticket) === String(ticket)) {
-            const curX = Number.isFinite(ui._lastChartLocalX) ? ui._lastChartLocalX : null;
-            const curY = Number.isFinite(ui._lastChartLocalY) ? ui._lastChartLocalY : null;
-            const inGrace = Date.now() < Number(ui._latchedGraceUntil || 0);
-            if (latch.corrTop < outTop && (inGrace || (curY != null && curY >= latch.corrTop && curY < outTop))) {
-                outTop = latch.corrTop;
-            }
-            if (latch.corrBottom > outBottom && (inGrace || (curY != null && curY <= latch.corrBottom && curY > outBottom))) {
-                outBottom = latch.corrBottom;
-            }
-            if (latch.corrLeft < outLeft && (inGrace || (curX != null && curX >= latch.corrLeft && curX < outLeft))) {
-                outLeft = latch.corrLeft;
-            }
-            if (latch.corrRight > outRight && (inGrace || (curX != null && curX <= latch.corrRight && curX > outRight))) {
-                outRight = latch.corrRight;
-            }
+        const inGrace = Date.now() < Number(ui._latchedGraceUntil || 0);
+        if (latch && inGrace && String(latch.ticket) === String(ticket)) {
+            if (latch.corrTop < outTop) outTop = latch.corrTop;
+            if (latch.corrBottom > outBottom) outBottom = latch.corrBottom;
+            if (latch.corrLeft < outLeft) outLeft = latch.corrLeft;
+            if (latch.corrRight > outRight) outRight = latch.corrRight;
         }
         ui._latchedHoverZone = {
             ticket: String(ticket),
@@ -667,18 +682,23 @@
             corrTop: outTop,
             corrBottom: outBottom,
         };
-        return { corrLeft: outLeft, corrRight: outRight, corrTop: outTop, corrBottom: outBottom, paneW, paneH, isLeft, isExpanded };
+        if (outLeft < baseLeft || outRight > baseRight || outTop < cardTop || outBottom > cardBottom) {
+            safeRegions.push({ left: outLeft, right: outRight, top: outTop, bottom: outBottom });
+        }
+        return { corrLeft: outLeft, corrRight: outRight, corrTop: outTop, corrBottom: outBottom, safeRegions, paneW, paneH, isLeft, isExpanded };
     }
 
     function isInOrderCorridor(ui, ticket, localX, localY) {
         const b = getOrderCorridorBounds(ui, ticket);
         if (!b) return false;
+        if (Array.isArray(b.safeRegions) && b.safeRegions.length > 0) {
+            return b.safeRegions.some(r => localX >= r.left && localX <= r.right && localY >= r.top && localY <= r.bottom);
+        }
         return localX >= b.corrLeft && localX <= b.corrRight && localY >= b.corrTop && localY <= b.corrBottom;
     }
 
     function sync(ui, ticketOrNull, hoverOrigRect) {
         if (!ui) return;
-        if (ticketOrNull != null && ui._isPointerInClusterPicker) return;
         const st = ui._hoverScaleState;
         if (st && st.symbol !== ui.currentSymbol) {
             cancel(ui);
@@ -769,8 +789,8 @@
 
         if (!target) {
             if (curState.isExpanded) {
-                // Keep price scale latched while user canceled a draft TP/SL and is still inside the latched hover session
-                if (ui.isMouseOverChart && (Date.now() < Number(ui._latchedGraceUntil || 0) || (ui._latchedHoverZone && String(ui._latchedHoverZone.ticket) === String(ticketOrNull)))) {
+                // Keep price scale latched only while user canceled a draft TP/SL on the SAME ticket
+                if ((ui.isMouseOverChart || ui._isPointerInClusterPicker) && ui._latchedHoverZone && String(ui._latchedHoverZone.ticket) === String(ticketOrNull) && Date.now() < Number(ui._latchedGraceUntil || 0)) {
                     return;
                 }
                 curState.restoring = true;
@@ -1140,6 +1160,46 @@
         }
     }
 
+    async function _executePickerBatchCloseOrClear(ui, bundle) {
+        if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return;
+        const role = String(bundle.role || 'pos');
+        if (role === 'pos') {
+            await _closeClusterOrders(ui, bundle);
+            return;
+        }
+        try {
+            if (window.TradingEngine) {
+                const tasks = bundle.members.map(async (m) => {
+                    const md = m && m.data;
+                    const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
+                    if (!mp) return null;
+                    if (role === 'tp' || role === 'sl') {
+                        const patch = role === 'tp' ? { tp: 0 } : { sl: 0 };
+                        if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
+                            return window.TradingEngine.modifyOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id, ...patch });
+                        }
+                        return window.TradingEngine.modifyPosition({ ticket: mp.ticket, accountId: mp.account_id, ...patch });
+                    }
+                    if (role === 'dyn' && typeof window.TradingEngine.deleteDynamicSlRule === 'function') {
+                        return window.TradingEngine.deleteDynamicSlRule(mp.ticket, mp.account_id, mp.symbol);
+                    }
+                    return null;
+                });
+                await Promise.allSettled(tasks);
+            }
+            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Clear', `×${bundle.count} ${role.toUpperCase()}`);
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            if (window.MT5API && typeof window.MT5API.fetchFleetMirrorSnapshot === 'function') {
+                setTimeout(() => window.MT5API.fetchFleetMirrorSnapshot().catch(() => {}), 250);
+            }
+            if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
+        } catch (err) {
+            if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                window.FyersAPI.showToast(`Cluster clear failed: ${String((err && err.message) || err)}`, 'error');
+            }
+        }
+    }
+
     function formatClusterQty(bundle) {
         if (!bundle) return '';
         if (bundle.isMixed) return `+${bundle.buyLots} -${bundle.sellLots}`;
@@ -1195,16 +1255,49 @@
         if (role === 'tp' || role === 'sl') {
             const tot = sumClusterTargetPnl(ui, b, role, overridePx);
             const sign = (role === 'tp' ? tot >= 0 : tot > 0.004) ? '+' : '-';
-            return `×${b.count} ${sign}$${Math.abs(tot).toFixed(2)}`;
+            let icon = '';
+            if (typeof ui._getTargetStealthMode === 'function' && Array.isArray(b.members)) {
+                let anyGap = false, anyHid = false, anyArm = false;
+                for (const m of b.members) {
+                    const mp = (m && m.data && m.data.pos) || (m && m.pos);
+                    if (!mp) continue;
+                    const md = ui._getTargetStealthMode(mp, role);
+                    if (md === 'gapped') anyGap = true;
+                    else if (md === 'hidden') anyHid = true;
+                    else if (md === 'armed') anyArm = true;
+                }
+                icon = anyGap ? ' ⚠️' : (anyHid ? ' 🥷' : (anyArm ? ' 🛡️' : ''));
+            }
+            return `×${b.count}${icon} ${sign}$${Math.abs(tot).toFixed(2)}`;
         }
         if (role === 'dyn') {
             const rule = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(subj) : null;
             const tfRaw = (rule && rule.timeframe) || (ui._getDefaultDynamicSlTimeframe ? ui._getDefaultDynamicSlTimeframe(subj).timeframe : '1');
             const tfLbl = ui._formatDynTfLabel ? ui._formatDynTfLabel(tfRaw) : tfRaw;
             const tot = sumClusterTargetPnl(ui, b, 'dyn', overridePx);
-            return `×${b.count} ⚡${tfLbl} ${(tot > 0.004 ? '+' : '-')}$${Math.abs(tot).toFixed(2)}`;
+            const anyHid = Array.isArray(b.members) && b.members.some(m => {
+                const mp = (m && m.data && m.data.pos) || (m && m.pos);
+                const dr = mp && ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(mp) : null;
+                return Boolean((dr && dr.stealth) || (mp && ui._getTargetStealthMode && ui._getTargetStealthMode(mp, 'sl') === 'hidden'));
+            });
+        return `×${b.count} ⚡${anyHid ? '🥷' : ''}${tfLbl} ${(tot > 0.004 ? '+' : '-')}$${Math.abs(tot).toFixed(2)}`;
         }
         return null;
+    }
+
+    function fmtCompactTgt(ui, subj, field, pnl, isOrd = false, ruleOverride = null) {
+        const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
+        const val = `${sign}$${Math.abs(pnl).toFixed(2)}`;
+        if (field === 'dyn') {
+            const r = ruleOverride || (ui && ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(subj) : null);
+            const sm = ui && ui._getTargetStealthMode ? ui._getTargetStealthMode(subj, 'sl') : 'mt5';
+            const hid = Boolean((r && r.stealth) || sm === 'hidden');
+            return `⚡${hid ? '🥷' : (sm === 'armed' ? '🛡️' : '')} ${val}`;
+        }
+        const m = isOrd
+            ? (ui && ui._getPendingOrderTargetMode ? ui._getPendingOrderTargetMode(subj, field) : 'mt5')
+            : (ui && ui._getTargetStealthMode ? ui._getTargetStealthMode(subj, field) : 'mt5');
+        return `${m === 'gapped' ? '⚠️ ' : (m === 'hidden' ? '🥷 ' : (m === 'armed' ? '🛡️ ' : ''))}${val}`;
     }
 
     function sumClusterTargetPnl(ui, bundle, role, overridePrice = null) {
@@ -1360,15 +1453,50 @@
         }
     }
 
+    function dismissClusterAndHover(ui, iframeDocOverride = null) {
+        if (!ui) return;
+        const docRef = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+        if (typeof ui._clearOrderHoverDwell === 'function') ui._clearOrderHoverDwell();
+        if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+        ui._isPointerInClusterPicker = false;
+        ui._activeClusterSelection = null;
+        ui._reopenClusterAfterEdit = null;
+        ui._hoveredClusterKey = null;
+        ui._hoveredClusterAnchorRect = null;
+        ui._clusterPickerLockPos = null;
+        ui._latchedHoverZone = null;
+        ui._latchedGraceUntil = 0;
+        ui._hoveredOrderOrigRect = null;
+        ui._hoveredLineTarget = null;
+        ui._hoveredStealthTarget = null;
+        ui._mobileClusterKey = null;
+        ui._touchHoverPinned = false;
+        ui._touchPinnedKind = null;
+        ui._touchPinnedTicket = null;
+        hideDesktopClusterPicker(ui);
+        hideMobileOrderHud(ui);
+        if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+        if (typeof ui._applyChartHoverState === 'function') {
+            ui._applyChartHoverState(null, null, docRef, null);
+        } else {
+            sync(ui, null, null);
+            refreshOrderGroupHighlight(ui, docRef);
+        }
+    }
+
     function ensureParentCorridorBridge(ui) {
         if (!ui || ui._tvParentBridgeBound || typeof document === 'undefined') return;
         ui._tvParentBridgeBound = true;
         document.addEventListener('mousemove', (ev) => {
             if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return;
             ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
-            if (ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection) return;
             const tgt = ev.target;
-            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions')) {
+            const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
+            if (!overFloat && ui._isPointerInClusterPicker) {
+                ui._isPointerInClusterPicker = false;
+            }
+            if (ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection) return;
+            if (overFloat) {
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
                 return;
@@ -1388,11 +1516,32 @@
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
             }
         }, true);
+        document.addEventListener('keydown', (ev) => {
+            if (!ev || ev.key !== 'Escape') return;
+            const picker = document.getElementById('tv-cluster-picker');
+            const hasPicker = Boolean(picker && picker.style.display !== 'none');
+            const hasMobHud = Boolean(document.getElementById('tv-mobile-order-hud') && document.getElementById('tv-mobile-order-hud').style.display !== 'none');
+            if (!hasPicker && !hasMobHud && ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection && !ui._touchHoverPinned) return;
+            if (ui._pendingTargetConfirm) return;
+            dismissClusterAndHover(ui);
+        }, true);
+        document.addEventListener('mousedown', (ev) => {
+            const tgt = ev && ev.target;
+            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
+            if (ui._pendingTargetConfirm) return;
+            const picker = document.getElementById('tv-cluster-picker');
+            const hasPicker = Boolean(picker && picker.style.display !== 'none');
+            if (hasPicker || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection) {
+                dismissClusterAndHover(ui);
+            }
+        }, true);
     }
 
     function shouldKeepHoverAlive(ui) {
         if (!ui) return false;
-        if (ui._isPointerInClusterPicker) return true;
+        const pk = document.getElementById('tv-cluster-picker');
+        const pkVisible = Boolean(pk && pk.style.display !== 'none');
+        if (ui._isPointerInClusterPicker && pkVisible) return true;
         try {
             if (document.querySelector('#tv-cluster-picker:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover')) {
                 return true;
@@ -1402,9 +1551,9 @@
                 if (isInOrderCorridor(ui, corrT, ui._lastChartLocalX, ui._lastChartLocalY)) return true;
             }
             const pm = ui._lastParentMouse;
-            if (pm && corrT != null) {
-                const pk = document.getElementById('tv-cluster-picker');
-                if (pk && pk.style.display !== 'none' && (Date.now() - pm.at) < 1200) {
+            const freshMouse = Boolean(pm && (Date.now() - pm.at) < 480);
+            if (freshMouse && corrT != null) {
+                if (pkVisible) {
                     const pr = pk.getBoundingClientRect();
                     if (pm.clientX >= pr.left - 8 && pm.clientX <= pr.right + 12 && pm.clientY >= pr.top - 8 && pm.clientY <= pr.bottom + 8) return true;
                 }
@@ -1416,7 +1565,7 @@
                 if (cvRect) {
                     const lx = pm.clientX - (ifRect.left + cvRect.left);
                     const ly = pm.clientY - (ifRect.top + cvRect.top);
-                    if (isInOrderCorridor(ui, corrT, lx, ly)) return true;
+                    if (lx >= 0 && lx <= cvRect.width + 90 && ly >= 0 && ly <= cvRect.height && isInOrderCorridor(ui, corrT, lx, ly)) return true;
                 }
             }
         } catch (_) {}
@@ -2015,13 +2164,15 @@
                 if (valEl) { valEl.textContent = meta.val; valEl.style.color = meta.valCol; }
             });
             // Keep popup clear if newly hovered individual card extends into current picker position
-            const cr = picker.getBoundingClientRect();
-            const hitsCard = !(cr.right <= pillLeft - 4 || cr.left >= pillRight + 4 || cr.bottom <= pillTop - 2 || cr.top >= pillBottom + 2);
-            if (hitsCard) {
-                const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect);
-                picker.style.left = `${Math.round(nextPos.left)}px`;
-                picker.style.top = `${Math.round(nextPos.top)}px`;
-                ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
+            if (!ui._isPointerInClusterPicker) {
+                const cr = picker.getBoundingClientRect();
+                const hitsCard = !(cr.right <= pillLeft - 4 || cr.left >= pillRight + 4 || cr.bottom <= pillTop - 2 || cr.top >= pillBottom + 2);
+                if (hitsCard) {
+                    const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect);
+                    picker.style.left = `${Math.round(nextPos.left)}px`;
+                    picker.style.top = `${Math.round(nextPos.top)}px`;
+                    ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
+                }
             }
             return;
         }
@@ -2126,6 +2277,7 @@
                         <button id="tv-cp-closeall" type="button" style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">${closeMainLabel}</button>
                         ${closeMenuHtml}
                     </span>
+                    <button id="tv-cp-dismiss" type="button" title="Close popup (Esc)" aria-label="Close popup" style="width:18px;height:18px;padding:0;border:none;border-radius:3px;background:transparent;color:${mutedCol};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">&#10005;</button>
                 </span>
             </div>
             <div id="tv-cp-list" style="display:flex;flex-direction:column;gap:3px;max-height:210px;overflow-y:auto;overscroll-behavior:contain;">${rowsHtml}</div>
@@ -2133,27 +2285,79 @@
         const cpList = picker.querySelector('#tv-cp-list');
         if (cpList) cpList.onwheel = (ev) => { if (ev) ev.stopPropagation(); };
 
-        const closeWrap = picker.querySelector('#tv-cp-close-wrap');
-        const closeMenu = picker.querySelector('#tv-cp-close-menu');
-        if (closeWrap && closeMenu) {
-            closeWrap.onmouseenter = () => { closeMenu.style.display = 'flex'; };
-            closeWrap.onmouseleave = () => { closeMenu.style.display = 'none'; };
-            closeMenu.querySelectorAll('.tv-cp-close-scope').forEach((sb) => {
-                sb.onmouseenter = () => { sb.style.background = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)'; };
-                sb.onmouseleave = () => { sb.style.background = 'transparent'; };
-                sb.onclick = () => {
-                    const dir = sb.getAttribute('data-dir') || 'all';
-                    const subB = subsetClusterBundle(bundle, dir, ui) || bundle;
+        const showInlineFooterConfirm = (subB, scopeDir = 'all') => {
+            const footer = picker.querySelector('#tv-cp-footer');
+            const cm = picker.querySelector('#tv-cp-close-menu');
+            if (cm) cm.style.display = 'none';
+            if (!footer || !subB) return;
+            const prevHtml = footer.innerHTML;
+            const dirLbl = scopeDir === 'buy' ? ' Buy' : (scopeDir === 'sell' ? ' Sell' : '');
+            const promptLbl = `${closeVerb}${dirLbl} &#215;${subB.count}?`;
+            footer.innerHTML = `
+                <span style="font-size:10px;font-weight:800;color:#f23645;white-space:nowrap;">${promptLbl}</span>
+                <button id="tv-cp-confirm-cancel" type="button" style="height:18px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:transparent;color:${textCol};font-size:10px;font-weight:700;cursor:pointer;">Cancel</button>
+                <button id="tv-cp-confirm-go" type="button" style="height:18px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#ffffff;font-size:10px;font-weight:800;cursor:pointer;">Confirm</button>
+            `;
+            const btnNo = footer.querySelector('#tv-cp-confirm-cancel');
+            const btnGo = footer.querySelector('#tv-cp-confirm-go');
+            if (btnNo) {
+                btnNo.onclick = () => {
+                    footer.innerHTML = prevHtml;
+                    bindFooterControls();
+                };
+            }
+            if (btnGo) {
+                btnGo.onclick = async () => {
+                    btnGo.disabled = true;
+                    if (btnNo) btnNo.disabled = true;
+                    btnGo.textContent = bundle.role === 'pos' ? 'Closing…' : 'Clearing…';
+                    await _executePickerBatchCloseOrClear(ui, subB, docRef);
+                    dismissClusterAndHover(ui, docRef);
+                };
+            }
+        };
+
+        const bindFooterControls = () => {
+            const cw = picker.querySelector('#tv-cp-close-wrap');
+            const cm = picker.querySelector('#tv-cp-close-menu');
+            if (cw && cm) {
+                cw.onmouseenter = () => { cm.style.display = 'flex'; };
+                cw.onmouseleave = () => { cm.style.display = 'none'; };
+                cm.querySelectorAll('.tv-cp-close-scope').forEach((sb) => {
+                    sb.onmouseenter = () => { sb.style.background = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.05)'; };
+                    sb.onmouseleave = () => { sb.style.background = 'transparent'; };
+                    sb.onclick = () => {
+                        const dir = sb.getAttribute('data-dir') || 'all';
+                        const subB = subsetClusterBundle(bundle, dir, ui) || bundle;
+                        showInlineFooterConfirm(subB, dir);
+                    };
+                });
+            }
+            const bFan = picker.querySelector('#tv-cp-fanout');
+            if (bFan) {
+                bFan.onclick = () => {
+                    ui._tvExpandedClusterKey = bundle.key;
                     ui._activeClusterSelection = null;
                     hideDesktopClusterPicker(ui);
-                    if (typeof ui._queueClusterActionConfirm === 'function') {
-                        ui._queueClusterActionConfirm(subB, 0, subB.leaderAdapter);
-                    } else {
-                        _closeClusterOrders(ui, subB);
+                    if (typeof ui._applyChartHoverState === 'function' && ui._hoveredOrderTicket != null) {
+                        ui._applyChartHoverState(null, null, docRef, null);
                     }
+                    layoutOverlappingChartLines(ui);
+                    refreshOrderGroupHighlight(ui, docRef);
                 };
-            });
-        }
+            }
+            const bCloseAll = picker.querySelector('#tv-cp-closeall');
+            if (bCloseAll) {
+                bCloseAll.onclick = () => {
+                    showInlineFooterConfirm(actionBundle, curFilter);
+                };
+            }
+            const bDismiss = picker.querySelector('#tv-cp-dismiss');
+            if (bDismiss) {
+                bDismiss.onclick = () => dismissClusterAndHover(ui, docRef);
+            }
+        };
+        bindFooterControls();
         picker.querySelectorAll('.tv-cp-tab').forEach((tb) => {
             tb.onclick = () => {
                 ui._clusterSideFilter = tb.getAttribute('data-filter') || 'all';
@@ -2173,7 +2377,7 @@
             const lCand = Math.max(8, Math.min(vw - curPw - 8, ui._clusterPickerLockPos.left));
             const tCand = Math.max(8, Math.min(vh - curPh - 12, ui._clusterPickerLockPos.top));
             const hitsCard = !(lCand + curPw <= pillLeft - 4 || lCand >= pillRight + 4 || tCand + curPh <= pillTop - 2 || tCand >= pillBottom + 2);
-            if (hitsCard) {
+            if (hitsCard && !ui._isPointerInClusterPicker) {
                 const pos = _computeClusterPickerPosition(picker, bundle, curPillRect);
                 left = pos.left;
                 top = pos.top;
@@ -2246,32 +2450,6 @@
                 if (mem) _removeSingleClusterMember(ui, bundle, mem);
             };
         });
-
-        const btnFan = picker.querySelector('#tv-cp-fanout');
-        if (btnFan) {
-            btnFan.onclick = () => {
-                ui._tvExpandedClusterKey = bundle.key;
-                ui._activeClusterSelection = null;
-                hideDesktopClusterPicker(ui);
-                if (typeof ui._applyChartHoverState === 'function' && ui._hoveredOrderTicket != null) {
-                    ui._applyChartHoverState(null, null, docRef, null);
-                }
-                layoutOverlappingChartLines(ui);
-                refreshOrderGroupHighlight(ui, docRef);
-            };
-        }
-        const btnCloseAll = picker.querySelector('#tv-cp-closeall');
-        if (btnCloseAll) {
-            btnCloseAll.onclick = () => {
-                ui._activeClusterSelection = null;
-                hideDesktopClusterPicker(ui);
-                if (typeof ui._queueClusterActionConfirm === 'function') {
-                    ui._queueClusterActionConfirm(actionBundle, 0, actionBundle.leaderAdapter);
-                } else {
-                    _closeClusterOrders(ui, actionBundle);
-                }
-            };
-        }
     }
 
     function refreshLiveTickValues(ui) {
@@ -3197,6 +3375,37 @@
                 if (laDraw) laDraw._tvAppliedSlotPx = slotW;
                 const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
+
+                // Scroll fade (more translucent on mobile/touch) & unhovered solid main line stroke translucency
+                const scrollAlpha = (mgrDraw && mgrDraw._tvChartScrolling) ? (mgrDraw._tvChartScrollMobile ? 0.24 : 0.45) : 1;
+                const laT = laDraw && laDraw._tvGroupTicket != null ? String(laDraw._tvGroupTicket) : '';
+                const isCardHoveredActive = Boolean(
+                    laT && mgrDraw && (
+                        String(mgrDraw._hoveredOrderTicket ?? '') === laT
+                        || String(mgrDraw._draggingTargetTicket ?? '') === laT
+                        || (mgrDraw._pendingTargetConfirm && String(mgrDraw._pendingTargetConfirm.ticket) === laT)
+                        || (mgrDraw._posDragSession && mgrDraw._posDragSession.pos && String(mgrDraw._posDragSession.pos.ticket) === laT)
+                    )
+                );
+                const isMainSolidPosLine = Boolean(!isOrder && laDraw && laDraw._tvCardRole === 'main' && !laDraw._tvIsEntryLine);
+                const lineStrokeAlpha = (isMainSolidPosLine && !isCardHoveredActive) ? 0.36 : 1;
+                this._tvMainSolidLineAlpha = lineStrokeAlpha;
+                this._tvLastScrollAlpha = scrollAlpha;
+                const drawLinesStyled = () => {
+                    if (lineStrokeAlpha < 1) {
+                        ctx.save();
+                        ctx.globalAlpha *= lineStrokeAlpha;
+                        this._drawLines(ctx, left, right, centerY, availW);
+                        ctx.restore();
+                    } else {
+                        this._drawLines(ctx, left, right, centerY, availW);
+                    }
+                };
+                if (scrollAlpha < 1) {
+                    ctx.save();
+                    ctx.globalAlpha *= scrollAlpha;
+                }
+
                 const { left, right } = computeOrderLineLoc(la, availW, totalW);
                 const centerY = Math.round(this._data.points[0].y);
                 const top = Math.round(centerY - (h + 1) / 2);
@@ -3264,12 +3473,12 @@
                             ctx.rect(cr.l + 0.5, cr.t + 0.5, Math.max(0, cr.r - cr.l - 1), Math.max(0, cr.b - cr.t - 1));
                         }
                         ctx.clip('evenodd');
-                        this._drawLines(ctx, left, right, centerY, availW);
+                        drawLinesStyled();
                         ctx.restore();
                     }
                 }
                 if (!clippedLines) {
-                    this._drawLines(ctx, left, right, centerY, availW);
+                    drawLinesStyled();
                 }
 
                 if (isOrder) {
@@ -3458,6 +3667,9 @@
                     ctx.strokeStyle = borderColor;
                     ctx.lineWidth = 1;
                     ctx.stroke();
+                    ctx.restore();
+                }
+                if (scrollAlpha < 1) {
                     ctx.restore();
                 }
             };
@@ -6579,11 +6791,130 @@
         syncExpandedClusterBar(ui);
     }
 
+    function _redrawVisibleOrderLines(ui) {
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._forceLineRedraw !== 'function') return;
+        for (const [, data] of ui._getAllChartGroupEntries()) {
+            if (!data || data.destroyed) continue;
+            const ads = [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine, data.projTpLine, data.tpArmLine, data.slArmLine];
+            for (const ad of ads) {
+                if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                ui._forceLineRedraw(ad);
+            }
+        }
+    }
+
+    function notifyChartScroll(ui, isMobileOrTouch = false) {
+        if (!ui) return;
+        const wasScrolling = Boolean(ui._tvChartScrolling);
+        ui._tvChartScrolling = true;
+        ui._tvChartScrollMobile = Boolean(isMobileOrTouch || _getMobileViewportMetrics(ui).isMobileLayout);
+        if (ui._tvChartScrollTimer) {
+            clearTimeout(ui._tvChartScrollTimer);
+            ui._tvChartScrollTimer = null;
+        }
+        ui._tvChartScrollTimer = setTimeout(() => {
+            ui._tvChartScrollTimer = null;
+            if (!ui._tvChartScrolling) return;
+            ui._tvChartScrolling = false;
+            _redrawVisibleOrderLines(ui);
+        }, 280);
+        if (!wasScrolling) {
+            _redrawVisibleOrderLines(ui);
+        }
+    }
+
+    function patchPriceAxisViews(ui, views) {
+        if (!ui || !Array.isArray(views) || views.length === 0) return views;
+        for (const v of views) {
+            if (!v || typeof v.renderer !== 'function') continue;
+            try {
+                const rndr = v.renderer();
+                if (!rndr || typeof rndr.draw !== 'function' || rndr._tvScrollAxisPatched) continue;
+                rndr._tvScrollAxisPatched = true;
+                const origAxisDraw = rndr.draw;
+                rndr.draw = function (target) {
+                    const ctx = target && target.context;
+                    const sa = (ui._tvChartScrolling && ctx) ? (ui._tvChartScrollMobile ? 0.24 : 0.45) : 1;
+                    if (sa < 1 && ctx) {
+                        ctx.save();
+                        ctx.globalAlpha *= sa;
+                        try {
+                            return origAxisDraw.apply(this, arguments);
+                        } finally {
+                            ctx.restore();
+                        }
+                    }
+                    return origAxisDraw.apply(this, arguments);
+                };
+            } catch (_) {}
+        }
+        return views;
+    }
+
+    function bindIframeInteractions(ui, iframeDoc) {
+        if (!ui || !iframeDoc || iframeDoc._tvHoverScaleBound) return;
+        iframeDoc._tvHoverScaleBound = true;
+        let downEmptyPt = null;
+        iframeDoc.addEventListener('wheel', () => {
+            ui._lastWheelAt = Date.now();
+            notifyChartScroll(ui, false);
+        }, { passive: true, capture: true });
+        iframeDoc.addEventListener('touchmove', () => {
+            if (!shouldBlockTouchScroll(ui)) notifyChartScroll(ui, true);
+        }, { passive: true });
+        iframeDoc.addEventListener('mousedown', (e) => {
+            const onMain = e && e.button === 0 && typeof ui._isMainChartCanvasTarget === 'function' && ui._isMainChartCanvasTarget(e.target);
+            const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine);
+            downEmptyPt = (onMain && !hasActive) ? { x: e.clientX, y: e.clientY } : null;
+        }, false);
+        iframeDoc.addEventListener('mousemove', () => {
+            if (ui._mouseIsDownInChart && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
+                notifyChartScroll(ui, false);
+            }
+        }, true);
+        iframeDoc.addEventListener('mouseup', (e) => {
+            const pt = downEmptyPt;
+            downEmptyPt = null;
+            if (!pt || !e || e.button !== 0 || ui._pendingTargetConfirm || ui._isDraggingTargetLine) return;
+            if (Math.abs((e.clientX || 0) - pt.x) < 6 && Math.abs((e.clientY || 0) - pt.y) < 6) {
+                if (ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection || ui._touchHoverPinned) {
+                    dismissClusterAndHover(ui, iframeDoc);
+                }
+            }
+        }, false);
+        iframeDoc.addEventListener('keydown', (e) => {
+            if (!e || e.key !== 'Escape') return;
+            if (ui._pendingTargetConfirm) return;
+            const picker = document.getElementById('tv-cluster-picker');
+            const hasPicker = Boolean(picker && picker.style.display !== 'none');
+            const hasMobHud = Boolean(document.getElementById('tv-mobile-order-hud') && document.getElementById('tv-mobile-order-hud').style.display !== 'none');
+            if (hasPicker || hasMobHud || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection || ui._touchHoverPinned) {
+                dismissClusterAndHover(ui, iframeDoc);
+            }
+        }, true);
+        try {
+            const ch = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
+            const ts = ch && typeof ch.timeScale === 'function' ? ch.timeScale() : null;
+            if (ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function' && !ts._tvScrollFadeSub) {
+                ts._tvScrollFadeSub = true;
+                ts.subscribeVisibleLogicalRangeChange(() => {
+                    if (ui._hoverScaleState && (ui._hoverScaleState.animRaf != null || ui._hoverScaleState.restoring)) return;
+                    if (!ui._mouseIsDownInChart && !(Date.now() - (ui._lastTouchInteractAt || 0) < 900) && !(Date.now() - (ui._lastWheelAt || 0) < 400)) return;
+                    notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
+                });
+            }
+        } catch (_) {}
+    }
+
     window.TVHoverPriceScale = {
         sync,
         cancel,
         markUserOverride,
         onDrawFrame,
+        dismissClusterAndHover,
+        notifyChartScroll,
+        patchPriceAxisViews,
+        bindIframeInteractions,
         getOrderCorridorBounds,
         isInOrderCorridor,
         hasActiveInteractionLock,
@@ -6611,6 +6942,7 @@
         refreshLiveTickValues,
         sumClusterTargetPnl,
         formatClusterLabel,
+        fmtCompactTgt,
         formatClusterQty,
         collapseExpandedCluster,
         queueClusterActionConfirm,

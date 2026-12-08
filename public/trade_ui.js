@@ -1815,6 +1815,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (iframeDoc.defaultView) {
                     iframeDoc.defaultView.addEventListener('blur', cancelStaleDrag);
                 }
+                window.TVHoverPriceScale?.bindIframeInteractions?.(this, iframeDoc);
             }
         }
 
@@ -5584,34 +5585,25 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const cl = this._fmtClusterLabel(pos, 'tp', tpPrice);
             if (cl) return cl;
             const pnl = this._estimatePositionPnlAtPrice(pos, tpPrice);
-            const sign = pnl >= 0 ? '+' : '-';
+            const val = `${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'tp', pnl) || val;
             }
             const mode = this._getTargetStealthMode(pos, 'tp');
-            const prefix = mode === 'hidden'
-                ? 'TP 🥷'
-                : (mode === 'armed' ? 'TP 🛡️' : 'TP');
-            return `${this._getOrderTicketTag(pos)}${prefix} ${sign}$${Math.abs(pnl).toFixed(2)}`;
+            return `${this._getOrderTicketTag(pos)}${mode === 'hidden' ? 'TP 🥷' : (mode === 'armed' ? 'TP 🛡️' : 'TP')} ${val}`;
         }
 
         _formatSlText(pos, slPrice) {
             const cl = this._fmtClusterLabel(pos, 'sl', slPrice);
             if (cl) return cl;
             const pnl = this._estimatePositionPnlAtPrice(pos, slPrice);
-            const sign = pnl > 0.004 ? '+' : '-';
+            const val = `${pnl > 0.004 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
             const mode = this._getTargetStealthMode(pos, 'sl');
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return mode === 'gapped'
-                    ? `⚠️ ${sign}$${Math.abs(pnl).toFixed(2)}`
-                    : `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'sl', pnl) || `${mode === 'gapped' ? '⚠️ ' : ''}${val}`;
             }
-            const prefix = mode === 'gapped'
-                ? 'SL ⚠️'
-                : (mode === 'hidden'
-                    ? 'SL 🥷'
-                    : (mode === 'armed' ? 'SL 🛡️' : 'SL'));
-            return `${this._getOrderTicketTag(pos)}${prefix} ${sign}$${Math.abs(pnl).toFixed(2)}`;
+            const prefix = mode === 'gapped' ? 'SL ⚠️' : (mode === 'hidden' ? 'SL 🥷' : (mode === 'armed' ? 'SL 🛡️' : 'SL'));
+            return `${this._getOrderTicketTag(pos)}${prefix} ${val}`;
         }
 
         _normalizeDynTf(res) {
@@ -5825,7 +5817,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = price > 0 ? this._estimatePositionPnlAtPrice(pos, price) : 0;
             const sign = pnl > 0.004 ? '+' : '-';
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'dyn', pnl, false, rule) || `${sign}$${Math.abs(pnl).toFixed(2)}`;
             }
             if (isAwaiting && !pend) {
                 const isTpSynced = this._isBrokerTpManagedByDynSl(pos, rule) || Boolean(rule && Number(rule.broker_tp_synced) > 0);
@@ -5928,11 +5920,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (typeof src.priceAxisViews === 'function' && !src._tvHookedPriceAxisViews) {
                     src._tvHookedPriceAxisViews = true;
                     const origPav = src.priceAxisViews;
+                    const mgrPav = this;
                     src.priceAxisViews = function () {
                         if (adapter._tvHideAxisLabel || (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01)) {
                             return [];
                         }
-                        return origPav.apply(this, arguments);
+                        const views = origPav.apply(this, arguments);
+                        return window.TVHoverPriceScale?.patchPriceAxisViews?.(mgrPav, views) || views;
                     };
                 }
                 if (typeof src._setPaneViews === 'function' && !src._tvHookedSetPaneViews) {
@@ -7777,7 +7771,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = this._estimatePositionPnlAtPrice(posLike, price);
             const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
             if (!this._isCardHoveredOrActive(ord && ord.ticket)) {
-                return `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, ord, field, pnl, true) || `${sign}$${Math.abs(pnl).toFixed(2)}`;
             }
             const mode = this._getPendingOrderTargetMode(ord, field);
             const kindLbl = field === 'tp' ? 'TP' : 'SL';
@@ -11062,7 +11056,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     confirmSvg: iconTrashSvg,
                     confirmTitle: isClosePos ? 'Confirm Close Position at Market' : 'Confirm Cancel Order',
                     undoTitle: 'Keep position / Dismiss',
-                    hideUndo: !isErr,
+                    hideUndo: !isErr && !pending.clusterBundle,
                     extraActionHtml: lcActionHtml
                 });
                 applyCardExpandSlot({ isDestructive: true, isErr });
