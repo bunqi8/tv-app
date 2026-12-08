@@ -580,19 +580,31 @@
                 : [curOrd];
             const hps = window.TVHoverPriceScale;
 
-            if (!explicitForceConfirm && hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, prevOrdPx)) {
-                if (typeof hps.queuePendingMarketCrossConfirm === 'function') {
-                    hps.queuePendingMarketCrossConfirm(ui, {
-                        data,
-                        line,
-                        curOrd,
-                        members: membersToMove,
-                        prevPrice: prevOrdPx,
-                        nextPrice: p,
-                        decimals: dec
-                    });
-                    return;
-                }
+            const isMktCross = Boolean(!explicitForceConfirm && hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, prevOrdPx));
+            if (membersToMove.length > 1 && !explicitForceConfirm && hps && typeof hps.queuePendingBatchMoveConfirm === 'function') {
+                hps.queuePendingBatchMoveConfirm(ui, {
+                    data,
+                    line,
+                    curOrd,
+                    members: membersToMove,
+                    prevPrice: prevOrdPx,
+                    nextPrice: p,
+                    decimals: dec,
+                    isMarketCross: isMktCross
+                });
+                return;
+            }
+            if (isMktCross && hps && typeof hps.queuePendingMarketCrossConfirm === 'function') {
+                hps.queuePendingMarketCrossConfirm(ui, {
+                    data,
+                    line,
+                    curOrd,
+                    members: membersToMove,
+                    prevPrice: prevOrdPx,
+                    nextPrice: p,
+                    decimals: dec
+                });
+                return;
             }
 
             if (membersToMove.length > 1 && hps && typeof hps.batchMovePendingOrders === 'function') {
@@ -606,6 +618,7 @@
                 } else {
                     data.lastPrice = p;
                     if (data.ord) data.ord = { ...curOrd, price: p };
+                    if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending ×${batchRes.okCount} @ ${p.toFixed(dec)}`);
                     ui.syncNativeChartLines();
                 }
             } else if (window.TradingEngine) {
@@ -625,12 +638,14 @@
                         const pxIn = document.getElementById('tv-pend-inline-price');
                         if (pxIn) pxIn.value = p.toFixed(dec);
                     }
+                    if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending #${curOrd.ticket} @ ${p.toFixed(dec)}`);
                     ui.syncNativeChartLines();
                 }
             } else if (window.PaperTrading) {
                 window.PaperTrading.modifyOrder({ ticket: curOrd.ticket, price: p });
                 data.lastPrice = p;
                 if (data.ord) data.ord = { ...curOrd, price: p };
+                if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending #${curOrd.ticket} @ ${p.toFixed(dec)}`);
                 ui.syncNativeChartLines();
             }
             if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
@@ -1034,6 +1049,14 @@
                                 left: 0 !important;
                                 width: 100% !important;
                             }
+                            body.tv-mob-hide-left .layout__area--center > .chart-container,
+                            body.tv-mob-hide-left .chart-container,
+                            body.tv-mob-hide-left .chart-container > .chart-container-border {
+                                left: 0 !important;
+                                width: 100% !important;
+                                max-width: 100% !important;
+                                box-sizing: border-box !important;
+                            }
                             body.tv-mob-hide-right .price-axis,
                             body.tv-mob-hide-right td.price-axis-container,
                             body.tv-mob-hide-right .chart-markup-table.price-axis-container {
@@ -1100,6 +1123,61 @@
                     iframeDoc.head.appendChild(pinSt);
                 }
 
+                const hookRightAxisOptimalWidths = () => {
+                    try {
+                        const w = window.tvWidget;
+                        const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));
+                        const cw = ch && ch._chartWidget;
+                        if (!cw) return null;
+                        const pws = typeof cw.paneWidgets === 'function'
+                            ? (cw.paneWidgets() || [])
+                            : (Array.isArray(cw._paneWidgets)
+                                ? cw._paneWidgets
+                                : (cw._paneWidgets && typeof cw._paneWidgets.value === 'function' ? (cw._paneWidgets.value() || []) : []));
+                        for (let i = 0; i < pws.length; i++) {
+                            const pw = pws[i];
+                            const rhs = pw && (pw._rhsPriceAxisesContainer || (typeof pw.rightPriceAxisesContainer === 'function' ? pw.rightPriceAxisesContainer() : null));
+                            if (rhs && !rhs._tvMobHideHooked) {
+                                rhs._tvMobHideHooked = true;
+                                const origOpt = rhs.optimalWidths;
+                                const origGetW = rhs.getWidth;
+                                if (typeof origOpt === 'function') {
+                                    rhs.optimalWidths = function () {
+                                        const arr = origOpt.apply(this, arguments);
+                                        if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-right')) {
+                                            return Array.isArray(arr) ? arr.map(() => 0) : 0;
+                                        }
+                                        return arr;
+                                    };
+                                }
+                                if (typeof origGetW === 'function') {
+                                    rhs.getWidth = function () {
+                                        if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-right')) return 0;
+                                        return origGetW.apply(this, arguments);
+                                    };
+                                }
+                            }
+                        }
+                        if (cw && !cw._tvMobWidthHooked && typeof cw._width === 'function') {
+                            cw._tvMobWidthHooked = true;
+                            const origWidthFn = cw._width;
+                            cw._width = function () {
+                                if (iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-left') && isMobileOrTouchEnv()) {
+                                    const borderEl = iframeDoc.querySelector('.layout__area--center .chart-container-border') || iframeDoc.querySelector('.chart-container-border');
+                                    const contEl = iframeDoc.querySelector('.layout__area--center .chart-container') || iframeDoc.querySelector('.chart-container');
+                                    const wEl = borderEl || contEl;
+                                    const liveW = wEl ? Math.floor(wEl.clientWidth || 0) : 0;
+                                    if (liveW >= 160) return liveW;
+                                }
+                                return origWidthFn.apply(this, arguments);
+                            };
+                        }
+                        return { w, cw };
+                    } catch (_) {
+                        return null;
+                    }
+                };
+
                 const syncPinLayoutMetrics = (triggerResize = false) => {
                     try {
                         if (!iframeDoc.body) return;
@@ -1151,17 +1229,66 @@
                             pinR.innerHTML = pinSvg(pinState.rightPinned);
                         }
 
+                        const applyChartContainerWidthSync = (ctx) => {
+                            try {
+                                const cwObj = ctx && ctx.cw;
+                                const cont = iframeDoc.querySelector('.layout__area--center .chart-container') || iframeDoc.querySelector('.chart-container');
+                                const center = iframeDoc.querySelector('.layout__area--center');
+                                const availW = cont ? Math.floor(cont.clientWidth || cont.getBoundingClientRect().width || 0)
+                                    : (center ? Math.floor(center.clientWidth || 0) : 0);
+                                if (cwObj && availW >= 160 && cwObj._options && cwObj._options.width && typeof cwObj._options.width.setValue === 'function') {
+                                    const borderEl = cont ? cont.querySelector('.chart-container-border') : null;
+                                    const targetW = borderEl ? Math.floor(borderEl.clientWidth || availW) : availW;
+                                    const curW = typeof cwObj._options.width.value === 'function' ? cwObj._options.width.value() : 0;
+                                    if (targetW >= 160 && Math.abs(curW - targetW) >= 2) {
+                                        cwObj._options.width.setValue(targetW);
+                                    }
+                                }
+                            } catch (_) {}
+                        };
+
                         if (triggerResize || prevL !== hideLeft || prevR !== hideRight) {
+                            const tvCtx = hookRightAxisOptimalWidths();
                             try {
                                 const iw = iframe.contentWindow;
                                 if (iw) iw.dispatchEvent(new Event('resize'));
                             } catch (_) {}
-                            setTimeout(() => {
-                                syncPlotCenter();
-                                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.syncUniversalOrdersPill === 'function') {
-                                    window.TVHoverPriceScale.syncUniversalOrdersPill(window.TradeUIInstance, iframeDoc);
+                            try {
+                                if (tvCtx && tvCtx.w && typeof tvCtx.w._autoResizeChart === 'function') {
+                                    tvCtx.w._autoResizeChart();
                                 }
-                            }, 30);
+                                applyChartContainerWidthSync(tvCtx);
+                                if (tvCtx && tvCtx.cw && typeof tvCtx.cw.resize === 'function') {
+                                    tvCtx.cw.resize();
+                                }
+                                if (tvCtx && tvCtx.cw && typeof tvCtx.cw._adjustSize === 'function') {
+                                    tvCtx.cw._adjustSize();
+                                }
+                                if (tvCtx && tvCtx.cw && tvCtx.cw._model && typeof tvCtx.cw._model.fullUpdate === 'function') {
+                                    tvCtx.cw._model.fullUpdate();
+                                }
+                            } catch (_) {}
+                            setTimeout(() => {
+                                const tvCtx2 = hookRightAxisOptimalWidths();
+                                applyChartContainerWidthSync(tvCtx2);
+                                try {
+                                    if (tvCtx2 && tvCtx2.cw && typeof tvCtx2.cw.resize === 'function') {
+                                        tvCtx2.cw.resize();
+                                    }
+                                    if (tvCtx2 && tvCtx2.cw && typeof tvCtx2.cw._adjustSize === 'function') {
+                                        tvCtx2.cw._adjustSize();
+                                    }
+                                } catch (_) {}
+                                syncPlotCenter();
+                                if (window.TVHoverPriceScale) {
+                                    if (typeof window.TVHoverPriceScale.syncUniversalOrdersPill === 'function') {
+                                        window.TVHoverPriceScale.syncUniversalOrdersPill(window.TradeUIInstance, iframeDoc);
+                                    }
+                                    if (typeof window.TVHoverPriceScale.refreshOrderGroupHighlight === 'function') {
+                                        window.TVHoverPriceScale.refreshOrderGroupHighlight(window.TradeUIInstance, iframeDoc);
+                                    }
+                                }
+                            }, 35);
                         }
                     } catch (_) {}
                 };
@@ -2493,6 +2620,220 @@
         bindIframeHover();
     }
 
+    function installOrderNotificationUpgrade(attempt = 0) {
+        if (typeof document !== 'undefined' && document.head && !document.getElementById('tv-order-exec-toast-styles')) {
+            const st = document.createElement('style');
+            st.id = 'tv-order-exec-toast-styles';
+            st.textContent = `
+                .tv-nb-exec-pill {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 3px;
+                    height: 17px;
+                    padding: 0 6px;
+                    border-radius: 999px;
+                    font-size: 9.5px;
+                    font-weight: 800;
+                    letter-spacing: 0.4px;
+                    text-transform: uppercase;
+                    flex-shrink: 0;
+                    white-space: nowrap;
+                }
+                .tv-nb-bar[data-tv-exec-kind="executed"] {
+                    border-width: 2px !important;
+                    border-left-width: 6px !important;
+                    background: linear-gradient(135deg, rgba(8,153,129,0.14), rgba(41,98,255,0.08)), #ffffff !important;
+                    box-shadow: 0 6px 20px rgba(8,153,129,0.28), 0 0 0 1px rgba(8,153,129,0.22) !important;
+                }
+                html.theme-dark .tv-nb-bar[data-tv-exec-kind="executed"],
+                body.theme-dark .tv-nb-bar[data-tv-exec-kind="executed"] {
+                    background: linear-gradient(135deg, rgba(8,153,129,0.24), rgba(41,98,255,0.14)), #1e222d !important;
+                }
+                .tv-nb-bar[data-tv-exec-kind="executed"] .tv-nb-exec-pill {
+                    background: #089981;
+                    color: #ffffff;
+                }
+                .tv-nb-bar[data-tv-exec-kind="pending"] {
+                    border-color: #6366f1 !important;
+                    border-left: 5px solid #6366f1 !important;
+                    box-shadow: 0 4px 14px rgba(99,102,241,0.22) !important;
+                }
+                .tv-nb-bar[data-tv-exec-kind="pending"] .tv-nb-exec-pill {
+                    background: rgba(99,102,241,0.16);
+                    color: #4f46e5;
+                    border: 1px solid rgba(99,102,241,0.35);
+                }
+                .tv-nb-bar[data-tv-exec-kind="modified"] .tv-nb-exec-pill {
+                    background: rgba(2,132,199,0.14);
+                    color: #0284c7;
+                    border: 1px solid rgba(2,132,199,0.32);
+                }
+                .tv-nb-bar[data-tv-exec-kind="closed"] .tv-nb-exec-pill {
+                    background: rgba(242,54,69,0.14);
+                    color: #f23645;
+                    border: 1px solid rgba(242,54,69,0.32);
+                }
+            `;
+            document.head.appendChild(st);
+        }
+
+        let lastBeepAt = 0;
+        let lastBeepKind = '';
+        const lastToastByKey = new Map();
+        const playOrderBeep = (execKind = 'modified') => {
+            try {
+                const ui = window.TradeUIInstance;
+                if (ui && ui.settings && ui.settings.soundEnabled === false) return false;
+                const nowMs = Date.now();
+                if (execKind === lastBeepKind && (nowMs - lastBeepAt) < 90) return false;
+                lastBeepAt = nowMs;
+                lastBeepKind = execKind;
+                if (execKind === 'executed' && ui && typeof ui.playExecutionSound === 'function') {
+                    ui.playExecutionSound();
+                    return true;
+                }
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return false;
+                const ctx = new AudioCtx();
+                if (ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume().catch(() => {});
+                const now = ctx.currentTime;
+                const tone = (freq, startOff, dur, gainPeak) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + startOff);
+                    gain.gain.setValueAtTime(gainPeak, now + startOff);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + startOff + dur);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(now + startOff);
+                    osc.stop(now + startOff + dur);
+                };
+                if (execKind === 'executed') {
+                    tone(1318.5, 0, 0.14, 0.12);
+                    tone(1975.5, 0.07, 0.25, 0.15);
+                } else if (execKind === 'pending') {
+                    tone(880, 0, 0.14, 0.11);
+                } else if (execKind === 'closed') {
+                    tone(784, 0, 0.11, 0.10);
+                    tone(587.3, 0.07, 0.16, 0.10);
+                } else {
+                    tone(1046.5, 0, 0.11, 0.09);
+                }
+                return true;
+            } catch (_) {
+                return false;
+            }
+        };
+
+        const inferExecKind = (opts = {}) => {
+            if (opts && opts.execKind) return opts.execKind;
+            const m = String((opts && opts.message) || '').toLowerCase();
+            if (!m) return null;
+            if (/pending|limit armed|buy_limit|sell_limit|buy_stop|sell_stop|merged order|placed|pending order/i.test(m) && !/filled|executed|opened/i.test(m)) return 'pending';
+            if (/filled|executed|1-click|position opened|opened:|merged execution|mkt trigger/i.test(m)) return 'executed';
+            if (/closed|cancelled|canceled|reverse/i.test(m)) return 'closed';
+            if (/sl|tp|modified|dynamic sl|protection updated|target set/i.test(m)) return 'modified';
+            return null;
+        };
+
+        const EXEC_PILL_META = {
+            executed: { label: 'Executed', icon: '⚡' },
+            pending: { label: 'Pending', icon: '◇' },
+            modified: { label: 'Updated', icon: '⚙' },
+            closed: { label: 'Closed', icon: '✕' },
+        };
+
+        if (window.TVNotify && typeof window.TVNotify.show === 'function' && !window.TVNotify._tvExecStyled) {
+            window.TVNotify._tvExecStyled = true;
+            const origShow = window.TVNotify.show;
+            window.TVNotify.show = function (opts = {}) {
+                const execKind = inferExecKind(opts);
+                const key = origShow.apply(this, arguments);
+                if (execKind && key && typeof document !== 'undefined') {
+                    const tktM = String(opts.groupKey || opts.message || '').match(/(\d{3,})/);
+                    const dedupKey = `${tktM ? tktM[1] : (opts.groupKey || 'any')}:${execKind}`;
+                    lastToastByKey.set(dedupKey, Date.now());
+                    const escId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(key) : key;
+                    const bar = document.querySelector(`.tv-nb-bar[data-notice-id="${escId}"]`);
+                    if (bar) {
+                        bar.setAttribute('data-tv-exec-kind', execKind);
+                        const meta = EXEC_PILL_META[execKind];
+                        const msgWrap = bar.querySelector('.tv-nb-msg');
+                        if (meta && msgWrap && !msgWrap.querySelector('.tv-nb-exec-pill')) {
+                            const badge = document.createElement('span');
+                            badge.className = 'tv-nb-exec-pill';
+                            badge.textContent = `${meta.icon} ${meta.label}`;
+                            const txtEl = msgWrap.querySelector('.tv-nb-text');
+                            if (txtEl) msgWrap.insertBefore(badge, txtEl);
+                            else msgWrap.appendChild(badge);
+                        }
+                    }
+                    if (!opts._skipBeep && (Date.now() - lastBeepAt) > 350) {
+                        playOrderBeep(execKind);
+                    }
+                }
+                return key;
+            };
+        }
+
+        const ui = window.TradeUIInstance;
+        const ctor = window.TradeUI;
+        const proto = (ctor && ctor.prototype) || (ui && Object.getPrototypeOf(ui));
+        if (!proto && attempt < 40) {
+            setTimeout(() => installOrderNotificationUpgrade(attempt + 1), 200);
+            return;
+        }
+        if (proto && !proto._tvNotifyLogWrapped) {
+            proto._tvNotifyLogWrapped = true;
+            const origLog = proto.logActivity;
+            const ACTION_KIND = {
+                '1-Click Fill': 'executed',
+                'Exact Limit': 'executed',
+                'Order Submitted': 'executed',
+                'Pending Market Trigger': 'executed',
+                'Merged Execution': 'executed',
+                'Pending Order Placed': 'pending',
+                'Merged Order': 'pending',
+                'Order Modified': 'pending',
+                'Position Modified': 'modified',
+                'Dynamic SL': 'modified',
+                'Batch Target Set': 'modified',
+                'Batch Cluster Clear': 'modified',
+                'Position Closed': 'closed',
+                'Batch Closed': 'closed',
+                'Order Cancelled': 'closed',
+                'Orders Cancelled': 'closed',
+                'Reverse Order': 'closed',
+            };
+            proto.logActivity = function (title, details, ...rest) {
+                const res = origLog ? origLog.call(this, title, details, ...rest) : undefined;
+                let execKind = ACTION_KIND[title] || null;
+                if (title === 'Exact Limit' && /limit|armed|pending/i.test(String(details || '')) && !/filled/i.test(String(details || ''))) {
+                    execKind = 'pending';
+                }
+                if (execKind) {
+                    playOrderBeep(execKind);
+                    const nowMs = Date.now();
+                    const tktM = String(details || '').match(/#(\d+)/);
+                    const dedupKey = `${tktM ? tktM[1] : 'any'}:${execKind}`;
+                    const prevShownAt = lastToastByKey.get(dedupKey) || 0;
+                    const alreadyToasted = (title === '1-Click Fill' || title === 'Exact Limit' || title === 'Order Submitted' || title === 'Pending Order Placed') && (nowMs - prevShownAt) < 400;
+                    if (!alreadyToasted && window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                        const tType = execKind === 'executed' ? 'success' : (execKind === 'closed' ? 'warning' : 'info');
+                        window.FyersAPI.showToast(`${title}: ${details || ''}`.trim(), tType, 4200, {
+                            execKind,
+                            _skipBeep: true,
+                            groupKey: tktM ? `trade:${tktM[1]}` : undefined,
+                        });
+                    }
+                }
+                return res;
+            };
+        }
+        window.TVDraftOrderModes.playOrderBeep = playOrderBeep;
+    }
+
     window.TVDraftOrderModes.isBrokerHiddenFallbackEligible = isBrokerHiddenFallbackEligible;
     window.TVDraftOrderModes.buildHiddenFallbackActionHtml = buildHiddenFallbackActionHtml;
     window.TVDraftOrderModes.formatBrokerRejectAskText = formatBrokerRejectAskText;
@@ -2501,4 +2842,5 @@
     installCleanChartMode();
     installGlobalFullTooltips();
     installQuantityHistoryPicker();
+    installOrderNotificationUpgrade();
 })();

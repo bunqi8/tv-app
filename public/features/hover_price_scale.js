@@ -1224,6 +1224,7 @@
                         sellCount,
                         buyPnl,
                         sellPnl,
+                        totalPnl,
                         buyExec,
                         sellExec,
                         count: g.length,
@@ -1308,6 +1309,11 @@
                 await window.TradingEngine.modifyPosition({ ticket: p.ticket, accountId: p.account_id, [role]: 0 });
             } else if (role === 'dyn' && typeof window.TradingEngine.deleteDynamicSlRule === 'function') {
                 await window.TradingEngine.deleteDynamicSlRule(p.ticket, p.account_id, p.symbol);
+            }
+            if (typeof ui.logActivity === 'function') {
+                const isPendLog = Boolean(mem.isPending || (bundle && bundle.isPending) || (d && d.isPendingOrderData && d.ord && !d.pos));
+                const act = role === 'pos' ? (isPendLog ? 'Order Cancelled' : 'Position Closed') : 'Position Modified';
+                ui.logActivity(act, `#${p.ticket}${role !== 'pos' ? ` ${role.toUpperCase()} Cleared` : ''}`);
             }
             if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
             if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
@@ -2594,8 +2600,8 @@
                 const rowVerb = bundle.role === 'pos' ? (mem.isPending || bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
                 const rightActionHtml = isConfirmingRow
                     ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:center;gap:2px;padding:0 3px;border-left:1px solid ${hairCol};background:${isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)'};flex-shrink:0;">
-                        <button type="button" class="tv-cp-row-no" data-ticket="${rawT}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;">No</button>
                         <button type="button" class="tv-cp-row-yes" data-ticket="${rawT}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;">${rowVerb}</button>
+                        <button type="button" class="tv-cp-row-no" data-ticket="${rawT}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;">No</button>
                     </span>`
                     : `<button type="button" class="tv-cp-x" data-ticket="${rawT}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:${mutedCol};font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">&#10005;</button>`;
                 return `
@@ -2695,8 +2701,8 @@
             const promptLbl = `${closeVerb}${dirLbl || pnlLbl} &#215;${subB.count}?`;
             footer.innerHTML = `
                 <span style="font-size:10px;font-weight:800;color:#f23645;white-space:nowrap;">${promptLbl}</span>
-                <button id="tv-cp-confirm-cancel" type="button" style="height:18px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:transparent;color:${textCol};font-size:10px;font-weight:700;cursor:pointer;">Cancel</button>
                 <button id="tv-cp-confirm-go" type="button" style="height:18px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#ffffff;font-size:10px;font-weight:800;cursor:pointer;">Confirm</button>
+                <button id="tv-cp-confirm-cancel" type="button" style="height:18px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:transparent;color:${textCol};font-size:10px;font-weight:700;cursor:pointer;">Cancel</button>
             `;
             const btnNo = footer.querySelector('#tv-cp-confirm-cancel');
             const btnGo = footer.querySelector('#tv-cp-confirm-go');
@@ -3836,18 +3842,25 @@
         const sQty = `-${mix.sellLots}`;
         const bCnt = mix.buyCount || 0;
         const sCnt = mix.sellCount || 0;
+        const totCnt = mix.count || (bCnt + sCnt);
         const fmtM = (v) => `${Number(v || 0) >= 0 ? '+' : '-'}$${Math.abs(Number(v || 0)).toFixed(2)}`;
         const showBuyPnl = !mix.isPending && (mix.buyExec == null || mix.buyExec > 0);
         const showSellPnl = !mix.isPending && (mix.sellExec == null || mix.sellExec > 0);
+        const totVal = mix.totalPnl != null ? Number(mix.totalPnl) : (Number(mix.buyPnl || 0) + Number(mix.sellPnl || 0));
+        const showTotal = Boolean(showBuyPnl || showSellPnl);
         return {
             bQty,
             sQty,
-            bTitle: `Buy ×${bCnt}`,
-            sTitle: `Sell ×${sCnt}`,
+            bTitle: `×${bCnt}`,
+            sTitle: `×${sCnt}`,
             bPnl: showBuyPnl ? fmtM(mix.buyPnl) : '',
             sPnl: showSellPnl ? fmtM(mix.sellPnl) : '',
             bPnlCol: Number(mix.buyPnl || 0) >= 0 ? '#089981' : '#f23645',
             sPnlCol: Number(mix.sellPnl || 0) >= 0 ? '#089981' : '#f23645',
+            sumCount: `×${totCnt}`,
+            sumPnl: showTotal ? fmtM(totVal) : 'LIMIT',
+            sumPnlCol: showTotal ? (totVal >= 0 ? '#089981' : '#f23645') : '#64748b',
+            showTotal,
         };
     }
 
@@ -3867,48 +3880,72 @@
             ctx.fillRect(xQty, by, qtyW, halfH);
             ctx.fillStyle = '#f23645';
             ctx.fillRect(xQty, by + halfH, qtyW, Math.max(0, bh - halfH));
-            ctx.fillStyle = 'rgba(255,255,255,0.32)';
+            ctx.fillStyle = 'rgba(255,255,255,0.28)';
             ctx.fillRect(xQty + 1, by + halfH - 0.5, Math.max(0, qtyW - 2), 1);
             ctx.restore();
 
             ctx.save();
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.font = `700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+            ctx.font = `700 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
             ctx.fillStyle = '#ffffff';
             ctx.fillText(ml.bQty, xQty + qtyW / 2, row1Cy + 0.5);
             ctx.fillText(ml.sQty, xQty + qtyW / 2, row2Cy + 0.5);
             ctx.restore();
         }
         if (bodyW > 0) {
-            const xPad = isOrder ? (xBody + 3) : (xBody + 7);
-            const rowFont = `700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+            const xPad = isOrder ? (xBody + 4) : (xBody + 6);
+            const cntFont = `700 9.5px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+            const valFont = `700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
+            const sumCntFont = `700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif`;
             const lblBuyCol = isDark ? '#60a5fa' : '#2563eb';
             const lblSellCol = isDark ? '#fb7185' : '#e11d48';
-            const sepCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.11)';
+            const mutedCol = isDark ? '#94a3b8' : '#64748b';
+            const sepCol = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.09)';
 
             ctx.save();
+            ctx.font = valFont;
+            const swCnt = (() => { ctx.font = sumCntFont; return ctx.measureText(ml.sumCount).width; })();
+            ctx.font = valFont;
+            const swPnl = ctx.measureText(ml.sumPnl).width;
+            const sumColW = Math.round(Math.max(swCnt, swPnl) + 12);
+            const rightReserve = (tipW || 0) + sumColW;
+            const midRightX = xBody + Math.max(24, bodyW - rightReserve);
+
             ctx.fillStyle = sepCol;
-            ctx.fillRect(xBody + 2, by + halfH - 0.5, Math.max(0, bodyW - (tipW || 0) - 4), 1);
-            ctx.font = rowFont;
+            ctx.fillRect(xBody + 2, by + halfH - 0.5, Math.max(0, midRightX - xBody - 4), 1);
+            ctx.fillRect(midRightX - 0.5, by + 3, 1, Math.max(0, bh - 6));
+
             ctx.textAlign = 'left';
             ctx.textBaseline = 'middle';
-
+            ctx.font = cntFont;
             ctx.fillStyle = lblBuyCol;
             ctx.fillText(ml.bTitle, xPad, row1Cy + 0.5);
+            const bw1 = ctx.measureText(ml.bTitle).width;
             if (ml.bPnl) {
-                const bw1 = ctx.measureText(ml.bTitle + ' ').width;
+                ctx.font = valFont;
                 ctx.fillStyle = ml.bPnlCol;
-                ctx.fillText(ml.bPnl, xPad + bw1 + 2, row1Cy + 0.5);
+                ctx.fillText(ml.bPnl, xPad + bw1 + 5, row1Cy + 0.5);
             }
 
+            ctx.font = cntFont;
             ctx.fillStyle = lblSellCol;
             ctx.fillText(ml.sTitle, xPad, row2Cy + 0.5);
+            const bw2 = ctx.measureText(ml.sTitle).width;
             if (ml.sPnl) {
-                const bw2 = ctx.measureText(ml.sTitle + ' ').width;
+                ctx.font = valFont;
                 ctx.fillStyle = ml.sPnlCol;
-                ctx.fillText(ml.sPnl, xPad + bw2 + 2, row2Cy + 0.5);
+                ctx.fillText(ml.sPnl, xPad + bw2 + 5, row2Cy + 0.5);
             }
+
+            const sumRightX = xBody + bodyW - (tipW ? tipW + 3 : 6);
+            ctx.textAlign = 'right';
+            ctx.font = sumCntFont;
+            ctx.fillStyle = mutedCol;
+            ctx.fillText(ml.sumCount, sumRightX, row1Cy + 0.5);
+            ctx.font = valFont;
+            ctx.fillStyle = ml.sumPnlCol;
+            ctx.fillText(ml.sumPnl, sumRightX, row2Cy + 0.5);
             ctx.restore();
         }
     }
@@ -3949,9 +3986,12 @@
                 if (la && la._tvMixedBuySell) {
                     const ml = _getMixedCardRowLabels(la._tvMixedBuySell);
                     const f = '700 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
-                    const w1 = measure(c, f, ml.bPnl ? `${ml.bTitle}  ${ml.bPnl}` : ml.bTitle);
-                    const w2 = measure(c, f, ml.sPnl ? `${ml.sTitle}  ${ml.sPnl}` : ml.sTitle);
-                    return Math.round(Math.max(w1, w2) + 16);
+                    const fSub = '700 9px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
+                    const w1 = measure(c, f, ml.bPnl ? `${ml.bTitle} ${ml.bPnl}` : ml.bTitle);
+                    const w2 = measure(c, f, ml.sPnl ? `${ml.sTitle} ${ml.sPnl}` : ml.sTitle);
+                    const midW = Math.max(w1, w2);
+                    const sumW = Math.max(measure(c, fSub, ml.sumCount), measure(c, f, ml.sumPnl)) + 12;
+                    return Math.round(midW + 14 + sumW + (isOrder ? 4 : 0));
                 }
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -5206,8 +5246,8 @@
                     if (btnSellC) btnSellC.onclick = () => execMobClose('sell');
                 } else {
                     footer.innerHTML = `
-                        <button id="tv-mob-cluster-keep" type="button" style="flex:1 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
                         <button id="tv-mob-cluster-confirm" type="button" style="flex:1.4 1 0;min-height:44px;border:none;border-radius:10px;background:#f23645;color:#fff;font-size:13px;font-weight:800;cursor:pointer;touch-action:manipulation;">Confirm &#215;${mobActionBundle.count}</button>
+                        <button id="tv-mob-cluster-keep" type="button" style="flex:1 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:13px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
                     `;
                 }
                 const btnKeep = footer.querySelector('#tv-mob-cluster-keep');
@@ -5327,21 +5367,23 @@
                     const divCol = isDark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.10)';
                     const buyLblCol = isDark ? '#60a5fa' : '#2563eb';
                     const sellLblCol = isDark ? '#fb7185' : '#e11d48';
+                    const lotW = m.isMobileLayout ? '34px' : '40px';
+                    const padSide = m.isMobileLayout ? '4px' : '6px';
                     pill.innerHTML = `
-                        <span style="display:inline-flex;flex-direction:column;font-variant-numeric:tabular-nums;line-height:1.15;">
-                            <span style="display:flex;align-items:center;gap:5px;padding:2px 6px 2px 0;border-bottom:1px solid ${divCol};">
-                                <span style="min-width:44px;padding:1px 6px;background:#2962ff;color:#fff;text-align:center;font-size:10px;border-radius:0 2px 2px 0;">+${bundle.buyLots}</span>
-                                <span style="color:${buyLblCol};font-size:10px;font-weight:800;white-space:nowrap;">Buy &#215;${bundle.buyCount}</span>
-                                ${bundle.buyExec > 0 ? `<span id="tv-uop-buypnl" style="color:${buyPnlCol};font-size:10px;white-space:nowrap;">${buyPnlStr}</span>` : ''}
+                        <span style="display:inline-flex;flex-direction:column;font-variant-numeric:tabular-nums;line-height:1.15;min-width:0;">
+                            <span style="display:flex;align-items:center;gap:4px;padding:2px ${padSide} 2px 0;border-bottom:1px solid ${divCol};">
+                                <span style="min-width:${lotW};padding:1px 4px;background:#2962ff;color:#fff;text-align:center;font-size:${m.isMobileLayout ? '9.5px' : '10px'};border-radius:0 2px 2px 0;">+${bundle.buyLots}</span>
+                                <span style="color:${buyLblCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:800;white-space:nowrap;">&#215;${bundle.buyCount}</span>
+                                ${bundle.buyExec > 0 ? `<span id="tv-uop-buypnl" style="color:${buyPnlCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};white-space:nowrap;">${buyPnlStr}</span>` : ''}
                             </span>
-                            <span style="display:flex;align-items:center;gap:5px;padding:2px 6px 2px 0;">
-                                <span style="min-width:44px;padding:1px 6px;background:#f23645;color:#fff;text-align:center;font-size:10px;border-radius:0 2px 2px 0;">-${bundle.sellLots}</span>
-                                <span style="color:${sellLblCol};font-size:10px;font-weight:800;white-space:nowrap;">Sell &#215;${bundle.sellCount}</span>
-                                ${bundle.sellExec > 0 ? `<span id="tv-uop-sellpnl" style="color:${sellPnlCol};font-size:10px;white-space:nowrap;">${sellPnlStr}</span>` : ''}
+                            <span style="display:flex;align-items:center;gap:4px;padding:2px ${padSide} 2px 0;">
+                                <span style="min-width:${lotW};padding:1px 4px;background:#f23645;color:#fff;text-align:center;font-size:${m.isMobileLayout ? '9.5px' : '10px'};border-radius:0 2px 2px 0;">-${bundle.sellLots}</span>
+                                <span style="color:${sellLblCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:800;white-space:nowrap;">&#215;${bundle.sellCount}</span>
+                                ${bundle.sellExec > 0 ? `<span id="tv-uop-sellpnl" style="color:${sellPnlCol};font-size:${m.isMobileLayout ? '9.5px' : '10px'};white-space:nowrap;">${sellPnlStr}</span>` : ''}
                             </span>
                         </span>
-                        <span style="display:inline-flex;flex-direction:column;justify-content:center;align-items:flex-end;gap:1px;padding:2px 7px;border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.15;">
-                            <span style="display:inline-flex;align-items:center;gap:3px;font-size:10.5px;font-weight:800;"><span>&#215;${bundle.count}</span>${pendBadge}</span>
+                        <span style="display:inline-flex;flex-direction:column;justify-content:center;align-items:flex-end;gap:1px;padding:2px ${m.isMobileLayout ? '5px' : '7px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.15;flex-shrink:0;">
+                            <span style="display:inline-flex;align-items:center;gap:3px;font-size:${m.isMobileLayout ? '9.5px' : '10.5px'};font-weight:800;"><span>&#215;${bundle.count}</span>${pendBadge}</span>
                             ${valHtml}
                         </span>
                     `;
@@ -5934,6 +5976,9 @@
             if (pend) {
                 const aT = pend.actionType;
                 if (aT === 'close_position') mobTitle = `Close Position ${shortT}`;
+                else if (aT === 'pending_batch_move') mobTitle = `Move ${pend.members ? `×${pend.members.length}` : ''} Pending`;
+                else if (aT === 'pending_market_exec') mobTitle = `Execute Pending @ Mkt`;
+                else if (aT === 'reverse_order') mobTitle = `Reverse ${shortT}`;
                 else if (aT === 'cancel_order') mobTitle = `Cancel Order ${shortT}`;
                 else if (aT === 'edit_both') mobTitle = `Edit TP / SL · ${shortT}`;
                 else if (aT === 'edit_pending_order') mobTitle = rawT === '__DRAFT__' ? 'Place Draft Order' : `Edit Order ${shortT}`;
@@ -8150,6 +8195,179 @@
         return { okCount, failMsg };
     }
 
+    function queuePendingBatchMoveConfirm(ui, { data, line, curOrd, members, prevPrice, nextPrice, decimals, isMarketCross = false }) {
+        if (!ui || !curOrd) return false;
+        const list = (Array.isArray(members) && members.length > 0) ? members : [curOrd];
+        const sides = Array.from(new Set(list.map((o) => String((o && (o.type || o.mt5_type)) || 'BUY').toUpperCase().includes('SELL') ? 'SELL' : 'BUY')));
+        const isSameSide = sides.length === 1 && list.length >= 2;
+        const mergeSide = isSameSide ? sides[0] : null;
+        const sym = curOrd.symbol || ui.currentSymbol;
+        const rawSum = list.reduce((s, o) => s + (Number((o && o.lots) || 0)), 0);
+        const sumLots = (typeof ui._snapLotsToSpec === 'function') ? ui._snapLotsToSpec(rawSum, sym) : Number(rawSum.toFixed(4));
+        const key = `pend_batch_move:${curOrd.ticket}:${nextPrice}:${isMarketCross ? 1 : 0}`;
+        if (ui._pendingTargetConfirm && ui._pendingTargetConfirm.key !== key && ui._pendingTargetConfirm.status === 'idle') {
+            ui._dismissTargetConfirmBar({ revert: true });
+        }
+        ui._pendingTargetConfirm = {
+            actionType: 'pending_batch_move',
+            _openedAt: Date.now(),
+            key,
+            ticket: curOrd.ticket,
+            data,
+            ord: curOrd,
+            fallbackPos: ui._asPositionLikeForOrd ? ui._asPositionLikeForOrd(curOrd) : curOrd,
+            lineObj: line || (data && data.line) || null,
+            members: list,
+            isSameSide,
+            mergeSide,
+            sumLots,
+            isMarketCross: Boolean(isMarketCross),
+            batchStep: 'choose',
+            prevPrice: Number(prevPrice || curOrd.price || 0),
+            nextPrice: Number(nextPrice || 0),
+            decimals: decimals || 2,
+            status: 'idle',
+            statusText: '',
+            _onRevert: () => {
+                const rstP = Number(prevPrice || curOrd.price || 0);
+                if (line && rstP > 0) { try { line.setPrice(rstP); } catch (_) {} }
+                if (data && rstP > 0) data.lastPrice = rstP;
+                ui.syncNativeChartLines();
+            },
+        };
+        if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
+        return true;
+    }
+
+    async function executePendingBatchMoveEach(ui, pending) {
+        if (!ui || !pending || pending.status === 'sending') return;
+        if (pending.isMarketCross) {
+            return executePendingMarketCrossConfirm(ui, pending);
+        }
+        const list = Array.isArray(pending.members) ? pending.members : [pending.ord].filter(Boolean);
+        pending.status = 'sending';
+        pending.statusText = `Moving ×${list.length}…`;
+        renderCustomConfirmBar(ui, pending);
+        try {
+            const res = await batchMovePendingOrders(ui, list, pending.nextPrice);
+            if (res.okCount === 0 && res.failMsg) {
+                throw new Error(res.failMsg);
+            }
+            if (pending.data) {
+                pending.data.lastPrice = pending.nextPrice;
+                if (pending.data.ord) pending.data.ord = { ...pending.data.ord, price: pending.nextPrice };
+            }
+            if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending ×${res.okCount} moved @ ${Number(pending.nextPrice).toFixed(pending.decimals || 2)}`);
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
+            pending.status = 'done';
+            pending.statusText = `✓ Moved ×${res.okCount}`;
+            renderCustomConfirmBar(ui, pending);
+            setTimeout(() => {
+                if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar({ revert: false });
+            }, 900);
+        } catch (err) {
+            pending.status = 'error';
+            pending.statusText = String((err && err.message) || err || 'Batch move failed');
+            if (pending.lineObj && pending.prevPrice > 0) {
+                try { pending.lineObj.setPrice(pending.prevPrice); } catch (_) {}
+                if (pending.data) pending.data.lastPrice = pending.prevPrice;
+            }
+            renderCustomConfirmBar(ui, pending);
+        }
+    }
+
+    async function executePendingBatchMerge(ui, pending) {
+        if (!ui || !pending || pending.status === 'sending') return;
+        const list = Array.isArray(pending.members) ? pending.members : [];
+        if (list.length < 2 || !pending.mergeSide) return;
+        pending.status = 'sending';
+        pending.statusText = `Merging ×${list.length} → 1…`;
+        renderCustomConfirmBar(ui, pending);
+        let cancelledCount = 0;
+        let failMsg = '';
+        try {
+            const ord0 = list[0];
+            const sym = (ord0 && ord0.symbol) || ui.currentSymbol;
+            const dec = pending.decimals || (ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2);
+            const targetPx = (ui._roundTargetPrice && ui._roundTargetPrice(pending.nextPrice, sym)) || Number(Number(pending.nextPrice).toFixed(dec));
+            const accId = (ord0 && ord0.account_id) || (window.MT5API && window.MT5API.activeAccountId) || null;
+            const commonNum = (vals) => {
+                const nz = vals.map(Number).filter((v) => v > 0);
+                if (!nz.length) return 0;
+                return nz.every((v) => Math.abs(v - nz[0]) < 1e-6) ? nz[0] : 0;
+            };
+            const tpVal = commonNum(list.map((o) => o && o.tp));
+            const slVal = commonNum(list.map((o) => o && o.sl));
+            const hideTp = tpVal > 0 && list.some((o) => o && o.hide_tp);
+            const hideSl = slVal > 0 && list.some((o) => o && o.hide_sl);
+
+            await _runConcurrentPool(list, 4, async (ord) => {
+                if (!ord || ord.ticket == null) return;
+                if (window.TradingEngine && typeof window.TradingEngine.cancelOrder === 'function') {
+                    const r = await window.TradingEngine.cancelOrder({ ticket: ord.ticket, accountId: ord.account_id || accId });
+                    if (r && r.success === false) { if (!failMsg) failMsg = r.error || 'Cancel failed'; }
+                    else cancelledCount++;
+                } else if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
+                    const r = window.PaperTrading.cancelOrder(ord.ticket);
+                    if (r && r.success === false) { if (!failMsg) failMsg = r.error || 'Cancel failed'; }
+                    else cancelledCount++;
+                }
+            });
+            if (cancelledCount === 0 && failMsg) {
+                throw new Error(failMsg);
+            }
+
+            const isMkt = Boolean(pending.isMarketCross);
+            const kind = (!isMkt && typeof ui._resolveDraftOrderKind === 'function')
+                ? ui._resolveDraftOrderKind(pending.mergeSide, targetPx, pending.lineObj || null, { forcePending: true })
+                : null;
+            const engOrdType = isMkt ? 'market' : ((kind && kind.engineOrderType) || 'exact_limit');
+            let placeRes = null;
+            const payload = {
+                symbol: sym,
+                accountId: accId,
+                type: pending.mergeSide,
+                orderType: engOrdType,
+                exactLimit: !isMkt && engOrdType === 'exact_limit',
+                lots: pending.sumLots,
+                price: isMkt ? 0 : targetPx,
+                tp: tpVal,
+                sl: slVal,
+                hideTp,
+                hideSl,
+                comment: `TV Merge ×${cancelledCount}`,
+            };
+            if (window.TradingEngine && typeof window.TradingEngine.placeOrder === 'function') {
+                placeRes = await window.TradingEngine.placeOrder(payload);
+            } else if (window.PaperTrading && typeof window.PaperTrading.placeOrder === 'function') {
+                placeRes = window.PaperTrading.placeOrder(payload);
+            }
+            if (!placeRes || placeRes.success === false) {
+                throw new Error((placeRes && (placeRes.error || placeRes.detail)) || 'Consolidated order failed');
+            }
+            const tktTag = placeRes.ticket ? ` (#${placeRes.ticket})` : '';
+            if (typeof ui.logActivity === 'function') {
+                ui.logActivity(
+                    isMkt ? 'Merged Execution' : 'Merged Order',
+                    `${pending.mergeSide} ${pending.sumLots} ${sym} (merged ×${cancelledCount}) @ ${isMkt ? 'Mkt' : targetPx.toFixed(dec)}${tktTag}`
+                );
+            }
+            if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
+            pending.status = 'done';
+            pending.statusText = `✓ Merged ×${cancelledCount} → 1`;
+            renderCustomConfirmBar(ui, pending);
+            setTimeout(() => {
+                if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar({ revert: false });
+            }, 1000);
+        } catch (err) {
+            pending.status = 'error';
+            pending.statusText = String((err && err.message) || err || 'Merge failed');
+            renderCustomConfirmBar(ui, pending);
+        }
+    }
+
     function queuePendingMarketCrossConfirm(ui, { data, line, curOrd, members, prevPrice, nextPrice, decimals }) {
         if (!ui || !curOrd) return false;
         const list = (Array.isArray(members) && members.length > 0) ? members : [curOrd];
@@ -8265,7 +8483,7 @@
     }
 
     function renderCustomConfirmBar(ui, pending, renderOpts = {}) {
-        if (!ui || !pending || (pending.actionType !== 'reverse_order' && pending.actionType !== 'mixed_cluster_drag' && pending.actionType !== 'pending_market_exec')) return false;
+        if (!ui || !pending || (pending.actionType !== 'reverse_order' && pending.actionType !== 'mixed_cluster_drag' && pending.actionType !== 'pending_market_exec' && pending.actionType !== 'pending_batch_move')) return false;
         if (ui._hoverProjectionSlot && typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
         prepareClusterForConfirm(ui, pending);
         if (!ui._boundConfirmKeydown && typeof ui._handleTargetConfirmKeydown === 'function') {
@@ -8395,6 +8613,54 @@
             placeInlineOrDock();
             return true;
         }
+        if (pending.actionType === 'pending_batch_move') {
+            if (!(ui.currentBid > 0 || ui.currentAsk > 0) && typeof ui.syncPricesWithChart === 'function') ui.syncPricesWithChart();
+            const n = (Array.isArray(pending.members) && pending.members.length) || 2;
+            const dec = pending.decimals || 2;
+            const pxStr = Number(pending.nextPrice || 0).toFixed(dec);
+            const sideSign = pending.mergeSide === 'SELL' ? '-' : '+';
+            const sideCol = pending.mergeSide === 'SELL' ? '#f23645' : '#2962ff';
+            const cancelToPrev = () => {
+                if (pending.lineObj && pending.prevPrice > 0) {
+                    try { pending.lineObj.setPrice(pending.prevPrice); } catch (_) {}
+                }
+                if (pending.data && pending.prevPrice > 0) {
+                    pending.data.lastPrice = pending.prevPrice;
+                }
+                ui._dismissTargetConfirmBar({ revert: true });
+            };
+            if (pending.batchStep === 'confirm_merge' && pending.isSameSide) {
+                bar.innerHTML = `
+                    <span style="font-weight:800;color:#0d9488;">&#8853; Merge &#215;${n} &#8594; 1 (${sideSign}${pending.sumLots} @ ${pending.isMarketCross ? 'Mkt' : pxStr})?</span>
+                    <button id="tv-pbm-back" type="button" style="${btnSt(mutedCol)}">&#8592;</button>
+                    <button id="tv-pbm-merge-go" type="button" style="${btnSt('#0d9488', true)}">Confirm Merge</button>
+                    <button id="tv-pbm-cancel" type="button" title="Revert" style="${btnSt(mutedCol)}">&#10005;</button>
+                `;
+                bar.querySelector('#tv-pbm-back').onclick = () => { pending.batchStep = 'choose'; renderCustomConfirmBar(ui, pending, renderOpts); };
+                bar.querySelector('#tv-pbm-merge-go').onclick = () => executePendingBatchMerge(ui, pending);
+                bar.querySelector('#tv-pbm-cancel').onclick = cancelToPrev;
+            } else {
+                const hdrTxt = pending.isMarketCross
+                    ? `<span style="font-weight:800;color:#d97706;">&#9889; &#215;${n} @ Mkt (~${pxStr})</span>`
+                    : `<strong style="font-weight:800;color:${txtCol};font-variant-numeric:tabular-nums;">${pxStr}</strong>`;
+                const moveBtnLbl = pending.isMarketCross ? `Exec &#215;${n}` : `Move &#215;${n}`;
+                const mergeBtnHtml = pending.isSameSide
+                    ? `<button id="tv-pbm-merge" type="button" style="${btnSt('#0d9488')}">&#8853; Merge &#8594; 1 (${sideSign}${pending.sumLots})</button>`
+                    : '';
+                bar.innerHTML = `
+                    ${hdrTxt}
+                    <button id="tv-pbm-move" type="button" style="${btnSt(pending.isMarketCross ? '#d97706' : sideCol, true)}">${moveBtnLbl}</button>
+                    ${mergeBtnHtml}
+                    <button id="tv-pbm-cancel" type="button" title="Revert" style="${btnSt(mutedCol)}">&#10005;</button>
+                `;
+                bar.querySelector('#tv-pbm-move').onclick = () => executePendingBatchMoveEach(ui, pending);
+                const mBtn = bar.querySelector('#tv-pbm-merge');
+                if (mBtn) mBtn.onclick = () => { pending.batchStep = 'confirm_merge'; renderCustomConfirmBar(ui, pending, renderOpts); };
+                bar.querySelector('#tv-pbm-cancel').onclick = cancelToPrev;
+            }
+            placeInlineOrDock();
+            return true;
+        }
         return false;
     }
 
@@ -8493,6 +8759,8 @@
         renderCustomConfirmBar,
         isPendingCrossingMarket,
         batchMovePendingOrders,
+        queuePendingBatchMoveConfirm,
+        executePendingBatchMerge,
         queuePendingMarketCrossConfirm,
         executePendingMarketCrossConfirm,
         initClusterDragSession,
