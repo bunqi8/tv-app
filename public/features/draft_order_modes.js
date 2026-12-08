@@ -1169,41 +1169,8 @@
                             td.price-axis-container {
                                 transition: opacity 0.14s ease !important;
                             }
-                            .chart-controls-bar {
-                                padding: 0 4px !important;
-                                box-sizing: border-box !important;
-                                overflow: hidden !important;
-                            }
-                            .chart-controls-bar > div {
-                                display: flex !important;
-                                align-items: center !important;
-                                justify-content: space-between !important;
-                                gap: 4px !important;
-                                width: 100% !important;
-                                overflow-x: auto !important;
-                                overflow-y: hidden !important;
-                                scrollbar-width: none !important;
-                            }
-                            .chart-controls-bar > div::-webkit-scrollbar {
-                                display: none !important;
-                            }
-                            .chart-controls-bar [class*="collapsed-"] {
-                                display: none !important;
-                            }
-                            .chart-controls-bar [class*="dateRangeWrapper-"]:not([class*="collapsed-"]),
-                            .chart-controls-bar [class*="seriesControlWrapper-"]:not([class*="collapsed-"]) {
-                                position: static !important;
-                                inset: auto !important;
-                                display: inline-flex !important;
-                                align-items: center !important;
-                                flex: 0 0 auto !important;
-                            }
-                            .chart-controls-bar [class*="separator-"] {
-                                margin: 0 2px !important;
-                            }
-                            @media (max-width: 480px) {
-                                .chart-controls-bar [data-name="time-zone-menu"],
-                                .chart-controls-bar [class*="timezone-"] {
+                            @media (max-width: 560px) {
+                                .chart-controls-bar [data-name="time-zone-menu"] {
                                     display: none !important;
                                 }
                             }
