@@ -1447,6 +1447,7 @@
             if (!ui.isMouseOverChart && typeof ui._applyChartHoverState === 'function') {
                 ui._hoveredLineTarget = null;
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                 ui._applyChartHoverState(null, null, null, null);
             }
         }, delayMs);
@@ -1940,6 +1941,7 @@
                     ui._hoveredLineTarget = null;
                     hideMobileOrderHud(ui);
                     if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                     if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, iframeDoc, null);
                     return { action: 'clear_hover' };
                 }
@@ -1955,6 +1957,7 @@
                 ui._hoveredLineTarget = null;
                 hideMobileOrderHud(ui);
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                 const alreadyOpenDraft = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === '__DRAFT__' && ui._pendingTargetConfirm.actionType === 'edit_pending_order');
                 if (!alreadyOpenDraft) ui._draftHoverAutoOpened = false;
                 if (typeof ui._applyChartHoverState === 'function') {
@@ -1972,6 +1975,7 @@
                 ui._touchPinnedTicket = ticket;
                 ui._hoveredLineTarget = (projTarget && kind !== 'main') ? projTarget : null;
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                 if (typeof ui._applyChartHoverState === 'function') {
                     ui._applyChartHoverState(ticket, stealthTarget, iframeDoc, adapter);
                 }
@@ -1984,6 +1988,7 @@
             ui._touchPinnedKind = kind;
             hideMobileOrderHud(ui);
             if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
             if (data.pos) {
                 if (kind === 'tp' || kind === 'sl' || kind === 'dyn_sl') {
                     ui._openTargetPriceEditor(data, data.pos, kind, adapter);
@@ -2524,6 +2529,7 @@
             const openKind = (k) => {
                 hideMobileOrderHud(ui);
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                 const mapAd = k === 'tp' ? data.tpLine : (k === 'sl' ? data.slLine : (k === 'dyn_sl' ? data.dynSlLine : (data.posLine || data.line)));
                 if (data.pos) {
                     if (k === 'tp' || k === 'sl' || k === 'dyn_sl') ui._openTargetPriceEditor(data, data.pos, k, mapAd);
@@ -2578,7 +2584,7 @@
             ensureConfirmCardCss();
             _bindMobileVisualViewport(ui);
             const prevStyle = document.getElementById('tv-confirm-mobile-styles');
-            const cssVersion = 'mobcard3';
+            const cssVersion = 'mobcard4';
             if ((!prevStyle || prevStyle.dataset.v !== cssVersion) && document.head) {
                 const st = prevStyle || document.createElement('style');
                 st.id = 'tv-confirm-mobile-styles';
@@ -2599,6 +2605,20 @@
                         overscroll-behavior: contain;
                         -webkit-overflow-scrolling: touch;
                         -webkit-tap-highlight-color: transparent;
+                        transition: opacity 0.14s ease !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed {
+                        padding: 8px 12px !important;
+                        min-height: 36px !important;
+                        overflow: hidden !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed > :not(.tv-mob-sheet-tools) {
+                        display: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact.tv-mob-dragging,
+                    #tv-target-confirm-actions.tv-confirm-compact.tv-mob-dragging {
+                        opacity: 0.14 !important;
+                        pointer-events: none !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact[data-mob-title]::before {
                         content: attr(data-mob-title);
@@ -2607,10 +2627,45 @@
                         font-size: 12px;
                         font-weight: 800;
                         letter-spacing: 0.2px;
-                        padding-bottom: 6px;
+                        padding: 2px 74px 6px 0;
                         margin-bottom: 2px;
                         border-bottom: 1px solid rgba(128,134,148,0.18);
-                        opacity: 0.88;
+                        opacity: 0.9;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed[data-mob-title]::before {
+                        padding-bottom: 0;
+                        margin-bottom: 0;
+                        border-bottom: none;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools {
+                        position: absolute !important;
+                        top: 6px !important;
+                        right: 8px !important;
+                        display: inline-flex !important;
+                        align-items: center !important;
+                        gap: 5px !important;
+                        z-index: 2 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools button {
+                        position: relative !important;
+                        height: 26px !important;
+                        min-height: 26px !important;
+                        min-width: 28px !important;
+                        padding: 0 8px !important;
+                        font-size: 11px !important;
+                        font-weight: 800 !important;
+                        border-radius: 7px !important;
+                        background: rgba(128,134,148,0.14) !important;
+                        color: inherit !important;
+                        display: inline-flex !important;
+                        align-items: center !important;
+                        justify-content: center !important;
+                        touch-action: manipulation;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools button::after {
+                        content: "";
+                        position: absolute;
+                        inset: -8px -4px;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-slot-hide-tag {
                         display: none !important;
@@ -2794,10 +2849,13 @@
             const vw = m.vw;
             bar.classList.remove('tv-confirm-compact');
             bar.classList.remove('tv-confirm-in-card');
+            bar.classList.remove('tv-mob-collapsed');
+            bar.classList.remove('tv-mob-dragging');
             bar.removeAttribute('data-mob-title');
             if (actionsEl) {
                 actionsEl.classList.remove('tv-confirm-compact');
                 actionsEl.classList.remove('tv-confirm-in-card');
+                actionsEl.classList.remove('tv-mob-dragging');
                 actionsEl.removeAttribute('data-mob-solo');
                 actionsEl.removeAttribute('data-mob-title');
                 const strayKeep = actionsEl.querySelector('.tv-mob-keep-btn');
@@ -2818,6 +2876,8 @@
                 && Boolean(ui && ui._pendingTargetConfirm && Number(ui._pendingTargetConfirm._shiftRightPx || 0) > 0)
                 && Boolean(coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight));
             if (hasDesktopSlot || !(vw <= 680 || (rawBarW + rawActW + 20 > vw))) {
+                const strayTools = bar.querySelector('.tv-mob-sheet-tools');
+                if (strayTools) strayTools.remove();
                 return false;
             }
 
@@ -2874,8 +2934,24 @@
                 }
             }
 
+            const isCollapsedMob = Boolean(ui && ui._mobSheetCollapsed && hasBar);
+            const isDragGhost = Boolean(ui && (ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)));
+
+            if (hasBar) {
+                const pxSummary = (pend && Number(pend.nextPrice) > 0) ? ` · ${Number(pend.nextPrice).toFixed(pend.decimals || 2)}` : '';
+                bar.classList.add('tv-confirm-compact');
+                if (isCollapsedMob) {
+                    bar.classList.add('tv-mob-collapsed');
+                    bar.setAttribute('data-mob-title', `${mobTitle}${pxSummary}`);
+                } else {
+                    bar.setAttribute('data-mob-title', mobTitle);
+                }
+                if (isDragGhost) bar.classList.add('tv-mob-dragging');
+            }
+
             if (hasActions) {
                 actionsEl.classList.add('tv-confirm-compact');
+                if (isDragGhost) actionsEl.classList.add('tv-mob-dragging');
                 if (!hasBar) {
                     actionsEl.setAttribute('data-mob-solo', '1');
                     actionsEl.setAttribute('data-mob-title', mobTitle);
@@ -2884,8 +2960,6 @@
                 actionsEl.style.maxWidth = `${cardW}px`;
                 actionsEl.style.left = '50%';
                 actionsEl.style.transform = 'translateX(-50%)';
-                actionsEl.style.top = 'auto';
-                actionsEl.style.bottom = `calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px))`;
                 actionsEl.style.flexDirection = 'row';
                 actionsEl.style.background = dockBg;
                 actionsEl.style.boxShadow = sheetShadow;
@@ -2896,17 +2970,11 @@
                 actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `2.5px solid ${actBorderC}`;
             }
 
-            const actH = hasActions ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().height : 0) || 56) : 0;
-
             if (hasBar) {
-                bar.classList.add('tv-confirm-compact');
-                bar.setAttribute('data-mob-title', mobTitle);
                 bar.style.width = `${cardW}px`;
                 bar.style.maxWidth = `${cardW}px`;
                 bar.style.left = '50%';
                 bar.style.transform = 'translateX(-50%)';
-                bar.style.top = 'auto';
-                bar.style.bottom = `calc(${m.bottomOffset + Math.max(0, actH - 1)}px + env(safe-area-inset-bottom, 0px))`;
                 bar.style.flexDirection = 'row';
                 bar.style.background = dockBg;
                 bar.style.boxShadow = sheetShadow;
@@ -2915,6 +2983,96 @@
                 bar.style.borderRight = `1px solid ${borderC}`;
                 bar.style.borderTop = `2.5px solid ${borderC}`;
                 bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+            }
+
+            const actH = hasActions ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().height : 0) || 56) : 0;
+            const barH = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || (isCollapsedMob ? 36 : 90)) : 0;
+            const totalMobH = barH + actH;
+            const topMin = Math.max(48, (coords && Number.isFinite(coords.minTop)) ? coords.minTop : 48);
+            const manualSide = ui && (ui._mobSheetDockPos === 'top' || ui._mobSheetDockPos === 'bottom') ? ui._mobSheetDockPos : null;
+            let dockTopMob = manualSide === 'top';
+            if (!manualSide && m.kbInset <= 60 && coords && Number.isFinite(coords.boxBottom) && Number.isFinite(coords.boxTop)) {
+                const bottomZoneTop = m.vh - m.bottomOffset - totalMobH;
+                if (coords.boxBottom > bottomZoneTop - 10 && (topMin + totalMobH + 10) < coords.boxTop) {
+                    dockTopMob = true;
+                }
+            }
+
+            if (hasBar) {
+                let tools = bar.querySelector('.tv-mob-sheet-tools');
+                let flipBtn = tools && tools.querySelector('#tv-mob-sheet-flip');
+                let colBtn = tools && tools.querySelector('#tv-mob-sheet-collapse');
+                if (!tools || !flipBtn || !colBtn) {
+                    if (tools) tools.remove();
+                    tools = document.createElement('span');
+                    tools.className = 'tv-mob-sheet-tools';
+                    flipBtn = document.createElement('button');
+                    flipBtn.type = 'button';
+                    flipBtn.id = 'tv-mob-sheet-flip';
+                    colBtn = document.createElement('button');
+                    colBtn.type = 'button';
+                    colBtn.id = 'tv-mob-sheet-collapse';
+                    tools.appendChild(flipBtn);
+                    tools.appendChild(colBtn);
+                    bar.appendChild(tools);
+                }
+                flipBtn.title = dockTopMob ? 'Move sheet to bottom' : 'Move sheet to top';
+                flipBtn.setAttribute('aria-label', flipBtn.title);
+                flipBtn.textContent = dockTopMob ? '↓' : '↑';
+                flipBtn.onclick = (ev) => {
+                    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                    if (!ui) return;
+                    ui._mobSheetDockPos = dockTopMob ? 'bottom' : 'top';
+                    positionCompactConfirmBar(ui, bar, actionsEl, coords, hasActions);
+                };
+                colBtn.title = isCollapsedMob ? 'Expand controls' : 'Minimize to drag chart lines';
+                colBtn.setAttribute('aria-label', colBtn.title);
+                colBtn.textContent = isCollapsedMob ? '▴' : '▾';
+                colBtn.onclick = (ev) => {
+                    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                    if (!ui) return;
+                    ui._mobSheetCollapsed = !ui._mobSheetCollapsed;
+                    positionCompactConfirmBar(ui, bar, actionsEl, coords, hasActions);
+                };
+                if (!bar._tvMobSwipeBound) {
+                    bar._tvMobSwipeBound = true;
+                    let swY = null;
+                    bar.addEventListener('pointerdown', (ev) => {
+                        if (ev && ev.target && !ev.target.closest('input, select, button')) swY = ev.clientY;
+                    }, { passive: true });
+                    bar.addEventListener('pointerup', (ev) => {
+                        if (swY == null || !ev) return;
+                        const dy = ev.clientY - swY;
+                        swY = null;
+                        if (Math.abs(dy) >= 24 && ui && ui._pendingTargetConfirm) {
+                            const wantCol = dockTopMob ? (dy < -24) : (dy > 24);
+                            if (Boolean(ui._mobSheetCollapsed) !== wantCol) {
+                                ui._mobSheetCollapsed = wantCol;
+                                if (typeof ui._positionTargetConfirmBar === 'function') ui._positionTargetConfirmBar(bar, ui._pendingTargetConfirm);
+                            }
+                        }
+                    }, { passive: true });
+                }
+            }
+
+            if (dockTopMob) {
+                if (hasBar) {
+                    bar.style.top = `${topMin}px`;
+                    bar.style.bottom = 'auto';
+                }
+                if (hasActions) {
+                    actionsEl.style.top = hasBar ? `${topMin + Math.max(0, barH - 1)}px` : `${topMin}px`;
+                    actionsEl.style.bottom = 'auto';
+                }
+            } else {
+                if (hasActions) {
+                    actionsEl.style.top = 'auto';
+                    actionsEl.style.bottom = `calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px))`;
+                }
+                if (hasBar) {
+                    bar.style.top = 'auto';
+                    bar.style.bottom = `calc(${m.bottomOffset + Math.max(0, actH - 1)}px + env(safe-area-inset-bottom, 0px))`;
+                }
             }
             return true;
         } catch (_) {
@@ -3539,6 +3697,7 @@
                 ui._hoverProjPinnedTarget = null;
                 ui._hoveredLineTarget = null;
                 if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
                 return true;
             }
             ui._hoverProjPinnedTarget = hit;
@@ -3570,6 +3729,7 @@
                 bar.style.display = 'none';
             }
             if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            hideMobileOrderHud(ui);
         } catch (_) {}
     }
 
@@ -4196,6 +4356,10 @@
 
     function refreshOrderGroupHighlight(ui, iframeDocOverride = null) {
         if (!ui) return;
+        if (!ui._pendingTargetConfirm) {
+            ui._mobSheetDockPos = null;
+            ui._mobSheetCollapsed = false;
+        }
         const entries = ui._getAllChartGroupEntries();
         const multi = ui._getChartGroupCount() > 1;
         const dragActiveTicket = (ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket)
