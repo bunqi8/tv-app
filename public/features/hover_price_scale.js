@@ -1327,7 +1327,10 @@
                     .filter((d) => d.y >= -4 && d.y <= paneH + 4)
                     .map((d) => {
                         const dy = Math.round(d.y - top);
-                        return `<span style="position:absolute;left:-3px;top:${dy - 3}px;width:6px;height:6px;border-radius:50%;background:${d.color};box-shadow:0 0 0 1px ${s.sideColor},0 0 0 2px ${haloBg};"></span>`;
+                        if (d.isEntry) {
+                            return `<span data-marker="entry-dot" style="position:absolute;left:-2.5px;top:${dy - 3}px;width:6px;height:6px;border-radius:50%;background:${d.color};box-shadow:0 0 0 1px ${s.sideColor},0 0 0 2px ${haloBg};"></span>`;
+                        }
+                        return `<span data-marker="target-diamond" style="position:absolute;left:-3px;top:${dy - 3.5}px;width:7px;height:7px;transform:rotate(45deg);background:${haloBg};border:1.5px solid ${d.color};box-shadow:0 0 0 1px ${haloBg};box-sizing:border-box;"></span>`;
                     }).join('');
                 return `<div style="position:absolute;left:${Math.round(x)}px;top:${top}px;width:2px;height:${h}px;opacity:${multiRailOp};">
                     <div style="position:absolute;left:0;top:0;bottom:0;width:${lineW}px;background:${s.sideColor};"></div>
