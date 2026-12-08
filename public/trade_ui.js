@@ -9741,7 +9741,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
             if (coords) {
-                const hPx = `${hasBar ? Math.max(25, coords.lineH || 26) : Math.max(18, Math.round(coords.lineH || 21))}px`;
+                const hPx = `${hasBar ? Math.max(22, Math.min(24, Math.round(coords.lineH || 22))) : Math.max(18, Math.round(coords.lineH || 21))}px`;
                 const isDarkPos = Boolean(this.getTheme && this.getTheme().isDark);
                 const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
                 const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
@@ -9822,7 +9822,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'height', hPx);
                     setIf(actionsEl, 'bottom', 'auto');
                     setIf(actionsEl, 'transform', 'none');
-                    setIf(actionsEl, 'borderRadius', '0px 8px 8px 0px');
+                    setIf(actionsEl, 'borderRadius', '0px 4px 4px 0px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
                     setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
                     setIf(actionsEl, 'flexDirection', 'row-reverse');
@@ -9832,7 +9832,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(bar, 'height', hPx);
                     setIf(bar, 'bottom', 'auto');
                     setIf(bar, 'transform', 'none');
-                    setIf(bar, 'borderRadius', '8px 0px 0px 8px');
+                    setIf(bar, 'borderRadius', '4px 0px 0px 4px');
                     setIf(bar, 'borderRight', 'none');
                     setIf(bar, 'borderLeft', `1px solid ${borderC}`);
                     setIf(bar, 'flexDirection', 'row');
@@ -9848,7 +9848,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (bar.style.transform !== 'none') bar.style.transform = 'none';
                 if (hasActions) {
                     const actLeft = Math.round(coords.left + barW - 1);
-                    bar.style.borderRadius = '8px 0px 0px 8px';
+                    bar.style.borderRadius = '4px 0px 0px 4px';
                     bar.style.borderRight = 'none';
                     bar.style.borderLeft = `1px solid ${borderC}`;
                     bar.style.flexDirection = 'row';
@@ -9857,12 +9857,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     actionsEl.style.height = hPx;
                     actionsEl.style.bottom = 'auto';
                     actionsEl.style.transform = 'none';
-                    actionsEl.style.borderRadius = '0px 8px 8px 0px';
+                    actionsEl.style.borderRadius = '0px 4px 4px 0px';
                     actionsEl.style.borderRight = `1px solid ${actBorderC}`;
                     actionsEl.style.borderLeft = `1px solid ${hairC}`;
                     actionsEl.style.flexDirection = 'row-reverse';
                 } else {
-                    if (bar.style.borderRadius !== '8px') bar.style.borderRadius = '8px';
+                    if (bar.style.borderRadius !== '4px') bar.style.borderRadius = '4px';
                     const flexDir = coords.dockSide === 'right' ? 'row-reverse' : 'row';
                     if (bar.style.flexDirection !== flexDir) bar.style.flexDirection = flexDir;
                     bar.style.borderRight = `1px solid ${borderC}`;
@@ -9880,8 +9880,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'bottom', '52px');
                     setIf(actionsEl, 'left', '50%');
                     setIf(actionsEl, 'transform', 'translateX(-50%)');
-                    setIf(actionsEl, 'height', '26px');
-                    setIf(actionsEl, 'borderRadius', '8px');
+                    setIf(actionsEl, 'height', '24px');
+                    setIf(actionsEl, 'borderRadius', '4px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderCFb}`);
                     setIf(actionsEl, 'borderLeft', `1px solid ${actBorderCFb}`);
                     setIf(actionsEl, 'flexDirection', 'row-reverse');
@@ -9894,8 +9894,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     bar.style.bottom = '52px';
                     bar.style.left = `${startLeft}px`;
                     bar.style.transform = 'none';
-                    bar.style.height = '26px';
-                    bar.style.borderRadius = '8px 0px 0px 8px';
+                    bar.style.height = '22px';
+                    bar.style.borderRadius = '4px 0px 0px 4px';
                     bar.style.borderRight = 'none';
                     bar.style.borderLeft = `1px solid ${borderCFb}`;
                     bar.style.flexDirection = 'row';
@@ -9903,8 +9903,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     actionsEl.style.bottom = '52px';
                     actionsEl.style.left = `${Math.round(startLeft + barW - 1)}px`;
                     actionsEl.style.transform = 'none';
-                    actionsEl.style.height = '26px';
-                    actionsEl.style.borderRadius = '0px 8px 8px 0px';
+                    actionsEl.style.height = '22px';
+                    actionsEl.style.borderRadius = '0px 4px 4px 0px';
                     actionsEl.style.borderRight = `1px solid ${actBorderCFb}`;
                     actionsEl.style.borderLeft = `1px solid ${hairCFb}`;
                     actionsEl.style.flexDirection = 'row-reverse';
@@ -9913,8 +9913,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (bar.style.bottom !== '52px') bar.style.bottom = '52px';
                     if (bar.style.left !== '50%') bar.style.left = '50%';
                     if (bar.style.transform !== 'translateX(-50%)') bar.style.transform = 'translateX(-50%)';
-                    if (bar.style.height !== '26px') bar.style.height = '26px';
-                    if (bar.style.borderRadius !== '8px') bar.style.borderRadius = '8px';
+                    if (bar.style.height !== '22px') bar.style.height = '22px';
+                    if (bar.style.borderRadius !== '4px') bar.style.borderRadius = '4px';
                     if (bar.style.flexDirection !== 'row') bar.style.flexDirection = 'row';
                 }
             }
@@ -10004,17 +10004,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 bar.dataset.borderColor = activeBorderColor;
                 bar.dataset.draftIndKey = '';
             }
-            if (!document.getElementById('tv-confirm-card-css')) {
-                const cardCss = document.createElement('style');
-                cardCss.id = 'tv-confirm-card-css';
-                cardCss.textContent = `
-                    #tv-target-confirm-actions.tv-confirm-card-ui button { transition: background 0.14s ease, color 0.14s ease; }
-                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-apply:hover { background: #f23645 !important; color: #ffffff !important; }
-                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-close-last-close[data-card-tone="sky"]:hover { background: #0284c7 !important; color: #ffffff !important; }
-                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-close-last-close[data-card-tone="amber"]:hover { background: #d97706 !important; color: #ffffff !important; }
-                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-remove-both-sl-btn:hover { background: #f23645 !important; color: #ffffff !important; }
-                `;
-                document.head.appendChild(cardCss);
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.ensureConfirmCardCss === 'function') {
+                window.TVHoverPriceScale.ensureConfirmCardCss();
             }
             actionsEl.onmouseenter = () => {
                 this._hoveringCloseActions = true;
@@ -10038,14 +10029,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             actionsEl.classList.toggle('tv-confirm-card-ui', isCardMatchedClose);
             const cardHairDivider = this._hexWithAlpha(cardMatchColor, isDark ? 0.36 : 0.28);
             const bgColor = isMktConfirm
-                ? (isDark ? 'rgba(43,30,8,0.96)' : 'rgba(255,251,235,0.97)')
-                : (isDark ? 'rgba(30,34,45,0.96)' : 'rgba(255,255,255,0.97)');
+                ? (isDark ? '#2b1e08' : '#fffbeb')
+                : (isDark ? '#1e222d' : '#ffffff');
             const textColor = isDark ? '#d1d4dc' : '#131722';
             const mutedColor = isDark ? '#787b86' : '#6a6d78';
-            const dividerColor = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
+            const dividerColor = this._hexWithAlpha(activeBorderColor, isDark ? 0.30 : 0.22);
             const closeDivider = isCardMatchedClose ? cardHairDivider : dividerColor;
-            const outerBorderColor = this._hexWithAlpha(activeBorderColor, isMktConfirm ? 0.85 : (isDark ? 0.70 : 0.48));
-            const barHeight = 26;
+            const outerBorderColor = isMktConfirm ? '#d97706' : activeBorderColor;
+            const barHeight = 22;
 
             const baseCss = `
                 position: fixed;
@@ -10058,9 +10049,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 height: ${barHeight}px;
                 padding: 0;
                 background: ${bgColor};
-                backdrop-filter: blur(8px);
                 border: 1px solid ${outerBorderColor};
-                box-shadow: ${isMktConfirm ? `0 0 0 1px ${activeBorderColor}, 0 4px 14px rgba(217,119,6,0.28)` : (isDark ? '0 4px 14px rgba(0,0,0,0.42)' : '0 4px 14px rgba(19,23,34,0.10)')};
+                box-shadow: ${isMktConfirm ? `0 0 0 1px ${activeBorderColor}, 0 3px 10px rgba(217,119,6,0.24)` : (isDark ? '0 2px 10px rgba(0,0,0,0.38)' : '0 2px 8px rgba(19,23,34,0.10)')};
                 color: ${textColor};
                 font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
                 font-size: 11px;
@@ -10070,11 +10060,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 box-sizing: border-box;
                 overflow: hidden;
             `;
-            bar.style.cssText = `${baseCss} border-radius: 8px 0 0 8px; padding: 0 5px 0 6px; gap: 4px;`;
+            bar.style.cssText = `${baseCss} border-radius: 4px 0 0 4px; padding: 0 5px 0 6px; gap: 4px;`;
             bar.style.display = 'inline-flex';
             actionsEl.style.cssText = isCardMatchedClose
                 ? `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10050;display:inline-flex;align-items:center;height:21px;padding:0;background:${isDark ? '#1e222d' : '#ffffff'};border:1px solid ${cardMatchColor};border-radius:4px;box-shadow:${isDark ? '0 1px 4px rgba(0,0,0,0.35)' : '0 1px 3px rgba(19,23,34,0.08)'};color:${textColor};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;line-height:1;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;overflow:hidden;`
-                : `${baseCss} border-radius: 0 8px 8px 0;`;
+                : `${baseCss} border-radius: 0 4px 4px 0;`;
             actionsEl.style.display = 'inline-flex';
 
             const applyCardCloseShift = () => {
@@ -10114,9 +10104,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const iconEditSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
             const iconRetrySvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
             const iconStealthSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
-            const pillInStyle = (col, wPx, bg = null) => `width:${wPx}px;height:19px;border:1px solid ${this._hexWithAlpha(col, 0.45)};border-radius:5px;padding:0 5px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;outline:none;background:${bg || (isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc')};color:${textColor};box-sizing:border-box;`;
-            const seedChipStyle = (hasVal, col) => `height:19px;padding:0 5px;border:1px solid ${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.45)};border-radius:5px;background:${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.12)};color:${col};font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;`;
-            const stealthBtnStyle = (on, extra = '') => `height:19px;padding:0 5px;border:1px solid ${on ? 'rgba(13,148,136,0.55)' : dividerColor};border-radius:5px;background:${on ? 'rgba(13,148,136,0.16)' : (isDark ? 'rgba(255,255,255,0.04)' : 'rgba(19,23,34,0.03)')};color:${on ? '#0d9488' : mutedColor};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${on ? '1' : '0.58'};${extra}`;
+            const pillInStyle = (col, wPx, bg = null) => `width:${wPx}px;height:18px;border:1px solid ${this._hexWithAlpha(col, 0.45)};border-radius:4px;padding:0 5px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;outline:none;background:${bg || (isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc')};color:${textColor};box-sizing:border-box;`;
+            const seedChipStyle = (hasVal, col) => `height:18px;padding:0 5px;border:1px solid ${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.45)};border-radius:4px;background:${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.12)};color:${col};font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;`;
+            const stealthBtnStyle = (on, extra = '') => `height:18px;padding:0 5px;border:1px solid ${on ? 'rgba(13,148,136,0.55)' : dividerColor};border-radius:4px;background:${on ? 'rgba(13,148,136,0.16)' : (isDark ? 'rgba(255,255,255,0.04)' : 'rgba(19,23,34,0.03)')};color:${on ? '#0d9488' : mutedColor};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${on ? '1' : '0.68'};${extra}`;
 
             const rawTicketStr = String(pending.ticket || '');
             const shortTicketStr = rawTicketStr.length > 4 ? rawTicketStr.slice(-4) : rawTicketStr;
@@ -10151,10 +10141,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const inlineErrBadge = isErr
                 ? `<span title="${errTitleSafe}" style="display:inline-flex;align-items:center;padding:0 6px;max-width:260px;overflow:hidden;text-overflow:ellipsis;color:#f23645;font-size:10px;font-weight:700;">! ${errDisplayTxt}</span>`
                 : '';
-            const renderActionPair = ({ confirmBg, confirmColor = '#fff', confirmPad = '0 9px', confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
+            const renderActionPair = ({ confirmBg, confirmHoverBg = null, confirmColor = '#fff', confirmPad = '0 9px', confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
                 const editBtnHtml = showEdit
                     ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
                     : '';
+                const effHoverBg = isErr ? '#dc2626' : (confirmHoverBg || confirmBg);
                 const effBg = isErr ? '#f23645' : confirmBg;
                 const effFg = isErr ? '#fff' : confirmColor;
                 const effTitle = isErr ? `Retry with current values (${errTitleSafe})` : confirmTitle;
@@ -10174,7 +10165,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 actionsEl.innerHTML = `
                     ${cancelBtnHtml}
                     ${rejectLinkBtnHtml}${editBtnHtml}${extraActionHtml}${hiddenFallbackBtnHtml}
-                    <button id="tv-target-confirm-apply" type="button" title="${effTitle}" style="cursor:pointer;border:none;height:100%;padding:${confirmPad};background:${effBg};color:${effFg};display:inline-flex;align-items:center;justify-content:center;">${effContent}</button>
+                    <button id="tv-target-confirm-apply" type="button" title="${effTitle}" style="--tv-apply-hover-bg:${effHoverBg};cursor:pointer;border:none;height:100%;padding:${confirmPad};background:${effBg};color:${effFg};display:inline-flex;align-items:center;justify-content:center;">${effContent}</button>
                 `;
                 if (isErr && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.bindHiddenFallbackAction === 'function') {
                     window.TVDraftOrderModes.bindHiddenFallbackAction(this, actionsEl, pending);
@@ -10246,7 +10237,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ${qtyNoteHtml}${errHint}
                 `;
                 renderActionPair({
-                    confirmBg: badgeColor,
+                    confirmBg: this._hexWithAlpha(badgeColor, isDark ? 0.18 : 0.12),
+                    confirmHoverBg: badgeColor,
+                    confirmColor: badgeColor,
                     confirmSvg: iconCheckSvg,
                     confirmTitle: 'Save SL / TP',
                     undoTitle: 'Discard edit (Esc)'
@@ -10424,8 +10417,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ${pending.stagedQtyNote ? `<span style="padding:0 5px;height:18px;display:inline-flex;align-items:center;border-radius:5px;background:${pending.stagedQtyNote.includes('⚠') ? 'rgba(245,158,11,0.18)' : 'rgba(59,130,246,0.14)'};color:${pending.stagedQtyNote.includes('⚠') ? '#f59e0b' : '#60a5fa'};font-size:9.5px;font-weight:800;white-space:nowrap;">${String(pending.stagedQtyNote).replace(/</g, '&lt;')}</span>` : ''}
                     ${errHint}
                 `;
+                const pendBaseC = draftIsMkt ? '#d97706' : (draftIsLastClose ? '#0284c7' : badgeColor);
                 renderActionPair({
-                    confirmBg: draftIsMkt ? '#d97706' : (draftIsLastClose ? '#0284c7' : badgeColor),
+                    confirmBg: isDraftMode ? pendBaseC : this._hexWithAlpha(pendBaseC, isDark ? 0.18 : 0.12),
+                    confirmHoverBg: pendBaseC,
+                    confirmColor: isDraftMode ? '#fff' : pendBaseC,
                     confirmSvg: iconCheckSvg,
                     confirmHtml: confirmDraftHtml,
                     confirmTitle: isDraftMode
@@ -10975,7 +10971,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ${errHint}
                 `;
                 renderActionPair({
-                    confirmBg: badgeColor,
+                    confirmBg: this._hexWithAlpha(badgeColor, isDark ? 0.18 : 0.12),
+                    confirmHoverBg: badgeColor,
+                    confirmColor: badgeColor,
                     confirmSvg: iconCheckSvg,
                     confirmTitle: isDynActive ? 'Apply Dynamic SL' : 'Apply target',
                     undoTitle: 'Discard edit (Esc)'
@@ -11242,9 +11240,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const confirmBtnTitle = isDestructive
                 ? (showHardSlRemovalBtn ? 'Remove Dynamic SL only' : 'Confirm Remove')
                 : (isDynActive ? 'Arm Dynamic SL' : (pending.prevPrice > 0 ? 'Confirm Update' : 'Confirm Set'));
+            const nonDestructCol = marketHintCheck ? '#d97706' : badgeColor;
             renderActionPair({
-                confirmBg: isDestructive ? (isCardMatchedClose ? (isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)') : '#f23645') : (marketHintCheck ? '#d97706' : badgeColor),
-                confirmColor: (isDestructive && isCardMatchedClose) ? '#f23645' : '#fff',
+                confirmBg: isDestructive
+                    ? (isCardMatchedClose ? (isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)') : '#f23645')
+                    : this._hexWithAlpha(nonDestructCol, isDark ? 0.18 : 0.12),
+                confirmHoverBg: isDestructive ? '#f23645' : nonDestructCol,
+                confirmColor: isDestructive ? (isCardMatchedClose ? '#f23645' : '#fff') : nonDestructCol,
                 confirmPad: (isDestructive && isCardMatchedClose) ? '0 7px' : '0 9px',
                 confirmSvg: isDestructive ? iconTrashSvg : iconCheckSvg,
                 confirmTitle: confirmBtnTitle,

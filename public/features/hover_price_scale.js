@@ -213,6 +213,7 @@
                 lastDragPrice: Number(dragPrice),
                 draggedAdapter: draggedAdapter || null,
                 localY: null,
+                prevLocalY: null,
                 rafId: null,
                 psApi,
                 paneHeight,
@@ -236,7 +237,11 @@
                 const iframeDoc = iframe && (iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document));
                 const cv = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
                 const cvRect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
-                if (cvRect) st.localY = clientY - (iframeRect.top + cvRect.top);
+                if (cvRect) {
+                    const nextLocalY = clientY - (iframeRect.top + cvRect.top);
+                    st.prevLocalY = st.localY != null ? st.localY : nextLocalY;
+                    st.localY = nextLocalY;
+                }
             } catch (_) {}
         }
 
@@ -298,36 +303,58 @@
                 if (up > uFitHi - padFrac * fSpan) uFitHi = Math.max(uFitHi, up + padFrac * fSpan);
             }
 
-            const pushTop = uDrag >= uHi - 0.14 * uSpan || (st.localY != null && st.localY <= 54);
-            const pushBot = uDrag <= uLo + 0.14 * uSpan || (st.localY != null && st.localY >= (st.paneHeight - 54));
+            const fitSpan = Math.max(uBaseSpan, uFitHi - uFitLo);
+            const uFitMid = (uFitLo + uFitHi) / 2;
+            const tightPad = Math.max(fitSpan * 0.12, Math.abs(uDrag - uFitMid) * 0.14);
+            const uWantHi = Math.max(uFitHi, uDrag + tightPad);
+            const uWantLo = Math.min(uFitLo, uDrag - tightPad);
 
-            const dragMargin = Math.max(uFitHi - uFitLo, uSpan) * 0.20;
-            const uWantHi = Math.max(uFitHi, uDrag + dragMargin);
-            const uWantLo = Math.min(uFitLo, uDrag - dragMargin);
+            const edgePx = 44;
+            const paneH = Math.max(240, st.paneHeight || 500);
+            const dy = (st.localY != null && st.prevLocalY != null) ? (st.localY - st.prevLocalY) : 0;
+            st.prevLocalY = st.localY;
+
+            const pushTop = st.localY != null
+                ? (st.localY <= edgePx && !(dy > 2))
+                : (uDrag >= uHi - 0.08 * uSpan);
+            const pushBot = st.localY != null
+                ? (st.localY >= (paneH - edgePx) && !(dy < -2))
+                : (uDrag <= uLo + 0.08 * uSpan);
+
+            // Prevent runaway negative / cosmic price ranges (middle-click proportional feel)
+            const maxSpan = fitSpan * 18;
+            const minAllowedLo = st.baselineFrom > 0
+                ? Math.max(st.isLog ? toS(Math.max(1e-6, st.baselineFrom * 0.15)) : Math.max(1e-6, st.baselineFrom * 0.15), uFitLo - fitSpan * 16)
+                : (uFitLo - fitSpan * 16);
+            const maxAllowedHi = st.baselineTo > 0
+                ? Math.min(st.isLog ? toS(st.baselineTo * 4) : (st.baselineTo * 4), uFitHi + fitSpan * 16)
+                : (uFitHi + fitSpan * 16);
 
             let nextLo = uLo;
             let nextHi = uHi;
-            if (pushTop) {
-                const stepTop = Math.max(0.015 * uSpan, (uDrag + 0.24 * uSpan - uHi) * 0.22);
-                nextHi = Math.max(uHi, uHi + stepTop);
-            } else if (uHi > uWantHi + 0.004 * uSpan) {
-                nextHi = uHi + (uWantHi - uHi) * 0.15;
+            if (pushTop && uSpan < maxSpan && uHi < maxAllowedHi) {
+                const depth = st.localY != null ? Math.min(2.2, Math.max(0.08, (edgePx - st.localY) / edgePx)) : 0.45;
+                const stepTop = Math.min(uSpan * 0.016, (0.004 + 0.012 * depth * depth) * Math.max(fitSpan, uSpan * 0.32));
+                nextHi = Math.min(maxAllowedHi, uHi + stepTop);
+            } else if (!pushTop && uHi > uWantHi + 0.003 * uSpan) {
+                nextHi = uHi + (uWantHi - uHi) * 0.08;
             }
-            if (pushBot) {
-                const stepBot = Math.max(0.015 * uSpan, (uLo - (uDrag - 0.24 * uSpan)) * 0.22);
-                nextLo = Math.min(uLo, uLo - stepBot);
-            } else if (uLo < uWantLo - 0.004 * uSpan) {
-                nextLo = uLo + (uWantLo - uLo) * 0.15;
+            if (pushBot && uSpan < maxSpan && uLo > minAllowedLo) {
+                const depth = st.localY != null ? Math.min(2.2, Math.max(0.08, (st.localY - (paneH - edgePx)) / edgePx)) : 0.45;
+                const stepBot = Math.min(uSpan * 0.016, (0.004 + 0.012 * depth * depth) * Math.max(fitSpan, uSpan * 0.32));
+                nextLo = Math.max(minAllowedLo, uLo - stepBot);
+            } else if (!pushBot && uLo < uWantLo - 0.003 * uSpan) {
+                nextLo = uLo + (uWantLo - uLo) * 0.08;
             }
 
             const diff = Math.max(Math.abs(nextHi - uHi), Math.abs(nextLo - uLo));
-            if (diff / uSpan > 0.0008 && nextHi > nextLo) {
+            if (diff / Math.max(1e-9, uSpan) > 0.0006 && nextHi > nextLo) {
                 const outFrom = fromS(nextLo);
                 const outTo = fromS(nextHi);
                 if (Number.isFinite(outFrom) && Number.isFinite(outTo) && outTo > outFrom) {
                     st.psApi.setVisiblePriceRange(inv ? { from: outTo, to: outFrom } : { from: outFrom, to: outTo });
                 }
-                if (pushTop || pushBot || diff / uSpan > 0.002) {
+                if (pushTop || pushBot || diff / uSpan > 0.0012) {
                     st.rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : null;
                     return;
                 }
@@ -848,7 +875,8 @@
             const layoutSide = (sideItems, isLeftSide) => {
                 if (sideItems.length === 0) return;
                 if (isSingleOrderHover) {
-                    // Single hovered/focused order hides all other orders — show its cards at full normal size
+                    // Single hovered/focused order hides all other orders — show full normal font size,
+                    // but preserve any existing staggered X position so the card never jumps away from the cursor
                     for (const it of sideItems) {
                         const prevTier = Number(it.adapter._tvSqueezeTier || 0);
                         if (setCardSqueezeTier(ui, it.adapter, 0)) layoutChanged = true;
@@ -858,6 +886,7 @@
                             it.width = Math.max(50, Math.round(it.width * 1.18));
                         }
                     }
+                    return;
                 } else {
                     const byY = [...sideItems].sort((a, b) => a.y - b.y);
                     for (let i = 0; i < byY.length; i++) {
@@ -1900,11 +1929,74 @@
         }
     }
 
+    function ensureConfirmCardCss() {
+        try {
+            const prevCardCss = document.getElementById('tv-confirm-card-css');
+            const cardCssVer = 'v2';
+            if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
+                const cardCss = prevCardCss || document.createElement('style');
+                cardCss.id = 'tv-confirm-card-css';
+                cardCss.dataset.v = cardCssVer;
+                cardCss.textContent = `
+                    #tv-target-confirm-bar button,
+                    #tv-target-confirm-actions button {
+                        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, opacity 0.12s ease, transform 0.08s ease;
+                        cursor: pointer;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        touch-action: manipulation;
+                    }
+                    #tv-target-confirm-bar button:active,
+                    #tv-target-confirm-actions button:active {
+                        transform: scale(0.94);
+                    }
+                    #tv-target-confirm-bar input,
+                    #tv-target-confirm-bar select {
+                        transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+                    }
+                    #tv-target-confirm-bar input:focus,
+                    #tv-target-confirm-bar select:focus {
+                        box-shadow: 0 0 0 1px currentColor;
+                    }
+                    #tv-target-confirm-bar button:hover {
+                        filter: brightness(0.95);
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-edit:hover,
+                    #tv-target-confirm-actions #tv-target-confirm-cancel:hover {
+                        background: rgba(128,134,148,0.16) !important;
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-apply:hover {
+                        background: var(--tv-apply-hover-bg, #2962ff) !important;
+                        color: #ffffff !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-card-ui #tv-target-confirm-apply:hover {
+                        background: #f23645 !important;
+                        color: #ffffff !important;
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-close-last-close[data-card-tone="sky"]:hover {
+                        background: #0284c7 !important;
+                        color: #ffffff !important;
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-close-last-close[data-card-tone="amber"]:hover {
+                        background: #d97706 !important;
+                        color: #ffffff !important;
+                    }
+                    #tv-target-confirm-actions #tv-remove-both-sl-btn:hover {
+                        background: #f23645 !important;
+                        color: #ffffff !important;
+                    }
+                `;
+                if (!prevCardCss) document.head.appendChild(cardCss);
+            }
+        } catch (_) {}
+    }
+
     function positionCompactConfirmBar(ui, bar, actionsEl, coords, hasActions) {
         try {
             if (!bar) return false;
+            ensureConfirmCardCss();
             const prevStyle = document.getElementById('tv-confirm-mobile-styles');
-            const cssVersion = 'mobdrag1';
+            const cssVersion = 'mobcard2';
             if ((!prevStyle || prevStyle.dataset.v !== cssVersion) && document.head) {
                 const st = prevStyle || document.createElement('style');
                 st.id = 'tv-confirm-mobile-styles';
@@ -1914,7 +2006,7 @@
                         flex-wrap: wrap !important;
                         white-space: normal !important;
                         height: auto !important;
-                        min-height: 32px !important;
+                        min-height: 34px !important;
                         max-height: calc(100vh - 108px) !important;
                         padding: 6px 8px !important;
                         gap: 6px 5px !important;
@@ -1922,25 +2014,35 @@
                         overflow-x: hidden !important;
                         align-content: flex-start !important;
                         overscroll-behavior: contain;
+                        -webkit-overflow-scrolling: touch;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact input {
-                        height: 26px !important;
+                        height: 28px !important;
                         font-size: 12px !important;
                         min-width: 60px !important;
                         max-width: 100% !important;
+                        border-radius: 4px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact select {
-                        height: 26px !important;
-                        font-size: 11px !important;
+                        height: 28px !important;
+                        font-size: 11.5px !important;
                         max-width: 100% !important;
+                        border-radius: 4px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact button {
-                        height: 26px !important;
+                        height: 28px !important;
                         font-size: 11px !important;
+                        border-radius: 4px !important;
                         touch-action: manipulation;
+                        transition: background 0.14s ease, transform 0.08s ease;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact button:active,
+                    #tv-target-confirm-actions.tv-confirm-compact button:active {
+                        transform: scale(0.96) !important;
+                        opacity: 0.9;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact {
-                        height: 34px !important;
+                        height: 36px !important;
                         padding: 0 !important;
                         justify-content: space-between !important;
                         overflow: hidden !important;
@@ -1948,16 +2050,18 @@
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-apply {
                         flex: 1 1 auto !important;
                         height: 100% !important;
-                        font-size: 11.5px !important;
-                        padding: 0 12px !important;
+                        font-size: 12px !important;
+                        padding: 0 14px !important;
                         touch-action: manipulation;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-cancel,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-edit,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-reject-unlink,
+                    #tv-target-confirm-actions.tv-confirm-compact #tv-remove-both-sl-btn,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-close-last-close {
                         height: 100% !important;
-                        padding: 0 12px !important;
+                        padding: 0 13px !important;
+                        font-size: 11.5px !important;
                         touch-action: manipulation;
                     }
                 `;
@@ -1988,7 +2092,10 @@
             const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
             const borderC = (bar.dataset && bar.dataset.borderColor) ? bar.dataset.borderColor : '#d1d4dc';
             const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
-            const cardW = Math.max(240, Math.min(vw - 16, vw <= 680 ? 440 : 520));
+            const btnCount = hasActions ? (actionsEl.querySelectorAll('button').length || 1) : 0;
+            const cardW = hasBar
+                ? Math.max(240, Math.min(vw - 16, vw <= 680 ? 440 : 520))
+                : Math.max(btnCount > 1 ? 180 : 96, Math.min(vw - 24, btnCount > 1 ? 260 : 128));
             const startLeft = Math.max(8, Math.round((vw - cardW) / 2));
 
             if (hasBar) {
@@ -1999,9 +2106,10 @@
                 bar.style.transform = 'none';
                 bar.style.bottom = 'auto';
                 bar.style.flexDirection = 'row';
-                bar.style.borderRadius = hasActions ? '10px 10px 0px 0px' : '10px';
+                bar.style.borderRadius = hasActions ? '6px 6px 0px 0px' : '6px';
                 bar.style.borderLeft = `1px solid ${borderC}`;
                 bar.style.borderRight = `1px solid ${borderC}`;
+                bar.style.borderTop = `1px solid ${borderC}`;
                 bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
             }
 
@@ -2013,14 +2121,15 @@
                 actionsEl.style.transform = 'none';
                 actionsEl.style.bottom = 'auto';
                 actionsEl.style.flexDirection = 'row-reverse';
-                actionsEl.style.borderRadius = hasBar ? '0px 0px 10px 10px' : '10px';
+                actionsEl.style.borderRadius = hasBar ? '0px 0px 6px 6px' : '6px';
                 actionsEl.style.borderLeft = `1px solid ${actBorderC}`;
                 actionsEl.style.borderRight = `1px solid ${actBorderC}`;
+                actionsEl.style.borderBottom = `1px solid ${actBorderC}`;
                 actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `1px solid ${actBorderC}`;
             }
 
             const barH = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().height : 0) || 40) : 0;
-            const actH = hasActions ? 34 : 0;
+            const actH = hasActions ? 36 : 0;
             const totalH = barH + actH;
             const dockEl = window.TVBottomDock && window.TVBottomDock.root;
             const dockH = (dockEl && typeof dockEl.getBoundingClientRect === 'function') ? Math.round(dockEl.getBoundingClientRect().height) : 36;
@@ -2812,6 +2921,7 @@
         clearCloseAutoCancel,
         collectOrderScalePrices,
         handleChartTouchTap,
+        ensureConfirmCardCss,
         positionCompactConfirmBar,
         shouldBlockTouchScroll,
         handleTouchDragStart,
