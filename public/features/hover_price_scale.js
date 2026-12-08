@@ -4158,10 +4158,11 @@
                 this._cache.quantityRight = left + bodyW + qtyW;
                 this._cache.reverseButtonRight = xRev + revW;
 
+                const cleanHideCards = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
                 // Ensure Quantity and Price/PnL pills always stay on top of other order/target horizontal lines
                 const paneHDraw = (target.mediaSize && Number.isFinite(target.mediaSize.height)) ? target.mediaSize.height : 2000;
                 let clippedLines = false;
-                if (mgrDraw && typeof mgrDraw._getAllChartGroupEntries === 'function') {
+                if (!cleanHideCards && mgrDraw && typeof mgrDraw._getAllChartGroupEntries === 'function') {
                     const lineClipRects = [];
                     for (const [, grpData] of mgrDraw._getAllChartGroupEntries()) {
                         if (!grpData || grpData.destroyed) continue;
@@ -4200,6 +4201,22 @@
                 }
                 if (!clippedLines) {
                     drawLinesStyled();
+                }
+                if (cleanHideCards) {
+                    this._cache.left = availW + 100;
+                    this._cache.right = availW + 100;
+                    this._cache.top = -100;
+                    this._cache.bottom = -100;
+                    this._cache._uiQtyLeft = availW + 100;
+                    this._cache._uiQtyRight = availW + 100;
+                    this._cache._uiBodyRight = availW + 100;
+                    this._cache._uiRevLeft = null;
+                    this._cache._uiRevRight = null;
+                    this._cache.bodyRight = availW + 100;
+                    this._cache.quantityRight = availW + 100;
+                    this._cache.reverseButtonRight = availW + 100;
+                    if (scrollAlpha < 1) ctx.restore();
+                    return;
                 }
 
                 if (isOrder) {
@@ -5264,7 +5281,8 @@
             if (!ui) return;
             const bundle = _buildUniversalAllOrdersBundle(ui);
             let pill = document.getElementById('tv-universal-orders-pill');
-            if (!bundle || bundle.count < 1 || ui._pendingTargetConfirm) {
+            const cleanToolHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
+            if (!bundle || bundle.count < 1 || ui._pendingTargetConfirm || cleanToolHide) {
                 if (pill) pill.style.display = 'none';
                 return;
             }
@@ -5457,6 +5475,10 @@
     function syncMobileOrderHud(ui) {
         try {
             if (!ui) return false;
+            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
+                hideMobileOrderHud(ui);
+                return false;
+            }
             const m = _getMobileViewportMetrics(ui);
             const activeT = ui._hoveredOrderTicket ?? ui._touchPinnedTicket;
             const mobCluster = (activeT == null && ui._mobileClusterKey)
@@ -6890,6 +6912,9 @@
             return null;
         };
         const targetPane = getPaneState();
+        if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
+            return null;
+        }
 
         const itemList = [];
         for (const [ticket, data] of entries) {
@@ -7190,6 +7215,14 @@
                     ui._clearOrderHoverDwell();
                     ui._hideLineHoverProjection();
                 }
+                return;
+            }
+            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode()) {
+                ui._hoveredOrderTicket = null;
+                ui._hoveredClusterKey = null;
+                ui._clearOrderHoverDwell();
+                ui._hideLineHoverProjection();
+                hideDesktopClusterPicker(ui);
                 return;
             }
             const autoClosePend = isAutoCancelCloseConfirm(ui);
@@ -7834,9 +7867,17 @@
         const activePendingTicket = (dragActiveTicket != null && ui.nativeOrderLines && ui.nativeOrderLines.has(dragActiveTicket))
             ? dragActiveTicket
             : ((hoverTicket != null && ui.nativeOrderLines && ui.nativeOrderLines.has(hoverTicket)) ? hoverTicket : null);
-        const bracketTicket = activePendingTicket
-            ?? (dragActiveTicket ?? hoverTicket ?? (multi ? focusedTicket : null) ?? (ui._hoveredStealthTarget ? ui._hoveredStealthTarget.ticket : null));
+        const cleanToolHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
+        const bracketTicket = cleanToolHide
+            ? null
+            : (activePendingTicket ?? (dragActiveTicket ?? hoverTicket ?? (multi ? focusedTicket : null) ?? (ui._hoveredStealthTarget ? ui._hoveredStealthTarget.ticket : null)));
         ui._renderOrderGroupBracket(iframeDoc, bracketTicket);
+        if (cleanToolHide) {
+            const pk = document.getElementById('tv-cluster-picker');
+            if (pk) pk.style.display = 'none';
+            const sz = iframeDoc ? iframeDoc.getElementById('tv-hover-safe-zone') : null;
+            if (sz) sz.style.display = 'none';
+        }
         syncClusterSideRail(ui, iframeDoc);
         syncMobileOrderHud(ui);
         syncExpandedClusterBar(ui);
@@ -8814,6 +8855,7 @@
         refreshOrderGroupHighlight,
         buildUniversalAllOrdersBundle: _buildUniversalAllOrdersBundle,
         syncUniversalOrdersPill,
+        redrawVisibleOrderLines: () => _redrawVisibleOrderLines(window.TradeUIInstance),
         resolveTargetGlowMode: _resolveTargetGlowMode,
     };
     try {

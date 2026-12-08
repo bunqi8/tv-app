@@ -748,7 +748,9 @@
                             border-color: rgba(255, 255, 255, 0.16) !important;
                             box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38) !important;
                         }
-                        body.tv-mob-hud-visible #tv-mob-quick-draft-bar {
+                        body.tv-mob-hud-visible #tv-mob-quick-draft-bar,
+                        body.tv-mob-scrolling #tv-mob-quick-draft-bar,
+                        body.tv-mob-scrolling #tv-native-onchart-trade-widget {
                             opacity: 0 !important;
                             visibility: hidden !important;
                             pointer-events: none !important;
@@ -1040,10 +1042,19 @@
                             display: none !important;
                         }
                         @media (max-width: 720px), (pointer: coarse) {
+                            .layout__area--left {
+                                transition: width 0.16s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1) !important;
+                                overflow: hidden !important;
+                            }
                             body.tv-mob-hide-left .layout__area--left {
-                                display: none !important;
                                 width: 0 !important;
                                 min-width: 0 !important;
+                                opacity: 0 !important;
+                                transform: translateX(-14px) !important;
+                                pointer-events: none !important;
+                            }
+                            .layout__area--center {
+                                transition: left 0.16s cubic-bezier(0.22, 1, 0.36, 1), width 0.16s cubic-bezier(0.22, 1, 0.36, 1) !important;
                             }
                             body.tv-mob-hide-left .layout__area--center {
                                 left: 0 !important;
@@ -1070,53 +1081,59 @@
                                 top: 52% !important;
                                 transform: translateY(-50%) !important;
                                 z-index: 26 !important;
-                                width: 18px !important;
-                                height: 34px !important;
+                                width: 15px !important;
+                                height: 28px !important;
                                 padding: 0 !important;
                                 display: inline-flex !important;
                                 align-items: center !important;
                                 justify-content: center !important;
-                                border: 1px solid rgba(120, 123, 134, 0.34) !important;
-                                background: rgba(255, 255, 255, 0.90) !important;
+                                border: 1px solid rgba(19, 23, 34, 0.14) !important;
+                                background: #ffffff !important;
                                 color: #787b86 !important;
                                 cursor: pointer !important;
                                 touch-action: manipulation !important;
-                                backdrop-filter: blur(5px) !important;
-                                -webkit-backdrop-filter: blur(5px) !important;
-                                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14) !important;
-                                transition: left 0.16s ease, right 0.16s ease, opacity 0.16s ease, color 0.16s ease, border-color 0.16s ease !important;
+                                box-shadow: none !important;
+                                transition: left 0.16s cubic-bezier(0.22, 1, 0.36, 1), right 0.16s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease !important;
                             }
                             .chart-widget--themed-dark ~ .tv-mob-pin-btn,
                             body.tv-mob-dark .tv-mob-pin-btn {
-                                background: rgba(30, 34, 45, 0.90) !important;
-                                border-color: rgba(255, 255, 255, 0.18) !important;
+                                background: #1e222d !important;
+                                border-color: rgba(255, 255, 255, 0.16) !important;
                                 color: #94a3b8 !important;
                             }
                             .tv-mob-pin-btn.tv-mob-pin-left {
                                 left: var(--tv-mob-left-pin-x, 52px) !important;
                                 border-left: none !important;
-                                border-radius: 0 7px 7px 0 !important;
+                                border-radius: 0 5px 5px 0 !important;
                             }
                             .tv-mob-pin-btn.tv-mob-pin-right {
                                 right: var(--tv-mob-right-pin-x, 52px) !important;
                                 border-right: none !important;
-                                border-radius: 7px 0 0 7px !important;
+                                border-radius: 5px 0 0 5px !important;
                             }
                             .tv-mob-pin-btn[data-pinned="1"] {
                                 color: #2962ff !important;
-                                border-color: rgba(41, 98, 255, 0.45) !important;
-                                opacity: 0.94 !important;
+                                border-color: rgba(19, 23, 34, 0.16) !important;
+                                opacity: 0.96 !important;
+                            }
+                            body.tv-mob-dark .tv-mob-pin-btn[data-pinned="1"] {
+                                border-color: rgba(255, 255, 255, 0.18) !important;
                             }
                             .tv-mob-pin-btn[data-pinned="0"] {
-                                opacity: 0.72 !important;
+                                opacity: 0.78 !important;
                             }
                             body.tv-mob-hide-left .tv-mob-pin-btn.tv-mob-pin-left {
                                 left: 0px !important;
-                                opacity: 0.52 !important;
+                                opacity: 0.62 !important;
                             }
                             body.tv-mob-hide-right .tv-mob-pin-btn.tv-mob-pin-right {
                                 right: 0px !important;
-                                opacity: 0.52 !important;
+                                opacity: 0.62 !important;
+                            }
+                            body.tv-mob-left-native-collapsed:not(.tv-mob-hide-left) .tv-mob-pin-btn.tv-mob-pin-left {
+                                opacity: 0 !important;
+                                pointer-events: none !important;
+                                transform: translate(-100%, -50%) !important;
                             }
                         }
                     `;
@@ -1187,7 +1204,7 @@
                             : null;
                         iframeDoc.body.classList.toggle('tv-mob-dark', Boolean(uiTheme && uiTheme.isDark));
                         if (!mob) {
-                            iframeDoc.body.classList.remove('tv-mob-hide-left', 'tv-mob-hide-right');
+                            iframeDoc.body.classList.remove('tv-mob-hide-left', 'tv-mob-hide-right', 'tv-mob-left-native-collapsed');
                             return;
                         }
                         const hideLeft = !pinState.leftPinned && pinState.leftHidden;
@@ -1199,8 +1216,22 @@
 
                         const vw = iframeDoc.documentElement ? (iframeDoc.documentElement.clientWidth || 390) : 390;
                         const leftArea = iframeDoc.querySelector('.layout__area--left');
+                        const leftCs = leftArea && iframeDoc.defaultView ? iframeDoc.defaultView.getComputedStyle(leftArea) : null;
                         const leftRect = (!hideLeft && leftArea) ? leftArea.getBoundingClientRect() : null;
-                        const leftEdge = (leftRect && leftRect.width > 4) ? Math.max(0, Math.round(leftRect.right - 1)) : 0;
+                        const leftAreaVisible = Boolean(leftRect && leftRect.width > 8 && (!leftCs || (leftCs.display !== 'none' && leftCs.visibility !== 'hidden' && Number(leftCs.opacity || 1) > 0.05)));
+                        // Also verify inner drawing toolbar isn't collapsed while outer .layout__area--left lingered
+                        let innerToolVisible = leftAreaVisible;
+                        if (leftAreaVisible && leftArea) {
+                            const hasOpenChild = Array.from(leftArea.children || []).some((ch) => {
+                                const r = ch && typeof ch.getBoundingClientRect === 'function' ? ch.getBoundingClientRect() : null;
+                                const cs = r && iframeDoc.defaultView ? iframeDoc.defaultView.getComputedStyle(ch) : null;
+                                return Boolean(r && r.width > 24 && r.height > 60 && (!cs || (cs.display !== 'none' && cs.visibility !== 'hidden')));
+                            });
+                            if (!hasOpenChild) innerToolVisible = false;
+                        }
+                        const nativeLeftCollapsed = !hideLeft && (!leftAreaVisible || !innerToolVisible);
+                        iframeDoc.body.classList.toggle('tv-mob-left-native-collapsed', nativeLeftCollapsed);
+                        const leftEdge = (!hideLeft && leftAreaVisible && innerToolVisible && leftRect) ? Math.max(0, Math.round(leftRect.right - 1)) : 0;
 
                         let rightEdge = 0;
                         if (!hideRight) {
@@ -1231,7 +1262,8 @@
 
                         const applyChartContainerWidthSync = (ctx) => {
                             try {
-                                const cwObj = ctx && ctx.cw;
+                                const cw = ctx && ctx.cw ? ctx.cw : null;
+                                const cwObj = cw;
                                 const cont = iframeDoc.querySelector('.layout__area--center .chart-container') || iframeDoc.querySelector('.chart-container');
                                 const center = iframeDoc.querySelector('.layout__area--center');
                                 const availW = cont ? Math.floor(cont.clientWidth || cont.getBoundingClientRect().width || 0)
@@ -1457,13 +1489,43 @@
                     } catch (_) {}
                 };
 
+                let mobScrolling = false;
+                let mobScrollStopTimer = null;
+                const clearScrollStopTimer = () => {
+                    if (mobScrollStopTimer) {
+                        clearTimeout(mobScrollStopTimer);
+                        mobScrollStopTimer = null;
+                    }
+                };
+                const hideMobHudImmediate = () => {
+                    if (mobHideTimer) {
+                        clearTimeout(mobHideTimer);
+                        mobHideTimer = null;
+                    }
+                    iframeDoc.querySelectorAll('.chart-widget.tv-mob-ctrl-visible').forEach((cwEl) => {
+                        cwEl.classList.remove('tv-mob-ctrl-visible');
+                    });
+                    if (iframeDoc.body) {
+                        iframeDoc.body.classList.remove('tv-mob-hud-visible');
+                        iframeDoc.body.classList.toggle('tv-mob-scrolling', Boolean(mobScrolling));
+                    }
+                };
+
                 const revealAll = (cw) => {
-                    if (iframeDoc.body) iframeDoc.body.classList.add('tv-mob-hud-visible');
+                    if (isMobileOrTouchEnv() && mobScrolling) return;
+                    if (iframeDoc.body) {
+                        iframeDoc.body.classList.remove('tv-mob-scrolling');
+                        iframeDoc.body.classList.add('tv-mob-hud-visible');
+                    }
                     const targetCw = cw || iframeDoc.querySelector('.chart-widget');
                     if (targetCw) targetCw.classList.add('tv-mob-ctrl-visible');
                     syncPlotCenter(targetCw);
                     scheduleHide();
                 };
+                window.TVDraftOrderModes.getMobileHudState = () => ({
+                    visible: Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible')),
+                    scrolling: mobScrolling,
+                });
 
                 const ensureQuickDraftBar = () => {
                     try {
@@ -1543,12 +1605,13 @@
                     }
                     const cw = e.target && e.target.closest ? e.target.closest('.chart-widget') : null;
                     if (isHudOrConfirmTarget(e.target) || (e.target && e.target.closest && e.target.closest('.control-bar-wrapper'))) {
+                        mobScrolling = false;
+                        clearScrollStopTimer();
                         revealAll(cw);
                         return;
                     }
-                    touchDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, cw };
+                    touchDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, cw, moved: false };
                     pinTapCandidate = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-                    if (cw) revealAll(cw);
                 }, true);
 
                 iframeDoc.addEventListener('pointermove', (e) => {
@@ -1564,13 +1627,15 @@
                     }
                     if (touchDrag && e.pointerId === touchDrag.id) {
                         if (Math.hypot(e.clientX - touchDrag.x, e.clientY - touchDrag.y) > 4) {
-                            revealAll(touchDrag.cw || (e.target && e.target.closest ? e.target.closest('.chart-widget') : null));
+                            touchDrag.moved = true;
                             if (pinTapCandidate && pinTapCandidate.id === e.pointerId) pinTapCandidate.moved = true;
+                            if (isMobileOrTouchEnv()) {
+                                mobScrolling = true;
+                                clearScrollStopTimer();
+                                hideMobHudImmediate();
+                            }
                             hideUnpinnedOnScroll();
                         }
-                    } else {
-                        const cw = e.target && e.target.closest ? e.target.closest('.chart-widget') : null;
-                        if (cw) revealAll(cw);
                     }
                 }, true);
 
@@ -1586,11 +1651,13 @@
                         return;
                     }
                     const cw = t && t.closest ? t.closest('.chart-widget') : null;
-                    if (cw || isHudOrConfirmTarget(t)) {
-                        revealAll(cw);
-                        if (cw && !isHudOrConfirmTarget(t)) {
-                            hideUnpinnedOnScroll();
+                    if (cw && !isHudOrConfirmTarget(t)) {
+                        if (isMobileOrTouchEnv()) {
+                            mobScrolling = true;
+                            clearScrollStopTimer();
+                            hideMobHudImmediate();
                         }
+                        hideUnpinnedOnScroll();
                     }
                 }, { passive: true, capture: true });
 
@@ -1607,31 +1674,89 @@
                     }
                     const cw = t && t.closest ? t.closest('.chart-widget') : null;
                     if (cw) {
-                        revealAll(cw);
+                        mobScrolling = true;
+                        hideMobHudImmediate();
                         hideUnpinnedOnScroll();
+                        clearScrollStopTimer();
+                        mobScrollStopTimer = setTimeout(() => {
+                            mobScrollStopTimer = null;
+                            mobScrolling = false;
+                            revealAll(cw);
+                        }, 160);
                     }
                 }, { passive: true, capture: true });
 
+                const finishTouchInteraction = (cw, isTapAction) => {
+                    const wasScrollingTouch = mobScrolling;
+                    clearScrollStopTimer();
+                    mobScrolling = false;
+                    if (wasScrollingTouch || isTapAction) {
+                        if (isTapAction && cw) revealUnpinnedSide('both');
+                        if (cw) revealAll(cw);
+                    }
+                };
+
                 iframeDoc.addEventListener('pointerup', (e) => {
                     if (!e || e.pointerType !== 'touch') return;
+                    const wasTouchDrag = Boolean(touchDrag && e.pointerId === touchDrag.id && touchDrag.moved);
+                    const dragCw = touchDrag && touchDrag.cw ? touchDrag.cw : null;
                     if (touchDrag && e.pointerId === touchDrag.id) touchDrag = null;
                     const wasTap = Boolean(pinTapCandidate && pinTapCandidate.id === e.pointerId && !pinTapCandidate.moved);
                     if (pinTapCandidate && pinTapCandidate.id === e.pointerId) pinTapCandidate = null;
                     if (isQuickDraftTarget(e.target) || isPinBtnTarget(e.target)) return;
-                    const cw = e.target && e.target.closest ? e.target.closest('.chart-widget') : null;
-                    if (wasTap && cw && !isHudOrConfirmTarget(e.target) && !isLeftToolbarTarget(e.target) && !isRightScaleTarget(e.target)) {
-                        revealUnpinnedSide('both');
-                    }
-                    if (cw || isHudOrConfirmTarget(e.target)) {
+                    const cw = dragCw || (e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
+                    if (isHudOrConfirmTarget(e.target)) {
+                        mobScrolling = false;
                         revealAll(cw);
+                        return;
+                    }
+                    if (wasScrollingTouchNeeded(wasTouchDrag) || wasTap) {
+                        finishTouchInteraction(cw, Boolean(wasTap && cw && !isLeftToolbarTarget(e.target) && !isRightScaleTarget(e.target)));
                     }
                 }, true);
+
+                function wasScrollingTouchNeeded(wasMoved) {
+                    return Boolean(wasMoved || mobScrolling);
+                }
+
+                iframeDoc.addEventListener('touchend', (e) => {
+                    if (e && e.touches && e.touches.length > 0) return;
+                    if (!mobScrolling) return;
+                    const cw = (e && e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
+                    finishTouchInteraction(cw, false);
+                }, { passive: true, capture: true });
 
                 iframeDoc.addEventListener('pointercancel', (e) => {
                     if (touchDrag && e && e.pointerId === touchDrag.id) touchDrag = null;
                     if (pinTapCandidate && e && e.pointerId === pinTapCandidate.id) pinTapCandidate = null;
+                    if (mobScrolling) {
+                        const cw = iframeDoc.querySelector('.chart-widget');
+                        finishTouchInteraction(cw, false);
+                    }
                 }, true);
                 try {
+                    const leftElObs = iframeDoc.querySelector('.layout__area--left');
+                    if (leftElObs) {
+                        if (typeof ResizeObserver === 'function') {
+                            const lro = new ResizeObserver(() => syncPinLayoutMetrics(false));
+                            lro.observe(leftElObs);
+                        }
+                        if (typeof MutationObserver === 'function') {
+                            const lmo = new MutationObserver(() => syncPinLayoutMetrics(false));
+                            lmo.observe(leftElObs, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'style'] });
+                        }
+                        leftElObs.addEventListener('click', () => {
+                            setTimeout(() => syncPinLayoutMetrics(false), 30);
+                            setTimeout(() => syncPinLayoutMetrics(false), 180);
+                        }, true);
+                    }
+                    iframeDoc.addEventListener('click', (ev) => {
+                        const t = ev && ev.target;
+                        if (t && t.closest && t.closest('[class*="toggleButton"], [data-name*="toolbar-visibility"], [data-name*="toggle-toolbar"]')) {
+                            setTimeout(() => syncPinLayoutMetrics(false), 30);
+                            setTimeout(() => syncPinLayoutMetrics(false), 180);
+                        }
+                    }, true);
                     window.addEventListener('resize', () => syncPinLayoutMetrics(false), { passive: true });
                 } catch (_) {}
             }
@@ -1678,11 +1803,18 @@
             const st = iframeDoc.createElement('style');
             st.id = 'tv-mobile-clean-lock-styles';
             st.textContent = `
+                body.tv-mob-clean-lock #tv-native-onchart-trade-widget,
+                body.tv-mob-clean-lock.tv-mob-hud-visible #tv-native-onchart-trade-widget,
+                body.tv-mob-clean-lock #tv-mob-quick-draft-bar,
+                body.tv-mob-clean-lock:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar,
+                body.tv-mob-clean-lock #tv-native-chart-tooltip,
+                body.tv-mob-clean-lock #tv-global-ui-tooltip {
+                    opacity: 0 !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
+                    transition: none !important;
+                }
                 @media (max-width: 720px), (pointer: coarse) {
-                    body.tv-mob-clean-lock #tv-native-onchart-trade-widget,
-                    body.tv-mob-clean-lock.tv-mob-hud-visible #tv-native-onchart-trade-widget,
-                    body.tv-mob-clean-lock #tv-mob-quick-draft-bar,
-                    body.tv-mob-clean-lock:not(.tv-mob-hud-visible) #tv-mob-quick-draft-bar,
                     body.tv-mob-clean-lock [data-tv-nonvol="1"],
                     body.tv-mob-clean-lock.tv-mob-hud-visible [data-tv-nonvol="1"],
                     body.tv-mob-clean-lock .tv-mob-nonvol-study,
@@ -1714,6 +1846,20 @@
             `;
             iframeDoc.head.appendChild(st);
         }
+        if (!document.getElementById('tv-parent-clean-lock-styles')) {
+            const pst = document.createElement('style');
+            pst.id = 'tv-parent-clean-lock-styles';
+            pst.textContent = `
+                body.tv-tool-clean-lock #tv-universal-orders-pill,
+                body.tv-tool-clean-lock #tv-cluster-picker,
+                body.tv-tool-clean-lock #tv-mobile-order-hud {
+                    opacity: 0 !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
+                }
+            `;
+            document.head.appendChild(pst);
+        }
 
         const state = {
             crosshairHold: false,
@@ -1743,20 +1889,40 @@
 
         const syncCleanLock = () => {
             const nextActive = Boolean(state.crosshairHold || state.toolActive);
+            const changed = nextActive !== state.active;
             state.active = nextActive;
-            if (!iframeDoc.body) return;
-            if (nextActive) {
-                iframeDoc.body.classList.add('tv-mob-clean-lock');
-                stripRevealedClasses();
-            } else {
-                iframeDoc.body.classList.remove('tv-mob-clean-lock');
+            if (document.body) {
+                document.body.classList.toggle('tv-tool-clean-lock', nextActive);
+            }
+            if (iframeDoc.body) {
+                if (nextActive) {
+                    iframeDoc.body.classList.add('tv-mob-clean-lock');
+                    stripRevealedClasses();
+                } else {
+                    iframeDoc.body.classList.remove('tv-mob-clean-lock');
+                }
+            }
+            if (changed && window.TVHoverPriceScale) {
+                const ui = window.TradeUIInstance;
+                if (nextActive && ui) {
+                    const sz = iframeDoc.getElementById('tv-hover-safe-zone');
+                    if (sz) sz.style.display = 'none';
+                }
+                if (typeof window.TVHoverPriceScale.redrawVisibleOrderLines === 'function') {
+                    window.TVHoverPriceScale.redrawVisibleOrderLines();
+                }
+                if (typeof window.TVHoverPriceScale.refreshOrderGroupHighlight === 'function' && ui) {
+                    window.TVHoverPriceScale.refreshOrderGroupHighlight(ui, iframeDoc);
+                } else if (typeof window.TVHoverPriceScale.syncUniversalOrdersPill === 'function' && ui) {
+                    window.TVHoverPriceScale.syncUniversalOrdersPill(ui, iframeDoc);
+                }
             }
         };
 
         const syncSelectedTool = () => {
             try {
                 const w = window.tvWidget;
-                const ch = w && (typeof w.selectedLineTool === 'function' ? w : (w.activeChart ? w.activeChart() : null));
+                const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));
                 const tool = ch && typeof ch.selectedLineTool === 'function'
                     ? ch.selectedLineTool()
                     : (w && typeof w.selectedLineTool === 'function' ? w.selectedLineTool() : 'cursor');
@@ -2042,6 +2208,12 @@
             if (!node || !node.closest) return null;
             if (node.closest('#tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
                 return null;
+            }
+            if (node.closest('.tv-legend-lot-wrap')) {
+                const pop = doc.getElementById('tv-qty-history-pop');
+                if (pop && pop.style.display !== 'none') return null;
+                const uiCur = window.TradeUIInstance;
+                if (uiCur && getQtyHistoryForSymbol(uiCur, uiCur.currentSymbol).length >= 2) return null;
             }
             const owner = node.closest('[title], [data-tv-orig-title], [data-tooltip], [data-tv-tooltip]');
             if (!owner || !isAllowedTipControl(owner)) return null;
@@ -2438,11 +2610,11 @@
                         flex-direction: column;
                         gap: 4px;
                         padding: 5px 6px;
-                        border-radius: 7px;
-                        border: 1px solid rgba(19, 23, 34, 0.14);
-                        background: #ffffff;
+                        border-radius: 6px;
+                        border: 1px solid rgba(19, 23, 34, 0.12);
+                        background: rgba(255, 255, 255, 0.98);
                         color: #131722;
-                        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+                        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.10);
                         font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
                         box-sizing: border-box;
                         pointer-events: auto;
@@ -2450,36 +2622,43 @@
                     #tv-qty-history-pop[data-theme="dark"] {
                         background: #1e222d;
                         color: #d1d4dc;
-                        border-color: rgba(255, 255, 255, 0.16);
-                        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+                        border-color: rgba(255, 255, 255, 0.14);
+                        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
                     }
                     .tv-qty-hist-hdr {
                         display: flex;
                         align-items: center;
                         justify-content: space-between;
-                        gap: 8px;
+                        gap: 10px;
                         font-size: 9px;
-                        font-weight: 700;
-                        letter-spacing: 0.3px;
-                        text-transform: uppercase;
+                        font-weight: 600;
+                        letter-spacing: 0.25px;
                         color: #787b86;
                         line-height: 1;
+                    }
+                    .tv-qty-hist-hdr-sym {
+                        text-transform: uppercase;
+                        font-weight: 700;
+                    }
+                    .tv-qty-hist-hdr-spec {
+                        opacity: 0.86;
+                        font-variant-numeric: tabular-nums;
                     }
                     .tv-qty-hist-row {
                         display: flex;
                         align-items: center;
-                        gap: 4px;
+                        gap: 3px;
                         flex-wrap: nowrap;
                     }
                     .tv-qty-hist-chip {
-                        height: 21px;
-                        min-width: 28px;
-                        padding: 0 7px;
-                        border-radius: 5px;
-                        border: 1px solid rgba(19, 23, 34, 0.14);
-                        background: rgba(19, 23, 34, 0.04);
+                        height: 20px;
+                        min-width: 26px;
+                        padding: 0 6px;
+                        border-radius: 4px;
+                        border: 1px solid rgba(19, 23, 34, 0.12);
+                        background: rgba(248, 249, 253, 0.9);
                         color: inherit;
-                        font-size: 11px;
+                        font-size: 10.5px;
                         font-weight: 700;
                         font-variant-numeric: tabular-nums;
                         cursor: pointer;
@@ -2490,17 +2669,21 @@
                         transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
                     }
                     #tv-qty-history-pop[data-theme="dark"] .tv-qty-hist-chip {
-                        border-color: rgba(255, 255, 255, 0.16);
-                        background: rgba(255, 255, 255, 0.06);
+                        border-color: rgba(255, 255, 255, 0.12);
+                        background: rgba(255, 255, 255, 0.05);
                     }
                     .tv-qty-hist-chip:hover {
-                        border-color: #2962ff !important;
+                        border-color: rgba(41, 98, 255, 0.55) !important;
                         color: #2962ff !important;
                     }
                     .tv-qty-hist-chip.is-active {
-                        background: #2962ff !important;
-                        border-color: #2962ff !important;
-                        color: #ffffff !important;
+                        background: rgba(41, 98, 255, 0.12) !important;
+                        border-color: rgba(41, 98, 255, 0.48) !important;
+                        color: #2962ff !important;
+                    }
+                    #tv-qty-history-pop[data-theme="dark"] .tv-qty-hist-chip.is-active {
+                        background: rgba(41, 98, 255, 0.22) !important;
+                        color: #60a5fa !important;
                     }
                 `;
                 iframeDoc.head.appendChild(st);
@@ -2535,29 +2718,33 @@
                 if (!wrapEl || !liveUi) return;
                 if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
                 flushPendingQty();
-                if (wrapEl.getAttribute('title')) {
-                    wrapEl.setAttribute('data-tv-orig-title', wrapEl.getAttribute('title'));
-                    wrapEl.removeAttribute('title');
-                }
                 const sym = liveUi.currentSymbol || '';
                 const symShort = _resolveQtySymKey(liveUi, sym) || 'QTY';
                 const curLot = Number(liveUi.lots || 0);
                 let hist = getQtyHistoryForSymbol(liveUi, sym);
-                if (curLot > 0 && hist.length === 0) {
-                    hist = [curLot];
+                if (hist.length < 2) {
+                    hidePop();
+                    return;
                 }
-                if (!hist.length) return;
+                const globalTip = iframeDoc.getElementById('tv-global-ui-tooltip');
+                if (globalTip) globalTip.style.display = 'none';
+                if (wrapEl.getAttribute('title')) {
+                    wrapEl.setAttribute('data-tv-orig-title', wrapEl.getAttribute('title'));
+                    wrapEl.removeAttribute('title');
+                }
 
                 const isDark = Boolean(liveUi.getTheme && liveUi.getTheme().isDark);
                 const pop = ensurePop();
                 pop.setAttribute('data-theme', isDark ? 'dark' : 'light');
                 const fmtLot = (v) => (typeof liveUi._formatLotsDisplay === 'function' ? liveUi._formatLotsDisplay(v, sym) : String(v));
+                const volSpec = typeof liveUi._getSymbolVolumeSpec === 'function' ? liveUi._getSymbolVolumeSpec(sym) : (typeof liveUi.getVolumeSpec === 'function' ? liveUi.getVolumeSpec(sym) : null);
+                const specStr = (volSpec && volSpec.min_lot != null) ? `Min ${volSpec.min_lot} · Step ${volSpec.lot_step}` : '';
                 const chipsHtml = hist.slice(0, 5).map((q) => {
                     const isAct = curLot > 0 && Math.abs(Number(q) - curLot) < 1e-9;
                     return `<button type="button" class="tv-qty-hist-chip${isAct ? ' is-active' : ''}" data-qty="${q}">${fmtLot(q)}</button>`;
                 }).join('');
                 pop.innerHTML = `
-                    <div class="tv-qty-hist-hdr"><span>Last ${hist.length} · ${symShort}</span></div>
+                    <div class="tv-qty-hist-hdr"><span class="tv-qty-hist-hdr-sym">Last ${hist.length} · ${symShort}</span>${specStr ? `<span class="tv-qty-hist-hdr-spec">${specStr}</span>` : ''}</div>
                     <div class="tv-qty-hist-row">${chipsHtml}</div>
                 `;
                 pop.querySelectorAll('.tv-qty-hist-chip').forEach((chip) => {
