@@ -7962,6 +7962,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 };
                 this._syncDynSlConfirmChartLines(this._pendingTargetConfirm);
                 this._renderTargetConfirmBar();
+                if (!(prevPrice > 0) && startPrice > 0 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.sync === 'function') {
+                    window.TVHoverPriceScale.sync(this, curPos.ticket, this._hoveredOrderOrigRect || null);
+                }
                 return;
             }
 
@@ -8973,6 +8976,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 };
                 this._syncDynSlConfirmChartLines(this._pendingTargetConfirm);
                 this._renderTargetConfirmBar();
+                if (!(prevPrice > 0) && startPrice > 0 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.sync === 'function') {
+                    window.TVHoverPriceScale.sync(this, curPos.ticket, this._hoveredOrderOrigRect || null);
+                }
                 return;
             }
 
@@ -9749,17 +9755,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 anchorLine = pending.data.dynSlLine;
             }
             const coords = this._getConfirmBarAnchor(anchorLine, hasBar ? bar : actionsEl, { dock: true, dockGap: hasBar ? 5 : 4, matchCardHeight: !hasBar });
-            if (coords && coords.hidden) {
+            const keepVisibleOffscreen = Boolean((window.innerWidth || 1200) <= 680 || pending.isDraft || pending.mode === 'edit' || pending.mode === 'edit_both' || pending.mode === 'edit_pending_order');
+            if (coords && coords.hidden && !keepVisibleOffscreen) {
                 if (bar.style.visibility !== 'hidden') bar.style.visibility = 'hidden';
                 if (actionsEl && actionsEl.style.visibility !== 'hidden') actionsEl.style.visibility = 'hidden';
                 return;
             }
-            if (hasBar && bar.style.visibility === 'hidden') bar.style.visibility = 'visible';
-            if (actionsEl && actionsEl.style.visibility === 'hidden') actionsEl.style.visibility = 'visible';
-            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionCompactConfirmBar === 'function' && window.TVHoverPriceScale.positionCompactConfirmBar(this, bar, actionsEl, coords, hasActions)) {
+            const effCoords = (coords && coords.hidden) ? null : coords;
+            if (hasBar && bar.style.visibility !== 'visible') bar.style.visibility = 'visible';
+            if (actionsEl && actionsEl.style.visibility !== 'visible') actionsEl.style.visibility = 'visible';
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionCompactConfirmBar === 'function' && window.TVHoverPriceScale.positionCompactConfirmBar(this, bar, actionsEl, effCoords, hasActions)) {
                 return;
             }
-            if (coords && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionDesktopConfirmSlot === 'function' && window.TVHoverPriceScale.positionDesktopConfirmSlot(this, bar, actionsEl, pending, coords, hasBar, hasActions)) {
+            if (effCoords && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionDesktopConfirmSlot === 'function' && window.TVHoverPriceScale.positionDesktopConfirmSlot(this, bar, actionsEl, pending, effCoords, hasBar, hasActions)) {
                 return;
             }
             bar.classList.remove('tv-confirm-in-card');
@@ -9768,9 +9776,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (actionsEl && actionsEl.style.width !== 'auto') actionsEl.style.width = 'auto';
 
             const setIf = (el, prop, val) => { if (el && el.style[prop] !== val) el.style[prop] = val; };
-            if (coords) {
-                setIf(bar, 'top', `${coords.top}px`);
-                setIf(bar, 'left', `${coords.left}px`);
+            if (effCoords) {
+                setIf(bar, 'top', `${effCoords.top}px`);
+                setIf(bar, 'left', `${effCoords.left}px`);
                 setIf(bar, 'bottom', 'auto');
                 setIf(bar, 'transform', 'none');
             } else {
