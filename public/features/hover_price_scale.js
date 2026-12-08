@@ -6180,6 +6180,20 @@
         else el.classList.remove('tv-slot-squeezed');
     }
 
+    function _forceCardRedrawSafe(ui, lineObj) {
+        if (!ui || !lineObj) return;
+        try {
+            const src = lineObj._line;
+            if (src && typeof src.updateAllViewsAndRedraw === 'function') {
+                src.updateAllViewsAndRedraw({
+                    sourceId: typeof src.id === 'function' ? src.id() : '',
+                    type: 'source-changed',
+                });
+            }
+        } catch (_) {}
+        if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(lineObj);
+    }
+
     function applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, opts = {}) {
         if (!ui || !pending || !bar) return false;
         const clearPrevShift = () => {
@@ -6187,7 +6201,7 @@
                 const prevLine = pending._shiftLineObj;
                 pending._shiftRightPx = 0;
                 pending._shiftLineObj = null;
-                ui._forceLineRedraw(prevLine);
+                _forceCardRedrawSafe(ui, prevLine);
             } else {
                 pending._shiftRightPx = 0;
             }
@@ -6233,6 +6247,8 @@
                 actionsEl.classList.add('tv-confirm-in-card');
                 _applySlotCssVars(actionsEl, sm, useSqueezed);
                 actionsEl.style.width = 'auto';
+                actionsEl.style.minWidth = '0';
+                actionsEl.style.justifyContent = 'center';
             }
             const bW = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().width : 0) || bar.scrollWidth || 0) : 0;
             const aW = (hasAct && actionsEl) ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || actionsEl.scrollWidth || 0) : 0;
@@ -6267,7 +6283,7 @@
             actionsEl.style.width = prevActW;
         }
 
-        const needW = (!hasBar && hasAct) ? Math.max(30, meas.rawTotal) : meas.rawTotal;
+        const needW = (!hasBar && hasAct) ? Math.max(24, meas.aW) : meas.rawTotal;
         if (!(needW > 0) || needW > availSlotW) {
             clearPrevShift();
             return false;
@@ -6276,14 +6292,14 @@
             const prevLine = pending._shiftLineObj;
             pending._shiftRightPx = 0;
             pending._shiftLineObj = null;
-            ui._forceLineRedraw(prevLine);
+            _forceCardRedrawSafe(ui, prevLine);
         }
         pending._shiftLineObj = shiftLine;
         pending._shiftRightPx = needW;
         pending._inCardBarW = meas.bW;
         pending._inCardActW = meas.aW;
         pending._inCardSqueezed = useSqueezed;
-        ui._forceLineRedraw(shiftLine);
+        _forceCardRedrawSafe(ui, shiftLine);
         return true;
     }
 
@@ -6393,10 +6409,22 @@
             }
             if (hasActions && actionsEl && !isLeftCard) {
                 const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
+                const targetActW = (Number(pending._inCardActW) > 0)
+                    ? Math.min(slotTotalW, Math.max(24, Math.round(pending._inCardActW)))
+                    : slotTotalW;
+                const actLeft = (slotTotalW > targetActW + 2)
+                    ? Math.round(coords.slotRight - targetActW)
+                    : Math.round(coords.slotLeft);
+                if (slotTotalW > targetActW + 3 && pending._shiftLineObj) {
+                    if (pending._shiftRightPx !== targetActW) {
+                        pending._shiftRightPx = targetActW;
+                    }
+                    _forceCardRedrawSafe(ui, pending._shiftLineObj);
+                }
                 setIf(actionsEl, 'zIndex', '10062');
                 setIf(actionsEl, 'top', cardTop);
-                setIf(actionsEl, 'left', `${Math.round(coords.slotLeft)}px`);
-                setIf(actionsEl, 'width', `${slotTotalW}px`);
+                setIf(actionsEl, 'left', `${actLeft}px`);
+                setIf(actionsEl, 'width', `${targetActW}px`);
                 setIf(actionsEl, 'height', cardH);
                 setIf(actionsEl, 'bottom', 'auto');
                 setIf(actionsEl, 'transform', 'none');
@@ -6405,6 +6433,7 @@
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
+                setIf(actionsEl, 'justifyContent', 'flex-end');
                 setIf(actionsEl, 'flexDirection', actDir === 'row' ? 'row' : 'row');
                 return true;
             }
@@ -6433,7 +6462,12 @@
             const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
             setIf(actionsEl, 'width', 'auto');
             if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
-                const closeBtnEstW = 22;
+                const shiftHm = (pending._shiftLineObj && ui._getLineCanvasHitMetrics) ? ui._getLineCanvasHitMetrics(pending._shiftLineObj) : null;
+                const sc = shiftHm && shiftHm.cache;
+                const revCloseW = (sc && Number.isFinite(sc.right) && Number.isFinite(sc._uiRevLeft))
+                    ? Math.round(sc.right - sc._uiRevLeft)
+                    : 22;
+                const closeBtnEstW = Math.max(20, Math.min(48, revCloseW));
                 const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
                 const actLeft = Math.max(minLeft, Math.round(coords.badgeRight - closeBtnEstW - actW));
                 setIf(actionsEl, 'top', `${actTop}px`);
