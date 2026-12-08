@@ -4563,7 +4563,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _formatPositionBodyText(pos) {
             const cl = this._fmtClusterLabel(pos, 'pos');
             if (cl) return cl;
-            const pnl = Number(pos.profit || 0.0);
+            const pnl = (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.getLivePosPnl === 'function')
+                ? window.TVHoverPriceScale.getLivePosPnl(this, pos)
+                : Number(pos.profit || 0.0);
             const pnlStr = `${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
             if (!this._isCardHoveredOrActive(pos.ticket)) return pnlStr;
             const isEd = this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(pos.ticket);
@@ -9308,15 +9310,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
-            if ((this._hoveredClusterKey || (this._activeClusterSelection && this._activeClusterSelection.bundle)) && !pending.clusterBundle) {
-                this._reopenClusterAfterEdit = {
-                    key: String(this._hoveredClusterKey || this._activeClusterSelection.bundle.key || ''),
-                    ticket: String(pending.ticket || ''),
-                };
-            }
-            this._activeClusterSelection = null;
-            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
-                window.TVHoverPriceScale.hideDesktopClusterPicker(this);
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.prepareClusterForConfirm === 'function') {
+                window.TVHoverPriceScale.prepareClusterForConfirm(this, pending);
+            } else {
+                this._activeClusterSelection = null;
             }
             const bar = document.getElementById('tv-target-confirm-bar');
             const input = bar ? bar.querySelector('#tv-target-price-input') : null;
@@ -9829,15 +9826,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pending = this._pendingTargetConfirm;
             if (!pending) return;
             if (this._hoverProjectionSlot) this._hideLineHoverProjection();
-            if ((this._hoveredClusterKey || (this._activeClusterSelection && this._activeClusterSelection.bundle)) && !pending.clusterBundle) {
-                this._reopenClusterAfterEdit = {
-                    key: String(this._hoveredClusterKey || this._activeClusterSelection.bundle.key || ''),
-                    ticket: String(pending.ticket || ''),
-                };
-            }
-            this._activeClusterSelection = null;
-            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.hideDesktopClusterPicker === 'function') {
-                window.TVHoverPriceScale.hideDesktopClusterPicker(this);
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.prepareClusterForConfirm === 'function') {
+                window.TVHoverPriceScale.prepareClusterForConfirm(this, pending);
+            } else {
+                this._activeClusterSelection = null;
             }
             if (!(renderOpts && renderOpts.skipNotifyPanel) && window.TVBrokerPanel && typeof window.TVBrokerPanel.onChartPendingEditChanged === 'function') {
                 try { window.TVBrokerPanel.onChartPendingEditChanged(pending); } catch (_) {}
@@ -11948,7 +11940,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!posLine) return;
             data.pos = pos;
             const isBuy = pos.type === 'BUY';
-            const pnl = pos.profit || 0.0;
+            const pnl = (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.getLivePosPnl === 'function')
+                ? window.TVHoverPriceScale.getLivePosPnl(this, pos)
+                : (pos.profit || 0.0);
             const bodyText = this._formatPositionBodyText(pos);
 
             if (!data.posConfigured) {
@@ -17883,6 +17877,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this._lastMultiTargetLiveSig = liveSig;
                     this.syncNativeChartLines();
                 }
+            }
+            if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.refreshLiveTickValues === 'function') {
+                window.TVHoverPriceScale.refreshLiveTickValues(this);
             }
         }
 
