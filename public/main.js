@@ -425,6 +425,7 @@ function bootWidget() {
         
         enabled_features: [
             "seconds_resolution",
+            "tick_resolution",
             "study_templates",
             "use_localstorage_for_settings",
             "save_chart_properties_to_local_storage",
@@ -908,7 +909,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209dk6', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209tk1', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
         }, 0);
     };
@@ -1002,18 +1003,18 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm2'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209dk6', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209tk1', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209pa2', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261209rp4', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261209tk1', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
-            window.TVLazyLoadFeature('features/broker_panel.js?v=20261209bp2'),
+            window.TVLazyLoadFeature('features/broker_panel.js?v=20261209tk1'),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {

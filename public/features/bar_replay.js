@@ -22,7 +22,7 @@
         { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec', intervalMs: 10000, batch: 1 }
     ];
 
-    const DEFAULT_SUPPORTED_INTERVALS = ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
+    const DEFAULT_SUPPORTED_INTERVALS = ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
 
     const SVG = {
         headerReplay: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="none" stroke="currentColor" d="M13.5 20V9l-6 5.5 6 5.5zM21.5 20V9l-6 5.5 6 5.5z"></path></svg>',
@@ -54,6 +54,10 @@
         if (s === 'D' || s === '1D') return 86400;
         if (s === 'W' || s === '1W') return 7 * 86400;
         if (s === 'M' || s === '1M') return 30 * 86400;
+        if (s.endsWith('T')) {
+            const t = Math.max(1, parseInt(s, 10) || 1);
+            return Math.min(0.99, t * 0.0005);
+        }
         if (s.endsWith('S')) return Math.max(1, parseInt(s, 10) || 15);
         const mins = parseInt(s, 10);
         return (!isNaN(mins) && mins > 0) ? mins * 60 : 3600;
@@ -65,6 +69,7 @@
         if (s === 'D' || s === '1D') return '1D';
         if (s === 'W' || s === '1W') return '1W';
         if (s === 'M' || s === '1M') return '1M';
+        if (s.endsWith('T')) return `${Math.max(1, parseInt(s, 10) || 1)}T`;
         if (s.endsWith('S')) return `${parseInt(s, 10) || 1}s`;
         const m = parseInt(s, 10);
         if (!isNaN(m) && m >= 60 && m % 60 === 0) return `${m / 60}h`;
@@ -74,6 +79,7 @@
 
     function bucketStartMs(barMs, resolution, anchorOffsetMs = 0) {
         const s = String(resolution || '60').toUpperCase().trim();
+        if (s.endsWith('T')) return Number(barMs);
         if (s === 'D' || s === '1D') {
             const d = new Date(barMs); d.setUTCHours(0, 0, 0, 0); return d.getTime();
         }
@@ -797,7 +803,8 @@
                         const fresh = bars.filter(b => b && Number(b.time) > lastSeen);
                         for (const fb of fresh) this._queue.push(fb);
                         const lastMs = Number(bars[bars.length - 1].time);
-                        this._queueFetchedToSec = Math.max(startSec + 60, Math.floor(lastMs / 1000) + 1);
+                        const minStepSec = resolutionToSec(this.updateInterval !== 'auto' ? this.updateInterval : this.chartRes) < 60 ? 1 : 60;
+                        this._queueFetchedToSec = Math.max(startSec + minStepSec, Math.floor(lastMs / 1000) + 1);
                     } else {
                         const chartStep = resolutionToSec(this.chartRes);
                         this._queueFetchedToSec = Math.min(nowSec, startSec + Math.max(86400 * 3, chartStep * 120));
@@ -864,7 +871,8 @@
                     for (const tf of candidateTfs) {
                         const tfSec = resolutionToSec(tf);
                         if (tfSec > chartSec && tf !== String(this.chartRes)) continue;
-                        const winTo = Math.min(nowSec, fromSec + tfSec * 1200);
+                        const effFetchSec = Math.max(1, tfSec);
+                        const winTo = Math.min(nowSec, fromSec + Math.round(effFetchSec * 1200));
                         try {
                             const rawBars = await window.MT5API.fetchBars(clean, tf, fromSec, winTo, 1500, accId);
                             if (Array.isArray(rawBars) && rawBars.length > 0) {
@@ -878,6 +886,28 @@
                     }
                 }
             }
+
+            // 2b. If '1T'/'<N>T' ticks were chosen offline/without live ticks endpoint, synthesize micro-ticks smoothly from finer OHLC bars
+            const expandBarsToTicks = (srcList) => {
+                if (!String(effTf).toUpperCase().endsWith('T') || String(this.sourceRes || '').toUpperCase().endsWith('T')) return srcList;
+                const spanMs = Math.max(1000, resolutionToSec(this.sourceRes || this.chartRes) * 1000);
+                const tickBars = [];
+                let prevMs = fromSec * 1000;
+                for (const b of srcList) {
+                    const t0 = Number(b.time);
+                    const up = Number(b.close) >= Number(b.open);
+                    const seq = up ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close];
+                    const step = Math.max(1, Math.floor(spanMs / seq.length));
+                    for (let i = 0; i < seq.length; i++) {
+                        const px = Number(seq[i]);
+                        if (!Number.isFinite(px)) continue;
+                        const t = Math.max(prevMs + 1, t0 + i * step);
+                        prevMs = t;
+                        tickBars.push({ time: t, open: px, high: px, low: px, close: px, volume: Math.max(1, Math.round((Number(b.volume || 4)) / seq.length)) });
+                    }
+                }
+                return tickBars;
+            };
 
             // 3. Instant captured future chart bars if fine-TF broker isn't connected (0ms offline playback),
             //    or Datafeed/Fyers historical fetch with per-call bypass token
@@ -906,7 +936,7 @@
                 const rem = this._preloadedFutureChartBars.filter(b => Number(b.time) > fromSec * 1000);
                 if (rem.length > 0) {
                     this.sourceRes = String(this.chartRes);
-                    return rem;
+                    return expandBarsToTicks(rem);
                 }
             }
 
@@ -914,7 +944,7 @@
                 const sub = Array.from(this.subscribers.values())[0];
                 const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
                 const tf = String(this.chartRes || '60');
-                const winTo = Math.min(nowSec, fromSec + resolutionToSec(tf) * 800);
+                const winTo = Math.min(nowSec, fromSec + Math.max(1, resolutionToSec(tf)) * 800);
                 const fetched = await new Promise((resolve) => {
                     const done = (b) => resolve(b || []);
                     window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
@@ -926,7 +956,7 @@
                     const filtered = fetched.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
                     if (filtered.length > 0) {
                         this.sourceRes = tf;
-                        return filtered;
+                        return expandBarsToTicks(filtered);
                     }
                 }
             }

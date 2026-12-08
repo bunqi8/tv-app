@@ -23,6 +23,7 @@
         if (s === 'D' || s === '1D') return 1440;
         if (s === 'W' || s === '1W') return 10080;
         if (s === 'M' || s === '1M') return 43200;
+        if (s.endsWith('T') || s.endsWith('S')) return 0;
         const n = parseInt(s, 10);
         return isNaN(n) ? 1 : n;
     }
@@ -405,6 +406,8 @@
             if (!manifest) return null;
 
             const isDwm = isDailyOrHigher(resolution);
+            const resUp = String(resolution || '').toUpperCase().trim();
+            if (resUp.endsWith('T') || resUp.endsWith('S')) return null;
             const author = manifest._author || ((this.author && this.author !== 'deep776') ? this.author : 'bnq-ii');
             const repoName = this.getRepoName(server, symbol);
 

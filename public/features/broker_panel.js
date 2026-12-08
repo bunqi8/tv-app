@@ -1621,8 +1621,12 @@
             const paperCnt = paperSnap.positions.length + paperSnap.orders.length;
             const paperPnl = Number(paperSnap.unrealizedPnl || 0);
             const pSym = paperSnap.currencySym || '$';
+            const paperEqNum = Number(paperSnap.equity || 0);
+            const paperEqStr = Math.abs(paperEqNum - Math.round(paperEqNum)) < 0.005
+                ? `${pSym}${Math.round(paperEqNum).toLocaleString('en-US')}`
+                : `${pSym}${fmtNum(paperEqNum)}`;
             const paperPnlTxt = Math.abs(paperPnl) >= 0.005 ? ` (${fmtSignedMoney(paperPnl, pSym)})` : '';
-            const paperEqTxt = `${pSym}${fmtNum(paperSnap.equity)}${paperPnlTxt}`;
+            const paperEqTxt = `${paperEqStr}${paperPnlTxt}`;
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
@@ -1642,7 +1646,7 @@
                 closedLiveText: showPaperLive ? paperEqTxt : '',
                 liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : (isTabPaper ? '#8b5cf6' : theme.text),
                 liveTitle: `Paper (${paperSnap.targetAccount?.name || 'Sim'}) · Equity ${paperEqTxt}`,
-                badge: paperCnt > 0 ? String(paperCnt) : (isTabPaper ? 'TAB' : ''),
+                badge: paperCnt > 0 ? String(paperCnt) : '',
                 connected: paperSnap.accounts.length > 0,
                 quickJumps: paperQuickJumps
             });

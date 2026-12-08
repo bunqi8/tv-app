@@ -1049,6 +1049,7 @@
                     this.clearAllNativeChartLines();
                     this.syncNativeChartLines();
                     this.renderHeader();
+                    window.TVBottomDock?.syncActiveTabForAvailability?.();
                     this.updatePrices();
                     this.renderOnChartWidget();
                     this._scheduleDocumentTitleUpdate(true);

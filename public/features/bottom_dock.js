@@ -703,13 +703,18 @@
         }
 
         registerBuiltInTabs() {
+            const icons = {
+                mt5: `<svg width="14" height="14" viewBox="0 0 56 56" xmlns="http://www.w3.org/2000/svg"><rect width="56" height="56" rx="10" fill="#16324F"/><path d="M10 38c3.5-8.5 9-14 14-14 3.5 0 5 2.8 5 6.5 0 4.5-3.2 7.5-7 7.5-2.8 0-4.8-1.5-5.6-3.8" fill="none" stroke="#38BDF8" stroke-width="5.2" stroke-linecap="round"/><path d="M21 20c4-4.5 9.5-7 14.5-5.5 4.2 1.3 6.5 5.4 5.5 10-.9 4-4.4 7-8.8 7-3.2 0-5.4-1.6-6.2-4" fill="none" stroke="#22C55E" stroke-width="5" stroke-linecap="round"/><path d="M28 40c5-1 10-4.5 15-12l3-4.5" fill="none" stroke="#F59E0B" stroke-width="5.2" stroke-linecap="round"/><circle cx="45" cy="21" r="3.5" fill="#FBBF24"/></svg>`,
+                fyers: `<svg width="14" height="14" viewBox="0 0 56 56" xmlns="http://www.w3.org/2000/svg"><rect width="56" height="56" rx="8" fill="#436AF5"/><path d="M27 45V16H8l3.81 5.49h10.75v3.31h-9.25l3.19 4.52h6.06v9.53L27 45ZM30 45V16h18l-3.61 5.49H34.2v3.31h8.77l-3.02 4.52H34.2v9.53L30 45Z" fill="#fff"/></svg>`,
+                paper: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 56 56"><path fill="#2e2e2e" d="M48 0H8a8 8 0 0 0-8 8v40a8 8 0 0 0 8 8h40a8 8 0 0 0 8-8V8a8 8 0 0 0-8-8"/><path fill="#fff" d="M24 37h-7V26h-7v-7h14zm21.5-18L38 37h-8l7.5-18zM30 27a4 4 0 1 0 0-8 4 4 0 0 0 0 8"/></svg>`
+            };
             const makeBrokerTab = (id, title, order) => ({
                 id,
                 title,
                 order,
                 visible: true,
                 canDetach: false,
-                icon: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>`,
+                icon: icons[id] || icons.paper,
                 mount: (slot) => {
                     if (window.TVBrokerPanel) window.TVBrokerPanel.mount(id, slot);
                 },
@@ -720,7 +725,7 @@
 
             this.registerTab(makeBrokerTab('mt5', 'MT5', 10));
             this.registerTab(makeBrokerTab('fyers', 'Fyers', 20));
-            this.registerTab(makeBrokerTab('paper', 'Paper Trading', 30));
+            this.registerTab(makeBrokerTab('paper', 'Paper', 30));
 
             this.registerTab({
                 id: 'strategy',
@@ -800,14 +805,21 @@
         getPreferredBrokerTabId() {
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             if (isTabPaper) return 'paper';
-            const { mt5Online, fyersOnline } = this.getBrokerOnlineFlags();
-            if (mt5Online && fyersOnline) return 'mt5';
-            if (mt5Online) return 'mt5';
-            if (fyersOnline) return 'fyers';
-            return 'paper';
+            const activeSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
+            const market = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? window.TradingEngine.getMarketType(activeSym)
+                : 'forex';
+            return market === 'indian' ? 'fyers' : 'mt5';
         }
 
         resolvePreferredTabId() {
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            if (isTabPaper) {
+                if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
+                    return this.userSelectedTabId;
+                }
+                return 'paper';
+            }
             if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
                 return this.userSelectedTabId;
             }
@@ -815,6 +827,15 @@
         }
 
         syncActiveTabForAvailability() {
+            const activeSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
+            const curMarket = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? window.TradingEngine.getMarketType(activeSym)
+                : 'forex';
+            if (this._lastSyncedMarket && this._lastSyncedMarket !== curMarket) {
+                this.userSelectedTabId = null;
+                this._inspectingUnavailableTabId = null;
+            }
+            this._lastSyncedMarket = curMarket;
             if (this._inspectingUnavailableTabId) {
                 if (this._inspectingUnavailableTabId === this.activeTabId && !this.isTabAvailable(this._inspectingUnavailableTabId)) {
                     return;

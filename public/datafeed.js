@@ -59,8 +59,9 @@ window.getExchangesConfig = function() {
 
 const configurationData = {
     supported_resolutions: [
-        // Seconds
-        '5S', '10S', '15S', '30S', '45S',
+        // Ticks & Seconds
+        '1T', '10T', '100T', '1000T',
+        '1S', '5S', '10S', '15S', '30S', '45S',
         // Minutes
         '1', '2', '3', '5', '10', '15', '30', '45',
         // Hours
@@ -1365,9 +1366,11 @@ const Datafeed = {
                     has_empty_bars: false,
                     has_daily: true,
                     has_weekly_and_monthly: true,
-                    supported_resolutions: ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'],
+                    supported_resolutions: ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'],
                     intraday_multipliers: ['1', '2', '3', '5', '10', '15', '30', '60', '120', '240'],
-                    has_seconds: false,
+                    has_ticks: true,
+                    has_seconds: true,
+                    seconds_multipliers: ['1', '5', '10', '15', '30', '45'],
                     volume_precision: 2,
                     data_status: 'streaming',
                     earliest_time: earliestSec,
@@ -1968,6 +1971,8 @@ const Datafeed = {
                                 if (s === 'D' || s === '1D') return 86400;
                                 if (s === 'W' || s === '1W') return 86400 * 7;
                                 if (s === 'M' || s === '1M') return 86400 * 30;
+                                if (s.endsWith('T')) return 1;
+                                if (s.endsWith('S')) return Math.max(1, parseInt(s, 10) || 1);
                                 const n = parseInt(s, 10);
                                 return isNaN(n) || n <= 0 ? 60 : n * 60;
                             })(resolution);
@@ -2554,13 +2559,18 @@ const Datafeed = {
             }, getChartFloorTime);
 
             const getResolutionMs = (res) => {
-                const r = String(res).toUpperCase();
+                const r = String(res).toUpperCase().trim();
                 if (r === 'D' || r === '1D') return 86400 * 1000;
                 if (r === 'W' || r === '1W') return 7 * 86400 * 1000;
                 if (r === 'M' || r === '1M') return 30 * 86400 * 1000;
+                if (r.endsWith('T')) return 1;
+                if (r.endsWith('S')) return Math.max(1, parseInt(r, 10) || 1) * 1000;
                 const m = parseInt(r, 10);
                 return (!isNaN(m) && m > 0) ? m * 60 * 1000 : 5 * 60 * 1000;
             };
+            const chartResUpper = String(resolution || '').toUpperCase().trim();
+            const isTickRes = chartResUpper.endsWith('T');
+            const tickGroupN = isTickRes ? Math.max(1, parseInt(chartResUpper, 10) || 1) : 1;
             const tfMs = getResolutionMs(resolution);
             const isDwm = String(resolution).toUpperCase().includes('D') || 
                           String(resolution).toUpperCase().includes('W') || 
@@ -2655,6 +2665,27 @@ const Datafeed = {
                 }
 
                 const tickTime = Number(tick.time) || Date.now();
+                if (isTickRes) {
+                    const vol = Number(tick.volume || 1);
+                    if (!lastBar || tickGroupN === 1 || (lastBar._tickCount || 1) >= tickGroupN) {
+                        const nextT = lastBar ? Math.max(tickTime, Number(lastBar.time) + 1) : tickTime;
+                        lastBar = { time: nextT, open: price, high: price, low: price, close: price, volume: vol, _tickCount: 1 };
+                    } else {
+                        lastBar = {
+                            time: lastBar.time,
+                            open: lastBar.open,
+                            high: Math.max(lastBar.high, price),
+                            low: Math.min(lastBar.low, price),
+                            close: price,
+                            volume: Number(lastBar.volume || 0) + vol,
+                            _tickCount: Number(lastBar._tickCount || 1) + 1
+                        };
+                    }
+                    window._tvLastBar[unifiedKey] = lastBar;
+                    window._tvLastBar[cacheKey] = lastBar;
+                    mt5Dispatcher.dispatch(lastBar, true);
+                    return;
+                }
                 let barTime;
                 if (isDwm) {
                     const d = new Date(tickTime);
