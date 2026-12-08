@@ -4544,6 +4544,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             return false;
         }
 
+        _getActiveClusterBundle(ticket) {
+            if (ticket == null) return null;
+            const bundle = this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket));
+            if (!bundle || String(bundle.leaderTicket) !== String(ticket)) return null;
+            if (this._isCardHoveredOrActive && this._isCardHoveredOrActive(ticket)) return null;
+            return bundle;
+        }
+
         _formatCardQuantity(lots, isBuy) {
             const raw = Number(lots);
             const qtyStr = Number.isFinite(raw) ? String(raw) : String(lots || '');
@@ -4551,6 +4559,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _formatPositionBodyText(pos) {
+            const bundle = this._getActiveClusterBundle(pos && pos.ticket);
+            if (bundle) {
+                const tpnl = Number(bundle.totalPnl || 0);
+                const tpnlStr = `${tpnl >= 0 ? '+' : '-'}$${Math.abs(tpnl).toFixed(2)}`;
+                return `×${bundle.count} ${tpnlStr} ▾`;
+            }
             const pnl = Number(pos.profit || 0.0);
             const pnlStr = `${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
             if (!this._isCardHoveredOrActive(pos.ticket)) {
@@ -5907,6 +5921,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             try {
                 const src = adapter._line;
                 if (!src || typeof src.paneViews !== 'function') return false;
+                if (typeof src.priceAxisViews === 'function' && !src._tvHookedPriceAxisViews) {
+                    src._tvHookedPriceAxisViews = true;
+                    const origPav = src.priceAxisViews;
+                    src.priceAxisViews = function () {
+                        if (adapter._tvHideAxisLabel || (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01)) {
+                            return [];
+                        }
+                        return origPav.apply(this, arguments);
+                    };
+                }
                 if (typeof src._setPaneViews === 'function' && !src._tvHookedSetPaneViews) {
                     src._tvHookedSetPaneViews = true;
                     const origSetPvs = src._setPaneViews;
@@ -11973,15 +11997,20 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastPrice = pos.open_price;
                 posLine.setPrice(Number(pos.open_price));
             }
-            const posQtyText = this._formatCardQuantity(pos.lots, isBuy);
+            const bundle = this._getActiveClusterBundle(pos && pos.ticket);
+            const posQtyText = bundle
+                ? this._formatCardQuantity(bundle.totalLots, isBuy)
+                : this._formatCardQuantity(pos.lots, isBuy);
+            const dispPnl = bundle ? Number(bundle.totalPnl || 0) : pnl;
             if (data.lastLots !== posQtyText) {
                 data.lastLots = posQtyText;
                 posLine.setQuantity(posQtyText);
             }
-            if (data.lastPnl !== bodyText) {
+            if (data.lastPnl !== bodyText || data._lastClusterDispPnl !== dispPnl) {
                 data.lastPnl = bodyText;
+                data._lastClusterDispPnl = dispPnl;
                 posLine.setText(bodyText);
-                posLine.setProfitState(pnl >= 0 ? 'positive' : 'negative');
+                posLine.setProfitState(dispPnl >= 0 ? 'positive' : 'negative');
             }
         }
 
@@ -12615,7 +12644,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this._pendingTargetConfirm &&
                     String(this._pendingTargetConfirm.ticket) === String(ord.ticket)
                 );
-                if (isHovered && !isEditingAnyPend) {
+                const ordBundle = this._getActiveClusterBundle(ord && ord.ticket);
+                if (ordBundle) {
+                    ordText = `×${ordBundle.count} ${minKind} ▾`;
+                } else if (isHovered && !isEditingAnyPend) {
                     const targetParts = [];
                     const dynR = this._getDynamicSlRuleForPos(ordLike);
                     if (dynR) {
@@ -12734,9 +12766,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const desiredPrice = (activePend && !allowDraftLiveTrack && Number(activePend.nextPrice) > 0)
                 ? Number(activePend.nextPrice)
                 : ordPrice;
-            const desiredLots = (activePend && Number(activePend.nextLots) > 0)
-                ? Number(activePend.nextLots)
-                : Number(ord.lots);
+            const ordBundleLots = (!ord.isDraft) ? this._getActiveClusterBundle(ord && ord.ticket) : null;
+            const desiredLots = ordBundleLots
+                ? Number(ordBundleLots.totalLots)
+                : ((activePend && Number(activePend.nextLots) > 0)
+                    ? Number(activePend.nextLots)
+                    : Number(ord.lots));
             const ordQtyText = this._formatCardQuantity(desiredLots, isBuy);
             if (desiredPrice > 0 && (data.lastPrice == null || data.lastPrice !== desiredPrice)) {
                 data.lastPrice = desiredPrice;
