@@ -6177,6 +6177,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const prevSlotLine = this._hoverProjectionSlot && this._hoverProjectionSlot.lineObj;
             this._hoverProjectionSlot = null;
             this._hoverProjPinnedTarget = null;
+            this._hoverProjOrigQtyRect = null;
             if (prevSlotLine) this._forceLineRedraw(prevSlotLine);
             const el = document.getElementById('tv-line-hover-projection');
             const wasVis = Boolean(el && el.style.display !== 'none');
@@ -7314,14 +7315,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const barW = (barRect && barRect.width > 0) ? barRect.width : (opts.dock ? 180 : 320);
                 const lineScreenY = iframeRect.top + canvasRect.top + liveY;
                 const hasCacheBox = metrics.cache && Number.isFinite(metrics.cache.top) && Number.isFinite(metrics.cache.bottom);
-                const rawCacheH = hasCacheBox ? Math.round(metrics.cache.bottom - metrics.cache.top) : 21;
+                const rawCacheH = hasCacheBox ? Math.max(10, Math.round(metrics.cache.bottom - metrics.cache.top)) : 21;
                 const minBarH = opts.matchCardHeight ? 16 : 25;
                 const lineH = Math.max(minBarH, Math.min(opts.matchCardHeight ? 26 : 28, rawCacheH || (opts.matchCardHeight ? 21 : 26)));
+                const liveShiftY = Number.isFinite(metrics.y) ? (liveY - metrics.y) : 0;
                 const centerScreenY = hasCacheBox
-                    ? (iframeRect.top + canvasRect.top + ((metrics.cache.top + metrics.cache.bottom) / 2) + (Number.isFinite(metrics.y) ? (liveY - metrics.y) : 0))
+                    ? (iframeRect.top + canvasRect.top + ((metrics.cache.top + metrics.cache.bottom) / 2) + liveShiftY)
                     : lineScreenY;
                 const boxTop = centerScreenY - lineH / 2;
                 const boxBottom = boxTop + lineH;
+                const rawBoxTop = hasCacheBox ? (iframeRect.top + canvasRect.top + metrics.cache.top + liveShiftY) : boxTop;
+                const rawBoxBottom = hasCacheBox ? (iframeRect.top + canvasRect.top + metrics.cache.bottom + liveShiftY) : boxBottom;
                 const barH = (barRect && barRect.height > 0) ? barRect.height : (opts.dock ? lineH : 34);
 
                 const paneRight = paneLeft + paneWidth;
@@ -7350,6 +7354,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             slotRight,
                             boxTop,
                             boxBottom,
+                            rawBoxTop,
+                            rawBoxBottom,
                             viewRight,
                             minLeft,
                             minTop,
@@ -7368,6 +7374,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             slotRight,
                             boxTop,
                             boxBottom,
+                            rawBoxTop,
+                            rawBoxBottom,
                             viewRight,
                             minLeft,
                             minTop,
@@ -7389,6 +7397,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         slotRight,
                         boxTop,
                         boxBottom,
+                        rawBoxTop,
+                        rawBoxBottom,
                         viewRight,
                         minLeft,
                         minTop,
@@ -9797,8 +9807,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'transform', 'none');
                     setIf(actionsEl, 'borderRadius', '0px 4px 4px 0px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderC}`);
+                    const dockedActDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.safeDefaultFirst === '1') ? 'row' : 'row-reverse';
+                    if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDir;
                     setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                    setIf(actionsEl, 'flexDirection', 'row-reverse');
+                    setIf(actionsEl, 'flexDirection', dockedActDir);
 
                     setIf(bar, 'top', `${dockedTop}px`);
                     setIf(bar, 'left', `${infoLeft}px`);
@@ -9833,7 +9845,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     actionsEl.style.borderRadius = '0px 4px 4px 0px';
                     actionsEl.style.borderRight = `1px solid ${actBorderC}`;
                     actionsEl.style.borderLeft = `1px solid ${hairC}`;
-                    actionsEl.style.flexDirection = 'row-reverse';
+                    const dockedActDirR = (actionsEl && actionsEl.dataset && actionsEl.dataset.safeDefaultFirst === '1') ? 'row' : 'row-reverse';
+                    if (actionsEl.dataset) actionsEl.dataset.flexDir = dockedActDirR;
+                    actionsEl.style.flexDirection = dockedActDirR;
                 } else {
                     if (bar.style.borderRadius !== '4px') bar.style.borderRadius = '4px';
                     const flexDir = coords.dockSide === 'right' ? 'row-reverse' : 'row';
@@ -10104,11 +10118,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 ? `<span title="${errTitleSafe}" style="display:inline-flex;align-items:center;padding:0 6px;max-width:260px;overflow:hidden;text-overflow:ellipsis;color:#f23645;font-size:10px;font-weight:700;">! ${errDisplayTxt}</span>`
                 : '';
             const renderActionPair = ({ confirmBg, confirmHoverBg = null, confirmColor = '#fff', confirmPad = '0 9px', confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
+                const isDraftOrderAct = Boolean(curOrd && (curOrd.isDraft || String(curOrd.ticket) === '__DRAFT__'));
+                const isSafeDefaultFirst = Boolean(!isDestructive && !isErr && !isDraftOrderAct && !isMktConfirm);
+                if (actionsEl.dataset) {
+                    actionsEl.dataset.safeDefaultFirst = isSafeDefaultFirst ? '1' : '0';
+                    actionsEl.dataset.flexDir = (isDestructive && !isErr) ? 'row' : (isSafeDefaultFirst ? 'row' : 'row-reverse');
+                }
                 const editBtnHtml = showEdit
-                    ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
+                    ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
                     : '';
                 const effHoverBg = isErr ? '#dc2626' : (confirmHoverBg || confirmBg);
-                const effBg = isErr ? '#f23645' : confirmBg;
+                const effBg = isErr ? '#f23645' : (isSafeDefaultFirst ? 'transparent' : confirmBg);
                 const effFg = isErr ? '#fff' : confirmColor;
                 const effTitle = isErr ? `Retry with current values (${errTitleSafe})` : confirmTitle;
                 const effContent = isErr
@@ -10116,14 +10136,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : (confirmHtml || confirmSvg);
                 const isSyncLinkBar = Boolean(pending.stagedLinkMeta && (pending.stagedLinkMeta.isSyncUpdate || pending.stagedLinkMeta.isExitPrompt));
                 const rejectLinkBtnHtml = isSyncLinkBar
-                    ? `<button id="tv-target-confirm-reject-unlink" type="button" title="Reject incoming change &amp; unlink this order (stays independent)" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 8px;background:rgba(242,54,69,0.14);color:#f23645;font-size:10px;font-weight:800;display:inline-flex;align-items:center;">Reject &amp; Unlink</button>`
+                    ? `<button id="tv-target-confirm-reject-unlink" type="button" title="Reject incoming change &amp; unlink this order (stays independent)" style="cursor:pointer;border:none;height:100%;padding:0 8px;background:rgba(242,54,69,0.14);color:#f23645;font-size:10px;font-weight:800;display:inline-flex;align-items:center;">Reject &amp; Unlink</button>`
                     : '';
                 const hiddenFallbackBtnHtml = (isErr && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.buildHiddenFallbackActionHtml === 'function')
                     ? window.TVDraftOrderModes.buildHiddenFallbackActionHtml(pending, dividerColor)
                     : '';
+                const safeUndoBg = isSafeDefaultFirst ? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)') : 'transparent';
+                const safeUndoFg = isSafeDefaultFirst ? textColor : mutedColor;
                 const cancelBtnHtml = hideUndo
                     ? ''
-                    : `<button id="tv-target-confirm-cancel" type="button" title="${undoTitle}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>`;
+                    : `<button id="tv-target-confirm-cancel" type="button" ${isSafeDefaultFirst ? 'data-safe-default="1"' : ''} title="${undoTitle}" style="cursor:pointer;border:none;height:100%;padding:0 7px;background:${safeUndoBg};color:${safeUndoFg};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>`;
                 actionsEl.innerHTML = `
                     ${cancelBtnHtml}
                     ${rejectLinkBtnHtml}${editBtnHtml}${extraActionHtml}${hiddenFallbackBtnHtml}

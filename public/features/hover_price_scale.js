@@ -1977,7 +1977,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v4';
+            const cardCssVer = 'v5';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -1993,7 +1993,7 @@
                     }
                     #tv-target-confirm-bar button:active,
                     #tv-target-confirm-actions button:active {
-                        transform: scale(0.94);
+                        transform: scale(0.95);
                     }
                     #tv-target-confirm-bar input,
                     #tv-target-confirm-bar select {
@@ -2003,31 +2003,105 @@
                     #tv-target-confirm-bar select:focus {
                         box-shadow: 0 0 0 1px currentColor;
                     }
+                    #tv-target-confirm-bar.tv-confirm-in-card {
+                        overflow: hidden !important;
+                        align-items: center !important;
+                    }
                     #tv-target-confirm-bar.tv-confirm-in-card .tv-slot-hide-tag,
                     #tv-line-hover-projection.tv-hover-proj-in-card .tv-slot-hide-tag {
                         display: none !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card input,
                     #tv-target-confirm-bar.tv-confirm-in-card select {
-                        height: 17px !important;
+                        height: var(--tv-slot-ctl-h, 15px) !important;
+                        min-height: 0 !important;
                         border-radius: 3px !important;
-                        font-size: 10.5px !important;
+                        font-size: var(--tv-slot-fs, 10px) !important;
+                        line-height: 1 !important;
+                        padding: 0 calc(4px * var(--tv-slot-scale, 1)) !important;
+                        outline: none !important;
+                        box-sizing: border-box !important;
+                        margin: 0 !important;
+                        vertical-align: middle !important;
+                        flex-shrink: 1 !important;
+                        min-width: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card input::-webkit-outer-spin-button,
+                    #tv-target-confirm-bar.tv-confirm-in-card input::-webkit-inner-spin-button {
+                        -webkit-appearance: none !important;
+                        margin: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card select {
+                        padding: 0 calc(2px * var(--tv-slot-scale, 1)) !important;
+                        max-width: calc(82px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card button {
-                        height: 17px !important;
+                        height: var(--tv-slot-ctl-h, 15px) !important;
+                        min-height: 0 !important;
                         border-radius: 3px !important;
-                        font-size: 10px !important;
+                        font-size: var(--tv-slot-fs, 10px) !important;
+                        line-height: 1 !important;
+                        padding: 0 calc(5px * var(--tv-slot-scale, 1)) !important;
+                        box-sizing: border-box !important;
+                        flex-shrink: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-qty-group > span:last-child {
+                        height: var(--tv-slot-ctl-h, 15px) !important;
+                        border-radius: 3px !important;
+                        box-sizing: border-box !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-qty-group button {
+                        height: 100% !important;
+                        width: calc(15px * var(--tv-slot-scale, 1)) !important;
+                        border-radius: 0 !important;
+                        padding: 0 !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-pend-inline-lots {
+                        height: 100% !important;
+                        width: calc(34px * var(--tv-slot-scale, 1)) !important;
+                        border: none !important;
+                        box-shadow: none !important;
+                        padding: 0 2px !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed input {
+                        max-width: calc(54px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card.tv-slot-squeezed select {
+                        max-width: calc(64px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-in-card {
+                        overflow: hidden !important;
+                        align-items: stretch !important;
                     }
                     #tv-target-confirm-actions.tv-confirm-in-card button {
                         height: 100% !important;
+                        max-height: 100% !important;
+                        min-height: 0 !important;
                         border-radius: 0 !important;
+                        padding: 0 calc(6px * var(--tv-slot-scale, 1)) !important;
+                        font-size: var(--tv-slot-fs, 10px) !important;
+                        box-sizing: border-box !important;
+                        border: none !important;
+                    }
+                    #tv-target-confirm-actions[data-flex-dir="row"] > button:not(:first-child) {
+                        border-left: 1px solid rgba(128,134,148,0.22) !important;
+                    }
+                    #tv-target-confirm-actions[data-flex-dir="row-reverse"] > button:not(:last-child) {
+                        border-left: 1px solid rgba(128,134,148,0.22) !important;
                     }
                     #tv-target-confirm-bar button:hover {
                         filter: brightness(0.94);
                     }
                     #tv-target-confirm-actions #tv-target-confirm-edit:hover,
                     #tv-target-confirm-actions #tv-target-confirm-cancel:hover {
-                        background: rgba(128,134,148,0.16) !important;
+                        background: rgba(128,134,148,0.18) !important;
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-cancel[data-safe-default="1"] {
+                        background: rgba(128,134,148,0.12) !important;
+                        box-shadow: inset 0 -2px 0 rgba(128,134,148,0.45);
+                    }
+                    #tv-target-confirm-actions #tv-target-confirm-cancel[data-safe-default="1"]:hover {
+                        background: rgba(128,134,148,0.24) !important;
                     }
                     #tv-target-confirm-actions #tv-target-confirm-apply:hover {
                         background: var(--tv-apply-hover-bg, #2962ff) !important;
@@ -2239,6 +2313,41 @@
         return shiftLine;
     }
 
+    function _getSlotMetricsFromCard(ui, lineObj, coords) {
+        let outerH = 21;
+        let boxTop = null;
+        let boxBottom = null;
+        if (coords && Number.isFinite(coords.rawBoxTop) && Number.isFinite(coords.rawBoxBottom)) {
+            boxTop = coords.rawBoxTop;
+            boxBottom = coords.rawBoxBottom;
+            outerH = Math.max(10, Math.round(boxBottom - boxTop));
+        } else if (coords && Number.isFinite(coords.boxTop) && Number.isFinite(coords.boxBottom)) {
+            boxTop = coords.boxTop;
+            boxBottom = coords.boxBottom;
+            outerH = Math.max(10, Math.round(boxBottom - boxTop));
+        } else if (lineObj && ui && typeof ui._getLineCanvasHitMetrics === 'function') {
+            const m = ui._getLineCanvasHitMetrics(lineObj);
+            if (m && m.cache && Number.isFinite(m.cache.top) && Number.isFinite(m.cache.bottom)) {
+                outerH = Math.max(10, Math.round(m.cache.bottom - m.cache.top));
+            }
+        }
+        const innerH = Math.max(9, outerH - 2);
+        const ctlH = Math.max(8, innerH - 3);
+        const fs = Math.max(8, Math.min(11, Math.floor((innerH - 4) * 0.72 * 10) / 10));
+        const scale = Math.max(0.68, Math.min(1.04, innerH / 19));
+        return { outerH, innerH, ctlH, fs, scale, boxTop, boxBottom };
+    }
+
+    function _applySlotCssVars(el, sm, squeezed = false) {
+        if (!el || !sm) return;
+        el.style.setProperty('--tv-slot-h', `${sm.innerH}px`);
+        el.style.setProperty('--tv-slot-ctl-h', `${sm.ctlH}px`);
+        el.style.setProperty('--tv-slot-fs', `${sm.fs}px`);
+        el.style.setProperty('--tv-slot-scale', String(sm.scale));
+        if (squeezed) el.classList.add('tv-slot-squeezed');
+        else el.classList.remove('tv-slot-squeezed');
+    }
+
     function applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, opts = {}) {
         if (!ui || !pending || !bar) return false;
         const clearPrevShift = () => {
@@ -2266,28 +2375,55 @@
         }
         const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
+        const sm = _getSlotMetricsFromCard(ui, shiftLine, null);
         const hasBar = Boolean(bar && bar.style.display !== 'none');
         const hasAct = Boolean(actionsEl && actionsEl.style.display !== 'none');
         const hadBarInCard = bar.classList.contains('tv-confirm-in-card');
+        const hadBarSqueezed = bar.classList.contains('tv-slot-squeezed');
         const hadActInCard = Boolean(actionsEl && actionsEl.classList.contains('tv-confirm-in-card'));
-        // Measure compact in-card width accurately (hiding duplicate .tv-slot-hide-tag elements)
         const prevBarW = bar.style.width;
         const prevBarPad = bar.style.padding;
         const prevBarGap = bar.style.gap;
         const prevActW = actionsEl ? actionsEl.style.width : '';
-        if (hasBar) {
-            bar.classList.add('tv-confirm-in-card');
-            bar.style.width = 'auto';
-            bar.style.padding = '0 5px';
-            bar.style.gap = '3px';
+
+        const padX = Math.max(3, Math.round(5 * sm.scale));
+        const gapX = Math.max(2, Math.round(3 * sm.scale));
+        const measureSlot = (useSqueezed) => {
+            if (hasBar) {
+                bar.classList.add('tv-confirm-in-card');
+                _applySlotCssVars(bar, sm, useSqueezed);
+                bar.style.width = 'auto';
+                bar.style.padding = `0 ${padX}px`;
+                bar.style.gap = `${gapX}px`;
+            }
+            if (hasAct && actionsEl) {
+                actionsEl.classList.add('tv-confirm-in-card');
+                _applySlotCssVars(actionsEl, sm, useSqueezed);
+                actionsEl.style.width = 'auto';
+            }
+            const bW = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().width : 0) || bar.scrollWidth || 0) : 0;
+            const aW = (hasAct && actionsEl) ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || actionsEl.scrollWidth || 0) : 0;
+            return { bW, aW, rawTotal: Math.ceil(bW + aW) };
+        };
+
+        let baseCardW = 190;
+        try {
+            const hm = ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(shiftLine) : null;
+            if (hm && hm.cache && Number.isFinite(hm.cache.left) && Number.isFinite(hm.cache.right)) {
+                const curSlot = Number(shiftLine._tvAppliedSlotPx || 0);
+                baseCardW = Math.max(120, Math.round((hm.cache.right - hm.cache.left) - curSlot) + 26);
+            }
+        } catch (_) {}
+        const availSlotW = Math.max(0, paneW - baseCardW);
+        let meas = measureSlot(sm.innerH <= 16);
+        let useSqueezed = sm.innerH <= 16;
+        if (!useSqueezed && meas.rawTotal > availSlotW) {
+            useSqueezed = true;
+            meas = measureSlot(true);
         }
-        if (hasAct && actionsEl) {
-            actionsEl.classList.add('tv-confirm-in-card');
-            actionsEl.style.width = 'auto';
-        }
-        const barW = hasBar ? Math.ceil((typeof bar.getBoundingClientRect === 'function' ? bar.getBoundingClientRect().width : 0) || bar.scrollWidth || 0) : 0;
-        const actW = (hasAct && actionsEl) ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || actionsEl.scrollWidth || 0) : 0;
+
         if (hasBar && !hadBarInCard) bar.classList.remove('tv-confirm-in-card');
+        if (hasBar && !hadBarSqueezed) bar.classList.remove('tv-slot-squeezed');
         if (hasBar) {
             bar.style.width = prevBarW;
             bar.style.padding = prevBarPad;
@@ -2297,10 +2433,9 @@
             if (!hadActInCard) actionsEl.classList.remove('tv-confirm-in-card');
             actionsEl.style.width = prevActW;
         }
-        const rawNeedW = Math.ceil(barW + actW);
-        const needW = (!hasBar && hasAct) ? Math.max(30, rawNeedW) : rawNeedW;
-        // Require comfortable pane width for card body + slot + close/qty (~210px) so controls are never clipped inside the card
-        if (!(needW > 0) || (needW + 210 > paneW)) {
+
+        const needW = (!hasBar && hasAct) ? Math.max(30, meas.rawTotal) : meas.rawTotal;
+        if (!(needW > 0) || needW > availSlotW) {
             clearPrevShift();
             return false;
         }
@@ -2312,8 +2447,9 @@
         }
         pending._shiftLineObj = shiftLine;
         pending._shiftRightPx = needW;
-        pending._inCardBarW = barW;
-        pending._inCardActW = actW;
+        pending._inCardBarW = meas.bW;
+        pending._inCardActW = meas.aW;
+        pending._inCardSqueezed = useSqueezed;
         ui._forceLineRedraw(shiftLine);
         return true;
     }
@@ -2325,31 +2461,55 @@
         const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
         const hasSlot = Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
-        const cardInnerH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
-        const cardH = `${cardInnerH}px`;
-        const cardTop = `${Math.round(coords.boxTop + 1)}px`;
 
-        if (bar) bar.classList.remove('tv-confirm-in-card');
-        if (actionsEl) actionsEl.classList.remove('tv-confirm-in-card');
-        if (bar) setIf(bar, 'width', 'auto');
-        if (actionsEl) setIf(actionsEl, 'width', 'auto');
+        const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords);
+        const cardInnerH = sm.innerH;
+        const cardH = `${cardInnerH}px`;
+        const bTop = Number.isFinite(sm.boxTop) ? sm.boxTop : coords.boxTop;
+        const cardTop = `${Math.round(bTop + 1)}px`;
+
+        if (bar) {
+            bar.classList.remove('tv-confirm-in-card');
+            bar.classList.remove('tv-slot-squeezed');
+            setIf(bar, 'width', 'auto');
+        }
+        if (actionsEl) {
+            actionsEl.classList.remove('tv-confirm-in-card');
+            setIf(actionsEl, 'width', 'auto');
+        }
 
         if (hasSlot && (hasBar || hasActions)) {
             const slotTotalW = Math.round(coords.slotRight - coords.slotLeft);
-            if (hasBar) bar.classList.add('tv-confirm-in-card');
-            if (hasActions && actionsEl) actionsEl.classList.add('tv-confirm-in-card');
+            const squeezed = Boolean(pending._inCardSqueezed || cardInnerH <= 16);
+            const padX = Math.max(3, Math.round(5 * sm.scale));
+            const gapX = Math.max(2, Math.round(3 * sm.scale));
+            const actDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.flexDir) ? actionsEl.dataset.flexDir : 'row-reverse';
+            const isLimitOrder = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target');
+
+            if (hasBar) {
+                bar.classList.add('tv-confirm-in-card');
+                _applySlotCssVars(bar, sm, squeezed);
+            }
+            if (hasActions && actionsEl) {
+                actionsEl.classList.add('tv-confirm-in-card');
+                _applySlotCssVars(actionsEl, sm, squeezed);
+            }
             if (hasBar && hasActions && actionsEl) {
                 const measAct = Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || pending._inCardActW || 44);
                 const actW = Math.min(Math.max(24, measAct), Math.max(24, slotTotalW - 40));
                 const barW = Math.max(36, slotTotalW - actW);
+                const barLeft = isLimitOrder ? Math.round(coords.slotLeft + actW) : Math.round(coords.slotLeft);
+                const actLeft = isLimitOrder ? Math.round(coords.slotLeft) : Math.round(coords.slotLeft + barW);
+                const actRightRem = isLimitOrder ? actW : (slotTotalW - barW);
+
                 setIf(bar, 'top', cardTop);
-                setIf(bar, 'left', `${Math.round(coords.slotLeft)}px`);
+                setIf(bar, 'left', `${barLeft}px`);
                 setIf(bar, 'width', `${barW}px`);
                 setIf(bar, 'height', cardH);
                 setIf(bar, 'bottom', 'auto');
                 setIf(bar, 'transform', 'none');
-                setIf(bar, 'padding', '0 5px');
-                setIf(bar, 'gap', '3px');
+                setIf(bar, 'padding', `0 ${padX}px`);
+                setIf(bar, 'gap', `${gapX}px`);
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
@@ -2358,8 +2518,8 @@
                 setIf(bar, 'flexDirection', 'row');
 
                 setIf(actionsEl, 'top', cardTop);
-                setIf(actionsEl, 'left', `${Math.round(coords.slotLeft + barW)}px`);
-                setIf(actionsEl, 'width', `${slotTotalW - barW}px`);
+                setIf(actionsEl, 'left', `${actLeft}px`);
+                setIf(actionsEl, 'width', `${actRightRem}px`);
                 setIf(actionsEl, 'height', cardH);
                 setIf(actionsEl, 'bottom', 'auto');
                 setIf(actionsEl, 'transform', 'none');
@@ -2368,7 +2528,7 @@
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', 'transparent');
                 setIf(actionsEl, 'boxShadow', 'none');
-                setIf(actionsEl, 'flexDirection', 'row-reverse');
+                setIf(actionsEl, 'flexDirection', actDir);
                 return true;
             }
             if (hasBar) {
@@ -2378,8 +2538,8 @@
                 setIf(bar, 'height', cardH);
                 setIf(bar, 'bottom', 'auto');
                 setIf(bar, 'transform', 'none');
-                setIf(bar, 'padding', '0 5px');
-                setIf(bar, 'gap', '3px');
+                setIf(bar, 'padding', `0 ${padX}px`);
+                setIf(bar, 'gap', `${gapX}px`);
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
                 setIf(bar, 'borderLeft', `1px solid ${hairC}`);
@@ -2400,7 +2560,7 @@
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', 'transparent');
                 setIf(actionsEl, 'boxShadow', 'none');
-                setIf(actionsEl, 'flexDirection', 'row');
+                setIf(actionsEl, 'flexDirection', actDir === 'row' ? 'row' : 'row');
                 return true;
             }
         }
@@ -2414,6 +2574,7 @@
         const isWide = (window.innerWidth || 1200) > 680;
         const pCtx = (lineObj && ui._getLinePaneContext) ? ui._getLinePaneContext(lineObj) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
+        const sm = _getSlotMetricsFromCard(ui, lineObj, null);
         const clearPrevProjSlot = () => {
             const prevSlot = ui._hoverProjectionSlot;
             ui._hoverProjectionSlot = null;
@@ -2425,23 +2586,26 @@
             return false;
         }
         el.classList.add('tv-hover-proj-in-card');
+        el.style.fontSize = `${sm.fs}px`;
         el.style.width = 'auto';
         const needW = Math.ceil((typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : 0) || el.scrollWidth || 0) + 4;
-        if (!(needW > 0) || (needW + 220 > paneW)) {
+        if (!(needW > 0) || (needW + 200 > paneW)) {
             el.classList.remove('tv-hover-proj-in-card');
             clearPrevProjSlot();
             return false;
         }
         const prevSlot = ui._hoverProjectionSlot;
+        const prevW = Number(prevSlot && prevSlot.width || 0);
         const changedSlot = !prevSlot
             || prevSlot.lineObj !== lineObj
             || String(prevSlot.ticket) !== String(hoverTarget.pos.ticket)
-            || Math.abs(Number(prevSlot.width || 0) - needW) > 1;
+            || needW > prevW
+            || (prevW - needW) > 16;
         if (changedSlot) {
             if (prevSlot && prevSlot.lineObj && prevSlot.lineObj !== lineObj) {
                 ui._forceLineRedraw(prevSlot.lineObj);
             }
-            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW };
+            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW + 6 };
             ui._forceLineRedraw(lineObj);
         }
         const coords = ui._getConfirmBarAnchor(lineObj, el, { dock: true, dockGap: 5, matchCardHeight: true });
@@ -2450,11 +2614,12 @@
             return true;
         }
         if (coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16) {
-            const cardH = Math.max(17, Math.round((coords.boxBottom - coords.boxTop) - 2));
-            el.style.top = `${Math.round(coords.boxTop + 1)}px`;
+            const smLive = _getSlotMetricsFromCard(ui, lineObj, coords);
+            const bTop = Number.isFinite(smLive.boxTop) ? smLive.boxTop : coords.boxTop;
+            el.style.top = `${Math.round(bTop + 1)}px`;
             el.style.left = `${Math.round(coords.slotLeft)}px`;
             el.style.width = `${Math.round(coords.slotRight - coords.slotLeft)}px`;
-            el.style.height = `${cardH}px`;
+            el.style.height = `${smLive.innerH}px`;
             el.style.bottom = 'auto';
             el.style.transform = 'none';
             el.style.borderRadius = '0px';
@@ -2462,7 +2627,7 @@
             el.style.borderLeft = `1px solid ${hairC}`;
             el.style.background = 'transparent';
             el.style.boxShadow = 'none';
-            el.style.fontSize = '10.5px';
+            el.style.fontSize = `${smLive.fs}px`;
             return true;
         }
         // Frame 0: canvas redraw requested via _forceLineRedraw; snap cleanly inside slot on next animation frame
@@ -3062,6 +3227,43 @@
             }
 
             const prevHover = ui._hoveredLineTarget;
+            if (hoveredQtyTarget && hoveredQtyTarget.lineObj) {
+                const samePrevKey = prevHover && prevHover.pos && hoveredQtyTarget.pos
+                    && prevHover.kind === hoveredQtyTarget.kind
+                    && String(prevHover.pos.ticket) === String(hoveredQtyTarget.pos.ticket);
+                if (!samePrevKey || !ui._hoverProjOrigQtyRect) {
+                    const mQ = ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(hoveredQtyTarget.lineObj) : null;
+                    if (mQ && mQ.cache && Number.isFinite(mQ.cache.left) && Number.isFinite(mQ.cache.top)) {
+                        const qR = Number.isFinite(mQ.cache._uiQtyRight) ? mQ.cache._uiQtyRight : (mQ.cache.left + 44);
+                        ui._hoverProjOrigQtyRect = {
+                            ticket: hoveredQtyTarget.pos.ticket,
+                            kind: hoveredQtyTarget.kind,
+                            left: mQ.cache.left,
+                            right: qR,
+                            top: mQ.cache.top,
+                            bottom: mQ.cache.bottom
+                        };
+                    }
+                }
+            } else if (!hoveredQtyTarget && prevHover && prevHover.pos && prevHover.lineObj && (ui._hoverProjectionSlot || ui._hoverProjTimer)) {
+                // Keep Qty hover projection steady when card expansion shifts [Qty] leftward under a stationary cursor
+                const pillStillHit = detectBadgeHit(ui, prevHover.lineObj, localX, localY).inPill;
+                const qr = ui._hoverProjOrigQtyRect;
+                const origQtyStillHit = Boolean(
+                    qr &&
+                    String(qr.ticket) === String(prevHover.pos.ticket) &&
+                    localX >= qr.left - 4 && localX <= qr.right + 4 &&
+                    localY >= qr.top - 4 && localY <= qr.bottom + 4
+                );
+                if (pillStillHit || origQtyStillHit) {
+                    hoveredQtyTarget = prevHover;
+                    if (foundTicket == null) {
+                        foundTicket = prevHover.pos.ticket;
+                        hoverSource = 'pill';
+                    }
+                }
+            }
+
             const sameQtyHover = Boolean(
                 hoveredQtyTarget &&
                 prevHover &&
@@ -3073,6 +3275,7 @@
                 const keepPinned = Boolean(pinned && pinned.pos && foundTicket != null && String(foundTicket) === String(pinned.pos.ticket));
                 if (!keepPinned) {
                     ui._hoverProjPinnedTarget = null;
+                    ui._hoverProjOrigQtyRect = null;
                     ui._hideLineHoverProjection();
                     ui._hoveredLineTarget = null;
                 } else {
@@ -3089,6 +3292,18 @@
                 }
             } else {
                 ui._hideLineHoverProjection();
+                const mQNew = hoveredQtyTarget.lineObj && ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(hoveredQtyTarget.lineObj) : null;
+                if (mQNew && mQNew.cache && Number.isFinite(mQNew.cache.left)) {
+                    const qRNew = Number.isFinite(mQNew.cache._uiQtyRight) ? mQNew.cache._uiQtyRight : (mQNew.cache.left + 44);
+                    ui._hoverProjOrigQtyRect = {
+                        ticket: hoveredQtyTarget.pos.ticket,
+                        kind: hoveredQtyTarget.kind,
+                        left: mQNew.cache.left,
+                        right: qRNew,
+                        top: mQNew.cache.top,
+                        bottom: mQNew.cache.bottom
+                    };
+                }
                 ui._hoveredLineTarget = hoveredQtyTarget;
                 const snap = hoveredQtyTarget;
                 ui._hoverProjTimer = setTimeout(() => {
