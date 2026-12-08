@@ -1131,7 +1131,7 @@
                 document.removeEventListener('mousedown', this._outsideMenuClick, true);
                 this._outsideMenuClick = null;
             }
-            if (hadMenu && this.panelOpen) this._renderBar();
+            if (hadMenu && this.panelOpen) this._syncBarState();
         }
 
         _hideBarTooltip() {
@@ -1153,14 +1153,15 @@
             }
             const tip = this._tipEl;
             const bg = isDark ? '#363a45' : '#2e323d';
-            tip.style.cssText = `position:fixed;z-index:100095;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;font-size:13px;line-height:18px;font-weight:400;color:#f0f3fa;display:inline-flex;flex-direction:column;align-items:center;opacity:1;transition:opacity 80ms linear;`;
+            tip.style.cssText = `position:fixed;left:0px;top:0px;visibility:hidden;z-index:100095;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;font-size:13px;line-height:18px;font-weight:400;color:#f0f3fa;display:inline-flex;flex-direction:column;align-items:center;opacity:1;transition:opacity 80ms linear;`;
             tip.innerHTML = `<div style="background:${bg};color:#f0f3fa;padding:4px 10px;border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,0.28);white-space:nowrap;">${escHtml(msg)}</div><div style="width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:4px solid ${bg};margin-top:-0.5px;"></div>`;
             const tr = el.getBoundingClientRect();
             const rr = tip.getBoundingClientRect();
-            const left = Math.round(Math.min(Math.max(6, tr.left + tr.width / 2 - rr.width / 2), Math.max(6, window.innerWidth - rr.width - 6)));
-            const top = Math.round(Math.max(6, tr.top - rr.height - 4));
+            const left = Math.round(Math.min(Math.max(8, tr.left + tr.width / 2 - rr.width / 2), Math.max(8, window.innerWidth - rr.width - 8)));
+            const top = Math.round(Math.max(8, tr.top - rr.height - 4));
             tip.style.left = left + 'px';
             tip.style.top = top + 'px';
+            tip.style.visibility = 'visible';
         }
 
         _bindBarTooltips() {
@@ -1197,7 +1198,11 @@
             this._closeMenus();
             this._hideBarTooltip();
             this.openMenu = kind;
-            this._renderBar();
+            this._syncBarState();
+            const liveAnchor = (anchorEl && anchorEl.isConnected)
+                ? anchorEl
+                : (this._barEl && anchorEl && anchorEl.id ? this._barEl.querySelector('#' + anchorEl.id) : anchorEl);
+            if (!liveAnchor || !liveAnchor.isConnected) return;
 
             const { isDark } = this.getTheme();
             const bg = isDark ? '#1e222d' : '#ffffff';
@@ -1209,7 +1214,7 @@
 
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
-            const rect = anchorEl.getBoundingClientRect();
+            const rect = liveAnchor.getBoundingClientRect();
             const estW = kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168);
             menu.style.cssText = `
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
@@ -1299,7 +1304,7 @@
             });
 
             this._outsideMenuClick = (ev) => {
-                if (menu && !menu.contains(ev.target) && !anchorEl.contains(ev.target)) this._closeMenus();
+                if (menu && !menu.contains(ev.target) && !liveAnchor.contains(ev.target)) this._closeMenus();
             };
             setTimeout(() => document.addEventListener('mousedown', this._outsideMenuClick, true), 0);
         }
@@ -1394,6 +1399,81 @@
             };
         }
 
+        _syncBarState() {
+            if (!this._barEl || !this.panelOpen) return;
+            const { isDark } = this.getTheme();
+            const isMobile = (window.innerWidth || 1200) <= 680;
+            const muted = '#787b86';
+            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[4];
+            const chartTfLabel = resolutionLabel(this.chartRes || '60');
+            const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
+            const isPaper = Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(this.symbol) === 'paper');
+            const repAllowed = isPaper && Boolean(window.PaperTrading && window.PaperTrading.canTradeReplay().ok);
+
+            const dockBar = document.getElementById('tv-bottom-dock');
+            const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
+            const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
+            this._barEl.style.bottom = bottomPx + 'px';
+
+            const badgeEl = this._barEl.querySelector('#tv-rp-paper-badge');
+            if (badgeEl) {
+                if (isPaper) {
+                    badgeEl.style.display = 'inline-flex';
+                    badgeEl.style.background = repAllowed ? 'rgba(124,58,237,0.18)' : 'rgba(242,54,69,0.14)';
+                    badgeEl.style.color = repAllowed ? (isDark ? '#c4b5fd' : '#6d28d9') : '#f23645';
+                    badgeEl.textContent = repAllowed ? 'PAPER' : 'FWD';
+                    if (repAllowed) badgeEl.removeAttribute('data-tooltip');
+                    else badgeEl.setAttribute('data-tooltip', 'Enable Replay Permission on this Paper account');
+                } else {
+                    badgeEl.style.display = 'none';
+                    badgeEl.removeAttribute('data-tooltip');
+                }
+            }
+
+            const cutBtn = this._barEl.querySelector('#tv-rp-cut');
+            if (cutBtn) cutBtn.classList.toggle('tv-rp-act', Boolean(this.selectingBar));
+            const caretBtn = this._barEl.querySelector('#tv-rp-caret');
+            if (caretBtn) caretBtn.classList.toggle('tv-rp-open', this.openMenu === 'start_point');
+
+            const playBtn = this._barEl.querySelector('#tv-rp-play');
+            if (playBtn) {
+                playBtn.disabled = !this.active;
+                playBtn.classList.toggle('tv-rp-act', Boolean(this.playing));
+                playBtn.setAttribute('data-tooltip', this.playing ? 'Pause' : 'Play');
+                const targetKind = this.playing ? 'pause' : 'play';
+                if (playBtn.getAttribute('data-icon') !== targetKind) {
+                    playBtn.setAttribute('data-icon', targetKind);
+                    playBtn.innerHTML = this.playing ? SVG.pause : SVG.play;
+                }
+            }
+            const stepBtn = this._barEl.querySelector('#tv-rp-step');
+            if (stepBtn) stepBtn.disabled = !this.active;
+
+            const spdBtn = this._barEl.querySelector('#tv-rp-speed');
+            if (spdBtn) {
+                spdBtn.classList.toggle('tv-rp-open', this.openMenu === 'speed');
+                if (spdBtn.textContent !== sp.label) spdBtn.textContent = sp.label;
+            }
+            const ivBtn = this._barEl.querySelector('#tv-rp-interval');
+            if (ivBtn) {
+                ivBtn.classList.toggle('tv-rp-open', this.openMenu === 'interval');
+                if (ivBtn.textContent !== ivLabel) ivBtn.textContent = ivLabel;
+                ivBtn.setAttribute('data-tooltip', `Update interval (${this.updateInterval === 'auto' ? `Auto (${chartTfLabel})` : ivLabel})`);
+            }
+            const rtBtn = this._barEl.querySelector('#tv-rp-realtime');
+            if (rtBtn) rtBtn.disabled = !this.active;
+
+            const clkEl = this._barEl.querySelector('#tv-rp-clock');
+            if (clkEl) {
+                const showClk = Boolean(this.active && !isMobile);
+                clkEl.style.display = showClk ? 'inline-flex' : 'none';
+                if (showClk) {
+                    clkEl.style.color = muted;
+                    clkEl.textContent = fmtUtcClock(this.cutoffSec * 1000);
+                }
+            }
+        }
+
         _renderBar() {
             if (!this.panelOpen) {
                 this._hideBarTooltip();
@@ -1418,79 +1498,66 @@
             const activeCol = isDark ? '#ffffff' : '#2962ff';
             const openBg = isDark ? '#2a2e39' : '#e0e3eb';
 
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[4];
-            const chartTfLabel = resolutionLabel(this.chartRes || '60');
-            const ivLabel = this.updateInterval === 'auto'
-                ? chartTfLabel
-                : resolutionLabel(this.updateInterval);
-
-            const isPaper = Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(this.symbol) === 'paper');
-            const repAllowed = isPaper && Boolean(window.PaperTrading && window.PaperTrading.canTradeReplay().ok);
-
-            // Detect bottom dock height cleanly so Replay toolbar sits right above the dock strip
             const dockBar = document.getElementById('tv-bottom-dock');
             const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
             const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
 
             this._barEl.style.cssText = isMobile
-                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100038;height:38px;display:flex;align-items:center;justify-content:space-between;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
-                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100038;height:38px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
+                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:flex;align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
+                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const statusBadge = isPaper
-                ? (repAllowed
-                    ? `<span style="padding:1px 5px;border-radius:4px;background:rgba(124,58,237,0.18);color:${isDark ? '#c4b5fd' : '#6d28d9'};font-size:9.5px;font-weight:800;margin:0 4px;">PAPER</span>`
-                    : `<span data-tooltip="Enable Replay Permission on this Paper account" style="padding:1px 5px;border-radius:4px;background:rgba(242,54,69,0.14);color:#f23645;font-size:9.5px;font-weight:800;margin:0 4px;">FWD</span>`)
-                : '';
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}`;
+            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-speed')) {
+                this._syncBarState();
+                return;
+            }
+            this._barEl.__tvLayoutSig = layoutSig;
 
             this._barEl.innerHTML = `
                 <style>
-                    #tv-bar-replay-toolbar .tv-rp-scroll { display:flex;align-items:center;height:100%;overflow-x:auto;scrollbar-width:none;padding:0 2px;flex:1; }
+                    #tv-bar-replay-toolbar .tv-rp-scroll { display:flex;align-items:center;height:100%;overflow-x:auto;scrollbar-width:none;padding:0 2px;flex:1;pointer-events:auto; }
                     #tv-bar-replay-toolbar .tv-rp-scroll::-webkit-scrollbar { display:none; }
                     #tv-bar-replay-toolbar .tv-rp-div { width:1px;height:18px;background:${border};margin:0 4px;flex-shrink:0; }
                     #tv-bar-replay-toolbar .tv-rp-b {
                         all:unset;position:relative;z-index:0;box-sizing:border-box;height:100%;display:inline-flex;align-items:center;justify-content:center;
-                        cursor:default;color:${fg};padding:0 7px;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;
+                        pointer-events:auto;cursor:pointer;color:${fg};padding:0 7px;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;
                         transition:background-color 60ms ease,opacity 60ms ease,color 60ms ease;
                     }
                     #tv-bar-replay-toolbar .tv-rp-b:before {
-                        content:"";position:absolute;inset:2px;border-radius:6px;z-index:-1;transition:background-color 60ms ease;
+                        content:"";position:absolute;inset:2px;border-radius:6px;z-index:-1;pointer-events:none;transition:background-color 60ms ease;
                     }
                     #tv-bar-replay-toolbar .tv-rp-b:hover:not(:disabled):before { background-color:${hoverBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act { color:${activeCol}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act:before { background-color:${activeBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-open:before { background-color:${openBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b:disabled { opacity:0.38;cursor:default; }
-                    #tv-bar-replay-toolbar .tv-rp-b svg { display:block; }
+                    #tv-bar-replay-toolbar .tv-rp-b svg { display:block;pointer-events:none; }
                 </style>
                 <div class="tv-rp-scroll">
-                    ${statusBadge}
+                    <span id="tv-rp-paper-badge" style="display:none;align-items:center;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:800;margin:0 4px;"></span>
                     <div style="display:inline-flex;align-items:center;height:100%;">
-                        <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip${this.selectingBar ? ' tv-rp-act' : ''}" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
+                        <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
                             ${isMobile ? '' : '<span>Select bar</span>'}
                         </button>
-                        <button type="button" id="tv-rp-caret" class="tv-rp-b apply-common-tooltip${this.openMenu === 'start_point' ? ' tv-rp-open' : ''}" data-tooltip="Select starting point" style="padding:0 5px;min-width:22px;">
+                        <button type="button" id="tv-rp-caret" class="tv-rp-b apply-common-tooltip" data-tooltip="Select starting point" style="padding:0 5px;min-width:22px;">
                             ${SVG.caret}
                         </button>
                     </div>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip${this.playing ? ' tv-rp-act' : ''}" data-tooltip="${this.playing ? 'Pause' : 'Play'}" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
-                        ${this.playing ? SVG.pause : SVG.play}
+                    <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip" data-tooltip="Play" data-icon="play" style="min-width:34px;padding:0 4px;">
+                        ${SVG.play}
                     </button>
-                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward" style="min-width:34px;padding:0 4px;">
                         ${SVG.forward}
                     </button>
-                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip${this.openMenu === 'speed' ? ' tv-rp-open' : ''}" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;">
-                        ${sp.label}
-                    </button>
-                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip${this.openMenu === 'interval' ? ' tv-rp-open' : ''}" data-tooltip="Update interval (${escHtml(this.updateInterval === 'auto' ? `Auto (${chartTfLabel})` : ivLabel)})" style="min-width:34px;">
-                        ${escHtml(ivLabel)}
-                    </button>
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;"></button>
+                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Update interval" style="min-width:34px;"></button>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" ${this.active ? '' : 'disabled'} style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" style="min-width:34px;padding:0 4px;">
                         ${SVG.realtime}
                     </button>
-                    ${this.active && !isMobile ? `<button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (UTC)" style="margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;">${fmtUtcClock(this.cutoffSec * 1000)}</button>` : ''}
+                    <button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (UTC)" style="display:none;margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;"></button>
                 </div>
                 <div style="display:flex;align-items:center;height:100%;border-left:1px solid ${border};padding:0 2px;flex-shrink:0;">
                     <button type="button" id="tv-rp-exit" class="tv-rp-b apply-common-tooltip" data-tooltip="Exit Bar Replay" style="min-width:34px;padding:0 6px;color:${muted};">${SVG.close}</button>
@@ -1513,6 +1580,7 @@
             const clkEl = this._barEl.querySelector('#tv-rp-clock');
             if (clkEl) clkEl.onclick = () => this.openDateJumpModal();
             this._barEl.querySelector('#tv-rp-exit').onclick = () => this.closePanel();
+            this._syncBarState();
         }
     }
 

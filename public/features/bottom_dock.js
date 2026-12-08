@@ -249,8 +249,14 @@
                     min-width: 0;
                     max-width: 185px;
                 }
-                .tv-dock-quick-jumps {
+                .tv-dock-tab-group {
                     display: inline-flex;
+                    align-items: stretch;
+                    flex-shrink: 0;
+                    height: 100%;
+                }
+                .tv-dock-quick-jumps {
+                    display: none;
                     align-items: center;
                     align-self: center;
                     gap: 3px;
@@ -260,11 +266,15 @@
                     border-right: 1px solid rgba(100, 116, 139, 0.25);
                     flex-shrink: 0;
                 }
+                .tv-dock-tab-group.is-connected .tv-dock-quick-jumps.has-idle-items,
+                .tv-dock-tab-group.is-connected:hover .tv-dock-quick-jumps {
+                    display: inline-flex;
+                }
                 #tv-bottom-dock.dock-open .tv-dock-quick-jumps {
                     display: none !important;
                 }
                 .tv-dock-qjump-btn {
-                    display: inline-flex;
+                    display: none;
                     align-items: center;
                     justify-content: center;
                     gap: 3px;
@@ -281,6 +291,10 @@
                     box-sizing: border-box;
                     touch-action: pan-x;
                     transition: background 0.12s ease, border-color 0.12s ease;
+                }
+                .tv-dock-qjump-btn.is-idle-visible,
+                .tv-dock-tab-group.is-connected:hover .tv-dock-qjump-btn {
+                    display: inline-flex;
                 }
                 .tv-dock-qjump-btn:hover {
                     border-color: rgba(41, 98, 255, 0.45) !important;
@@ -546,7 +560,7 @@
             }
         }
 
-        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null } = {}) {
+        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null, connected = null } = {}) {
             const tab = this.tabs.get(id);
             if (!tab) return;
             tab.liveText = liveText;
@@ -559,11 +573,22 @@
             if (badge !== null) tab.badge = badge;
             if (subBadge !== null) tab.subBadge = subBadge;
             if (algoOff !== null) tab.algoOff = Boolean(algoOff);
+            if (connected !== null) tab.connected = Boolean(connected);
             if (quickJumps !== null) {
                 tab.quickJumps = Array.isArray(quickJumps) ? quickJumps : [];
-                this._renderQuickJumps();
+                this._renderQuickJumpsForTab(id);
             }
             this._patchTabButton(id);
+        }
+
+        setBrokerTabOrderForPaper(isTabPaper) {
+            const paperTab = this.tabs.get('paper');
+            if (!paperTab) return;
+            const targetOrder = isTabPaper ? 5 : 30;
+            if (paperTab.order === targetOrder) return;
+            paperTab.order = targetOrder;
+            this.tabOrder.sort((a, b) => (this.tabs.get(a)?.order || 50) - (this.tabs.get(b)?.order || 50));
+            this.renderTabs(true);
         }
 
         _getQuickJumpIconSvg(subId) {
@@ -573,56 +598,44 @@
                 fleet: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="4" r="1.7"/><circle cx="12.5" cy="12" r="1.7"/><path d="M5 7.2l5.9-2.5M5 8.8l5.9 2.5"/></svg>',
                 all_accounts: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.5h12M10.5 9.5h2"/></svg>',
                 prop_rules: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
+                ledger: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5.5h5M5.5 8.2h5M5.5 11h3"/></svg>',
                 history: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
                 activity: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
             };
             return icons[subId] || '';
         }
 
-        _ensureQuickJumpsContainer() {
-            if (!this.tabsEl) return null;
-            if (!this.quickJumpsEl) {
-                const wrap = document.createElement('div');
-                wrap.id = 'tv-dock-quick-jumps';
-                wrap.className = 'tv-dock-quick-jumps';
-                wrap.style.display = 'none';
-                this.quickJumpsEl = wrap;
-                this.quickJumpEls = new Map();
-            }
-            const mt5Refs = this.tabEls.get('mt5');
-            if (mt5Refs && mt5Refs.btn && mt5Refs.btn.parentElement === this.tabsEl) {
-                if (this.quickJumpsEl.previousElementSibling !== mt5Refs.btn) {
-                    this.tabsEl.insertBefore(this.quickJumpsEl, mt5Refs.btn.nextSibling);
+        _renderQuickJumpsForTab(id) {
+            const tab = this.tabs.get(id);
+            const refs = this.tabEls.get(id);
+            if (!tab || !refs || !refs.groupEl || !refs.qjumpWrap) return;
+            const wrap = refs.qjumpWrap;
+            const items = Array.isArray(tab.quickJumps) ? tab.quickJumps : [];
+            const isConn = Boolean(tab.connected) && items.length > 0;
+            refs.groupEl.classList.toggle('is-connected', isConn);
+
+            if (!isConn || this.isOpen) {
+                wrap.classList.remove('has-idle-items');
+                if (!isConn && wrap.childElementCount > 0) {
+                    wrap.innerHTML = '';
+                    refs.qjumpBtns.clear();
+                    refs.qjumpSig = '';
                 }
-            } else if (this.quickJumpsEl.parentElement !== this.tabsEl) {
-                this.tabsEl.appendChild(this.quickJumpsEl);
-            }
-            return this.quickJumpsEl;
-        }
-
-        _renderQuickJumps() {
-            const mt5Tab = this.tabs.get('mt5');
-            const items = (mt5Tab && Array.isArray(mt5Tab.quickJumps)) ? mt5Tab.quickJumps : [];
-            const wrap = this._ensureQuickJumpsContainer();
-            if (!wrap) return;
-
-            if (this.isOpen || items.length === 0) {
-                wrap.style.display = 'none';
                 return;
             }
-            wrap.style.display = 'inline-flex';
-            const theme = this.getTheme();
 
+            const theme = this.getTheme();
             const sig = items.map((it) => it.id).join(',');
-            if (this._quickJumpsOrderSig !== sig) {
-                this._quickJumpsOrderSig = sig;
+            if (refs.qjumpSig !== sig) {
+                refs.qjumpSig = sig;
                 wrap.innerHTML = '';
-                this.quickJumpEls.clear();
+                refs.qjumpBtns.clear();
                 for (const it of items) {
                     const btn = document.createElement('button');
                     btn.type = 'button';
                     btn.className = 'tv-dock-qjump-btn';
                     btn.dataset.qjump = it.id;
+                    btn.dataset.qjumpTab = id;
 
                     const ico = document.createElement('span');
                     ico.style.cssText = 'display:inline-flex;align-items:center;opacity:0.9;';
@@ -637,42 +650,55 @@
                         const subId = btn.dataset.qjump;
                         const bp = window.TVBrokerPanel;
                         if (bp && bp.subTabs) {
-                            bp.subTabs.mt5 = subId;
+                            bp.subTabs[id] = subId;
                         }
-                        this.openTab('mt5', { userInitiated: true });
+                        this.openTab(id, { userInitiated: true });
                         if (bp && typeof bp.renderOrPatch === 'function') {
-                            bp.renderOrPatch('mt5', true);
+                            bp.renderOrPatch(id, true);
                         }
                     });
                     wrap.appendChild(btn);
-                    this.quickJumpEls.set(it.id, { btn, cnt });
+                    refs.qjumpBtns.set(it.id, { btn, cnt });
                 }
             }
 
+            let anyIdleVisible = false;
             for (const it of items) {
-                const refs = this.quickJumpEls.get(it.id);
-                if (!refs) continue;
+                const qRef = refs.qjumpBtns.get(it.id);
+                if (!qRef) continue;
                 const diffCnt = Number(it.diffCount || 0);
                 const hasNum = it.count !== null && it.count !== undefined;
                 const countNum = hasNum ? Number(it.count || 0) : 0;
+                const isAlert = diffCnt > 0 || it.alertLevel === 'caution' || it.alertLevel === 'critical' || it.alertLevel === 'breached';
+                const isIdleVisible = Boolean(it.alwaysVisible || isAlert || (it.showWhenNonZero && countNum > 0));
+                if (isIdleVisible) anyIdleVisible = true;
+                qRef.btn.classList.toggle('is-idle-visible', isIdleVisible);
+
                 const lblText = it.label || it.id;
                 const cntText = diffCnt > 0 ? `⚠${diffCnt}` : (hasNum ? `${countNum}` : '');
-                if (refs.cnt.textContent !== cntText) refs.cnt.textContent = cntText;
-                refs.cnt.style.display = cntText ? 'inline' : 'none';
-                refs.btn.title = cntText ? `${lblText} (${cntText})` : lblText;
+                if (qRef.cnt.textContent !== cntText) qRef.cnt.textContent = cntText;
+                qRef.cnt.style.display = cntText ? 'inline' : 'none';
+                qRef.btn.title = cntText ? `${lblText} (${cntText})` : lblText;
                 if (diffCnt > 0 || it.alertLevel === 'caution') {
-                    refs.btn.style.background = 'rgba(245,158,11,0.16)';
-                    refs.btn.style.color = '#d97706';
-                    refs.btn.style.borderColor = 'rgba(245,158,11,0.45)';
+                    qRef.btn.style.background = 'rgba(245,158,11,0.16)';
+                    qRef.btn.style.color = '#d97706';
+                    qRef.btn.style.borderColor = 'rgba(245,158,11,0.45)';
                 } else if (it.alertLevel === 'critical' || it.alertLevel === 'breached') {
-                    refs.btn.style.background = 'rgba(242,54,69,0.14)';
-                    refs.btn.style.color = '#f23645';
-                    refs.btn.style.borderColor = 'rgba(242,54,69,0.45)';
+                    qRef.btn.style.background = 'rgba(242,54,69,0.14)';
+                    qRef.btn.style.color = '#f23645';
+                    qRef.btn.style.borderColor = 'rgba(242,54,69,0.45)';
                 } else {
-                    refs.btn.style.background = theme.isDark ? 'rgba(255,255,255,0.06)' : '#ffffff';
-                    refs.btn.style.color = theme.text;
-                    refs.btn.style.borderColor = theme.border;
+                    qRef.btn.style.background = theme.isDark ? 'rgba(255,255,255,0.06)' : '#ffffff';
+                    qRef.btn.style.color = theme.text;
+                    qRef.btn.style.borderColor = theme.border;
                 }
+            }
+            wrap.classList.toggle('has-idle-items', anyIdleVisible);
+        }
+
+        _renderQuickJumps() {
+            for (const id of this.tabOrder) {
+                this._renderQuickJumpsForTab(id);
             }
         }
 
@@ -772,6 +798,8 @@
         }
 
         getPreferredBrokerTabId() {
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            if (isTabPaper) return 'paper';
             const { mt5Online, fyersOnline } = this.getBrokerOnlineFlags();
             if (mt5Online && fyersOnline) return 'mt5';
             if (mt5Online) return 'mt5';
@@ -830,6 +858,8 @@
                 }
             }
             if (!forcedOpenStrategy) {
+                const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+                this.setBrokerTabOrderForPaper(isTabPaper);
                 this.activeTabId = this.resolvePreferredTabId();
             }
             if (this.isOpen) {
@@ -847,6 +877,10 @@
         }
 
         _createTabButton(tab) {
+            const groupEl = document.createElement('div');
+            groupEl.className = 'tv-dock-tab-group';
+            groupEl.dataset.dockGroup = tab.id;
+
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'tv-dock-tab-btn';
@@ -870,6 +904,12 @@
             subEl.style.display = 'none';
 
             btn.append(iconSpan, titleEl, liveEl, badgeEl, subEl);
+
+            const qjumpWrap = document.createElement('div');
+            qjumpWrap.className = 'tv-dock-quick-jumps';
+            qjumpWrap.dataset.qjumpTab = tab.id;
+            if (tab.id === 'mt5') qjumpWrap.id = 'tv-dock-quick-jumps';
+            groupEl.append(btn, qjumpWrap);
 
             btn.addEventListener('click', () => {
                 const isFloatingStrategy = tab.id === 'strategy' && Boolean(window.StrategyTesterUI && window.StrategyTesterUI.isDetached);
@@ -896,9 +936,9 @@
                 }
             });
 
-            this.tabEls.set(tab.id, { btn, titleEl, liveEl, badgeEl, subEl });
+            this.tabEls.set(tab.id, { groupEl, btn, qjumpWrap, qjumpBtns: new Map(), qjumpSig: '', titleEl, liveEl, badgeEl, subEl });
             this._patchTabButton(tab.id);
-            return btn;
+            return groupEl;
         }
 
         _patchTabButton(id) {
@@ -909,6 +949,7 @@
             const isActive = id === this.activeTabId;
 
             refs.btn.style.display = tab.visible ? 'inline-flex' : 'none';
+            if (refs.groupEl) refs.groupEl.style.display = tab.visible ? 'inline-flex' : 'none';
             refs.btn.classList.toggle('active', isActive);
             if (tab.liveTitle && refs.btn.title !== tab.liveTitle) {
                 refs.btn.title = tab.liveTitle;
@@ -1030,8 +1071,8 @@
                         this._createTabButton(tab);
                         refs = this.tabEls.get(id);
                     }
-                    if (refs && refs.btn.parentElement !== this.tabsEl) {
-                        this.tabsEl.appendChild(refs.btn);
+                    if (refs && refs.groupEl) {
+                        this.tabsEl.appendChild(refs.groupEl);
                     }
                 }
             }

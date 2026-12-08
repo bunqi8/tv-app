@@ -334,11 +334,7 @@
             }
             if (activeKey === 'mt5') {
                 if (!window.MT5API || !window.MT5API.isConnected || !window.MT5API.getActiveAccount()) {
-                    return {
-                        enabled: false,
-                        reasonCode: 'disconnected',
-                        reason: 'Broker disconnected — connect your live MT5 account first'
-                    };
+                    return window.TradingEngine?.getNoAccountAvailability?.(symbol) || { enabled: false, reasonCode: 'disconnected', reason: 'Broker disconnected — connect your live MT5 account first' };
                 }
                 const acc = window.MT5API.getActiveAccount();
                 if (acc && window.MT5API.isAccountPaused(acc.id)) {
@@ -350,11 +346,7 @@
                 }
             } else if (activeKey === 'fyers') {
                 if (!window.TradingEngine || !window.TradingEngine.isBrokerConnected(symbol)) {
-                    return {
-                        enabled: false,
-                        reasonCode: 'disconnected',
-                        reason: 'Broker disconnected — connect Fyers before trading'
-                    };
+                    return window.TradingEngine?.getNoAccountAvailability?.(symbol) || { enabled: false, reasonCode: 'disconnected', reason: 'Broker disconnected — connect Fyers before trading' };
                 }
             } else if (activeKey !== 'paper') {
                 return {
@@ -386,7 +378,10 @@
         }
 
         _ensureLiveBrokerReady() {
-            const avail = this._getTradeAvailability(this.currentSymbol);
+            let avail = this._getTradeAvailability(this.currentSymbol);
+            if (avail.autoPaperFallback && window.TradingEngine?.ensurePaperOnNoAccount?.(this.currentSymbol)) {
+                avail = this._getTradeAvailability(this.currentSymbol);
+            }
             if (!avail.enabled) {
                 if (avail.reasonCode === 'disconnected') {
                     const activeKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(this.currentSymbol) : 'mt5';
@@ -3511,7 +3506,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const activeBrokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(this.currentSymbol) : 'paper';
             let allPositions;
             if (activeBrokerKey === 'paper') {
-                allPositions = window.PaperTrading ? window.PaperTrading.getPositions() : [];
+                allPositions = window.PaperTrading
+                    ? (typeof window.PaperTrading.getPositionsForChart === 'function' ? window.PaperTrading.getPositionsForChart(this.currentSymbol) : window.PaperTrading.getPositions())
+                    : [];
             } else {
                 if (activeBrokerKey === 'mt5' && window.MT5API && Array.isArray(window.MT5API.positions) && (!this.positions || this.positions.length === 0) && window.MT5API.positions.length > 0) {
                     this.positions = [...window.MT5API.positions];
@@ -3533,7 +3530,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             this._symPositionCount = symPositions.length;
             const allOrders = (activeBrokerKey === 'mt5' && window.MT5API)
                 ? (Array.isArray(window.MT5API.orders) ? window.MT5API.orders : (this.orders || []))
-                : ((window.PaperTrading && activeBrokerKey === 'paper') ? window.PaperTrading.getOrders() : []);
+                : ((window.PaperTrading && activeBrokerKey === 'paper')
+                    ? (typeof window.PaperTrading.getOrdersForChart === 'function' ? window.PaperTrading.getOrdersForChart(this.currentSymbol) : window.PaperTrading.getOrders())
+                    : []);
             const symOrders = (allOrders || []).filter(o => {
                 if (activeBrokerKey === 'mt5' && activeAccId && o && o.account_id && String(o.account_id) !== activeAccId) {
                     return false;

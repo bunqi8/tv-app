@@ -1547,9 +1547,9 @@
                     history: m.history
                 });
                 const quickJumps = [
-                    { id: 'positions', label: 'Positions', count: m.positions.length },
-                    { id: 'orders', label: 'Orders', count: m.orders.length },
-                    { id: 'fleet', label: 'Fleet', count: fltPending, diffCount: diffCnt },
+                    { id: 'positions', label: 'Positions', count: m.positions.length, showWhenNonZero: true },
+                    { id: 'orders', label: 'Orders', count: m.orders.length, showWhenNonZero: true },
+                    { id: 'fleet', label: 'Fleet', count: fltPending, diffCount: diffCnt, alwaysVisible: true },
                     { id: 'all_accounts', label: 'All Accounts', count: accs.length },
                     ...(propEval ? [{ id: 'prop_rules', label: 'Rules Audit', count: null, alertLevel: propEval.overall }] : []),
                     { id: 'history', label: 'History', count: m.history.length },
@@ -1565,6 +1565,7 @@
                     badge: cnt > 0 ? String(cnt) : '',
                     subBadge: subBadgeText,
                     algoOff,
+                    connected: true,
                     quickJumps
                 });
             } else {
@@ -1577,6 +1578,7 @@
                     badge: '',
                     subBadge: '',
                     algoOff: false,
+                    connected: false,
                     quickJumps: []
                 });
             }
@@ -1585,13 +1587,22 @@
             if (fyersSnap.connected && fyersSnap.targetAccount) {
                 const fName = String(fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
                 const fCnt = fyersSnap.positions.length + fyersSnap.orders.length;
+                const fQuickJumps = [
+                    { id: 'positions', label: 'Positions', count: fyersSnap.positions.length, showWhenNonZero: true },
+                    { id: 'orders', label: 'Orders', count: fyersSnap.orders.length, showWhenNonZero: true },
+                    { id: 'all_accounts', label: 'All Accounts', count: fyersSnap.accounts.length },
+                    { id: 'history', label: 'History', count: fyersSnap.history.length },
+                    { id: 'activity', label: 'Activity', count: null }
+                ];
                 dock.updateTabLiveText('fyers', {
                     liveText: fName,
                     openLiveText: fName,
                     closedLiveText: fName,
                     liveColor: '#089981',
                     liveTitle: `Fyers Online · ${fName}`,
-                    badge: fCnt > 0 ? String(fCnt) : ''
+                    badge: fCnt > 0 ? String(fCnt) : '',
+                    connected: true,
+                    quickJumps: fQuickJumps
                 });
             } else {
                 dock.updateTabLiveText('fyers', {
@@ -1600,7 +1611,9 @@
                     closedLiveText: 'Offline',
                     liveColor: theme.muted,
                     liveTitle: fyersSnap.accounts.length > 0 ? 'Fyers Offline / Token Expired — click to refresh' : 'No Fyers account added — click to connect',
-                    badge: ''
+                    badge: '',
+                    connected: false,
+                    quickJumps: []
                 });
             }
 
@@ -1612,13 +1625,26 @@
             const paperEqTxt = `${pSym}${fmtNum(paperSnap.equity)}${paperPnlTxt}`;
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
+            if (typeof dock.setBrokerTabOrderForPaper === 'function') {
+                dock.setBrokerTabOrderForPaper(isTabPaper);
+            }
+            const paperQuickJumps = [
+                { id: 'positions', label: 'Positions', count: paperSnap.positions.length, showWhenNonZero: true },
+                { id: 'orders', label: 'Orders', count: paperSnap.orders.length, showWhenNonZero: true },
+                { id: 'all_accounts', label: 'All Accounts', count: paperSnap.accounts.length },
+                { id: 'history', label: 'History', count: paperSnap.history.length },
+                { id: 'ledger', label: 'Ledger', count: null },
+                { id: 'activity', label: 'Activity', count: null }
+            ];
             dock.updateTabLiveText('paper', {
                 liveText: showPaperLive ? paperEqTxt : '',
                 openLiveText: paperEqTxt,
                 closedLiveText: showPaperLive ? paperEqTxt : '',
                 liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : (isTabPaper ? '#8b5cf6' : theme.text),
                 liveTitle: `Paper (${paperSnap.targetAccount?.name || 'Sim'}) · Equity ${paperEqTxt}`,
-                badge: paperCnt > 0 ? String(paperCnt) : (isTabPaper ? 'TAB' : '')
+                badge: paperCnt > 0 ? String(paperCnt) : (isTabPaper ? 'TAB' : ''),
+                connected: paperSnap.accounts.length > 0,
+                quickJumps: paperQuickJumps
             });
 
             if (!this._syncingAvailability && typeof dock.syncActiveTabForAvailability === 'function') {

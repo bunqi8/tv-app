@@ -379,6 +379,9 @@
             replayPermission: 'forward_only', // 'forward_only' | 'replay_dedicated' | 'both_isolated'
             tickerMode: 'all', // 'all' | 'whitelist'
             allowedTickers: [],
+            brokerBindMode: 'any_broker', // 'any_broker' | 'strict_broker_server'
+            boundBrokerKey: '',
+            boundServer: '',
             customSpecs: {},
             createdAt: now,
             updatedAt: now
@@ -473,11 +476,13 @@
                 sessionStorage.removeItem(TAB_MODE_KEY);
             }
         } catch (_) {}
-        this._syncEngineActiveState();
-        this.notifyListeners();
         if (window.TradingEngine) {
             window.TradingEngine.activeBrokerMode = enabled ? 'paper' : (localStorage.getItem('tv_trading_broker_mode') || 'auto');
             if (window.TradingEngine.activeBrokerMode === 'paper' && !enabled) window.TradingEngine.activeBrokerMode = 'auto';
+        }
+        this._syncEngineActiveState();
+        this.notifyListeners();
+        if (window.TradingEngine) {
             window.TradingEngine.notifyPositionListeners();
         }
         if (window.TradeUIInstance) {
@@ -568,6 +573,37 @@
         return this._hotCache[key];
     };
 
+    engine._syncSandboxBorder = function () {
+        if (!document || !document.body) return;
+        const active = this.isTabPaperMode();
+        let el = document.getElementById('tv-paper-sandbox-border');
+        if (!active) {
+            if (el) el.style.display = 'none';
+            document.body.classList.remove('tv-paper-sandbox-on');
+            return;
+        }
+        const acc = this.getAccountById();
+        const isStrict = Boolean(acc && acc.brokerBindMode === 'strict_broker_server');
+        const label = acc
+            ? `PAPER SANDBOX · ${acc.name}${isStrict && acc.boundServer ? ` · ${acc.boundServer}` : ''}`
+            : 'PAPER SANDBOX';
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'tv-paper-sandbox-border';
+            el.setAttribute('aria-hidden', 'true');
+            el.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483000;border:3px solid #7c3aed;box-shadow:inset 0 0 0 1px rgba(167,139,250,0.48),inset 0 0 22px rgba(124,58,237,0.16);box-sizing:border-box;';
+            const pill = document.createElement('div');
+            pill.id = 'tv-paper-sandbox-pill';
+            pill.style.cssText = 'position:fixed;top:0;left:50%;transform:translateX(-50%);pointer-events:none;height:15px;padding:0 9px;border-radius:0 0 6px 6px;background:#7c3aed;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:9px;font-weight:800;letter-spacing:0.45px;display:inline-flex;align-items:center;white-space:nowrap;box-shadow:0 2px 6px rgba(124,58,237,0.38);';
+            el.appendChild(pill);
+            document.body.appendChild(el);
+        }
+        el.style.display = 'block';
+        const pill = el.querySelector('#tv-paper-sandbox-pill');
+        if (pill && pill.textContent !== label) pill.textContent = label;
+        document.body.classList.add('tv-paper-sandbox-on');
+    };
+
     engine._syncEngineActiveState = function () {
         const acc = this.getAccountById();
         const sc = this.getActiveScope(acc ? acc.id : 'paper_default');
@@ -581,6 +617,7 @@
             history: this._historyMemCache.get(hot.scopeKey) || [],
             nextTicket: Number(hot.nextTicket || 100101)
         };
+        this._syncSandboxBorder();
         return { acc, scope: sc, hot };
     };
 
@@ -701,11 +738,101 @@
     }
 
     // =========================================================
-    // Permissions, Ticker Whitelist & Flexible Symbol Specs
+    // Permissions, Ticker Whitelist & Strict Broker+Server Binding
     // =========================================================
+    engine.getUnderlyingFeedContext = function (symbol = null) {
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const symRaw = String(symbol || (ui && ui.currentSymbol) || window.tvActiveSymbol || '').trim();
+        const symU = symRaw.toUpperCase();
+        const prefix = symU.includes(':') ? symU.split(':')[0] : '';
+        const isFyersSym = (prefix === 'FYERS' || prefix === 'NSE' || prefix === 'BSE' || prefix === 'NFO' || prefix === 'MCX' || prefix === 'CDS' || prefix === 'BFO');
+        let brokerKey = isFyersSym ? 'fyers' : ((window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') ? (window.TradingEngine.getMarketType(symRaw) === 'indian' ? 'fyers' : 'mt5') : 'mt5');
+        let server = '';
+        let available = false;
+        if (brokerKey === 'fyers') {
+            const fAcc = window.FyersAPI && typeof window.FyersAPI.getActiveAccount === 'function' ? window.FyersAPI.getActiveAccount() : null;
+            server = String((fAcc && (fAcc.broker_server || fAcc.id || fAcc.name)) || (prefix || 'FYERS')).trim();
+            available = Boolean(window.FyersAPI && (window.FyersAPI.isConnected || fAcc));
+        } else {
+            const m = window.MT5API;
+            const mAcc = m && typeof m.getActiveAccount === 'function' ? m.getActiveAccount() : null;
+            if (mAcc) {
+                server = String(mAcc.server || mAcc.broker || mAcc.name || mAcc.login || '').trim();
+                available = Boolean(m.isConnected || m.status === 'connected' || server);
+            } else if (prefix && prefix !== 'PAPER') {
+                server = prefix;
+                available = true;
+            }
+        }
+        return {
+            symbol: cleanSym(symRaw),
+            rawSymbol: symRaw,
+            brokerKey: String(brokerKey || 'mt5').toLowerCase(),
+            server,
+            available: Boolean(available || server)
+        };
+    };
+
+    engine.canTradeFeed = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || acc.brokerBindMode !== 'strict_broker_server') return { ok: true };
+        const ctx = this.getUnderlyingFeedContext(symbol);
+        const reqBroker = String(acc.boundBrokerKey || '').trim().toLowerCase();
+        const reqServer = String(acc.boundServer || '').trim();
+        if (reqBroker && ctx.brokerKey !== reqBroker) {
+            return {
+                ok: false,
+                code: 'paper_broker_bound_denied',
+                reason: `"${acc.name}" is bound to ${reqBroker.toUpperCase()}${reqServer ? ` (${reqServer})` : ''} — active feed is ${ctx.brokerKey.toUpperCase() || 'unknown'}.`
+            };
+        }
+        if (reqServer) {
+            if (!ctx.server || ctx.server.toLowerCase() !== reqServer.toLowerCase()) {
+                return {
+                    ok: false,
+                    code: 'paper_broker_bound_denied',
+                    reason: ctx.server
+                        ? `"${acc.name}" is bound to ${reqServer} (current chart feed: ${ctx.server}).`
+                        : `"${acc.name}" requires ${reqServer} feed which is currently unavailable.`
+                };
+            }
+        }
+        return { ok: true };
+    };
+
+    engine._itemMatchesChartFeed = function (acc, item, feedCtx) {
+        if (!acc || acc.brokerBindMode !== 'strict_broker_server') return true;
+        const ctx = feedCtx || this.getUnderlyingFeedContext();
+        const reqBroker = String(acc.boundBrokerKey || (item && item.feedBroker) || '').trim().toLowerCase();
+        const reqServer = String(acc.boundServer || (item && item.feedServer) || '').trim();
+        if (reqBroker && ctx.brokerKey !== reqBroker) return false;
+        if (reqServer && (!ctx.server || ctx.server.toLowerCase() !== reqServer.toLowerCase())) return false;
+        return true;
+    };
+
+    engine.getPositionsForChart = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const list = this.getPositions ? this.getPositions() : (this.state?.positions || []);
+        if (!acc || acc.brokerBindMode !== 'strict_broker_server') return list;
+        const feedCtx = this.getUnderlyingFeedContext(symbol);
+        if (!this.canTradeFeed(symbol, acc.id).ok) return [];
+        return (list || []).filter(p => this._itemMatchesChartFeed(acc, p, feedCtx));
+    };
+
+    engine.getOrdersForChart = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const list = this.getOrders ? this.getOrders() : (this.state?.orders || []);
+        if (!acc || acc.brokerBindMode !== 'strict_broker_server') return list;
+        const feedCtx = this.getUnderlyingFeedContext(symbol);
+        if (!this.canTradeFeed(symbol, acc.id).ok) return [];
+        return (list || []).filter(o => this._itemMatchesChartFeed(acc, o, feedCtx));
+    };
+
     engine.canTradeSymbol = function (symbol, accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return { ok: true };
+        const feedCheck = this.canTradeFeed(symbol, acc.id);
+        if (!feedCheck.ok) return feedCheck;
         if (acc.tickerMode !== 'whitelist') return { ok: true };
         const list = Array.isArray(acc.allowedTickers) ? acc.allowedTickers.filter(Boolean) : [];
         if (list.length === 0) return { ok: true };
@@ -942,12 +1069,13 @@
             adjAsk = mid + half;
         }
         const cSym = cleanSym(symbol);
+        const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         let dirty = false;
         const { ts, iso } = this._nowIso(tickTimeMs);
 
         const nextPositions = [];
         for (const pos of (hot.positions || [])) {
-            if (cleanSym(pos.symbol) !== cSym) {
+            if (cleanSym(pos.symbol) !== cSym || (feedCtx && !this._itemMatchesChartFeed(acc, pos, feedCtx))) {
                 nextPositions.push(pos);
                 continue;
             }
@@ -988,7 +1116,7 @@
 
         const nextOrders = [];
         for (const ord of (hot.orders || [])) {
-            if (cleanSym(ord.symbol) !== cSym) {
+            if (cleanSym(ord.symbol) !== cSym || (feedCtx && !this._itemMatchesChartFeed(acc, ord, feedCtx))) {
                 nextOrders.push(ord);
                 continue;
             }
@@ -1028,6 +1156,7 @@
 
     engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso }) {
         const spec = this.getSymbolSpec(symbol, accountId);
+        const feedCtx = this.getUnderlyingFeedContext(symbol);
         const comm = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
         if (comm > 0) {
             hot.balance = Math.round((Number(hot.balance) - comm) * 100) / 100;
@@ -1047,6 +1176,8 @@
             pips: 0,
             commission: comm,
             margin: this._computeMargin(symbol, lots, price, spec),
+            feedBroker: feedCtx.brokerKey,
+            feedServer: feedCtx.server,
             open_ts: ts,
             open_time: iso,
             comment: comment || (scope === 'replay' ? 'Replay Paper Trade' : 'Paper Trade')
@@ -1129,6 +1260,7 @@
         const ui = window.TradeUIInstance || window.TradeUI;
         const liveAsk = Number((ui && ui.currentAsk) || targetPx || 1);
         const liveBid = Number((ui && ui.currentBid) || targetPx || 1);
+        const feedCtx = this.getUnderlyingFeedContext(cSym);
 
         if (ordType === 'exact_limit') {
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
@@ -1138,7 +1270,7 @@
                 this._persistHot(hot.scopeKey, 'place');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, time: iso, ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, comment };
             hot.orders.push(ord);
             this._persistHot(hot.scopeKey, 'place');
             return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
@@ -1150,7 +1282,7 @@
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, time: iso, ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, comment };
         hot.orders.push(ord);
         this._persistHot(hot.scopeKey, 'place');
         return { success: true, ticket: ord.ticket, pending: true };
@@ -1235,6 +1367,8 @@
     // Account Lifecycle: Add, Edit, Set, +/- Funds, Reset, Wipe, Delete
     // =========================================================
     engine.createAccount = async function (opts = {}) {
+        const bindMode = opts.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker';
+        const curFeed = this.getUnderlyingFeedContext();
         const acc = createDefaultAccountMeta({
             name: String(opts.name || `Paper #${this._meta.accounts.length + 1}`).trim(),
             currency: String(opts.currency || 'USD').toUpperCase(),
@@ -1244,7 +1378,10 @@
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
             replayPermission: opts.replayPermission || 'forward_only',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
-            allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : []
+            allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
+            brokerBindMode: bindMode,
+            boundBrokerKey: bindMode === 'strict_broker_server' ? String(opts.boundBrokerKey || curFeed.brokerKey || 'mt5').toLowerCase() : '',
+            boundServer: bindMode === 'strict_broker_server' ? String(opts.boundServer ?? curFeed.server ?? '').trim() : ''
         });
         this._meta.accounts.push(acc);
         writeMetaRegistry(this._meta);
@@ -1289,12 +1426,27 @@
         if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
         if (patch.tickerMode != null) acc.tickerMode = patch.tickerMode === 'whitelist' ? 'whitelist' : 'all';
         if (Array.isArray(patch.allowedTickers)) acc.allowedTickers = patch.allowedTickers;
+        if (patch.brokerBindMode != null) {
+            acc.brokerBindMode = patch.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker';
+            if (acc.brokerBindMode === 'any_broker') {
+                acc.boundBrokerKey = '';
+                acc.boundServer = '';
+            }
+        }
+        if (patch.boundBrokerKey != null) acc.boundBrokerKey = String(patch.boundBrokerKey || '').trim().toLowerCase();
+        if (patch.boundServer != null) acc.boundServer = String(patch.boundServer || '').trim();
         acc.updatedAt = Date.now();
         writeMetaRegistry(this._meta);
         this._syncEngineActiveState();
         this.notifyListeners();
-        if (window.TradeUIInstance) window.TradeUIInstance.renderOnChartWidget?.();
-        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        if (window.TradeUIInstance) {
+            window.TradeUIInstance.syncNativeChartLines?.();
+            window.TradeUIInstance.renderOnChartWidget?.();
+        }
+        if (window.TVBrokerPanel) {
+            window.TVBrokerPanel.renderOrPatch?.('paper', true);
+            window.TVBrokerPanel.syncBadgesToDock?.();
+        }
         if (bc) try { bc.postMessage({ type: 'meta', accountId }); } catch (_) {}
         return { success: true, account: acc };
     };
@@ -1548,9 +1700,12 @@
                 const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`
                     : '';
+                const bindBadge = acc.brokerBindMode === 'strict_broker_server'
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml(acc.boundServer || acc.boundBrokerKey || 'STRICT')}</span>`
+                    : '';
                 const rowBorder = isCur ? '#8b5cf6' : border;
                 const rowBg = isCur ? (isDark ? 'rgba(139,92,246,0.18)' : 'rgba(139,92,246,0.09)') : cardBg;
-                const warnTxt = !symOk ? `Restricts ${escHtml(cleanSym)}` : (!repOk ? 'No Replay Perm' : `${acc.leverage}:1 · ${acc.currency}`);
+                const warnTxt = !symOk ? (engine.canTradeSymbol(cleanSym, acc.id).reason || `Restricts ${escHtml(cleanSym)}`) : (!repOk ? 'No Replay Perm' : `${acc.leverage}:1 · ${acc.currency}`);
                 return `
                     <div class="tv-paper-sw-row" data-paper-id="${escHtml(acc.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin-bottom:4px;border-radius:7px;border:1px solid ${rowBorder};background:${rowBg};cursor:pointer;opacity:${symOk ? '1' : '0.68'};">
                         <div style="min-width:0;">
@@ -1558,7 +1713,7 @@
                                 <span style="width:7px;height:7px;border-radius:50%;background:${isCur ? '#8b5cf6' : '#64748b'};flex-shrink:0;"></span>
                                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(acc.name)}</span>
                                 ${isCur ? '<span style="padding:1px 5px;border-radius:3px;background:#7c3aed;color:#fff;font-size:8.5px;font-weight:800;">TAB ACTIVE</span>' : ''}
-                                ${permBadge}${tickBadge}
+                                ${permBadge}${tickBadge}${bindBadge}
                             </div>
                             <div style="font-size:9.5px;color:${symOk && repOk ? muted : '#f59e0b'};margin-top:2px;">${warnTxt}</div>
                         </div>
@@ -1657,6 +1812,7 @@
             overlay.style.cssText = 'position:fixed;inset:0;z-index:100095;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
             overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
 
+            const curFeed = engine.getUnderlyingFeedContext();
             const vals = {
                 name: acc ? acc.name : `Paper Account ${engine.getAccounts().length + 1}`,
                 currency: acc ? acc.currency : 'USD',
@@ -1667,7 +1823,10 @@
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
                 replayPermission: acc ? acc.replayPermission : 'forward_only',
                 tickerMode: acc ? acc.tickerMode : 'all',
-                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : ''
+                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : '',
+                brokerBindMode: acc && acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker',
+                boundBrokerKey: acc && acc.boundBrokerKey ? acc.boundBrokerKey : (curFeed.brokerKey || 'mt5'),
+                boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || '')
             };
 
             overlay.innerHTML = `
@@ -1724,6 +1883,22 @@
                             </select>
                             <input id="tv-pm-ticklist" type="text" placeholder="e.g. XAUUSD, EURUSD, NSE:*" value="${escHtml(vals.allowedTickers)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;display:${vals.tickerMode === 'whitelist' ? 'block' : 'none'};">
                         </div>
+
+                        <div style="grid-column:span 2;">
+                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Broker & Server Scope Binding (e.g. XAUUSD on Broker A vs Broker B)</label>
+                            <select id="tv-pm-bindmode" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;margin-bottom:6px;">
+                                <option value="any_broker" ${vals.brokerBindMode === 'any_broker' ? 'selected' : ''}>Any Broker Feed (Shared Across Brokers for Matching Ticker)</option>
+                                <option value="strict_broker_server" ${vals.brokerBindMode === 'strict_broker_server' ? 'selected' : ''}>Strict Broker + Server Bound (Isolate Orders/Execution by Feed Server)</option>
+                            </select>
+                            <div id="tv-pm-bindwrap" style="display:${vals.brokerBindMode === 'strict_broker_server' ? 'flex' : 'none'};gap:6px;align-items:center;">
+                                <select id="tv-pm-bindbroker" style="width:92px;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                                    <option value="mt5" ${vals.boundBrokerKey === 'mt5' ? 'selected' : ''}>MT5</option>
+                                    <option value="fyers" ${vals.boundBrokerKey === 'fyers' ? 'selected' : ''}>Fyers</option>
+                                </select>
+                                <input id="tv-pm-bindserver" type="text" placeholder="Broker server (e.g. Exness-MT5Real)" value="${escHtml(vals.boundServer)}" style="flex:1;min-width:0;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                                <button type="button" id="tv-pm-bindcap" title="Capture current chart feed server" style="padding:7px 8px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">Current</button>
+                            </div>
+                        </div>
                     </div>
 
                     ${isEdit ? `
@@ -1757,6 +1932,25 @@
             const tickListIn = overlay.querySelector('#tv-pm-ticklist');
             tickModeSel.onchange = () => { tickListIn.style.display = tickModeSel.value === 'whitelist' ? 'block' : 'none'; };
 
+            const bindModeSel = overlay.querySelector('#tv-pm-bindmode');
+            const bindWrap = overlay.querySelector('#tv-pm-bindwrap');
+            const bindBrokerSel = overlay.querySelector('#tv-pm-bindbroker');
+            const bindServerIn = overlay.querySelector('#tv-pm-bindserver');
+            const bindCapBtn = overlay.querySelector('#tv-pm-bindcap');
+            bindModeSel.onchange = () => {
+                bindWrap.style.display = bindModeSel.value === 'strict_broker_server' ? 'flex' : 'none';
+                if (bindModeSel.value === 'strict_broker_server' && !bindServerIn.value.trim()) {
+                    const f = engine.getUnderlyingFeedContext();
+                    bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
+                    bindServerIn.value = f.server || '';
+                }
+            };
+            bindCapBtn.onclick = () => {
+                const f = engine.getUnderlyingFeedContext();
+                bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
+                bindServerIn.value = f.server || '';
+            };
+
             overlay.querySelector('#tv-pm-save').onclick = async () => {
                 const payload = {
                     name: overlay.querySelector('#tv-pm-name').value.trim(),
@@ -1767,7 +1961,10 @@
                     spreadPips: Number(overlay.querySelector('#tv-pm-spread').value || 0),
                     replayPermission: overlay.querySelector('#tv-pm-replay').value,
                     tickerMode: tickModeSel.value,
-                    allowedTickers: tickListIn.value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
+                    allowedTickers: tickListIn.value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean),
+                    brokerBindMode: bindModeSel.value,
+                    boundBrokerKey: bindBrokerSel.value,
+                    boundServer: bindServerIn.value.trim()
                 };
                 if (isEdit) {
                     await engine.updateAccount(acc.id, payload);
@@ -1830,6 +2027,49 @@
     };
 
     window.PaperAccountsUI = PaperAccountsUI;
+
+    if (window.TradingEngine) {
+        const te = window.TradingEngine;
+        te.hasNoLiveAccountSetup = function (symbol = null) {
+            if (this.getActiveBrokerKey(symbol) === 'paper') return false;
+            const market = this.getMarketType(symbol);
+            if (market === 'indian') {
+                const fList = window.FyersAPI && typeof window.FyersAPI.getAccounts === 'function'
+                    ? window.FyersAPI.getAccounts()
+                    : (window.FyersAPI && Array.isArray(window.FyersAPI.accounts) ? window.FyersAPI.accounts : []);
+                return !Array.isArray(fList) || fList.length === 0;
+            }
+            const mList = window.MT5API && Array.isArray(window.MT5API.accounts) ? window.MT5API.accounts : [];
+            const mActive = window.MT5API && typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+            return (!Array.isArray(mList) || mList.length === 0) && !mActive;
+        };
+        te.getNoAccountAvailability = function (symbol = null) {
+            if (!this.hasNoLiveAccountSetup(symbol)) return null;
+            return {
+                enabled: true,
+                autoPaperFallback: true,
+                reasonCode: 'no_account_auto_paper',
+                reason: 'No broker configured — click to auto-connect Default Paper Account'
+            };
+        };
+        te.ensurePaperOnNoAccount = function (symbol = null, reasonLabel = 'No broker account configured') {
+            if (!this.hasNoLiveAccountSetup(symbol) || !window.PaperTrading) return false;
+            const accs = typeof window.PaperTrading.getAccounts === 'function' ? window.PaperTrading.getAccounts() : [];
+            const defId = (window.PaperTrading._meta && window.PaperTrading._meta.defaultAccountId)
+                || (accs[0] && accs[0].id)
+                || 'paper_default';
+            if (typeof window.PaperTrading.setTabPaperMode === 'function') {
+                window.PaperTrading.setTabPaperMode(true, defId);
+            } else {
+                this.setBrokerMode('paper', defId);
+            }
+            const acc = typeof window.PaperTrading.getAccountById === 'function' ? window.PaperTrading.getAccountById(defId) : null;
+            if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                window.FyersAPI.showToast(`${reasonLabel} — auto-connected Default Paper Account (${acc ? acc.name : 'Paper Simulator'}).`, 'info');
+            }
+            return true;
+        };
+    }
 
     // Initial sync & refresh UI after IndexedDB hydration kicks off
     engine._syncEngineActiveState();

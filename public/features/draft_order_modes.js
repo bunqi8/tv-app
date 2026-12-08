@@ -1797,6 +1797,7 @@
                             const triggerDraftMkt = (side) => {
                                 const ui = window.TradeUIInstance;
                                 if (!ui || typeof ui.openDraftOrderLine !== 'function') return;
+                                if (typeof ui._ensureLiveBrokerReady === 'function' && !ui._ensureLiveBrokerReady()) return;
                                 const px = side === 'SELL'
                                     ? (Number(ui.currentBid) || Number(ui.currentAsk) || null)
                                     : (Number(ui.currentAsk) || Number(ui.currentBid) || null);

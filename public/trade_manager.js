@@ -319,9 +319,11 @@
 
         async placeOrder(params) {
             const sym = params ? params.symbol : null;
-            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey(sym) !== 'paper') {
+            const replayActive = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+            if (replayActive && this.getActiveBrokerKey(sym) !== 'paper') {
                 return { success: false, error: 'Bar Replay is active — switch this tab to Paper Mode or exit Replay to trade live.' };
             }
+            if (!replayActive && this.ensurePaperOnNoAccount) this.ensurePaperOnNoAccount(sym);
             const adapter = this.getActiveAdapter(sym);
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             const enriched = (params && !params.entryTimeframe && window.MT5API && window.MT5API.activeResolution)
