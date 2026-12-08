@@ -5310,7 +5310,7 @@
             const bundle = _buildUniversalAllOrdersBundle(ui);
             let pill = document.getElementById('tv-universal-orders-pill');
             const cleanToolHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
-            if (!bundle || bundle.count < 1 || ui._pendingTargetConfirm || cleanToolHide) {
+            if (!bundle || bundle.count < 2 || ui._pendingTargetConfirm || cleanToolHide) {
                 if (pill) pill.style.display = 'none';
                 return;
             }
@@ -8880,7 +8880,31 @@
         } catch (_) {}
     }
 
+    function watchLinePaneViews(ui, line, data, epoch, applyFn) {
+        try {
+            const raw = line && line._line;
+            if (!ui || !raw || typeof raw.paneViews !== 'function') return;
+            const pv = raw.paneViews();
+            if (pv && pv.length > 0) return;
+            let tries = 0;
+            const waitPv = () => {
+                if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
+                const curPv = raw.paneViews();
+                if (curPv && curPv.length > 0) {
+                    applyFn();
+                    ui._refreshOrderGroupHighlight();
+                    ui._scheduleLayoutOverlappingLines(20);
+                    try { raw._model && raw._model.updateSource && raw._model.updateSource(raw); } catch (_) {}
+                    return;
+                }
+                if (++tries < 40) setTimeout(waitPv, 60);
+            };
+            setTimeout(waitPv, 40);
+        } catch (_) {}
+    }
+
     window.TVHoverPriceScale = {
+        watchLinePaneViews,
         sync,
         cancel,
         markUserOverride,
@@ -8953,8 +8977,30 @@
         redrawVisibleOrderLines: () => _redrawVisibleOrderLines(window.TradeUIInstance),
         resolveTargetGlowMode: _resolveTargetGlowMode,
     };
+    function installPaneViewWatcher(ui) {
+        if (!ui || ui._tvPaneViewWatcherInstalled) return;
+        ui._tvPaneViewWatcherInstalled = true;
+        const wrapApply = (methodName) => {
+            const orig = ui[methodName];
+            if (typeof orig !== 'function') return;
+            ui[methodName] = function (line, item, data) {
+                const res = orig.apply(this, arguments);
+                if (line && data && !data.destroyed && !line._tvPaneWatched) {
+                    line._tvPaneWatched = true;
+                    this._refreshOrderGroupHighlight();
+                    this._scheduleLayoutOverlappingLines(40);
+                    watchLinePaneViews(this, line, data, this._lineEpoch, () => orig.call(this, line, data.pos || data.ord || item, data));
+                }
+                return res;
+            };
+        };
+        wrapApply('applyPositionLineProperties');
+        wrapApply('applyPendingOrderLineProperties');
+    }
+
     try {
         const uiNow = window.TradeUIInstance || window.TradeUI;
+        installPaneViewWatcher(uiNow);
         const docNow = uiNow && typeof uiNow._resolveIframeDoc === 'function' ? uiNow._resolveIframeDoc() : null;
         if (uiNow && docNow && !docNow._tvHoverScaleBound) bindIframeInteractions(uiNow, docNow);
     } catch (_) {}

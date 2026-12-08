@@ -988,7 +988,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261208filt9'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261209pil2'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
@@ -1007,14 +1007,14 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209pa2', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209pa3', { immediate: true }),
             window.TVLazyLoadFeature('features/bar_replay.js?v=20261209tk1', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
-            window.TVLazyLoadFeature('features/broker_panel.js?v=20261209tk1'),
+            window.TVLazyLoadFeature('features/broker_panel.js?v=20261209bp2'),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {

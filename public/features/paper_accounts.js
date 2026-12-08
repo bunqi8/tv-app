@@ -622,6 +622,10 @@
     };
 
     engine._persistHot = function (scopeKey = null, broadcastReason = 'state') {
+        if (this._tickPersistTimer) {
+            clearTimeout(this._tickPersistTimer);
+            this._tickPersistTimer = null;
+        }
         const { acc, scope, hot } = this._syncEngineActiveState();
         const targetKey = scopeKey || hot.scopeKey;
         this._scopeMutationSeq.set(targetKey, (this._scopeMutationSeq.get(targetKey) || 0) + 1);
@@ -639,6 +643,22 @@
             try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, ts: Date.now() }); } catch (_) {}
         }
         this.notifyListeners();
+    };
+
+    engine._scheduleTickPersist = function (scopeKey) {
+        if (this._tickPersistTimer) return;
+        this._tickPersistTimer = setTimeout(() => {
+            this._tickPersistTimer = null;
+            try {
+                const { hot } = this._syncEngineActiveState();
+                const targetKey = scopeKey || (hot && hot.scopeKey);
+                const rec = (targetKey && this._hotCache[targetKey]) || hot;
+                if (rec) {
+                    writeHotCache(this._hotCache);
+                    dbStore.putOpenState({ ...rec }).catch(() => {});
+                }
+            } catch (_) {}
+        }, 900);
     };
 
     engine.hydrateScope = async function (accountId, scope = null) {
@@ -1071,6 +1091,7 @@
         const cSym = cleanSym(symbol);
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         let dirty = false;
+        let pnlDirty = false;
         const { ts, iso } = this._nowIso(tickTimeMs);
 
         const nextPositions = [];
@@ -1085,7 +1106,7 @@
                 pos.current_price = curPx;
                 pos.pips = pnl.pips;
                 pos.profit = pnl.profit;
-                dirty = true;
+                pnlDirty = true;
             }
             // TP then SL (conservative checks)
             if (pos.tp && pos.tp > 0) {
@@ -1151,6 +1172,17 @@
 
         if (dirty) {
             this._persistHot(hot.scopeKey, 'tick_exec');
+        } else if (pnlDirty) {
+            this._syncEngineActiveState();
+            this._scheduleTickPersist(hot.scopeKey);
+            try {
+                const ui = window.TradeUIInstance;
+                if (ui && window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                    ui.positions = this.getPositions();
+                    ui.schedulePriceUiUpdate();
+                }
+            } catch (_) {}
+            try { window.TVBrokerPanel?.onPaperQuoteTick?.(); } catch (_) {}
         }
     };
 

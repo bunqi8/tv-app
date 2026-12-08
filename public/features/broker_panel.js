@@ -1325,6 +1325,21 @@
             });
         }
 
+        onPaperQuoteTick() {
+            if (this._paperTickRaf) return;
+            this._paperTickRaf = requestAnimationFrame(() => {
+                this._paperTickRaf = null;
+                this.syncBadgesToDock();
+                if (this._resolveVisibleBrokerKey() !== 'paper') return;
+                const slot = this.slots.get('paper');
+                const snap = this.getBrokerSnapshot('paper');
+                const activeSub = this.subTabs.paper || 'positions';
+                if (slot && snap) {
+                    this.patchLiveNumbers('paper', slot, snap, activeSub);
+                }
+            });
+        }
+
         /**
          * Bidirectional sync: Chart orderline / floating confirm bar -> inline table editor row.
          */
@@ -2692,12 +2707,21 @@
                 const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
                 const wantKey = `${targetId}::${pScope}::${pageIdx}`;
                 if (!cacheObj || cacheObj.key !== wantKey) {
-                    const fn = isLed ? window.PaperTrading.queryLedgerPaged : window.PaperTrading.queryHistoryPaged;
-                    fn.call(window.PaperTrading, pageIdx, 100, targetId, pScope).then((res) => {
-                        if (isLed) this.paperPagedLedger = { key: wantKey, ...res };
-                        else this.paperPagedHistory = { key: wantKey, ...res };
-                        this.renderOrPatch('paper', true);
-                    }).catch(() => {});
+                    const loadKey = `${activeSub}::${wantKey}`;
+                    if (this._paperPageLoadingKey !== loadKey) {
+                        this._paperPageLoadingKey = loadKey;
+                        const fn = isLed ? window.PaperTrading.queryLedgerPaged : window.PaperTrading.queryHistoryPaged;
+                        fn.call(window.PaperTrading, pageIdx, 100, targetId, pScope).then((res) => {
+                            if (this._paperPageLoadingKey === loadKey) this._paperPageLoadingKey = null;
+                            if (isLed) this.paperPagedLedger = { key: wantKey, ...res };
+                            else this.paperPagedHistory = { key: wantKey, ...res };
+                            if (this.subTabs.paper === activeSub) {
+                                this.renderOrPatch('paper', true);
+                            }
+                        }).catch(() => {
+                            if (this._paperPageLoadingKey === loadKey) this._paperPageLoadingKey = null;
+                        });
+                    }
                 }
                 const tot = cacheObj ? Number(cacheObj.totalCount || 0) : Number(snap.totalHistoryCount || 0);
                 const maxPg = Math.max(0, Math.ceil(tot / 100) - 1);
@@ -4259,18 +4283,35 @@
                 }
             };
 
-            slot.querySelectorAll('.tv-bp-subtab').forEach((btn) => {
-                btn.onclick = () => {
+            if (!slot._tvSubtabDelegated) {
+                slot._tvSubtabDelegated = true;
+                const activateSubtab = (btn) => {
+                    if (!btn) return;
                     const nextSub = btn.getAttribute('data-subtab');
+                    if (!nextSub || this.subTabs[brokerKey] === nextSub) return;
                     this.subTabs[brokerKey] = nextSub;
                     this.confirmActionKey = null;
                     this.reverseDockDraft = null;
-                    if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snap.targetAccount && !this.historyCache.has(String(snap.targetAccount.id))) {
-                        this.loadMt5History(String(snap.targetAccount.id));
+                    const snapNow = this.getBrokerSnapshot(brokerKey);
+                    if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snapNow && snapNow.targetAccount && !this.historyCache.has(String(snapNow.targetAccount.id))) {
+                        this.loadMt5History(String(snapNow.targetAccount.id));
                     }
                     this.renderOrPatch(brokerKey, true);
                 };
-            });
+                slot.addEventListener('pointerdown', (e) => {
+                    if (e.button !== undefined && e.button !== 0) return;
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab') : null;
+                    if (!btn || !slot.contains(btn)) return;
+                    slot._tvLastSubtabDownAt = Date.now();
+                    activateSubtab(btn);
+                });
+                slot.addEventListener('click', (e) => {
+                    if (Date.now() - (slot._tvLastSubtabDownAt || 0) < 350 && e.detail > 0) return;
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab') : null;
+                    if (!btn || !slot.contains(btn)) return;
+                    activateSubtab(btn);
+                });
+            }
 
             const symIn = slot.querySelector('.tv-bp-filter-sym');
             const symWrap = slot.querySelector('.tv-bp-sym-filter-wrap');
@@ -5650,7 +5691,12 @@
                 });
             }
             if (window.PaperTrading && typeof window.PaperTrading.onUpdate === 'function') {
-                window.PaperTrading.onUpdate(() => this.scheduleRefresh('paper'));
+                window.PaperTrading.onUpdate(() => {
+                    this.paperPagedHistory = null;
+                    this.paperPagedLedger = null;
+                    this.scheduleRefresh('paper');
+                    this.syncBadgesToDock();
+                });
             }
             window.addEventListener('resize', () => {
                 if ((window.innerWidth || 1200) <= 720) {
