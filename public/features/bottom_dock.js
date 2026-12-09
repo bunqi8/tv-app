@@ -1994,6 +1994,9 @@
                 this._lastLayoutSig = layoutSig;
                 window.dispatchEvent(new Event('resize'));
             }
+            if (window.TVCommitStatus && window.TVCommitStatus.isPopoverOpen && typeof window.TVCommitStatus.syncPosition === 'function') {
+                requestAnimationFrame(() => window.TVCommitStatus.syncPosition());
+            }
         }
 
         syncTradingControls() {

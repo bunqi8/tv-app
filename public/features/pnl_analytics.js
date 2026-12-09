@@ -160,8 +160,32 @@
             }
             .tv-pnl-mini-grid {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+                margin-top: 8px;
+            }
+            .tv-pnl-insight-tile {
+                padding: 8px 10px;
+                border-radius: 7px;
+                min-width: 0;
+                display: flex;
+                flex-direction: column;
+                gap: 3px;
+                box-sizing: border-box;
+            }
+            .tv-pnl-insight-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
                 gap: 6px;
+                font-size: 10px;
+                min-width: 0;
+            }
+            .tv-pnl-insight-sym {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                min-width: 0;
             }
             @media (max-width: 1080px) {
                 .tv-pnl-grid-3 {
@@ -691,7 +715,7 @@
         return list;
     }
 
-    function renderDetailInspectorHtml({ brokerKey, item, snap, theme, formatTime, fmtDur }) {
+    function renderDetailInspectorHtml({ brokerKey, item, snap, theme, formatTime, fmtDur, inspectReturnContext = null }) {
         const sym = snap ? (snap.currencySym || '₹') : '₹';
         const isFyers = brokerKey === 'fyers';
         const pxDec = isFyers ? 2 : 3;
@@ -763,6 +787,7 @@
                         <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        ${inspectReturnContext ? `<button type="button" class="tv-bp-btn tv-bp-detail-back-origin" style="background:${theme.pillBg};color:${theme.accent};border-color:rgba(41,98,255,0.38);font-weight:700;" title="Return to the same trade and scroll position">← ${escHtml(inspectReturnContext.label || 'Back to History')}</button>` : ''}
                         <button type="button" class="tv-bp-btn tv-bp-detail-csv" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Download this trade's full itemized fee, order &amp; fill breakdown as CSV">${SVG_ICO.csv}<span>Trade CSV</span></button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">${SVG_ICO.chart}<span>Chart Flow</span></button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Close Trade Inspector">${SVG_ICO.close}<span>Close</span></button>
@@ -1138,47 +1163,63 @@
             `;
         })();
 
-        const insightsHtml = agg.totalTrades > 0 ? `
+        const insightsHtml = agg.totalTrades > 0 ? (() => {
+            const buyWr = agg.buyStats.count ? (agg.buyStats.wins / agg.buyStats.count) * 100 : 0;
+            const sellWr = agg.sellStats.count ? (agg.sellStats.wins / agg.sellStats.count) * 100 : 0;
+            const profPeriodPct = agg.periodsAsc.length ? (agg.profitablePeriods / agg.periodsAsc.length) * 100 : 0;
+            return `
             <div class="tv-pnl-insights-grid">
                 <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                        <strong style="font-size:11px;">Long vs Short &amp; Fee Mix</strong>
-                        <span style="font-size:10px;color:${theme.muted};">Gross → Net retention: <strong style="color:${agg.totalGross > 0 && agg.totalNet >= 0 ? '#089981' : theme.text};">${agg.totalGross > 0 ? `${fmtNum((agg.totalNet / agg.totalGross) * 100, 1)}%` : '—'}</strong></span>
+                        <strong style="font-size:11.5px;">Long vs Short &amp; Fee Mix</strong>
+                        <span style="font-size:10.5px;color:${theme.muted};">Gross → Net retention: <strong style="color:${agg.totalGross > 0 && agg.totalNet >= 0 ? '#089981' : theme.text};font-variant-numeric:tabular-nums;">${agg.totalGross > 0 ? `${fmtNum((agg.totalNet / agg.totalGross) * 100, 1)}%` : '—'}</strong></span>
                     </div>
-                    <div class="tv-pnl-mini-grid" style="margin-top:6px;font-size:10.5px;">
-                        <div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">
-                            <span style="color:#089981;font-weight:700;">BUY</span> <span style="color:${theme.muted};">(${agg.buyStats.count} · ${agg.buyStats.count ? fmtNum((agg.buyStats.wins / agg.buyStats.count) * 100, 0) : 0}%W)</span>
-                            <div style="font-weight:700;color:${agg.buyStats.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.buyStats.net, sym)}</div>
+                    <div class="tv-pnl-mini-grid">
+                        <div class="tv-pnl-insight-tile" style="border:1px solid ${theme.border};border-left:3px solid #089981;background:${theme.bg};">
+                            <div class="tv-pnl-insight-head">
+                                <span style="color:#089981;font-weight:800;letter-spacing:0.2px;">BUY · ${agg.buyStats.count}</span>
+                                <span class="tv-bp-pill" style="background:rgba(8,153,129,0.12);color:#089981;font-size:9.5px;padding:1px 6px;">${fmtNum(buyWr, 0)}% Win</span>
+                            </div>
+                            <div style="font-size:13px;font-weight:800;color:${agg.buyStats.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.buyStats.net, sym)}</div>
+                            <div style="height:3px;border-radius:99px;background:rgba(128,128,128,0.18);overflow:hidden;"><div style="height:100%;width:${Math.min(100, Math.max(0, buyWr)).toFixed(1)}%;background:#089981;"></div></div>
                         </div>
-                        <div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">
-                            <span style="color:#f23645;font-weight:700;">SELL</span> <span style="color:${theme.muted};">(${agg.sellStats.count} · ${agg.sellStats.count ? fmtNum((agg.sellStats.wins / agg.sellStats.count) * 100, 0) : 0}%W)</span>
-                            <div style="font-weight:700;color:${agg.sellStats.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.sellStats.net, sym)}</div>
+                        <div class="tv-pnl-insight-tile" style="border:1px solid ${theme.border};border-left:3px solid #f23645;background:${theme.bg};">
+                            <div class="tv-pnl-insight-head">
+                                <span style="color:#f23645;font-weight:800;letter-spacing:0.2px;">SELL · ${agg.sellStats.count}</span>
+                                <span class="tv-bp-pill" style="background:rgba(242,54,69,0.12);color:#f23645;font-size:9.5px;padding:1px 6px;">${fmtNum(sellWr, 0)}% Win</span>
+                            </div>
+                            <div style="font-size:13px;font-weight:800;color:${agg.sellStats.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.sellStats.net, sym)}</div>
+                            <div style="height:3px;border-radius:99px;background:rgba(128,128,128,0.18);overflow:hidden;"><div style="height:100%;width:${Math.min(100, Math.max(0, sellWr)).toFixed(1)}%;background:#f23645;"></div></div>
                         </div>
                     </div>
                     ${feeMixHtml}
                 </div>
                 <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-                        <strong style="font-size:11px;">Edge, Streaks &amp; Extremes</strong>
-                        <span style="font-size:10px;color:${theme.muted};">Profitable Periods: <strong style="color:${theme.text};">${agg.profitablePeriods}/${agg.periodsAsc.length}</strong> (${agg.periodsAsc.length ? fmtNum((agg.profitablePeriods / agg.periodsAsc.length) * 100, 0) : 0}%)</span>
+                        <strong style="font-size:11.5px;">Edge, Streaks &amp; Extremes</strong>
+                        <span style="font-size:10.5px;color:${theme.muted};">Profitable Periods: <strong style="color:${profPeriodPct >= 50 ? '#089981' : theme.text};font-variant-numeric:tabular-nums;">${agg.profitablePeriods}/${agg.periodsAsc.length} (${fmtNum(profPeriodPct, 0)}%)</strong></span>
                     </div>
-                    <div class="tv-pnl-mini-grid" style="margin-top:6px;font-size:10.5px;">
-                        <div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">
-                            <div style="color:${theme.muted};font-size:9.5px;">Expectancy / Trade</div>
-                            <strong style="color:${agg.expectancy >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.expectancy, sym)}</strong>
-                            <span style="color:${theme.muted};font-size:9.5px;"> · Hold ${escHtml(fmtDur ? (fmtDur(agg.avgDurationMs) || '—') : '—')}</span>
+                    <div class="tv-pnl-mini-grid">
+                        <div class="tv-pnl-insight-tile" style="border:1px solid ${theme.border};background:${theme.bg};">
+                            <div style="color:${theme.muted};font-size:10px;font-weight:600;">Expectancy / Trade</div>
+                            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                                <strong style="font-size:13px;font-weight:800;color:${agg.expectancy >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(agg.expectancy, sym)}</strong>
+                                <span style="color:${theme.muted};font-size:10px;">Hold ${escHtml(fmtDur ? (fmtDur(agg.avgDurationMs) || '—') : '—')}</span>
+                            </div>
                         </div>
-                        <div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">
-                            <div style="color:${theme.muted};font-size:9.5px;">Max Win / Loss Streak</div>
-                            <strong style="color:#089981;">${agg.maxWinStreak}W</strong> <span style="color:${theme.muted};">/</span> <strong style="color:#f23645;">${agg.maxLossStreak}L</strong>
-                            <span style="color:${theme.muted};font-size:9.5px;"> · RF ${rfStr}</span>
+                        <div class="tv-pnl-insight-tile" style="border:1px solid ${theme.border};background:${theme.bg};">
+                            <div style="color:${theme.muted};font-size:10px;font-weight:600;">Max Win / Loss Streak</div>
+                            <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                                <span style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;"><strong style="color:#089981;">${agg.maxWinStreak}W</strong> <span style="color:${theme.muted};font-weight:500;">/</span> <strong style="color:#f23645;">${agg.maxLossStreak}L</strong></span>
+                                <span style="color:${theme.muted};font-size:10px;">RF ${rfStr}</span>
+                            </div>
                         </div>
-                        ${agg.bestTrade ? `<div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};"><div style="color:${theme.muted};font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Best Trade (${escHtml(agg.bestTrade.symbol)})</div><strong style="color:#089981;font-variant-numeric:tabular-nums;">${fmtSigned(agg.bestTrade.net, sym)}</strong></div>` : ''}
-                        ${agg.worstTrade ? `<div style="padding:5px 8px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};"><div style="color:${theme.muted};font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Worst Trade (${escHtml(agg.worstTrade.symbol)})</div><strong style="color:#f23645;font-variant-numeric:tabular-nums;">${fmtSigned(agg.worstTrade.net, sym)}</strong></div>` : ''}
+                        ${agg.bestTrade ? `<div class="tv-pnl-insight-tile" style="border:1px solid rgba(8,153,129,0.28);background:${theme.bg};" data-tv-tooltip="Best Trade: ${escHtml(agg.bestTrade.symbol)} (${escHtml(fmtSigned(agg.bestTrade.net, sym))})"><div class="tv-pnl-insight-head" style="color:${theme.muted};"><span style="font-weight:600;flex-shrink:0;">Best Trade</span><span class="tv-pnl-insight-sym" style="font-weight:600;">${escHtml(agg.bestTrade.symbol)}</span></div><strong style="font-size:13px;font-weight:800;color:#089981;font-variant-numeric:tabular-nums;">${fmtSigned(agg.bestTrade.net, sym)}</strong></div>` : ''}
+                        ${agg.worstTrade ? `<div class="tv-pnl-insight-tile" style="border:1px solid rgba(242,54,69,0.28);background:${theme.bg};" data-tv-tooltip="Worst Trade: ${escHtml(agg.worstTrade.symbol)} (${escHtml(fmtSigned(agg.worstTrade.net, sym))})"><div class="tv-pnl-insight-head" style="color:${theme.muted};"><span style="font-weight:600;flex-shrink:0;">Worst Trade</span><span class="tv-pnl-insight-sym" style="font-weight:600;">${escHtml(agg.worstTrade.symbol)}</span></div><strong style="font-size:13px;font-weight:800;color:#f23645;font-variant-numeric:tabular-nums;">${fmtSigned(agg.worstTrade.net, sym)}</strong></div>` : ''}
                     </div>
                 </div>
-            </div>
-        ` : '';
+            </div>`;
+        })() : '';
 
         const symFilterActive = String((state && state.symbolFilter) || '').trim();
         const symSelectedList = (state && Array.isArray(state.selectedSymbols) && state.selectedSymbols.length) ? state.selectedSymbols : [];
@@ -1319,7 +1360,7 @@
                                         <th style="${thStyle};text-align:right;">Explore</th>
                                     </tr></thead>
                                     <tbody>
-                                        ${shownTrades.slice(0, 100).map((t, tIdx) => {
+                                        ${shownTrades.length ? shownTrades.slice(0, 100).map((t, tIdx) => {
                                             const net = Number(t.profit || 0);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
                                             const isInsp = inspectTrade && (inspectTrade === t || (inspectTrade.campaignId && inspectTrade.campaignId === t.campaignId));
@@ -1336,14 +1377,14 @@
                                                     </td>
                                                 </tr>
                                             `;
-                                        }).join('')}
+                                        }).join('') : `<tr><td colspan="6" style="padding:18px 10px;text-align:center;color:${theme.muted};font-size:11.5px;">${symChipHtml ? `No closed P&amp;L trades match "${escHtml(activeSymLabel)}". ` : 'No closed trades found for this filter.'} ${symChipHtml}</td></tr>`}
                                     </tbody>
                                 </table>
                             </div>
                         </div>
                     </div>
 
-                    ${inspectTrade ? renderDetailInspectorHtml({ brokerKey, item: inspectTrade, snap, theme, formatTime, fmtDur }) : ''}
+                    ${inspectTrade ? renderDetailInspectorHtml({ brokerKey, item: inspectTrade, snap, theme, formatTime, fmtDur, inspectReturnContext: state && state.inspectReturnContext }) : ''}
                 </div>
             `
         };

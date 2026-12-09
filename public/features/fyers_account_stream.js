@@ -2558,24 +2558,85 @@
                         if (this._getCacheKey() !== accountKey) break;
                         if (this._historySyncUserPaused && opts.respectUserPause !== false) break;
 
+                        const isZeroConfirmedFy = () => {
+                            if (win.always) return false;
+                            const trC = this._getManifestCell(win.fyKey, 'trades');
+                            const orC = this._getManifestCell(win.fyKey, 'orders');
+                            const chC = this._getManifestCell(win.fyKey, 'charges');
+                            const leC = this._getManifestCell(win.fyKey, 'ledger');
+                            const trZero = !trC || (trC.status === 'verified' && Number(trC.rowCount || 0) === 0);
+                            const orZero = !orC || (orC.status === 'verified' && Number(orC.rowCount || 0) === 0);
+                            const chZero = Boolean(chC && chC.status === 'verified' && Number(chC.rowCount || 0) === 0);
+                            const leZero = Boolean(leC && leC.status === 'verified' && Number(leC.rowCount || 0) === 0);
+                            return Boolean(trZero && orZero && chZero && leZero);
+                        };
+
+                        let cRes = null;
+                        if (!win.always && shouldRunEp(win, 'charges')) {
+                            cRes = await paginateReport('charges', (o) => this.fetchChargesHistory(o), win, 'Charges');
+                            anyChanged = true;
+                        }
+                        if (cRes && cRes.aborted) break;
+
+                        let lRes = null;
+                        if (!win.always && shouldRunEp(win, 'ledger')) {
+                            lRes = await paginateReport('ledger', (o) => this.fetchLedgerHistory(o), win, 'Ledger');
+                            anyChanged = true;
+                        }
+                        if (lRes && lRes.aborted) break;
+
                         let rRes = null;
                         if (shouldRunEp(win, 'realised')) {
-                            rRes = await paginateReport('realised', (o) => this.fetchRealisedPnlHistory(o), win, 'P&L');
-                            anyChanged = true;
+                            if (isZeroConfirmedFy()) {
+                                this._setManifestCell(win.fyKey, 'realised', {
+                                    status: 'verified',
+                                    httpStatus: 200,
+                                    verifiedAt: Date.now(),
+                                    lastAttemptAt: Date.now(),
+                                    pagesFetched: 0,
+                                    rowCount: 0,
+                                    summaryPresent: false,
+                                    fromDate: win.fromDate,
+                                    toDate: win.toDate,
+                                    manualVerified: true,
+                                    autoZeroSkipped: true,
+                                    error: ''
+                                });
+                                rRes = { s: 'ok', _skippedZeroActivity: true };
+                                anyChanged = true;
+                            } else {
+                                rRes = await paginateReport('realised', (o) => this.fetchRealisedPnlHistory(o), win, 'P&L');
+                                anyChanged = true;
+                                const rCode = Number((rRes && (rRes.__httpStatus || rRes.code)) || 0);
+                                if (rRes && rRes.s !== 'ok' && !win.always && (rCode === 400 || rCode === 404 || /invalid input/i.test(String(rRes.message || ''))) && isZeroConfirmedFy()) {
+                                    this._setManifestCell(win.fyKey, 'realised', {
+                                        status: 'verified',
+                                        httpStatus: 200,
+                                        verifiedAt: Date.now(),
+                                        lastAttemptAt: Date.now(),
+                                        pagesFetched: 0,
+                                        rowCount: 0,
+                                        summaryPresent: false,
+                                        fromDate: win.fromDate,
+                                        toDate: win.toDate,
+                                        manualVerified: true,
+                                        autoZeroSkipped: true,
+                                        error: ''
+                                    });
+                                }
+                            }
                         }
                         repDoneSteps++;
                         if (rRes && rRes.aborted) break;
 
-                        let cRes = null;
-                        if (shouldRunEp(win, 'charges')) {
+                        if (win.always && shouldRunEp(win, 'charges')) {
                             cRes = await paginateReport('charges', (o) => this.fetchChargesHistory(o), win, 'Charges');
                             anyChanged = true;
                         }
                         repDoneSteps++;
                         if (cRes && cRes.aborted) break;
 
-                        let lRes = null;
-                        if (shouldRunEp(win, 'ledger')) {
+                        if (win.always && shouldRunEp(win, 'ledger')) {
                             lRes = await paginateReport('ledger', (o) => this.fetchLedgerHistory(o), win, 'Ledger');
                             anyChanged = true;
                         }
@@ -2729,7 +2790,12 @@
                     if (!ok) return { s: 'error', aborted: true, message: 'Sync paused or account changed' };
                     continue;
                 }
-                const is5xx = code >= 500 || (res && res.serverError);
+                const errMsg = String((res && res.message) || '');
+                const httpSt = Number((res && res.__httpStatus) || 0);
+                if (httpSt === 400 || httpSt === 404 || httpSt === 405 || httpSt === 422 || /invalid input/i.test(errMsg)) {
+                    return res || { s: 'error', code: httpSt || code || 400, message: errMsg || 'Invalid input' };
+                }
+                const is5xx = code >= 500 || httpSt >= 500 || (res && res.serverError);
                 const limitRetries = is5xx ? Math.min(maxTransientRetries, 2) : maxTransientRetries;
                 if (errAttempt >= limitRetries) {
                     if (is5xx && this.rateLimiter && typeof this.rateLimiter.clear5xx === 'function') {
@@ -3203,6 +3269,75 @@
 
         getSyncHealth() {
             return this._computeSyncHealth();
+        }
+
+        markManifestCellVerified(fyKey, endpoint, note = 'Manual') {
+            if (!fyKey || !endpoint) return null;
+            const nk = normalizeFyKey(fyKey);
+            const cur = this._getManifestCell(nk, endpoint);
+            this._setManifestCell(nk, endpoint, {
+                status: 'verified',
+                httpStatus: (cur && cur.httpStatus && cur.httpStatus >= 200 && cur.httpStatus < 300) ? cur.httpStatus : 200,
+                verifiedAt: Date.now(),
+                lastAttemptAt: Date.now(),
+                rowCount: Number((cur && cur.rowCount) || 0),
+                manualVerified: true,
+                manualNote: String(note || 'Manual'),
+                error: ''
+            });
+            const health = this._computeSyncHealth();
+            if (health.failedCount === 0 && health.partialCount === 0) {
+                this.state.historyMeta.reportsError = '';
+                this.state.historyMeta.error = '';
+                if (this._historySyncMeta) {
+                    this._historySyncMeta.fullHistoryComplete = Boolean(health.allVerified || (this._historySyncMeta.completedFys || []).length > 0);
+                    this.state.historyMeta.fullHistoryComplete = this._historySyncMeta.fullHistoryComplete;
+                }
+            } else if (health.issues && health.issues[0]) {
+                const top = health.issues[0];
+                this.state.historyMeta.reportsError = `${top.fyKey} ${top.endpoint}: ${top.error}`;
+            }
+            this._saveHistoryCache();
+            this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+            return health;
+        }
+
+        markAllFailedCellsVerified() {
+            const man = (this._historySyncMeta && this._historySyncMeta.syncManifest) || {};
+            let touched = 0;
+            for (const fk of Object.keys(man)) {
+                const fyObj = man[fk] || {};
+                for (const ep of HISTORY_ENDPOINTS) {
+                    const c = fyObj[ep];
+                    if (c && (c.status === 'failed' || c.status === 'partial' || c.status === 'truncated')) {
+                        this._setManifestCell(fk, ep, {
+                            status: 'verified',
+                            httpStatus: (c.httpStatus && c.httpStatus >= 200 && c.httpStatus < 300) ? c.httpStatus : 200,
+                            verifiedAt: Date.now(),
+                            lastAttemptAt: Date.now(),
+                            rowCount: Number(c.rowCount || 0),
+                            manualVerified: true,
+                            manualNote: 'Manual bulk confirm',
+                            error: ''
+                        });
+                        touched++;
+                    }
+                }
+            }
+            const health = this._computeSyncHealth();
+            if (touched > 0) {
+                if (health.failedCount === 0 && health.partialCount === 0) {
+                    this.state.historyMeta.reportsError = '';
+                    this.state.historyMeta.error = '';
+                    if (this._historySyncMeta) {
+                        this._historySyncMeta.fullHistoryComplete = true;
+                        this.state.historyMeta.fullHistoryComplete = true;
+                    }
+                }
+                this._saveHistoryCache();
+                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+            }
+            return { touched, syncHealth: health };
         }
 
         async loadPriorFyHistory() {
@@ -3899,6 +4034,8 @@
                 loadPriorFyHistory: () => this.loadPriorFyHistory(),
                 retryMissingSync: () => this.retryMissingSync(),
                 forceVerifyAllSync: () => this.forceVerifyAllSync(),
+                markManifestCellVerified: (fyKey, ep, note) => this.markManifestCellVerified(fyKey, ep, note),
+                markAllFailedCellsVerified: () => this.markAllFailedCellsVerified(),
                 getSyncHealth: () => this.getSyncHealth(),
                 pauseHistorySync: () => this.pauseHistorySync(),
                 resumeHistorySync: () => this.resumeHistorySync(),

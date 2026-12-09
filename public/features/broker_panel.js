@@ -171,9 +171,13 @@
             this.historyFromDate = '';
             this.historyToDate = '';
             this.expandedCampaignKeys = new Set();
-            this.pnlGranularity = 'day';
+            this.pnlGranularity = 'month';
             this.pnlSelectedPeriodKey = '';
             this.pnlInspectedTrade = null;
+            this._pnlInspectReturn = null;
+            this._flashHistReturnKey = '';
+            this._pendingScrollToDetail = false;
+            this._pendingRestoreScrollTop = null;
             this._pnlShownTrades = [];
             this._pnlPreFullscreen = null;
             this._wideTabPreState = null;
@@ -734,6 +738,13 @@
                     overflow: auto;
                     overscroll-behavior: contain;
                     position: relative;
+                    padding-bottom: 18px;
+                    scroll-padding-bottom: 24px;
+                }
+                .tv-bp-hist-return-flash {
+                    background: rgba(41, 98, 255, 0.14) !important;
+                    outline: 1px solid rgba(41, 98, 255, 0.45);
+                    outline-offset: -1px;
                 }
                 .tv-bp-table {
                     width: 100%;
@@ -1302,52 +1313,13 @@
                         height: 26px;
                         font-size: 13.5px;
                     }
-                    .tv-bp-fy-sync-scroll {
-                    width: 100%;
-                    max-width: 100%;
-                    max-height: clamp(120px, 34vh, 230px);
-                    overflow: auto;
-                    overscroll-behavior: contain;
-                    -webkit-overflow-scrolling: touch;
-                    box-sizing: border-box;
-                }
-                #tv-bottom-dock.dock-fullscreen .tv-bp-fy-sync-scroll {
-                    max-height: min(44vh, 360px);
-                }
-                .tv-bp-fy-sync-scroll table {
-                    width: 100%;
-                    border-collapse: collapse;
-                    font-size: 10.5px;
-                    white-space: nowrap;
-                }
-                .tv-bp-fy-sync-scroll thead th {
-                    position: sticky;
-                    top: 0;
-                    z-index: 2;
-                }
-                .tv-bp-fy-sync-err-list {
-                    display: flex;
-                    flex-direction: column;
-                    gap: 3px;
-                    padding: 6px 8px;
-                    font-size: 10.5px;
-                    line-height: 1.35;
-                }
-                .tv-bp-fy-sync-err-item {
-                    display: flex;
-                    align-items: baseline;
-                    gap: 6px;
-                    flex-wrap: wrap;
-                }
-                @media (max-width: 720px) {
                     .tv-bp-fy-sync-banner {
                         padding: 6px 10px !important;
                     }
                     .tv-bp-fy-sync-scroll {
                         max-height: min(38vh, 240px);
                     }
-                }
-                .tv-bp-body {
+                    .tv-bp-body {
                         -webkit-overflow-scrolling: touch;
                     }
                     .tv-bp-table:not(.tv-bp-mob-cards):not(.tv-bp-ledger-table) thead th {
@@ -2745,7 +2717,7 @@
             const filteredList = allSyms.filter((item) => {
                 const hasLive = (item.posCount + item.ordCount) > 0;
                 const isSel = this.selectedSymbols.has(item.sym);
-                if (!q && !hasLive && !isSel && activeSub !== 'history') return false;
+                if (!q && !hasLive && !isSel && activeSub !== 'history' && activeSub !== 'pnl' && activeSub !== 'ledger') return false;
                 if (q) return item.sym.includes(q);
                 return true;
             });
@@ -2846,6 +2818,7 @@
                     if (!s) return;
                     this.selectedSymbols = new Set([s]);
                     this.symbolFilter = '';
+                    this.pnlSelectedPeriodKey = '';
                     this.closeSymbolSuggestDropdown();
                     this.renderOrPatch(brokerKey, true);
                 };
@@ -2858,6 +2831,7 @@
                     if (!s) return;
                     if (this.selectedSymbols.has(s)) this.selectedSymbols.delete(s);
                     else this.selectedSymbols.add(s);
+                    this.pnlSelectedPeriodKey = '';
                     syncAfterSelect();
                 };
             });
@@ -2865,8 +2839,9 @@
             if (allBtn) {
                 allBtn.onclick = (e) => {
                     e.stopPropagation();
-                    const liveItems = allSyms.filter((it) => (it.posCount + it.ordCount) > 0 || activeSub === 'history');
+                    const liveItems = allSyms.filter((it) => (it.posCount + it.ordCount) > 0 || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger');
                     this.selectedSymbols = new Set(liveItems.map((it) => it.sym));
+                    this.pnlSelectedPeriodKey = '';
                     syncAfterSelect();
                 };
             }
@@ -2876,6 +2851,7 @@
                     e.stopPropagation();
                     this.selectedSymbols.clear();
                     this.symbolFilter = '';
+                    this.pnlSelectedPeriodKey = '';
                     syncAfterSelect();
                 };
             }
@@ -2919,7 +2895,7 @@
                 ? Array.from(this.fyersLedgerSelectedTypes).sort().join(',')
                 : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -3102,14 +3078,14 @@
                     <div class="tv-bp-chrome-collapse">
                         <div class="tv-bp-chrome-inner">
                             ${this.renderHeaderHtml(brokerKey, snap, theme)}
-                            ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
                             ${brokerKey === 'fyers' ? this.renderFyersSyncBannerHtml(snap, theme) : ''}
                         </div>
                     </div>
+                    ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
                     <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
                         ${this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme)}
                     </div>
-                    <button type="button" class="tv-bp-btn tv-bp-hdr-reveal-btn" title="Expand account summary, filters &amp; tabs" style="background:${theme.subBg};color:${theme.accent};border:1px solid ${theme.border};">${BP_SVG.chevDown}<span>Header &amp; Filters</span></button>
+                    <button type="button" class="tv-bp-btn tv-bp-hdr-reveal-btn" title="Expand account summary &amp; broker tabs" style="background:${theme.subBg};color:${theme.accent};border:1px solid ${theme.border};">${BP_SVG.chevDown}<span>Header</span></button>
                 </div>
             `;
 
@@ -3142,7 +3118,32 @@
                 }, { passive: true });
             }
             const newBody = slot.querySelector('.tv-bp-body');
-            if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
+            if (newBody) {
+                if (this._pendingRestoreScrollTop !== null) {
+                    const targetTop = Math.max(0, Number(this._pendingRestoreScrollTop || 0));
+                    this._pendingRestoreScrollTop = null;
+                    newBody.scrollTop = targetTop;
+                    requestAnimationFrame(() => {
+                        newBody.scrollTop = targetTop;
+                        const flashRow = newBody.querySelector('.tv-bp-hist-return-flash');
+                        if (flashRow) {
+                            const br = newBody.getBoundingClientRect();
+                            const rr = flashRow.getBoundingClientRect();
+                            if (rr.top < br.top || rr.bottom > br.bottom) {
+                                flashRow.scrollIntoView({ block: 'nearest' });
+                            }
+                        }
+                    });
+                } else if (this._pendingScrollToDetail && activeSub === 'pnl') {
+                    this._pendingScrollToDetail = false;
+                    requestAnimationFrame(() => {
+                        const detEl = newBody.querySelector('.tv-bp-pnl-detail');
+                        if (detEl) detEl.scrollIntoView({ block: 'start' });
+                    });
+                } else if (prevScrollTop > 0) {
+                    newBody.scrollTop = prevScrollTop;
+                }
+            }
             if (keepCollapsed && newBody && (newBody.scrollHeight - newBody.clientHeight) <= 24) {
                 slot._tvHdrCollapsed = false;
                 if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed');
@@ -4233,8 +4234,9 @@
                             ${BP_SVG.warn}
                             <span>Incomplete sync (${errCnt} failed · ${Number(sh.verifiedCount || 0)}/${Number(sh.totalCells || 0)} verified HTTP 200) — ${escHtml(topMsg)}</span>
                         </span>
-                        <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                        <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;flex-wrap:wrap;">
                             <button type="button" class="tv-bp-btn tv-bp-fy-retry-missing" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:#d97706;color:#fff;" title="Fetch ONLY failed/missing endpoints (already-verified FYs use 0 API calls)">${BP_SVG.sync}<span>Retry Missing</span></button>
+                            <button type="button" class="tv-bp-btn tv-bp-fy-mark-all-synced" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:rgba(8,153,129,0.12);color:#089981;border-color:rgba(8,153,129,0.38);font-weight:700;" title="Manually verify &amp; mark all un-retriable error cells as synced">${BP_SVG.check}<span>Mark Errors Synced</span></button>
                             <button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:${theme.bg};color:${theme.text};border-color:${theme.border};" title="Inspect per-FY HTTP 200 verification status">${showMatrix ? 'Hide Status' : 'Inspect'}</button>
                         </span>
                     </div>
@@ -4242,17 +4244,23 @@
             })() : '';
 
             const matrixHtml = showMatrix ? (() => {
-                const fmtCell = (c, label) => {
-                    if (!c) return `<span style="color:${theme.muted};font-size:10px;">Pending</span>`;
+                const fmtCell = (c, label, fyKey, epKey) => {
+                    if (!c) {
+                        return `<button type="button" class="tv-bp-btn tv-bp-fy-mark-cell-synced" data-fy="${escHtml(fyKey)}" data-ep="${escHtml(epKey)}" style="height:20px;min-block-size:20px;padding:0 6px;font-size:10px;background:transparent;color:${theme.muted};border-color:${theme.border};" title="Pending — click to manually mark verified/synced">Pending</button>`;
+                    }
                     if (c.status === 'verified') {
                         const tsStr = c.verifiedAt ? new Date(c.verifiedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '';
-                        return `<span class="tv-bp-pill" style="background:rgba(8,153,129,0.12);color:#089981;font-size:10px;font-weight:700;" title="${escHtml(label)} verified HTTP ${c.httpStatus || 200}${tsStr ? ` @ ${tsStr} IST` : ''}">${BP_SVG.check} 200 · ${Number(c.rowCount || 0)}</span>`;
+                        const tag = c.autoZeroSkipped ? 'Zero' : (c.manualVerified ? 'Man' : String(c.httpStatus || 200));
+                        const tipTxt = c.autoZeroSkipped
+                            ? `${label} skipped (all FY Trades/Orders/Charges/Ledger are 0)${tsStr ? ` @ ${tsStr} IST` : ''}`
+                            : (c.manualVerified ? `${label} manually marked verified/synced${tsStr ? ` @ ${tsStr} IST` : ''}` : `${label} verified HTTP ${c.httpStatus || 200}${tsStr ? ` @ ${tsStr} IST` : ''}`);
+                        return `<span class="tv-bp-pill" style="background:rgba(8,153,129,0.12);color:#089981;font-size:10px;font-weight:700;" title="${escHtml(tipTxt)}">${BP_SVG.check} ${escHtml(tag)} · ${Number(c.rowCount || 0)}</span>`;
                     }
                     if (c.status === 'failed' || c.status === 'partial' || c.status === 'truncated') {
                         const badgeTxt = c.status === 'truncated' ? 'Trunc' : (c.httpStatus ? `HTTP ${c.httpStatus}` : 'Err');
-                        return `<span class="tv-bp-pill" style="background:rgba(242,54,69,0.14);color:#f23645;font-size:10px;font-weight:700;" title="${escHtml(c.error || c.status)}">${BP_SVG.warn} ${badgeTxt}</span>`;
+                        return `<button type="button" class="tv-bp-pill tv-bp-fy-mark-cell-synced" data-fy="${escHtml(fyKey)}" data-ep="${escHtml(epKey)}" style="border:1px solid rgba(242,54,69,0.35);background:rgba(242,54,69,0.12);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;" title="${escHtml(c.error || c.status)} · Click to mark synced">${BP_SVG.warn} ${badgeTxt} ✓</button>`;
                     }
-                    return `<span style="color:${theme.muted};font-size:10px;">Pending</span>`;
+                    return `<button type="button" class="tv-bp-btn tv-bp-fy-mark-cell-synced" data-fy="${escHtml(fyKey)}" data-ep="${escHtml(epKey)}" style="height:20px;min-block-size:20px;padding:0 6px;font-size:10px;background:transparent;color:${theme.muted};border-color:${theme.border};" title="Click to manually mark verified/synced">Pending</button>`;
                 };
                 const isRowIssue = (r) => ['trades', 'orders', 'realised', 'charges', 'ledger'].some((ep) => {
                     const st = r && r[ep] && r[ep].status;
@@ -4265,9 +4273,12 @@
                 const errListHtml = issues.length > 0 ? `
                     <div class="tv-bp-fy-sync-err-list" style="border-bottom:1px solid ${theme.border};background:rgba(242,54,69,0.06);">
                         ${issues.map((it) => `
-                            <div class="tv-bp-fy-sync-err-item">
-                                <span style="font-weight:700;color:#f23645;flex-shrink:0;">${escHtml(it.fyKey)} · ${escHtml(epLabel[it.endpoint] || it.endpoint)}${it.httpStatus ? ` (HTTP ${it.httpStatus})` : ''}</span>
-                                <span style="color:${theme.text};word-break:break-word;">— ${escHtml(it.error || it.status || 'Failed')}</span>
+                            <div class="tv-bp-fy-sync-err-item" style="justify-content:space-between;">
+                                <span style="display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap;min-width:0;">
+                                    <span style="font-weight:700;color:#f23645;flex-shrink:0;">${escHtml(it.fyKey)} · ${escHtml(epLabel[it.endpoint] || it.endpoint)}${it.httpStatus ? ` (HTTP ${it.httpStatus})` : ''}</span>
+                                    <span style="color:${theme.text};word-break:break-word;">— ${escHtml(it.error || it.status || 'Failed')}</span>
+                                </span>
+                                <button type="button" class="tv-bp-btn tv-bp-fy-mark-cell-synced" data-fy="${escHtml(it.fyKey)}" data-ep="${escHtml(it.endpoint)}" style="height:19px;min-block-size:19px;padding:0 6px;font-size:10px;background:rgba(8,153,129,0.12);color:#089981;border-color:rgba(8,153,129,0.35);flex-shrink:0;" title="Manually verify &amp; mark this cell as synced">${BP_SVG.check}<span>Mark Synced</span></button>
                             </div>
                         `).join('')}
                     </div>
@@ -4283,6 +4294,7 @@
                                         <button type="button" class="tv-bp-btn tv-bp-fy-matrix-filter" data-fy-filter="errors" style="height:20px!important;min-block-size:20px!important;font-size:10px;${onlyErr ? `background:#f23645;color:#fff;` : `background:transparent;color:#f23645;`}">Errors (${errCnt})</button>
                                     </span>
                                 ` : ''}
+                                ${errCnt > 0 ? `<button type="button" class="tv-bp-btn tv-bp-fy-mark-all-synced" style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:rgba(8,153,129,0.12);color:#089981;border-color:rgba(8,153,129,0.38);font-weight:700;" title="Manually verify &amp; mark all error cells as synced">${BP_SVG.check}<span>Mark Errors Synced</span></button>` : ''}
                                 ${errCnt > 0 || Number(sh.pendingCount || 0) > 0 ? `<button type="button" class="tv-bp-btn tv-bp-fy-retry-missing" ${hm.loading || hm.reportsLoading ? 'disabled' : ''} style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:${theme.accent};color:#fff;">${BP_SVG.sync}<span>Retry Missing Only</span></button>` : ''}
                                 <button type="button" class="tv-bp-btn tv-bp-fy-force-verify" ${hm.loading || hm.reportsLoading ? 'disabled' : ''} style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:${theme.bg};color:${theme.text};border-color:${theme.border};" title="Force full HTTP 200 re-check across all FYs &amp; overwrite stale cache">${BP_SVG.sync}<span>Re-Verify All</span></button>
                                 <button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:22px;min-block-size:22px;width:22px;padding:0;background:${theme.bg};color:${theme.muted};border-color:${theme.border};" title="Close verification matrix">${BP_SVG.close}</button>
@@ -4298,11 +4310,11 @@
                                     ${visibleFys.map((f) => `
                                         <tr style="border-bottom:1px solid ${theme.border};">
                                             <td style="padding:4px 8px;font-weight:700;">${escHtml(f.fyKey)}</td>
-                                            <td style="padding:4px 8px;">${fmtCell(f.trades, 'Trades')}</td>
-                                            <td style="padding:4px 8px;">${fmtCell(f.orders, 'Orders')}</td>
-                                            <td style="padding:4px 8px;">${fmtCell(f.realised, 'Realised P&L')}</td>
-                                            <td style="padding:4px 8px;">${fmtCell(f.charges, 'Charges')}</td>
-                                            <td style="padding:4px 8px;">${fmtCell(f.ledger, 'Ledger')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.trades, 'Trades', f.fyKey, 'trades')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.orders, 'Orders', f.fyKey, 'orders')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.realised, 'Realised P&L', f.fyKey, 'realised')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.charges, 'Charges', f.fyKey, 'charges')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.ledger, 'Ledger', f.fyKey, 'ledger')}</td>
                                         </tr>
                                     `).join('')}
                                 </tbody>
@@ -4376,6 +4388,7 @@
                     slot._tvMatrixScrollLeft = newScroll.scrollLeft;
                 }, { passive: true });
             }
+            this.structSigByBroker.set('fyers', this.computeStructureSignature('fyers', snap, this.subTabs.fyers || 'positions'));
         }
 
         renderSubBarHtml(brokerKey, snap, activeSub, theme) {
@@ -5208,8 +5221,9 @@
                                     `;
                                 }).join('') : '';
                                 const canExpandLegs = Boolean(r.isCampaign && hasLegs);
+                                const isReturnFlash = Boolean(this._flashHistReturnKey && this._flashHistReturnKey === cKey);
                                 return `
-                                    <tr class="tv-bp-hist-row${canExpandLegs ? ' tv-bp-hist-expandable' : ''}" data-hist-idx="${rIdx}" ${canExpandLegs ? `data-camp-key="${escHtml(cKey)}"` : ''} data-symbol="${escHtml(r.symbol || '')}" title="${canExpandLegs ? 'Click row to expand/collapse legs · Click Chart to plot on chart' : 'Click Chart to plot on chart'}" style="${canExpandLegs ? 'cursor:pointer;' : ''}">
+                                    <tr class="tv-bp-hist-row${canExpandLegs ? ' tv-bp-hist-expandable' : ''}${isReturnFlash ? ' tv-bp-hist-return-flash' : ''}" data-hist-idx="${rIdx}" data-row-key="${escHtml(cKey)}" ${canExpandLegs ? `data-camp-key="${escHtml(cKey)}"` : ''} data-symbol="${escHtml(r.symbol || '')}" title="${canExpandLegs ? 'Click row to expand/collapse legs · Click Chart to plot on chart' : 'Click Chart to plot on chart'}" style="${canExpandLegs ? 'cursor:pointer;' : ''}">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
                                         ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
@@ -5331,13 +5345,16 @@
                 snap,
                 theme,
                 state: {
-                    granularity: this.pnlGranularity || 'day',
+                    granularity: this.pnlGranularity || 'month',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
                     fromDate: this.historyFromDate || '',
                     toDate: this.historyToDate || '',
                     selectedPeriodKey: this.pnlSelectedPeriodKey || '',
                     inspectedTrade: this.pnlInspectedTrade || null,
+                    inspectReturnContext: (this._pnlInspectReturn && this.pnlInspectedTrade)
+                        ? { label: this._pnlInspectReturn.subTab === 'orders' ? 'Back to Orders' : 'Back to History' }
+                        : null,
                     symbolFilter: this.symbolFilter || '',
                     selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
                 },
@@ -7055,6 +7072,18 @@
                     this.subTabs[brokerKey] = nextSub;
                     this.confirmActionKey = null;
                     this.reverseDockDraft = null;
+                    this._flashHistReturnKey = '';
+                    if (nextSub === 'pnl') {
+                        this.pnlGranularity = 'month';
+                        this.historyRangePreset = 'all';
+                        this.historyFromDate = '';
+                        this.historyToDate = '';
+                        this.pnlSelectedPeriodKey = '';
+                        this.pnlInspectedTrade = null;
+                        this._pnlInspectReturn = null;
+                    } else {
+                        this._pnlInspectReturn = null;
+                    }
                     slot._tvHdrCollapsed = false;
                     slot._tvLastScrollTop = 0;
                     slot._tvScrollCollapseLockUntil = Date.now() + 260;
@@ -7104,6 +7133,7 @@
                 };
                 symIn.oninput = (e) => {
                     this.symbolFilter = e.target.value || '';
+                    this.pnlSelectedPeriodKey = '';
                     this.symbolPickerOpen = true;
                     this.renderOrPatch(brokerKey, true);
                     const restored = slot.querySelector('.tv-bp-filter-sym');
@@ -7133,6 +7163,7 @@
                     e.stopPropagation();
                     this.selectedSymbols.clear();
                     this.symbolFilter = '';
+                    this.pnlSelectedPeriodKey = '';
                     this.closeSymbolSuggestDropdown();
                     this.renderOrPatch(brokerKey, true);
                 };
@@ -7777,6 +7808,19 @@
                     const idx = Number(btn.getAttribute('data-hist-idx'));
                     const item = Number.isInteger(idx) ? this._renderedHistoryRows[idx] : null;
                     if (item) {
+                        const curBodyEl = slot.querySelector('.tv-bp-body');
+                        const rowEl = btn.closest('tr');
+                        const rKey = rowEl ? (rowEl.getAttribute('data-row-key') || rowEl.getAttribute('data-camp-key') || '') : String(item.campaignId || '');
+                        this._pnlInspectReturn = {
+                            brokerKey,
+                            subTab: this.subTabs[brokerKey] || 'history',
+                            scrollTop: curBodyEl ? Number(curBodyEl.scrollTop || 0) : 0,
+                            rowKey: rKey,
+                            symbol: item.symbol || ''
+                        };
+                        this._flashHistReturnKey = '';
+                        this._pendingScrollToDetail = true;
+                        this.pnlSelectedPeriodKey = '';
                         this.pnlInspectedTrade = item;
                         this.subTabs[brokerKey] = 'pnl';
                         this.syncPnlAutoFullscreen(brokerKey, 'pnl');
@@ -7820,7 +7864,7 @@
 
             slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => {
                 btn.onclick = () => {
-                    this.pnlGranularity = btn.getAttribute('data-gran') || 'day';
+                    this.pnlGranularity = btn.getAttribute('data-gran') || 'month';
                     this.pnlSelectedPeriodKey = '';
                     this.pnlInspectedTrade = null;
                     this.renderOrPatch(brokerKey, true);
@@ -7875,9 +7919,27 @@
                     }
                 };
             });
+            slot.querySelectorAll('.tv-bp-detail-back-origin').forEach((btn) => {
+                btn.onclick = () => {
+                    const ret = this._pnlInspectReturn;
+                    this.pnlInspectedTrade = null;
+                    this._pendingScrollToDetail = false;
+                    if (ret && ret.brokerKey === brokerKey) {
+                        this._pnlInspectReturn = null;
+                        this.subTabs[brokerKey] = ret.subTab || 'history';
+                        this._pendingRestoreScrollTop = Number(ret.scrollTop || 0);
+                        this._flashHistReturnKey = ret.rowKey || '';
+                        slot._tvHdrCollapsed = false;
+                        this.syncPnlAutoFullscreen(brokerKey, this.subTabs[brokerKey]);
+                    }
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
             slot.querySelectorAll('.tv-bp-detail-close').forEach((btn) => {
                 btn.onclick = () => {
                     this.pnlInspectedTrade = null;
+                    this._pnlInspectReturn = null;
+                    this._pendingScrollToDetail = false;
                     this.renderOrPatch(brokerKey, true);
                 };
             });
@@ -8008,6 +8070,24 @@
                         e.stopPropagation();
                         this.fyersSyncMatrixOnlyErrors = matFilterBtn.getAttribute('data-fy-filter') === 'errors';
                         this.renderOrPatch('fyers', true);
+                        return;
+                    }
+                    const markAllBtn = e.target && e.target.closest ? e.target.closest('.tv-bp-fy-mark-all-synced') : null;
+                    if (markAllBtn && window.FyersAPI && typeof window.FyersAPI.markAllFailedCellsVerified === 'function') {
+                        e.stopPropagation();
+                        window.FyersAPI.markAllFailedCellsVerified();
+                        this.renderOrPatch('fyers', true);
+                        return;
+                    }
+                    const markCellBtn = e.target && e.target.closest ? e.target.closest('.tv-bp-fy-mark-cell-synced') : null;
+                    if (markCellBtn && window.FyersAPI && typeof window.FyersAPI.markManifestCellVerified === 'function') {
+                        e.stopPropagation();
+                        const fk = markCellBtn.getAttribute('data-fy') || '';
+                        const ep = markCellBtn.getAttribute('data-ep') || '';
+                        if (fk && ep) {
+                            window.FyersAPI.markManifestCellVerified(fk, ep, 'Manual');
+                            this.renderOrPatch('fyers', true);
+                        }
                     }
                 });
             }
@@ -8367,7 +8447,7 @@
                 rows,
                 snap,
                 state: {
-                    granularity: this.pnlGranularity || 'day',
+                    granularity: this.pnlGranularity || 'month',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
                     fromDate: this.historyFromDate || '',
