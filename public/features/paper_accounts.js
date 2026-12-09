@@ -2251,7 +2251,12 @@
             const accounts = engine.getAccounts();
             const replayActive = Boolean(window.TVBarReplay && window.TVBarReplay.isActive());
 
-            const rows = accounts.map(acc => {
+            const eligibleAccounts = replayActive
+                ? accounts.filter(acc => engine.canTradeReplay(acc.id).ok && engine.canTradeSymbol(cleanSym, acc.id).ok)
+                : accounts;
+            const hiddenCount = accounts.length - eligibleAccounts.length;
+
+            const rows = eligibleAccounts.map(acc => {
                 const isCur = isTabPaper && acc.id === activePaperId;
                 const sum = engine.getAccountSummary(acc.id);
                 const symOk = engine.canTradeSymbol(cleanSym, acc.id).ok;
@@ -2303,7 +2308,8 @@
                             <button id="tv-paper-sw-add" type="button" title="New Paper Account" style="padding:3px 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;">+ New</button>
                         </div>
                     </div>
-                    ${rows}
+                    ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">No Paper account matches Replay criteria for ${escHtml(cleanSym)}. Click <strong>+ New</strong> to create one.</div>`}
+                    ${hiddenCount > 0 ? `<div style="font-size:9.5px;color:${muted};padding:3px 2px 0;">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden (doesn't match Replay / symbol / broker settings)</div>` : ''}
                 </div>
             `;
         },
@@ -2357,7 +2363,7 @@
             });
         },
 
-        openAccountModal(accountId = null) {
+        openAccountModal(accountId = null, opts = {}) {
             const existing = document.getElementById('tv-paper-account-modal');
             if (existing) existing.remove();
             const isEdit = Boolean(accountId);
@@ -2379,13 +2385,13 @@
             const curFeed = engine.getUnderlyingFeedContext();
             const vals = {
                 name: acc ? acc.name : `Paper Account ${engine.getAccounts().length + 1}`,
-                currency: acc ? acc.currency : 'USD',
+                currency: acc ? acc.currency : (opts.defaultCurrency || 'USD'),
                 initialBalance: acc ? acc.initialBalance : 100000,
                 balanceNow: sum ? sum.balance : 100000,
                 leverage: acc ? acc.leverage : 100,
                 commissionPerLot: acc ? (acc.commissionPerLot || 0) : 0,
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
-                replayPermission: acc ? acc.replayPermission : 'forward_only',
+                replayPermission: acc ? acc.replayPermission : (opts.defaultReplayPermission || 'forward_only'),
                 tickerMode: acc ? acc.tickerMode : 'all',
                 allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : '',
                 brokerBindMode: acc && acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker',
@@ -2530,15 +2536,21 @@
                     boundBrokerKey: bindBrokerSel.value,
                     boundServer: bindServerIn.value.trim()
                 };
+                let savedAcc = null;
                 if (isEdit) {
-                    await engine.updateAccount(acc.id, payload);
+                    const upd = await engine.updateAccount(acc.id, payload);
+                    savedAcc = upd && upd.account ? upd.account : engine.getAccountById(acc.id);
                     window.FyersAPI?.showToast?.(`Saved "${payload.name}"`, 'success');
                 } else {
-                    await engine.createAccount({ ...payload, switchTab: true });
-                    engine.setTabPaperMode(true);
+                    const cr = await engine.createAccount({ ...payload, switchTab: true });
+                    savedAcc = cr && cr.account ? cr.account : engine.getAccountById();
+                    engine.setTabPaperMode(true, savedAcc ? savedAcc.id : null);
                     window.FyersAPI?.showToast?.(`Created "${payload.name}" & activated Paper Mode`, 'success');
                 }
                 overlay.remove();
+                if (opts && typeof opts.onSaved === 'function') {
+                    try { opts.onSaved(savedAcc); } catch (_) {}
+                }
             };
 
             if (isEdit) {

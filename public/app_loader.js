@@ -15,7 +15,7 @@
     { src: 'flight_recorder.js?v=20261209cdn2' },
     { src: 'bar_limit_ui.js?v=20261209tip1' },
     { src: 'mt5_parquet.js?v=20261209tk1' },
-    { src: 'datafeed.js?v=20261209tk2' },
+    { src: 'datafeed.js?v=20261210rp3' },
     { src: 'cache.js?v=20261207fastboot3' },
     { src: 'script_repo_manager.js?v=20261207fastboot4' },
     { src: 'custom_indicators.js?v=20261210tfh1' },

@@ -1734,9 +1734,21 @@ const Datafeed = {
         const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
         if (_isReplaying) {
             const cutSec = Number(_rb.getCutoffSec() || 0), cutMs = cutSec * 1000, _orig = onHistoryCallback;
-            if (cutSec > 0) { to = Math.min(Number(to || cutSec), cutSec); if (from && Number(from) > cutSec) { setTimeout(() => _orig([], { noData: true }), 0); return; } }
-            const pre = (firstDataRequest || Number(to || 0) >= cutSec - 60) ? _rb.getPreloadedPastBars?.(symbolInfo, resolution, from, to) : null;
-            if (Array.isArray(pre) && pre.length > 0) { setTimeout(() => _orig(pre, { noData: false }), 0); return; }
+            const origFrom = Number(from || 0);
+            if (cutSec > 0) {
+                to = Math.min(Number(to || cutSec), cutSec);
+                if (!firstDataRequest && origFrom > cutSec) { setTimeout(() => _orig([], { noData: true }), 0); return; }
+                const resU = String(resolution || '60').toUpperCase().trim();
+                const stepS = (resU === 'D' || resU === '1D') ? 86400 : ((resU === 'W' || resU === '1W') ? 604800 : ((resU === 'M' || resU === '1M') ? 2592000 : (resU.endsWith('S') ? Math.max(1, parseInt(resU, 10) || 15) : (parseInt(resU, 10) || 60) * 60)));
+                if (firstDataRequest && (!origFrom || origFrom >= to)) {
+                    from = Math.max(0, to - Math.max(stepS * Math.max(countBack || 350, 350), 86400 * 7));
+                }
+                const pre = (firstDataRequest || Number(to || 0) >= cutSec - Math.max(60, stepS)) ? _rb.getPreloadedPastBars?.(symbolInfo, resolution, from, to) : null;
+                const coversLeftEdge = firstDataRequest || !from || Number(pre?.[0]?.time || 0) <= (from * 1000 + stepS * 4000);
+                if (Array.isArray(pre) && pre.length >= 15 && coversLeftEdge && Number(pre[pre.length - 1].time) >= (to - Math.max(stepS * 6, 86400)) * 1000) {
+                    setTimeout(() => _orig(pre, { noData: false }), 0); return;
+                }
+            }
             onHistoryCallback = (b, m) => { const f = (Array.isArray(b) && cutMs > 0) ? b.filter(x => x && Number(x.time) <= cutMs) : b; _rb.onCutBarsDelivered?.(symbolInfo, resolution, f); return _orig(f, m); };
         }
         const rawFrom = from;
@@ -2072,7 +2084,7 @@ const Datafeed = {
                     // Parquet miss: fallback to live bridge (on firstDataRequest fetch full 2000-bar batch with fastBoot bounded timeout so chartReady never stalls >5.5s)
                     const firstBarReqStartMs = Date.now();
                     const fallbackCount = firstDataRequest ? Math.max(countBack || 500, 2000) : (countBack || 500);
-                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, firstDataRequest ? null : rawFrom, rawTo, fallbackCount, accId, { fastBoot: Boolean(firstDataRequest) });
+                    mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, (firstDataRequest && !_isReplaying) ? null : rawFrom, rawTo, fallbackCount, accId, { fastBoot: Boolean(firstDataRequest && !_isReplaying) });
 
                     // Enqueue background archival only when MT5 HF Sync is explicitly enabled
                     if (window.MT5_HF_SYNC_ENABLED === true && window.MT5API && typeof window.MT5API.triggerHFSync === 'function') {
@@ -2368,7 +2380,7 @@ const Datafeed = {
                     const rangeSQL = `
                         SELECT time * 1000 AS time, open, high, low, close, volume
                         FROM (${unionStmts})
-                        WHERE time < ${rawTo + timeShift}
+                        WHERE time ${_isReplaying ? '<=' : '<'} ${rawTo + timeShift}
                         ORDER BY time DESC
                         LIMIT ${fetchLimit}
                     `;
@@ -2452,8 +2464,8 @@ const Datafeed = {
 
             // 5. Final Deduplication and Time Filtering
             if (finalBars.length > 0) {
-                // Strictly guarantee bars do NOT exceed rawTo
-                finalBars = finalBars.filter(b => b.time < rawTo * 1000);
+                // Strictly guarantee bars do NOT exceed rawTo (inclusive of cutoff bar when replaying)
+                finalBars = finalBars.filter(b => _isReplaying ? (b.time <= rawTo * 1000) : (b.time < rawTo * 1000));
                 
                 const uniqueMap = new Map();
                 for (let b of finalBars) {

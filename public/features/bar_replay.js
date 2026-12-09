@@ -135,6 +135,7 @@
             this._anchorOffsetByRes = new Map();
             this._preloadedFutureChartBars = []; // instant in-memory snapshot captured BEFORE cut!
             this._preloadedAllChartBars = [];    // captures existing bars so First/Random bar also works instantly!
+            this._pendingScrollSec = 0;
             this._queue = [];
             this._queueFetchedToSec = 0;
             this._prefetchPromise = null;
@@ -173,10 +174,10 @@
                     if (cleanSymName(symbolInfo?.name) !== cleanSymName(self.symbol)) return null;
                     if (String(resolution || '') !== String(self.chartRes || '')) return null;
                     const arr = self._preloadedPastChartBars;
-                    if (!Array.isArray(arr) || arr.length < 5) return null;
+                    if (!Array.isArray(arr) || arr.length < 15) return null;
                     const cutMs = self.cutoffSec * 1000;
                     const filtered = arr.filter(b => b && b.time <= cutMs);
-                    return filtered.length >= 5 ? filtered : null;
+                    return filtered.length >= 15 ? filtered : null;
                 },
                 onCutBarsDelivered(symbolInfo, resolution, bars) {
                     if (!Array.isArray(bars) || !bars.length) return;
@@ -184,6 +185,20 @@
                     const clean = cleanSymName(symbolInfo?.name || self.symbol);
                     const key = `${clean}_${resolution}`;
                     const stepMs = resolutionToSec(resolution) * 1000;
+                    // Scroll chart smoothly to delivered replay cutoff after async history finishes loading
+                    if (self._pendingScrollSec > 0 && String(resolution || '') === String(self.chartRes || '')) {
+                        const targetCut = self._pendingScrollSec;
+                        self._pendingScrollSec = 0;
+                        const { chart } = self._getChartAndIframe();
+                        if (chart && typeof chart.setVisibleRange === 'function') {
+                            const barSec = Math.max(1, resolutionToSec(self.chartRes));
+                            const lastSec = Number(last.time) > 1e12 ? Math.floor(Number(last.time) / 1000) : Math.floor(Number(last.time));
+                            const anchorSec = Math.min(targetCut, lastSec > 0 ? lastSec : targetCut);
+                            const from = Math.max(0, anchorSec - barSec * 120);
+                            const to = anchorSec + barSec * 10;
+                            setTimeout(() => { if (!self.active) return; try { Promise.resolve(chart.setVisibleRange({ from, to })).catch(() => {}); } catch (_) {} }, 60);
+                        }
+                    }
                     // Also check live chart series last bar for exact TradingView session anchor (:05, :15, etc.)
                     let anchorTimeMs = Number(last.time);
                     try {
@@ -334,13 +349,90 @@
                 this.chartRes = String(chart.resolution() || this.chartRes || '60');
                 chart.onIntervalChanged().subscribe(null, (interval) => {
                     const nextRes = String(interval || chart.resolution() || this.chartRes || '60');
+                    const changed = nextRes !== this.chartRes;
                     this.chartRes = nextRes;
                     if (this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
                         this.updateInterval = 'auto';
                     }
+                    if (changed && this.active) {
+                        this._preloadedPastChartBars = [];
+                        this._preloadedFutureChartBars = [];
+                        this._queue = [];
+                        this._queueFetchedToSec = this.cutoffSec;
+                        this._lastDeliveredBarByRes.clear();
+                        this._anchorOffsetByRes.clear();
+                        this._pendingScrollSec = this.cutoffSec;
+                        this._prefetchQueue();
+                    }
                     if (this.panelOpen) this._renderBar();
                 });
             } catch (_) {}
+        }
+
+        getChartTfOptions() {
+            const sub = Array.from(this.subscribers.values())[0];
+            const rawSymRes = (sub && sub.symbolInfo && Array.isArray(sub.symbolInfo.supported_resolutions))
+                ? sub.symbolInfo.supported_resolutions
+                : (window._tvLastResolvedSymbolInfo && Array.isArray(window._tvLastResolvedSymbolInfo.supported_resolutions)
+                    ? window._tvLastResolvedSymbolInfo.supported_resolutions
+                    : DEFAULT_SUPPORTED_INTERVALS);
+            const bySec = new Map();
+            const addRes = (r) => {
+                const raw = String(r || '').trim();
+                if (!raw) return;
+                const up = raw.toUpperCase();
+                const norm = (up === 'D' || up === '1D') ? '1D'
+                    : (up === 'W' || up === '1W') ? '1W'
+                    : (up === 'M' || up === '1M') ? '1M'
+                    : raw;
+                const sec = resolutionToSec(norm);
+                if (!bySec.has(sec)) bySec.set(sec, { val: norm, label: resolutionLabel(norm), sec });
+            };
+            for (const r of rawSymRes) addRes(r);
+            addRes(this.chartRes);
+            return Array.from(bySec.values()).sort((a, b) => a.sec - b.sec);
+        }
+
+        async setChartTimeframe(newRes) {
+            const target = String(newRes || '').trim();
+            if (!target) return false;
+            const { chart } = this._getChartAndIframe();
+            this.pause();
+            this._closeMenus();
+            this.chartRes = target;
+            if (this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(target)) {
+                this.updateInterval = 'auto';
+            }
+            if (this.active) {
+                this._preloadedPastChartBars = [];
+                this._preloadedFutureChartBars = [];
+                this._queue = [];
+                this._queueFetchedToSec = this.cutoffSec;
+                this._prefetchPromise = null;
+                this._lastDeliveredBarByRes.clear();
+                this._anchorOffsetByRes.clear();
+                this._pendingScrollSec = this.cutoffSec;
+                this._purgeSymbolDataCache(this.symbol);
+                if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
+                    window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, target);
+                }
+            }
+            if (chart && typeof chart.setResolution === 'function') {
+                try {
+                    await new Promise((resolve) => {
+                        let done = false;
+                        const fin = () => { if (!done) { done = true; resolve(); } };
+                        setTimeout(fin, 1200);
+                        chart.setResolution(target, fin);
+                    });
+                } catch (_) {}
+            }
+            if (this.active) {
+                this._prefetchQueue();
+                this._notifyTradingStateChanged();
+            }
+            this._renderBar();
+            return true;
         }
 
         getUpdateIntervalOptions() {
@@ -760,13 +852,32 @@
             this.startMode = 'first';
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
+            const clean = cleanSymName(this.symbol);
+            const barSec = Math.max(1, resolutionToSec(this.chartRes));
             let earliestSec = 0;
-            if (this._preloadedAllChartBars.length > 5) {
-                earliestSec = Math.floor(this._preloadedAllChartBars[Math.min(5, this._preloadedAllChartBars.length - 1)].time / 1000);
-            } else {
-                const clean = cleanSymName(this.symbol);
-                const eMs = window._symbolEarliestTime && window._symbolEarliestTime[clean];
-                earliestSec = eMs ? Math.floor(eMs / 1000) + resolutionToSec(this.chartRes) * 5 : Math.floor(Date.parse('2015-01-02T00:00:00Z') / 1000);
+            try {
+                if (window.Datafeed && typeof window.Datafeed.getEarliestParquetTime === 'function') {
+                    const ex = String(this.symbol || '').includes(':') ? String(this.symbol).split(':')[0] : '';
+                    const pq = await Promise.race([
+                        window.Datafeed.getEarliestParquetTime({ name: this.symbol || clean, ticker: this.symbol || clean, exchange: ex }),
+                        new Promise(r => setTimeout(() => r(Infinity), 600))
+                    ]);
+                    if (Number.isFinite(pq) && pq > 0 && pq < Math.floor(Date.now() / 1000) - 86400) {
+                        earliestSec = Math.floor(pq) + barSec * 30;
+                    }
+                }
+            } catch (_) {}
+            if (!(earliestSec > 0)) {
+                if (this._preloadedAllChartBars.length > 20) {
+                    const idx = Math.min(30, Math.floor(this._preloadedAllChartBars.length * 0.15));
+                    earliestSec = Math.floor(this._preloadedAllChartBars[idx].time / 1000);
+                } else {
+                    const isIndian = window.TradingEngine?.getMarketType?.(this.symbol) === 'indian';
+                    const eMs = window._symbolEarliestTime && window._symbolEarliestTime[clean];
+                    earliestSec = (!isIndian && eMs)
+                        ? Math.floor(eMs / 1000) + barSec * 25
+                        : Math.floor(Date.now() / 1000) - Math.max(86400 * 30, barSec * 120);
+                }
             }
             await this.jumpToTimestamp(earliestSec, true);
         }
@@ -776,16 +887,16 @@
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
             const list = this._preloadedAllChartBars;
-            if (list.length > 20) {
-                const lo = Math.floor(list.length * 0.12);
-                const hi = Math.floor(list.length * 0.85);
+            if (list.length > 30) {
+                const lo = Math.min(list.length - 10, Math.max(20, Math.floor(list.length * 0.15)));
+                const hi = Math.max(lo + 1, Math.floor(list.length * 0.85));
                 const pick = list[lo + Math.floor(Math.random() * Math.max(1, hi - lo))];
                 if (pick && pick.time > 0) {
                     await this.jumpToTimestamp(Math.floor(pick.time / 1000), true);
                     return;
                 }
             }
-            const daysBack = 3 + Math.floor(Math.random() * 60);
+            const daysBack = 3 + Math.floor(Math.random() * 45);
             await this.jumpToTimestamp(Math.floor((Date.now() - daysBack * 86400 * 1000) / 1000), true);
         }
 
@@ -833,6 +944,7 @@
         }
 
         _resetChartForReplay(chart, scrollRange = false) {
+            this._pendingScrollSec = (scrollRange && this.cutoffSec > 0) ? this.cutoffSec : 0;
             // 1. Call onResetCacheNeededCallback (_tvResetCache) to purge TradingView's internal chartApi bar cache
             // 2. Call chart.resetData() so mainSeries clears future candles & immediately re-requests getBars + subscribeBars cleanly
             try { if (typeof window._tvResetCache === "function") window._tvResetCache(); if (chart && typeof chart.resetData === "function") setTimeout(() => { try { chart.resetData(); } catch(_) {} }, 20); } catch (_) {}
@@ -840,7 +952,7 @@
                 const barSec = resolutionToSec(this.chartRes);
                 const from = Math.max(0, this.cutoffSec - barSec * 120);
                 const to = this.cutoffSec + barSec * 10;
-                setTimeout(() => { try { chart.setVisibleRange({ from, to }); } catch (_) {} }, 380);
+                setTimeout(() => { if (!this.active) return; try { Promise.resolve(chart.setVisibleRange({ from, to })).catch(() => {}); } catch (_) {} }, 380);
             }
         }
 
@@ -975,7 +1087,10 @@
             }
 
             // 2. Direct MT5 Bridge forward slice (small bounded winTo ensures count=1500 starts cleanly at fromSec!)
-            const isIndian = clean.includes('NIFTY') || String(this.symbol || '').toUpperCase().startsWith('NSE:') || String(this.symbol || '').toUpperCase().startsWith('BSE:');
+            const symUp = String(this.symbol || '').toUpperCase();
+            const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? (window.TradingEngine.getMarketType(this.symbol) === 'indian')
+                : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
             if (!isIndian && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
                 const acc = window.MT5API.getActiveAccount?.();
                 const accId = acc ? acc.id : null;
@@ -1335,6 +1450,21 @@
             this._barEl.addEventListener('pointerdown', () => this._hideBarTooltip());
         }
 
+        getEligiblePaperAccounts() {
+            const pt = window.PaperTrading;
+            if (!pt || typeof pt.getAccounts !== 'function') return { eligible: [], hiddenCount: 0, symbol: '', allCount: 0 };
+            const sym = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || window._tvCurrentSymbol || '').trim();
+            const all = pt.getAccounts() || [];
+            const eligible = [];
+            for (const acc of all) {
+                if (!acc || !acc.id) continue;
+                const rep = typeof pt.canTradeReplay === 'function' ? pt.canTradeReplay(acc.id) : { ok: true };
+                const symRes = (!sym || typeof pt.canTradeSymbol !== 'function') ? { ok: true } : pt.canTradeSymbol(sym, acc.id);
+                if (rep && rep.ok && symRes && symRes.ok) eligible.push(acc);
+            }
+            return { eligible, hiddenCount: Math.max(0, all.length - eligible.length), symbol: sym, allCount: all.length };
+        }
+
         _openPopoverMenu(kind, anchorEl) {
             if (this.openMenu === kind) { this._closeMenus(); return; }
             this._closeMenus();
@@ -1357,11 +1487,12 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168);
+            const estW = kind === 'paper_acc' ? 276 : (kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168));
             menu.style.cssText = `
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
-                min-width:${estW}px;background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
+                min-width:${estW}px;max-width:min(340px,calc(100vw - 16px));max-height:min(380px,65vh);overflow-y:auto;
+                background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
                 font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
             `;
@@ -1398,6 +1529,54 @@
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
                     ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${idx === this.speedIdx ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
                 `;
+            } else if (kind === 'chart_tf') {
+                const tfOpts = this.getChartTfOptions();
+                const curSec = resolutionToSec(this.chartRes || '60');
+                menu.innerHTML = `
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                    </style>
+                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">CHART TIMEFRAME</div>
+                    ${tfOpts.map((o) => {
+                        const isCur = o.sec === curSec;
+                        return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-ctf="${escHtml(o.val)}" style="${rowCss}"><span>${escHtml(o.label)}</span>${isCur ? '<span class="tv-rm-sub">Active</span>' : ''}</button>`;
+                    }).join('')}
+                `;
+            } else if (kind === 'paper_acc') {
+                const pt = window.PaperTrading;
+                const { eligible, hiddenCount, symbol } = this.getEligiblePaperAccounts();
+                const isPaper = Boolean(pt && pt.isTabPaperMode && pt.isTabPaperMode()) || Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(symbol) === 'paper');
+                const curId = (pt && pt.getTabAccountId) ? pt.getTabAccountId() : '';
+                const symShort = symbol ? (symbol.includes(':') ? symbol.split(':').pop() : symbol) : 'Chart';
+                menu.innerHTML = `
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:12px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:#7c3aed; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11px; white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.84); }
+                    </style>
+                    <div style="padding:4px 10px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <span style="font-size:11px;font-weight:600;letter-spacing:0.4px;color:${muted};">PAPER REPLAY ACCOUNTS</span>
+                        <span style="font-size:10px;font-weight:600;color:#8b5cf6;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(symShort)}</span>
+                    </div>
+                    ${eligible.length === 0 ? `<div style="padding:8px 10px;font-size:12px;color:${muted};line-height:1.4;">No existing Paper account qualifies for <b>${escHtml(symShort)}</b> in Replay. Create one below.</div>` : ''}
+                    ${eligible.map((acc) => {
+                        const isCur = isPaper && curId === acc.id;
+                        const permTxt = acc.replayPermission === 'replay_dedicated' ? 'Replay' : 'Isolated';
+                        const scopeTxt = acc.tickerMode === 'whitelist' ? ' · Filtered' : '';
+                        const sub = `${acc.currency || 'USD'} · ${permTxt}${scopeTxt}`;
+                        return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-pacc="${escHtml(acc.id)}" style="${rowCss}"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;">${escHtml(acc.name)}</span><span class="tv-rm-sub">${escHtml(sub)}</span></button>`;
+                    }).join('')}
+                    ${hiddenCount > 0 ? `<div style="padding:4px 10px 2px;font-size:10.5px;color:${muted};">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden by Replay / symbol criteria</div>` : ''}
+                    <div style="height:1px;background:${border};margin:6px 4px;"></div>
+                    <button type="button" class="tv-rm-item" data-pact="new_paper" style="${rowCss}color:#8b5cf6;font-weight:600;"><span>+ New Paper Account</span><span class="tv-rm-sub">Replay</span></button>
+                    ${isPaper ? `<button type="button" class="tv-rm-item" data-pact="exit_paper" style="${rowCss}color:#f23645;font-weight:600;"><span>Exit Paper Mode</span><span class="tv-rm-sub">Live</span></button>` : ''}
+                `;
             } else if (kind === 'interval') {
                 const ivOpts = this.getUpdateIntervalOptions();
                 menu.innerHTML = `
@@ -1423,6 +1602,9 @@
                 btn.onclick = async () => {
                     const act = btn.getAttribute('data-act');
                     const spd = btn.getAttribute('data-spd');
+                    const ctf = btn.getAttribute('data-ctf');
+                    const pacc = btn.getAttribute('data-pacc');
+                    const pact = btn.getAttribute('data-pact');
                     const iv = btn.getAttribute('data-iv');
                     this._closeMenus();
                     if (act === 'bar') this.startSelectBar();
@@ -1433,6 +1615,33 @@
                         this.speedIdx = Number(spd);
                         if (this.playing) { this.pause(); this.play(); }
                         else this._renderBar();
+                    } else if (ctf != null) {
+                        await this.setChartTimeframe(ctf);
+                    } else if (pacc) {
+                        if (window.PaperTrading && typeof window.PaperTrading.selectTabAccount === 'function') {
+                            window.PaperTrading.selectTabAccount(pacc, true);
+                        }
+                        this._syncBarState();
+                    } else if (pact === 'exit_paper') {
+                        if (window.PaperTrading && typeof window.PaperTrading.setTabPaperMode === 'function') {
+                            window.PaperTrading.setTabPaperMode(false);
+                        }
+                        this._syncBarState();
+                    } else if (pact === 'new_paper') {
+                        const sym = this.symbol || window.TradingEngine?.getActiveSymbol?.() || '';
+                        const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
+                        if (window.PaperAccountsUI && typeof window.PaperAccountsUI.openAccountModal === 'function') {
+                            window.PaperAccountsUI.openAccountModal(null, {
+                                defaultCurrency: isIndian ? 'INR' : 'USD',
+                                defaultReplayPermission: 'replay_dedicated',
+                                onSaved: (savedAcc) => {
+                                    if (savedAcc && savedAcc.id && window.PaperTrading?.selectTabAccount) {
+                                        window.PaperTrading.selectTabAccount(savedAcc.id, true);
+                                    }
+                                    this._syncBarState();
+                                }
+                            });
+                        }
                     } else if (iv != null) {
                         this.updateInterval = iv;
                         if (this.active) {
@@ -1543,32 +1752,51 @@
 
         _syncBarState() {
             if (!this._barEl || !this.panelOpen) return;
+            if (!this._ptBound && window.PaperTrading && typeof window.PaperTrading.onUpdate === 'function') {
+                this._ptBound = true;
+                window.PaperTrading.onUpdate(() => {
+                    if (this.panelOpen && this._barEl) this._syncBarState();
+                });
+            }
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const muted = '#787b86';
             const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[4];
             const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
-            const isPaper = Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(this.symbol) === 'paper');
-            const repAllowed = isPaper && Boolean(window.PaperTrading && window.PaperTrading.canTradeReplay().ok);
+            const sym = this.symbol || window.TradingEngine?.getActiveSymbol?.() || '';
+            const pt = window.PaperTrading;
+            const isPaper = Boolean(pt && pt.isTabPaperMode && pt.isTabPaperMode()) || Boolean(window.TradingEngine && window.TradingEngine.getActiveBrokerKey(sym) === 'paper');
+            const repChk = (pt && typeof pt.canTradeReplay === 'function') ? pt.canTradeReplay() : { ok: true };
+            const symChk = (pt && typeof pt.canTradeSymbol === 'function') ? pt.canTradeSymbol(sym) : { ok: true };
+            const repAllowed = isPaper && Boolean(repChk && repChk.ok && symChk && symChk.ok);
 
             const dockBar = document.getElementById('tv-bottom-dock');
             const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
             const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
             this._barEl.style.bottom = bottomPx + 'px';
 
-            const badgeEl = this._barEl.querySelector('#tv-rp-paper-badge');
-            if (badgeEl) {
-                if (isPaper) {
-                    badgeEl.style.display = 'inline-flex';
-                    badgeEl.style.background = repAllowed ? 'rgba(124,58,237,0.18)' : 'rgba(242,54,69,0.14)';
-                    badgeEl.style.color = repAllowed ? (isDark ? '#c4b5fd' : '#6d28d9') : '#f23645';
-                    badgeEl.textContent = repAllowed ? 'PAPER' : 'FWD';
-                    if (repAllowed) badgeEl.removeAttribute('data-tooltip');
-                    else badgeEl.setAttribute('data-tooltip', 'Enable Replay Permission on this Paper account');
+            const paperBtn = this._barEl.querySelector('#tv-rp-paper-btn');
+            if (paperBtn) {
+                if (!pt) {
+                    paperBtn.style.display = 'none';
                 } else {
-                    badgeEl.style.display = 'none';
-                    badgeEl.removeAttribute('data-tooltip');
+                    paperBtn.style.display = 'inline-flex';
+                    paperBtn.classList.toggle('tv-rp-open', this.openMenu === 'paper_acc');
+                    const curAcc = typeof pt.getAccountById === 'function' ? pt.getAccountById() : null;
+                    if (isPaper) {
+                        const rawName = (curAcc && curAcc.name) ? curAcc.name : 'Paper';
+                        const shortName = rawName.length > (isMobile ? 9 : 13) ? rawName.slice(0, (isMobile ? 8 : 12)) + '…' : rawName;
+                        paperBtn.style.color = repAllowed ? (isDark ? '#c4b5fd' : '#6d28d9') : '#f23645';
+                        paperBtn.textContent = (isMobile ? (repAllowed ? `P·${shortName}` : 'FWD') : `Paper · ${shortName}`) + ' ▾';
+                        paperBtn.setAttribute('data-tooltip', repAllowed
+                            ? `Paper Replay (${rawName}) — click to switch account`
+                            : `Paper blocked: ${(!repChk.ok ? repChk.reason : symChk.reason) || 'Check account criteria'}`);
+                    } else {
+                        paperBtn.style.color = isDark ? '#9ca3af' : '#4b5563';
+                        paperBtn.textContent = (isMobile ? 'Paper' : 'Use Paper') + ' ▾';
+                        paperBtn.setAttribute('data-tooltip', 'Switch into Paper Trading & select Replay account');
+                    }
                 }
             }
 
@@ -1596,11 +1824,18 @@
                 spdBtn.classList.toggle('tv-rp-open', this.openMenu === 'speed');
                 if (spdBtn.textContent !== sp.label) spdBtn.textContent = sp.label;
             }
+            const ctfBtn = this._barEl.querySelector('#tv-rp-charttf');
+            if (ctfBtn) {
+                ctfBtn.classList.toggle('tv-rp-open', this.openMenu === 'chart_tf');
+                const ctfTxt = `${chartTfLabel} ▾`;
+                if (ctfBtn.textContent !== ctfTxt) ctfBtn.textContent = ctfTxt;
+                ctfBtn.setAttribute('data-tooltip', `Chart timeframe (${chartTfLabel})`);
+            }
             const ivBtn = this._barEl.querySelector('#tv-rp-interval');
             if (ivBtn) {
                 ivBtn.classList.toggle('tv-rp-open', this.openMenu === 'interval');
                 if (ivBtn.textContent !== ivLabel) ivBtn.textContent = ivLabel;
-                ivBtn.setAttribute('data-tooltip', `Update interval (${this.updateInterval === 'auto' ? `Auto (${chartTfLabel})` : ivLabel})`);
+                ivBtn.setAttribute('data-tooltip', `Step interval (${this.updateInterval === 'auto' ? `Auto (${chartTfLabel})` : ivLabel})`);
             }
             const rtBtn = this._barEl.querySelector('#tv-rp-realtime');
             if (rtBtn) rtBtn.disabled = !this.active;
@@ -1648,8 +1883,8 @@
                 ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:flex;align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
                 : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}`;
-            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-speed')) {
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp3`;
+            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-charttf')) {
                 this._syncBarState();
                 return;
             }
@@ -1676,7 +1911,7 @@
                     #tv-bar-replay-toolbar .tv-rp-b svg { display:block;pointer-events:none; }
                 </style>
                 <div class="tv-rp-scroll">
-                    <span id="tv-rp-paper-badge" style="display:none;align-items:center;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:800;margin:0 4px;"></span>
+                    <button type="button" id="tv-rp-paper-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Paper Trading Replay account" style="display:none;font-size:11.5px;font-weight:700;padding:0 8px;"></button>
                     <div style="display:inline-flex;align-items:center;height:100%;">
                         <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
@@ -1694,7 +1929,8 @@
                         ${SVG.forward}
                     </button>
                     <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;"></button>
-                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Update interval" style="min-width:34px;"></button>
+                    <button type="button" id="tv-rp-charttf" class="tv-rp-b apply-common-tooltip" data-tooltip="Chart timeframe" style="min-width:40px;font-size:12.5px;font-weight:600;"></button>
+                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Step interval" style="min-width:34px;"></button>
                     <div class="tv-rp-div"></div>
                     <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" style="min-width:34px;padding:0 4px;">
                         ${SVG.realtime}
@@ -1706,6 +1942,8 @@
                 </div>
             `;
 
+            const paperBtnEl = this._barEl.querySelector('#tv-rp-paper-btn');
+            if (paperBtnEl) paperBtnEl.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('paper_acc', paperBtnEl); };
             this._barEl.querySelector('#tv-rp-cut').onclick = () => {
                 if (this.selectingBar) this.stopSelectBar();
                 else this.startSelectBar();
@@ -1716,6 +1954,8 @@
             this._barEl.querySelector('#tv-rp-step').onclick = () => this.stepOneChartBar();
             const spdBtn = this._barEl.querySelector('#tv-rp-speed');
             if (spdBtn) spdBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('speed', spdBtn); };
+            const ctfBtn = this._barEl.querySelector('#tv-rp-charttf');
+            if (ctfBtn) ctfBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('chart_tf', ctfBtn); };
             const ivBtn = this._barEl.querySelector('#tv-rp-interval');
             if (ivBtn) ivBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('interval', ivBtn); };
             this._barEl.querySelector('#tv-rp-realtime').onclick = () => this.exitReplay();
