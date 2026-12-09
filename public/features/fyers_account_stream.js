@@ -451,6 +451,10 @@
             };
             this.backoffUntil = { data: 0, tx: 0 };
             this.consecutive429 = { data: 0, tx: 0 };
+            this.consecutive5xx = { data: 0, tx: 0 };
+            this.backoffReason = { data: '', tx: '' };
+            this.reportStamps = [];
+            this.lastReportEndAt = 0;
             this.daily = this._loadDaily();
         }
 
@@ -546,19 +550,55 @@
             this._saveDaily();
         }
 
-        triggerBackoff(category = 'tx', headerRetryMs = 0) {
+        triggerBackoff(category = 'tx', headerRetryMs = 0, reason = 'rate_limit') {
             const cat = category === 'data' ? 'data' : 'tx';
             const n = (this.consecutive429[cat] || 0) + 1;
             this.consecutive429[cat] = n;
             const expMs = Math.min(120000, 15000 * Math.pow(2, Math.min(3, n - 1)));
             const waitMs = Math.max(expMs, Number(headerRetryMs || 0));
             this.backoffUntil[cat] = Date.now() + waitMs;
+            this.backoffReason[cat] = reason || 'rate_limit';
             return waitMs;
+        }
+
+        record5xx(category = 'tx') {
+            const cat = category === 'data' ? 'data' : 'tx';
+            const n = (this.consecutive5xx[cat] || 0) + 1;
+            this.consecutive5xx[cat] = n;
+            if (n >= 2) {
+                const waitMs = this.triggerBackoff(cat, 0, 'server_limit');
+                return { triggerCooldown: true, waitMs, count: n };
+            }
+            return { triggerCooldown: false, waitMs: 850, count: n };
         }
 
         clear429(category = 'tx') {
             const cat = category === 'data' ? 'data' : 'tx';
             this.consecutive429[cat] = 0;
+            this.consecutive5xx[cat] = 0;
+            this.backoffReason[cat] = '';
+        }
+
+        recordReportComplete() {
+            const now = Date.now();
+            this.lastReportEndAt = now;
+            this.reportStamps = this.reportStamps.filter((t) => t > (now - 60000));
+            this.reportStamps.push(now);
+        }
+
+        getNextReportDelayMs(category = 'tx') {
+            const now = Date.now();
+            this.reportStamps = this.reportStamps.filter((t) => t > (now - 60000));
+            const recent = this.reportStamps.length;
+            // Adaptive gentle spacing: crisp for small fetches, gradually slows down on big backfills
+            const baseGap = recent >= 28 ? 1750 : (recent >= 16 ? 880 : 340);
+            const gapWait = this.lastReportEndAt > 0 ? Math.max(0, (this.lastReportEndAt + baseGap) - now) : 0;
+            const gate = this.canAcquire(category);
+            const gateWait = gate.allowed ? 0 : Math.max(250, Number(gate.retryAfterMs || 1000));
+            return {
+                waitMs: Math.max(gapWait, gateWait),
+                reason: !gate.allowed ? (this.backoffReason[category === 'data' ? 'data' : 'tx'] || gate.reason) : (gapWait > 0 ? 'pacing' : '')
+            };
         }
 
         getStats() {
@@ -632,6 +672,20 @@
                     reportsLoadedOnce: false,
                     reportsError: '',
                     syncProgress: '',
+                    syncState: {
+                        active: false,
+                        paused: false,
+                        userPaused: false,
+                        pauseReason: '',
+                        cooldownSec: 0,
+                        phase: '',
+                        label: '',
+                        doneUnits: 0,
+                        totalUnits: 0,
+                        pct: 0,
+                        rowsFetched: 0,
+                        currentFy: ''
+                    },
                     hasMoreTrades: false,
                     hasMoreOrders: false,
                     error: ''
@@ -667,6 +721,8 @@
             this._cacheDbPromise = null;
             this._eagerHistoryTimer = null;
             this._eagerHistoryPromise = null;
+            this._reportQueue = Promise.resolve();
+            this._historySyncUserPaused = false;
             this._profileSavedAt = 0;
             this._holdingsSavedAt = 0;
             this._historySyncMeta = {
@@ -1429,12 +1485,25 @@
                 const isRateLimit = (res && res.status === 429) || (data && (Number(data.code) === -429 || String(data.message || '').toLowerCase().includes('rate limit')));
                 if (isRateLimit) {
                     const hRetryMs = Number(res.headers.get('X-Retry-After-Ms') || 0) || (Number(res.headers.get('Retry-After') || 0) * 1000);
-                    const waitMs = this.rateLimiter.triggerBackoff(category, hRetryMs);
+                    const waitMs = this.rateLimiter.triggerBackoff(category, hRetryMs, 'rate_limit');
                     this.state.lastError = `Rate limit hit (429). Paused ${Math.ceil(waitMs / 1000)}s.`;
                     return { s: 'error', code: -429, rateLimited: true, retryAfterMs: waitMs, message: this.state.lastError };
                 }
 
-                this.rateLimiter.clear429(category);
+                const isServerErr = (res && res.status >= 500) || (data && Number(data.code) >= 500);
+                if (isServerErr) {
+                    const statusNum = Number((res && res.status) || (data && data.code) || 500);
+                    const s5 = this.rateLimiter.record5xx(category);
+                    if (s5.triggerCooldown) {
+                        this.state.lastError = `Server limit / busy (${statusNum}). Paused ${Math.ceil(s5.waitMs / 1000)}s.`;
+                        return { s: 'error', code: statusNum, serverError: true, rateLimited: true, retryAfterMs: s5.waitMs, message: this.state.lastError };
+                    }
+                    return { res, data: data || { s: 'error', code: statusNum, serverError: true, message: `Server busy (${statusNum})` } };
+                }
+
+                if (res && res.ok) {
+                    this.rateLimiter.clear429(category);
+                }
                 return { res, data };
             };
 
@@ -1472,6 +1541,137 @@
 
             this._inFlightByEndpoint.set(endpoint, promise);
             return await promise;
+        }
+
+        _setSyncProgress(patch = {}, emitProgress = true) {
+            const prev = (this.state.historyMeta && this.state.historyMeta.syncState) || {};
+            const nextState = { ...prev, ...patch };
+            if (prev.active && nextState.active && Number.isFinite(Number(prev.pct)) && Number.isFinite(Number(patch.pct))) {
+                nextState.pct = Math.max(Number(prev.pct || 0), Math.min(100, Number(patch.pct)));
+            }
+            this.state.historyMeta.syncState = nextState;
+            const txt = patch.label !== undefined
+                ? String(patch.label || '')
+                : (nextState.active ? String(this.state.historyMeta.syncProgress || '') : '');
+            this.state.historyMeta.syncProgress = txt;
+            if (emitProgress) {
+                this._emit('fyers_history_progress', {
+                    historyMeta: { ...this.state.historyMeta, syncState: { ...nextState } }
+                });
+            }
+        }
+
+        async _waitWithCountdown(waitMs, accountKey, reasonLabel = 'Rate limit cooldown', respectUserPause = true) {
+            const totalWait = Math.max(0, Number(waitMs || 0));
+            if (totalWait <= 0) return true;
+            const endAt = Date.now() + totalWait;
+            const showCountdown = totalWait >= 1200;
+            const prevSync = { ...(this.state.historyMeta.syncState || {}) };
+            while (Date.now() < endAt) {
+                if (accountKey && this._getCacheKey() !== accountKey) return false;
+                if (respectUserPause && this._historySyncUserPaused) return false;
+                const remMs = Math.max(0, endAt - Date.now());
+                if (showCountdown && remMs > 200) {
+                    const sec = Math.max(1, Math.ceil(remMs / 1000));
+                    const pctStr = prevSync.pct > 0 ? ` · ${Math.round(prevSync.pct)}%` : '';
+                    this._setSyncProgress({
+                        paused: true,
+                        pauseReason: reasonLabel,
+                        cooldownSec: sec,
+                        label: `${reasonLabel} — resuming in ${sec}s${pctStr}`
+                    }, true);
+                }
+                const slice = Math.min(remMs, showCountdown ? 950 : remMs);
+                if (slice > 0) await new Promise((r) => setTimeout(r, slice));
+            }
+            if (showCountdown) {
+                this._setSyncProgress({ paused: false, pauseReason: '', cooldownSec: 0 }, true);
+            }
+            return !(respectUserPause && this._historySyncUserPaused) && (!accountKey || this._getCacheKey() === accountKey);
+        }
+
+        async _reportGet(endpoint, opts = {}) {
+            const run = async () => {
+                const accountKey = opts.accountKey || '';
+                if (opts.respectUserPause !== false && this._historySyncUserPaused) {
+                    return { s: 'error', aborted: true, userPaused: true, message: 'Sync paused by user' };
+                }
+                if (accountKey && this._getCacheKey() !== accountKey) {
+                    return { s: 'error', aborted: true, message: 'Account changed' };
+                }
+                const delay = this.rateLimiter.getNextReportDelayMs(opts.category || 'tx');
+                if (delay.waitMs > 0) {
+                    const rLabel = delay.reason === 'server_limit'
+                        ? 'Server limit cooldown'
+                        : (delay.reason && delay.reason !== 'pacing' ? 'API rate-limit cooldown' : '');
+                    const ok = await this._waitWithCountdown(delay.waitMs, accountKey, rLabel || 'Pacing requests', opts.respectUserPause !== false);
+                    if (!ok) {
+                        return { s: 'error', aborted: true, userPaused: this._historySyncUserPaused, message: this._historySyncUserPaused ? 'Sync paused' : 'Account changed' };
+                    }
+                }
+                const res = await this._apiGet(endpoint, opts);
+                this.rateLimiter.recordReportComplete();
+                return res;
+            };
+            const prev = this._reportQueue || Promise.resolve();
+            const next = prev.then(run, run);
+            this._reportQueue = next.catch(() => {});
+            return await next;
+        }
+
+        _appendUnmergedById(existingList, incomingList, keyField) {
+            if (!Array.isArray(incomingList) || !incomingList.length) return existingList || [];
+            const idxMap = new Map();
+            const out = Array.isArray(existingList) ? existingList.slice() : [];
+            for (let i = 0; i < out.length; i++) {
+                const k = String((out[i] && (out[i][keyField] || out[i].id || out[i].ticket)) || '');
+                if (k) idxMap.set(k, i);
+            }
+            for (const item of incomingList) {
+                if (!item) continue;
+                const k = String(item[keyField] || item.id || item.ticket || '');
+                if (!k) continue;
+                const idx = idxMap.get(k);
+                if (idx !== undefined) out[idx] = { ...out[idx], ...item };
+                else {
+                    idxMap.set(k, out.length);
+                    out.push(item);
+                }
+            }
+            return out;
+        }
+
+        _commitHistoryArrays(sortField = 'all') {
+            if (sortField === 'all' || sortField === 'trades') {
+                this.state.historyTrades = this._mergeById(this.state.historyTrades, [], 'tradeNumber');
+            }
+            if (sortField === 'all' || sortField === 'orders') {
+                this.state.historyOrders = this._mergeById(this.state.historyOrders, [], 'id_fyers');
+            }
+            if (sortField === 'all' || sortField === 'reports') {
+                this.state.historyLedger = this._mergeById(this.state.historyLedger, [], 'id');
+                this.state.historyCharges = this._mergeById(this.state.historyCharges, [], 'id');
+                this.state.historyRealisedPnl = this._mergeById(this.state.historyRealisedPnl, [], 'id');
+                this._recomputeReportsAggregateSummary();
+            }
+        }
+
+        pauseHistorySync() {
+            this._historySyncUserPaused = true;
+            const prev = (this.state.historyMeta && this.state.historyMeta.syncState) || {};
+            this._setSyncProgress({
+                active: Boolean(this.state.historyMeta.loading || this.state.historyMeta.reportsLoading),
+                paused: true,
+                userPaused: true,
+                pauseReason: 'user_paused',
+                cooldownSec: 0,
+                label: `Sync paused by user (${Math.round(prev.pct || 0)}%)`
+            }, true);
+        }
+
+        resumeHistorySync() {
+            this._historySyncUserPaused = false;
+            return this.syncAllHistoricalReports({ includeBackfill: true, respectUserPause: true }).catch(() => {});
         }
 
         async fetchProfile(opts = {}) {
@@ -1593,18 +1793,25 @@
 
         async fetchTradeHistory(opts = {}) {
             const { qs, pageNo, pageSize, fromDate, toDate } = this._buildReportQuery(opts, false);
-            const data = await this._apiGet(`/trade-history?${qs}`);
+            const data = await this._reportGet(`/trade-history?${qs}`, {
+                accountKey: opts.accountKey || '',
+                respectUserPause: opts.respectUserPause !== false
+            });
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeHistoryTrade(r));
-                this.state.historyTrades = (opts.replace || (fromDate || toDate)) && opts.merge !== true
-                    ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
-                    : this._mergeById(this.state.historyTrades, norm, 'tradeNumber');
-                if (opts.merge) {
-                    // Always preserve merged FY store in IDB
-                    this._saveHistoryCache();
-                } else if (!fromDate && !toDate && pageNo === 1) {
-                    this._saveHistoryCache();
+                const deferred = Boolean(opts.deferCommit);
+                if (deferred) {
+                    this.state.historyTrades = this._appendUnmergedById(this.state.historyTrades, norm, 'tradeNumber');
+                } else {
+                    this.state.historyTrades = (opts.replace || (fromDate || toDate)) && opts.merge !== true
+                        ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+                        : this._mergeById(this.state.historyTrades, norm, 'tradeNumber');
+                    if (opts.merge) {
+                        this._saveHistoryCache();
+                    } else if (!fromDate && !toDate && pageNo === 1) {
+                        this._saveHistoryCache();
+                    }
                 }
                 Object.assign(this.state.historyMeta, {
                     fromDate,
@@ -1615,12 +1822,14 @@
                     hasMoreTrades: rawList.length >= pageSize,
                     error: ''
                 });
-                this._emit('fyers_history_updated', {
-                    historyTrades: this.state.historyTrades,
-                    historyOrders: this.state.historyOrders,
-                    historyMeta: { ...this.state.historyMeta }
-                });
-            } else if (data && data.message && !(opts.merge && data.rateLimited)) {
+                if (!deferred) {
+                    this._emit('fyers_history_updated', {
+                        historyTrades: this.state.historyTrades,
+                        historyOrders: this.state.historyOrders,
+                        historyMeta: { ...this.state.historyMeta }
+                    });
+                }
+            } else if (data && data.message && !(opts.merge && (data.rateLimited || data.aborted))) {
                 this.state.historyMeta.error = String(data.message);
             }
             return data;
@@ -1628,17 +1837,25 @@
 
         async fetchOrderHistory(opts = {}) {
             const { qs, pageNo, pageSize, fromDate, toDate } = this._buildReportQuery(opts, true);
-            const data = await this._apiGet(`/order-history?${qs}`);
+            const data = await this._reportGet(`/order-history?${qs}`, {
+                accountKey: opts.accountKey || '',
+                respectUserPause: opts.respectUserPause !== false
+            });
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeHistoryOrder(r));
-                this.state.historyOrders = (opts.replace || (fromDate || toDate)) && opts.merge !== true
-                    ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
-                    : this._mergeById(this.state.historyOrders, norm, 'id_fyers');
-                if (opts.merge) {
-                    this._saveHistoryCache();
-                } else if (!fromDate && !toDate && pageNo === 1) {
-                    this._saveHistoryCache();
+                const deferred = Boolean(opts.deferCommit);
+                if (deferred) {
+                    this.state.historyOrders = this._appendUnmergedById(this.state.historyOrders, norm, 'id_fyers');
+                } else {
+                    this.state.historyOrders = (opts.replace || (fromDate || toDate)) && opts.merge !== true
+                        ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+                        : this._mergeById(this.state.historyOrders, norm, 'id_fyers');
+                    if (opts.merge) {
+                        this._saveHistoryCache();
+                    } else if (!fromDate && !toDate && pageNo === 1) {
+                        this._saveHistoryCache();
+                    }
                 }
                 Object.assign(this.state.historyMeta, {
                     fromDate,
@@ -1649,12 +1866,14 @@
                     hasMoreOrders: rawList.length >= pageSize,
                     error: ''
                 });
-                this._emit('fyers_history_updated', {
-                    historyTrades: this.state.historyTrades,
-                    historyOrders: this.state.historyOrders,
-                    historyMeta: { ...this.state.historyMeta }
-                });
-            } else if (data && data.message && !(opts.merge && data.rateLimited)) {
+                if (!deferred) {
+                    this._emit('fyers_history_updated', {
+                        historyTrades: this.state.historyTrades,
+                        historyOrders: this.state.historyOrders,
+                        historyMeta: { ...this.state.historyMeta }
+                    });
+                }
+            } else if (data && data.message && !(opts.merge && (data.rateLimited || data.aborted))) {
                 this.state.historyMeta.error = String(data.message);
             }
             return data;
@@ -1669,18 +1888,25 @@
             if (opts.fromDate) p.set('from_date', String(opts.fromDate));
             if (opts.toDate) p.set('to_date', String(opts.toDate));
             p.set('segment_type', String(opts.segmentType !== undefined ? opts.segmentType : 0));
-            const data = await this._apiGet(`/ledger-history?${p.toString()}`);
+            const data = await this._reportGet(`/ledger-history?${p.toString()}`, {
+                accountKey: opts.accountKey || '',
+                respectUserPause: opts.respectUserPause !== false
+            });
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r, i) => this.normalizeLedgerEntry(r, (pageNo - 1) * pageSize + i));
-                this.state.historyLedger = opts.replace
-                    ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
-                    : this._mergeById(this.state.historyLedger, norm, 'id');
+                if (opts.deferCommit && !opts.replace) {
+                    this.state.historyLedger = this._appendUnmergedById(this.state.historyLedger, norm, 'id');
+                } else {
+                    this.state.historyLedger = opts.replace
+                        ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
+                        : this._mergeById(this.state.historyLedger, norm, 'id');
+                }
                 if (data.summary_data && typeof data.summary_data === 'object') {
                     const fyK = opts.fyKey || currentFyKeyIst();
                     this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
                     this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), ledgerSummary: data.summary_data };
-                    this._recomputeReportsAggregateSummary();
+                    if (!opts.deferCommit) this._recomputeReportsAggregateSummary();
                 }
                 this.state.historyMeta.reportsLoadedOnce = true;
                 this.state.historyMeta.reportsError = '';
@@ -1690,18 +1916,25 @@
 
         async fetchChargesHistory(opts = {}) {
             const { qs } = this._buildReportQuery(opts, false);
-            const data = await this._apiGet(`/charges-history?${qs}`);
+            const data = await this._reportGet(`/charges-history?${qs}`, {
+                accountKey: opts.accountKey || '',
+                respectUserPause: opts.respectUserPause !== false
+            });
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeChargeRow(r));
-                this.state.historyCharges = opts.replace
-                    ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
-                    : this._mergeById(this.state.historyCharges, norm, 'id');
+                if (opts.deferCommit && !opts.replace) {
+                    this.state.historyCharges = this._appendUnmergedById(this.state.historyCharges, norm, 'id');
+                } else {
+                    this.state.historyCharges = opts.replace
+                        ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
+                        : this._mergeById(this.state.historyCharges, norm, 'id');
+                }
                 if (data.summary_data && typeof data.summary_data === 'object') {
                     const fyK = opts.fyKey || currentFyKeyIst();
                     this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
                     this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), chargesSummary: data.summary_data };
-                    this._recomputeReportsAggregateSummary();
+                    if (!opts.deferCommit) this._recomputeReportsAggregateSummary();
                 }
                 this.state.historyMeta.reportsLoadedOnce = true;
                 this.state.historyMeta.reportsError = '';
@@ -1712,17 +1945,24 @@
         async fetchRealisedPnlHistory(opts = {}) {
             const { qs } = this._buildReportQuery(opts, false);
             const fyK = opts.fyKey || currentFyKeyIst();
-            const data = await this._apiGet(`/realised-pnl-history?${qs}`);
+            const data = await this._reportGet(`/realised-pnl-history?${qs}`, {
+                accountKey: opts.accountKey || '',
+                respectUserPause: opts.respectUserPause !== false
+            });
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeRealisedRow(r, fyK));
-                this.state.historyRealisedPnl = opts.replace
-                    ? norm
-                    : this._mergeById(this.state.historyRealisedPnl, norm, 'id');
+                if (opts.deferCommit && !opts.replace) {
+                    this.state.historyRealisedPnl = this._appendUnmergedById(this.state.historyRealisedPnl, norm, 'id');
+                } else {
+                    this.state.historyRealisedPnl = opts.replace
+                        ? norm
+                        : this._mergeById(this.state.historyRealisedPnl, norm, 'id');
+                }
                 if (data.summary_data && typeof data.summary_data === 'object') {
                     this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
                     this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), realisedSummary: data.summary_data };
-                    this._recomputeReportsAggregateSummary();
+                    if (!opts.deferCommit) this._recomputeReportsAggregateSummary();
                 }
                 this.state.historyMeta.reportsLoadedOnce = true;
                 this.state.historyMeta.reportsError = '';
@@ -1926,6 +2166,9 @@
                 return { success: false, error: 'FYERS API access token required' };
             }
             if (this._officialReportsPromise) return await this._officialReportsPromise;
+            if (opts.respectUserPause && this._historySyncUserPaused) {
+                return { success: false, paused: true };
+            }
 
             const accountKey = this._getCacheKey(active);
             const sm = this._historySyncMeta || {};
@@ -1934,60 +2177,105 @@
                 return { success: true, cached: true };
             }
 
+            const manageOwnProgress = !this._eagerHistoryPromise;
             this._officialReportsPromise = (async () => {
                 this.state.historyMeta.reportsLoading = true;
                 this.state.historyMeta.reportsError = '';
-                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
-                try {
-                    const curFyStart = currentFyStartYearIst();
-                    const fyNow = currentFyKeyIst();
-                    const todayIst = todayIstKey();
-                    const repDone = new Set(Array.isArray(sm.reportsCompletedFys) ? sm.reportsCompletedFys : []);
-                    const windows = [{ fyKey: fyNow, fromDate: `${curFyStart}-04-01`, toDate: todayIst, always: true }];
-                    if (opts.includeBackfill !== false) {
-                        const completedTradeFys = Array.isArray(sm.completedFys) ? sm.completedFys : [];
-                        const fyCounts = sm.fyCounts || {};
-                        for (let yr = curFyStart - 1; yr >= Math.max(2016, curFyStart - 10); yr--) {
-                            const b = fyBoundsForStartYear(yr);
-                            if (completedTradeFys.length > 0 && completedTradeFys.includes(b.fyKey) && Number(fyCounts[b.fyKey] || 0) === 0) continue;
-                            if (completedTradeFys.length === 0 && (curFyStart - yr) > 3) break;
-                            windows.push({ ...b, always: false });
-                        }
+                const curFyStart = currentFyStartYearIst();
+                const fyNow = currentFyKeyIst();
+                const todayIst = todayIstKey();
+                const repDone = new Set(Array.isArray(sm.reportsCompletedFys) ? sm.reportsCompletedFys : []);
+                const windows = [{ fyKey: fyNow, fromDate: `${curFyStart}-04-01`, toDate: todayIst, always: true }];
+                if (opts.includeBackfill !== false) {
+                    const completedTradeFys = Array.isArray(sm.completedFys) ? sm.completedFys : [];
+                    const fyCounts = sm.fyCounts || {};
+                    for (let yr = curFyStart - 1; yr >= Math.max(2016, curFyStart - 10); yr--) {
+                        const b = fyBoundsForStartYear(yr);
+                        if (completedTradeFys.length > 0 && completedTradeFys.includes(b.fyKey) && Number(fyCounts[b.fyKey] || 0) === 0) continue;
+                        if (completedTradeFys.length === 0 && (curFyStart - yr) > 3) break;
+                        windows.push({ ...b, always: false });
                     }
+                }
+                const todoWins = windows.filter((w) => opts.force || w.always || !repDone.has(w.fyKey));
+                const repTotalSteps = Math.max(1, todoWins.length * 3);
+                const basePct = Number.isFinite(Number(opts.progressBasePct)) ? Number(opts.progressBasePct) : 0;
+                const spanPct = Number.isFinite(Number(opts.progressSpanPct)) ? Number(opts.progressSpanPct) : 100;
+                let repDoneSteps = 0;
 
-                    const paginateReport = async (fn, win) => {
+                if (manageOwnProgress) {
+                    this._setSyncProgress({
+                        active: true,
+                        paused: false,
+                        userPaused: false,
+                        phase: 'reports',
+                        doneUnits: 0,
+                        totalUnits: repTotalSteps,
+                        pct: 4,
+                        currentFy: fyNow,
+                        label: `Syncing P&L & Ledger (${fyNow})…`
+                    }, true);
+                }
+
+                try {
+                    const paginateReport = async (fn, win, labelName) => {
                         let page = 1;
                         while (page <= 30) {
+                            if (this._getCacheKey() !== accountKey) return { s: 'error', aborted: true };
+                            if (this._historySyncUserPaused && opts.respectUserPause !== false) return { s: 'error', aborted: true, userPaused: true };
+                            const pctNow = basePct + Math.round((repDoneSteps / repTotalSteps) * spanPct);
+                            this._setSyncProgress({
+                                active: true,
+                                paused: false,
+                                phase: 'reports',
+                                currentFy: win.fyKey,
+                                pct: Math.max(2, Math.min(99, pctNow)),
+                                label: `Syncing ${win.fyKey} ${labelName}${page > 1 ? ` p.${page}` : ''} (${Math.round(Math.min(99, pctNow))}%)`
+                            }, true);
                             const res = await this._callHistoryWithRetry(fn, {
                                 fromDate: win.fromDate,
                                 toDate: win.toDate,
                                 fyKey: win.fyKey,
                                 pageNo: page,
-                                pageSize: 100
+                                pageSize: 100,
+                                deferCommit: true,
+                                accountKey,
+                                respectUserPause: opts.respectUserPause !== false
                             }, accountKey, 3);
                             if (!res || res.s !== 'ok') return res;
                             const len = Array.isArray(res.data) ? res.data.length : 0;
                             if (len < 100) return res;
                             page++;
-                            await new Promise((r) => setTimeout(r, 220));
+                            await new Promise((r) => setTimeout(r, 16));
                         }
                         return { s: 'ok' };
                     };
 
                     let anyOk = false;
-                    for (const win of windows) {
-                        if (!opts.force && !win.always && repDone.has(win.fyKey)) continue;
-                        const [rRes, cRes, lRes] = await Promise.all([
-                            paginateReport((o) => this.fetchRealisedPnlHistory(o), win),
-                            paginateReport((o) => this.fetchChargesHistory(o), win),
-                            paginateReport((o) => this.fetchLedgerHistory(o), win)
-                        ]);
+                    for (const win of todoWins) {
+                        if (this._getCacheKey() !== accountKey) break;
+                        if (this._historySyncUserPaused && opts.respectUserPause !== false) break;
+
+                        // Strictly sequential (Realised P&L -> Charges -> Ledger) to avoid server 429/500 spam!
+                        const rRes = await paginateReport((o) => this.fetchRealisedPnlHistory(o), win, 'P&L');
+                        repDoneSteps++;
+                        if (rRes && rRes.aborted) break;
+
+                        const cRes = await paginateReport((o) => this.fetchChargesHistory(o), win, 'Charges');
+                        repDoneSteps++;
+                        if (cRes && cRes.aborted) break;
+
+                        const lRes = await paginateReport((o) => this.fetchLedgerHistory(o), win, 'Ledger');
+                        repDoneSteps++;
+                        if (lRes && lRes.aborted) break;
+
                         const okOne = [rRes, cRes, lRes].some((r) => r && r.s === 'ok');
                         if (okOne) {
                             anyOk = true;
                             if (!win.always) repDone.add(win.fyKey);
+                            this._commitHistoryArrays('reports');
                             this.state.historyMeta.reportsLoadedOnce = true;
-                            this._recomputeReportsAggregateSummary();
+                            this._saveHistoryCache();
+                            await new Promise((r) => setTimeout(r, 20));
                             this._emit('fyers_history_updated', {
                                 historyLedger: this.state.historyLedger,
                                 historyCharges: this.state.historyCharges,
@@ -1999,11 +2287,11 @@
                         const any404 = [rRes, cRes, lRes].every((r) => r && (Number(r.code) === 404 || Number(r.code) === 405));
                         if (any404) break;
                     }
-                    if (anyOk) {
+                    if (anyOk && !this._historySyncUserPaused) {
                         this._historySyncMeta.reportsSyncedAt = Date.now();
                         this._historySyncMeta.reportsCompletedFys = Array.from(repDone);
                         this.state.historyMeta.reportsLoadedOnce = true;
-                        this._recomputeReportsAggregateSummary();
+                        this._commitHistoryArrays('reports');
                         this._saveHistoryCache();
                     }
                     return { success: anyOk };
@@ -2013,6 +2301,15 @@
                 } finally {
                     this.state.historyMeta.reportsLoading = false;
                     this._officialReportsPromise = null;
+                    if (manageOwnProgress && !this._historySyncUserPaused) {
+                        this._setSyncProgress({
+                            active: false,
+                            paused: false,
+                            cooldownSec: 0,
+                            pct: 100,
+                            label: ''
+                        }, true);
+                    }
                     this._emit('fyers_history_updated', {
                         historyTrades: this.state.historyTrades,
                         historyOrders: this.state.historyOrders,
@@ -2037,23 +2334,30 @@
             }
             this.state.historyMeta.loading = true;
             this.state.historyMeta.error = '';
-            this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+            this._setSyncProgress({
+                active: true,
+                paused: false,
+                phase: 'history',
+                pct: 10,
+                label: 'Fetching trade & order history…'
+            }, true);
             try {
-                const callOpts = { ...opts, merge: Boolean(!opts.fromDate && !opts.toDate) };
-                const [tRes, oRes] = await Promise.all([
-                    this.fetchTradeHistory(callOpts),
-                    this.fetchOrderHistory(callOpts)
-                ]);
+                const callOpts = { ...opts, merge: Boolean(!opts.fromDate && !opts.toDate), deferCommit: true };
+                const tRes = await this.fetchTradeHistory(callOpts);
+                this._setSyncProgress({ pct: 55, label: 'Fetching order history…' }, true);
+                const oRes = await this.fetchOrderHistory(callOpts);
                 const ok = Boolean((tRes && tRes.s === 'ok') || (oRes && oRes.s === 'ok'));
                 if (!ok) {
                     const errMsg = (tRes && tRes.message) || (oRes && oRes.message) || 'Failed to load historical reports';
                     this.state.historyMeta.error = String(errMsg);
                 } else {
+                    this._commitHistoryArrays('all');
                     this._saveHistoryCache();
                 }
                 return { success: ok, error: this.state.historyMeta.error, trades: this.state.historyTrades, orders: this.state.historyOrders };
             } finally {
                 this.state.historyMeta.loading = false;
+                this._setSyncProgress({ active: false, paused: false, cooldownSec: 0, pct: 100, label: '' }, true);
                 this._emit('fyers_history_updated', {
                     historyTrades: this.state.historyTrades,
                     historyOrders: this.state.historyOrders,
@@ -2062,64 +2366,105 @@
             }
         }
 
-        async _callHistoryWithRetry(fn, params, accountKey, maxTransientRetries = 8) {
+        async _callHistoryWithRetry(fn, params, accountKey, maxTransientRetries = 6) {
             let errAttempt = 0;
             let rlWaits = 0;
             while (true) {
                 if (this._getCacheKey() !== accountKey) {
                     return { s: 'error', aborted: true, message: 'Account changed' };
                 }
+                if (params && params.respectUserPause !== false && this._historySyncUserPaused) {
+                    return { s: 'error', aborted: true, userPaused: true, message: 'Sync paused' };
+                }
                 const res = await fn(params);
                 if (res && res.s === 'ok') return res;
+                if (res && res.aborted) return res;
                 const code = Number((res && res.code) || 0);
                 if (code === -15 || code === -16) {
                     return res || { s: 'error', code: -15, message: 'Session token expired' };
                 }
                 if (res && res.rateLimited) {
                     rlWaits++;
-                    if (rlWaits > 24) return res;
-                    const waitMs = Math.min(20000, Math.max(1050, Number(res.retryAfterMs || 1200) + 150));
-                    await new Promise((r) => setTimeout(r, waitMs));
+                    if (rlWaits > 20) return res;
+                    const waitMs = Math.min(125000, Math.max(1200, Number(res.retryAfterMs || 2000) + 200));
+                    const ok = await this._waitWithCountdown(waitMs, accountKey, res.serverError ? 'Server limit cooldown' : 'Rate limit (429) cooldown', params && params.respectUserPause !== false);
+                    if (!ok) return { s: 'error', aborted: true, message: 'Sync paused or account changed' };
                     continue;
                 }
                 if (errAttempt >= maxTransientRetries) {
                     return res || { s: 'error', code: -1, message: 'History API failed after retries' };
                 }
                 errAttempt++;
-                const backoffMs = Math.min(8000, 600 * Math.pow(2, errAttempt - 1));
-                await new Promise((r) => setTimeout(r, backoffMs));
+                const is5xx = code >= 500 || (res && res.serverError);
+                const backoffMs = is5xx
+                    ? Math.min(30000, Number((res && res.retryAfterMs) || 850) * Math.pow(2, errAttempt - 1))
+                    : Math.min(10000, 750 * Math.pow(2, errAttempt - 1));
+                const ok = await this._waitWithCountdown(backoffMs, accountKey, is5xx ? 'Server busy — retrying' : 'Retrying request', params && params.respectUserPause !== false);
+                if (!ok) return { s: 'error', aborted: true, message: 'Sync paused or account changed' };
             }
         }
 
-        async _paginateHistoryWindow({ fromDate = '', toDate = '', pageSize = 100, maxPages = 50, accountKey }) {
+        async _paginateHistoryWindow({ fromDate = '', toDate = '', pageSize = 100, maxPages = 50, accountKey, fyLabel = '', progressBase = 0, progressSpan = 10 }) {
             let totalRows = 0;
             let lastErr = '';
-            const paginateEndpoint = async (fn) => {
+            let aborted = false;
+            const paginateEndpoint = async (fn, kindLbl, subOffset) => {
                 let page = 1;
                 while (page <= maxPages) {
+                    if (this._getCacheKey() !== accountKey) { aborted = true; return false; }
+                    if (this._historySyncUserPaused) { aborted = true; return false; }
+                    const stepFrac = Math.min(0.9, (page - 1) * 0.12);
+                    const pct = Math.min(99, Math.round(progressBase + progressSpan * (subOffset + stepFrac * 0.5)));
+                    this._setSyncProgress({
+                        active: true,
+                        paused: false,
+                        phase: 'history',
+                        currentFy: fyLabel,
+                        pct,
+                        rowsFetched: this.state.historyTrades.length + this.state.historyOrders.length,
+                        label: `Syncing ${fyLabel || 'History'} ${kindLbl} p.${page} (${pct}%) · ${this.state.historyTrades.length} fills`
+                    }, true);
                     const res = await this._callHistoryWithRetry(fn, {
                         fromDate,
                         toDate,
                         pageNo: page,
                         pageSize,
-                        merge: true
+                        merge: true,
+                        deferCommit: true,
+                        accountKey,
+                        respectUserPause: true
                     }, accountKey);
                     if (!res || res.s !== 'ok') {
+                        if (res && res.aborted) aborted = true;
                         lastErr = (res && res.message) || lastErr || 'Failed to load history page';
                         return false;
                     }
                     const len = Array.isArray(res.data) ? res.data.length : 0;
                     totalRows += len;
-                    if (len < pageSize) return true;
+                    if (len < pageSize) {
+                        return true;
+                    }
+                    // Every 4 pages, flush sorted arrays + IDB cache and yield to mobile UI frames
+                    if ((page % 4) === 0) {
+                        this._commitHistoryArrays('all');
+                        this._saveHistoryCache();
+                        await new Promise((r) => setTimeout(r, 24));
+                        this._emit('fyers_history_updated', {
+                            historyTrades: this.state.historyTrades,
+                            historyOrders: this.state.historyOrders,
+                            historyMeta: { ...this.state.historyMeta }
+                        });
+                    }
                     page++;
-                    await new Promise((r) => setTimeout(r, 260));
+                    await new Promise((r) => setTimeout(r, 16));
                 }
                 return true;
             };
-            const tradesOk = await paginateEndpoint((o) => this.fetchTradeHistory(o));
-            const ordersOk = await paginateEndpoint((o) => this.fetchOrderHistory(o));
+            const tradesOk = await paginateEndpoint((o) => this.fetchTradeHistory(o), 'Trades', 0);
+            const ordersOk = (!aborted && tradesOk) ? await paginateEndpoint((o) => this.fetchOrderHistory(o), 'Orders', 0.5) : false;
             return {
                 complete: Boolean(tradesOk && ordersOk),
+                aborted,
                 tradesOk,
                 ordersOk,
                 rowCount: totalRows,
@@ -2148,17 +2493,32 @@
             const isAlreadyFull = Boolean(sm.fullHistoryComplete && sm.fyKey === fyNow && !opts.forceFull);
 
             if (!opts.force && isAlreadyFull && sm.lastIncrementalDate === todayIst && sm.historySyncedAt && (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS) {
-                if (opts.includeReports !== false && !sm.reportsSyncedAt) {
-                    this.syncOfficialReports({ includeBackfill: opts.includeBackfill !== false }).catch(() => {});
+                if (opts.includeReports !== false && !sm.reportsSyncedAt && !this._historySyncUserPaused) {
+                    this.syncOfficialReports({ includeBackfill: opts.includeBackfill !== false, respectUserPause: true }).catch(() => {});
                 }
                 return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
             }
 
+            if (opts.respectUserPause && this._historySyncUserPaused) {
+                return { success: false, paused: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
+            }
+            if (opts.force) this._historySyncUserPaused = false;
+
             this._eagerHistoryPromise = (async () => {
                 this.state.historyMeta.loading = true;
                 this.state.historyMeta.error = '';
-                this.state.historyMeta.syncProgress = isAlreadyFull ? 'Syncing recent trades…' : `Syncing ${fyNow}…`;
-                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+                this._setSyncProgress({
+                    active: true,
+                    paused: false,
+                    userPaused: false,
+                    pauseReason: '',
+                    cooldownSec: 0,
+                    phase: 'history',
+                    currentFy: fyNow,
+                    pct: 4,
+                    rowsFetched: this.state.historyTrades.length + this.state.historyOrders.length,
+                    label: isAlreadyFull ? 'Syncing recent trades (4%)…' : `Syncing ${fyNow} (4%)…`
+                }, true);
                 try {
                     const fyStartFloor = `${curFyStart}-04-01`;
                     let curOk = false;
@@ -2171,13 +2531,17 @@
                             toDate: todayIst,
                             pageSize: 100,
                             maxPages: 15,
-                            accountKey
+                            accountKey,
+                            fyLabel: fyNow,
+                            progressBase: 6,
+                            progressSpan: opts.includeReports !== false && !sm.reportsSyncedAt ? 44 : 88
                         });
                         curOk = incRes.complete;
-                        if (!incRes.complete && incRes.error) {
+                        if (!incRes.complete && incRes.error && !incRes.aborted) {
                             this.state.historyMeta.error = incRes.error;
                         }
                         if (curOk) {
+                            this._commitHistoryArrays('all');
                             this._historySyncMeta = {
                                 ...this._historySyncMeta,
                                 fyKey: fyNow,
@@ -2193,8 +2557,14 @@
                             this.state.historyMeta.fullHistoryComplete = true;
                             this._saveHistoryCache();
                         }
-                        if (opts.includeReports !== false && (curOk || !sm.reportsSyncedAt)) {
-                            await this.syncOfficialReports({ force: Boolean(opts.force && curOk), includeBackfill: !sm.reportsSyncedAt }).catch(() => {});
+                        if (!incRes.aborted && !this._historySyncUserPaused && opts.includeReports !== false && (curOk || !sm.reportsSyncedAt)) {
+                            await this.syncOfficialReports({
+                                force: Boolean(opts.force && curOk),
+                                includeBackfill: !sm.reportsSyncedAt,
+                                respectUserPause: true,
+                                progressBasePct: 52,
+                                progressSpanPct: 46
+                            }).catch(() => {});
                         }
                         return { success: curOk, trades: this.state.historyTrades, orders: this.state.historyOrders };
                     }
@@ -2211,10 +2581,14 @@
                         toDate: curToInc,
                         pageSize: 100,
                         maxPages: 50,
-                        accountKey
+                        accountKey,
+                        fyLabel: fyNow,
+                        progressBase: 5,
+                        progressSpan: 20
                     });
                     curOk = curWin.complete;
                     if (curWin.complete) {
+                        this._commitHistoryArrays('all');
                         completedSet.add(fyNow);
                         fyCounts[fyNow] = Number(fyCounts[fyNow] || 0) + curWin.rowCount;
                         this._historySyncMeta = {
@@ -2228,22 +2602,27 @@
                         };
                         this.state.historyMeta.loadedOnce = true;
                         this._saveHistoryCache();
+                        await new Promise((r) => setTimeout(r, 20));
                         this._emit('fyers_history_updated', {
                             historyTrades: this.state.historyTrades,
                             historyOrders: this.state.historyOrders,
                             historyMeta: { ...this.state.historyMeta }
                         });
-                    } else if (curWin.error) {
+                    } else if (curWin.error && !curWin.aborted) {
                         this.state.historyMeta.error = curWin.error;
                     }
 
                     // Step 2: Backfill prior FYs sequentially back to 2016 or 2 consecutive completely empty FYs
                     let allBackfillOk = curOk;
-                    if (curOk && opts.includeBackfill !== false) {
+                    if (curOk && !curWin.aborted && !this._historySyncUserPaused && opts.includeBackfill !== false) {
                         let emptyStreak = 0;
                         const minYear = Math.max(2016, curFyStart - 10);
-                        for (let yr = curFyStart - 1; yr >= minYear; yr--) {
-                            if (this._getCacheKey() !== accountKey) { allBackfillOk = false; break; }
+                        const fyCandidates = [];
+                        for (let yr = curFyStart - 1; yr >= minYear; yr--) fyCandidates.push(yr);
+                        const totalBackfillFys = Math.max(1, fyCandidates.length);
+                        for (let cIdx = 0; cIdx < fyCandidates.length; cIdx++) {
+                            const yr = fyCandidates[cIdx];
+                            if (this._getCacheKey() !== accountKey || this._historySyncUserPaused) { allBackfillOk = false; break; }
                             const b = fyBoundsForStartYear(yr);
                             if (completedSet.has(b.fyKey) && !opts.forceFull) {
                                 const cachedCnt = Number(fyCounts[b.fyKey] || 0);
@@ -2251,21 +2630,37 @@
                                 if (emptyStreak >= 2) break;
                                 continue;
                             }
-                            this.state.historyMeta.syncProgress = `Backfilling ${b.fyKey}…`;
-                            this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+                            const fyBasePct = 26 + Math.round((cIdx / totalBackfillFys) * 38);
+                            const fySpanPct = Math.max(3, Math.round(38 / totalBackfillFys));
+                            this._setSyncProgress({
+                                active: true,
+                                paused: false,
+                                phase: 'history',
+                                currentFy: b.fyKey,
+                                pct: fyBasePct,
+                                rowsFetched: this.state.historyTrades.length + this.state.historyOrders.length,
+                                label: `Backfilling ${b.fyKey} (${fyBasePct}%)…`
+                            }, true);
 
                             const prevWin = await this._paginateHistoryWindow({
                                 fromDate: b.fromDate,
                                 toDate: b.toDate,
                                 pageSize: 100,
                                 maxPages: 50,
-                                accountKey
+                                accountKey,
+                                fyLabel: b.fyKey,
+                                progressBase: fyBasePct,
+                                progressSpan: fySpanPct
                             });
                             if (!prevWin.complete) {
                                 allBackfillOk = false;
-                                if (prevWin.error) this.state.historyMeta.error = prevWin.error;
+                                if (prevWin.error && !prevWin.aborted) this.state.historyMeta.error = prevWin.error;
+                                // Still save partial rows collected so far!
+                                this._commitHistoryArrays('all');
+                                this._saveHistoryCache();
                                 break;
                             }
+                            this._commitHistoryArrays('all');
                             completedSet.add(b.fyKey);
                             fyCounts[b.fyKey] = prevWin.rowCount;
                             this._historySyncMeta = {
@@ -2277,6 +2672,7 @@
                             this._saveHistoryCache();
                             if (prevWin.rowCount > 0) {
                                 emptyStreak = 0;
+                                await new Promise((r) => setTimeout(r, 20));
                                 this._emit('fyers_history_updated', {
                                     historyTrades: this.state.historyTrades,
                                     historyOrders: this.state.historyOrders,
@@ -2295,17 +2691,37 @@
                         this.state.historyMeta.fullHistoryComplete = true;
                         this._saveHistoryCache();
                     }
-                    if (curOk && opts.includeReports !== false) {
-                        await this.syncOfficialReports({ force: Boolean(opts.forceFull), includeBackfill: opts.includeBackfill !== false }).catch(() => {});
+                    if (curOk && !this._historySyncUserPaused && opts.includeReports !== false) {
+                        await this.syncOfficialReports({
+                            force: Boolean(opts.forceFull),
+                            includeBackfill: opts.includeBackfill !== false,
+                            respectUserPause: true,
+                            progressBasePct: 66,
+                            progressSpanPct: 33
+                        }).catch(() => {});
                     }
                     return { success: curOk, fullHistoryComplete: Boolean(allBackfillOk), trades: this.state.historyTrades, orders: this.state.historyOrders };
                 } finally {
                     this.state.historyMeta.loading = false;
-                    this.state.historyMeta.syncProgress = '';
                     this._eagerHistoryPromise = null;
+                    if (!this._historySyncUserPaused) {
+                        this._setSyncProgress({
+                            active: false,
+                            paused: false,
+                            userPaused: false,
+                            pauseReason: '',
+                            cooldownSec: 0,
+                            pct: 100,
+                            label: ''
+                        }, true);
+                    }
                     this._emit('fyers_history_updated', {
                         historyTrades: this.state.historyTrades,
                         historyOrders: this.state.historyOrders,
+                        historyLedger: this.state.historyLedger,
+                        historyCharges: this.state.historyCharges,
+                        historyRealisedPnl: this.state.historyRealisedPnl,
+                        reportsSummary: this.state.reportsSummary,
                         historyMeta: { ...this.state.historyMeta }
                     });
                 }
@@ -2314,6 +2730,7 @@
         }
 
         async loadPriorFyHistory() {
+            this._historySyncUserPaused = false;
             return await this.syncAllHistoricalReports({
                 force: true,
                 forceFull: !Boolean(this._historySyncMeta && this._historySyncMeta.fullHistoryComplete),
@@ -2337,17 +2754,27 @@
 
             this._snapshotPromise = (async () => {
                 try {
-                    const calls = [
+                    // Gently stagger live calls into 2 micro-waves instead of bursting all 6 simultaneously
+                    const wave1 = await Promise.all([
                         this.fetchFunds(),
                         this.fetchPositions(),
-                        this.fetchOrders(),
+                        this.fetchOrders()
+                    ]);
+                    if (wave1.some((r) => r && r.rateLimited)) {
+                        const rl = wave1.find((r) => r && r.rateLimited);
+                        this.state.lastError = rl.message;
+                        return { success: false, rateLimited: true, error: rl.message };
+                    }
+                    await new Promise((r) => setTimeout(r, 120));
+                    const wave2Calls = [
                         this.fetchTradebook(),
                         this.fetchHoldings({ force: Boolean(opts.force) })
                     ];
                     if (opts.force || !this.state.profile || (Date.now() - (this._profileSavedAt || 0)) >= PROFILE_CACHE_TTL_MS) {
-                        calls.push(this.fetchProfile({ force: Boolean(opts.force) }));
+                        wave2Calls.push(this.fetchProfile({ force: Boolean(opts.force) }));
                     }
-                    const results = await Promise.all(calls);
+                    const wave2 = await Promise.all(wave2Calls);
+                    const results = [...wave1, ...wave2];
                     const rateLimited = results.find((r) => r && r.rateLimited);
                     if (rateLimited) {
                         this.state.lastError = rateLimited.message;
@@ -2768,7 +3195,7 @@
                     historyCharges: [],
                     historyRealisedPnl: [],
                     reportsSummary: { realised: null, charges: null, ledger: null, byFy: {} },
-                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, priorFyLoaded: false, fullHistoryComplete: false, reportsLoading: false, reportsLoadedOnce: false, reportsError: '', syncProgress: '', hasMoreTrades: false, hasMoreOrders: false, error: '' },
+                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, priorFyLoaded: false, fullHistoryComplete: false, reportsLoading: false, reportsLoadedOnce: false, reportsError: '', syncProgress: '', syncState: { active: false, paused: false, userPaused: false, pauseReason: '', cooldownSec: 0, phase: '', label: '', doneUnits: 0, totalUnits: 0, pct: 0, rowsFetched: 0, currentFy: '' }, hasMoreTrades: false, hasMoreOrders: false, error: '' },
                     holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                     positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
                     lastUpdatedMs: 0,
@@ -2988,6 +3415,8 @@
                 syncOfficialReports: (opts) => this.syncOfficialReports(opts),
                 fetchFyersHistory: (opts) => this.fetchFyersHistory(opts),
                 loadPriorFyHistory: () => this.loadPriorFyHistory(),
+                pauseHistorySync: () => this.pauseHistorySync(),
+                resumeHistorySync: () => this.resumeHistorySync(),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
                 getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
                 getRateLimitStats: () => this.rateLimiter.getStats(),

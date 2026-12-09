@@ -1145,6 +1145,11 @@
                 return;
             }
             if (this.isWideSubtab(activeSub)) {
+                if (dock.activeTabId !== brokerKey && typeof dock.openTab === 'function') {
+                    dock.openTab(brokerKey, { userInitiated: true });
+                } else if (dock.slots && dock.slots.get(brokerKey) && !dock.slots.get(brokerKey).classList.contains('active') && typeof dock.mountTab === 'function') {
+                    dock.mountTab(brokerKey);
+                }
                 if (this._wideTabPreState === null) {
                     this._wideTabPreState = {
                         isFullscreen: Boolean(dock.isFullscreen),
@@ -2459,7 +2464,7 @@
                 ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
                 : 0;
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.syncProgress || ''}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -2601,6 +2606,7 @@
                         <div class="tv-bp-chrome-inner">
                             ${this.renderHeaderHtml(brokerKey, snap, theme)}
                             ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
+                            ${brokerKey === 'fyers' ? this.renderFyersSyncBannerHtml(snap, theme) : ''}
                         </div>
                     </div>
                     <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
@@ -3399,24 +3405,94 @@
             const paMod = window.TVPropAudit;
             if (!paMod || typeof paMod.buildPairedTradeHistory !== 'function') return null;
             if (brokerKey === 'fyers') {
+                const posArr = snap.positions || [];
+                const chgArr = snap.historyCharges || [];
+                const revMode = this.reversalMode || 'keep_flip';
+                const c = this._fyersPairedCache;
+                if (c && c.hRef === snap.history && c.hLen === snap.history.length && c.pRef === posArr && c.pLen === posArr.length && c.cRef === chgArr && c.cLen === chgArr.length && c.rev === revMode) {
+                    return c.rows;
+                }
                 const estimateCampaignCharges = (window.FyersAPI && typeof window.FyersAPI.estimateCampaignCharges === 'function')
-                    ? (c) => window.FyersAPI.estimateCampaignCharges(c)
+                    ? (cmp) => window.FyersAPI.estimateCampaignCharges(cmp)
                     : null;
-                const list = paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
+                const list = paMod.buildPairedTradeHistory(snap.history, posArr, {
                     mode: 'zero_to_zero',
-                    reversalMode: this.reversalMode || 'keep_flip',
+                    reversalMode: revMode,
                     estimateCampaignCharges
                 });
                 if (window.FyersAPI && typeof window.FyersAPI.calibrateCampaignsToOfficialCharges === 'function') {
-                    window.FyersAPI.calibrateCampaignsToOfficialCharges(list, snap.historyCharges);
+                    window.FyersAPI.calibrateCampaignsToOfficialCharges(list, chgArr);
                 }
+                this._fyersPairedCache = {
+                    hRef: snap.history,
+                    hLen: snap.history.length,
+                    pRef: posArr,
+                    pLen: posArr.length,
+                    cRef: chgArr,
+                    cLen: chgArr.length,
+                    rev: revMode,
+                    rows: list
+                };
                 return list;
             }
-            const estimateCharges = null;
-            return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
+            const posArr = snap.positions || [];
+            const mc = this._mt5PairedCache;
+            if (mc && mc.broker === brokerKey && mc.hRef === snap.history && mc.hLen === snap.history.length && mc.pRef === posArr && mc.pLen === posArr.length) {
+                return mc.rows;
+            }
+            const mt5Rows = paMod.buildPairedTradeHistory(snap.history, posArr, {
                 includeOpenLots: false,
-                estimateCharges
+                estimateCharges: null
             });
+            this._mt5PairedCache = {
+                broker: brokerKey,
+                hRef: snap.history,
+                hLen: snap.history.length,
+                pRef: posArr,
+                pLen: posArr.length,
+                rows: mt5Rows
+            };
+            return mt5Rows;
+        }
+
+        renderFyersSyncBannerHtml(snap, theme) {
+            const hm = (snap && snap.historyMeta) || {};
+            const ss = (hm && hm.syncState) || {};
+            const isPaused = Boolean(ss.paused || ss.userPaused);
+            const show = Boolean(hm.loading || hm.reportsLoading || ss.active || ss.userPaused);
+            const pct = Math.max(2, Math.min(100, Math.round(Number(ss.pct || (hm.loading || hm.reportsLoading ? 8 : 0)))));
+            const lbl = hm.syncProgress || ss.label || (hm.reportsLoading ? 'Syncing P&L & Ledger…' : (hm.loading ? 'Syncing FYERS history…' : ''));
+            const barCol = isPaused ? '#f59e0b' : theme.accent;
+            const actBtn = ss.userPaused
+                ? `<button type="button" class="tv-bp-btn tv-bp-fy-sync-resume" style="height:20px;padding:0 8px;font-size:10px;background:${theme.accent};color:#fff;">▶ Resume</button>`
+                : `<button type="button" class="tv-bp-btn tv-bp-fy-sync-pause" style="height:20px;padding:0 8px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">⏸ Pause</button>`;
+            return `
+                <div class="tv-bp-fy-sync-banner" style="display:${show ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:5px 14px 6px;background:${theme.subBg};border-top:1px solid ${theme.border};font-size:11px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;">
+                        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${isPaused ? '#d97706' : theme.text};font-weight:600;">
+                            <span style="width:7px;height:7px;border-radius:50%;background:${barCol};flex-shrink:0;"></span>
+                            <span class="tv-bp-fy-sync-lbl" style="overflow:hidden;text-overflow:ellipsis;">${escHtml(lbl)}</span>
+                        </span>
+                        <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
+                            <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${pct}%</span>
+                            ${actBtn}
+                        </span>
+                    </div>
+                    <div style="height:3px;width:100%;border-radius:99px;background:${theme.border};overflow:hidden;">
+                        <div style="height:100%;width:${pct}%;background:${barCol};transition:width 0.25s ease;"></div>
+                    </div>
+                </div>
+            `;
+        }
+
+        patchFyersSyncProgress(slot, snap) {
+            if (!slot || !snap) return;
+            const banner = slot.querySelector('.tv-bp-fy-sync-banner');
+            if (!banner) return;
+            const tmp = document.createElement('div');
+            tmp.innerHTML = this.renderFyersSyncBannerHtml(snap, this.getTheme());
+            const next = tmp.firstElementChild;
+            if (next) banner.replaceWith(next);
         }
 
         renderSubBarHtml(brokerKey, snap, activeSub, theme) {
@@ -4373,9 +4449,20 @@
 
         renderFyersLedgerView(snap, theme, thStyle) {
             const hm = snap.historyMeta || {};
+            const ss = hm.syncState || {};
             const allEntries = Array.isArray(snap.historyLedger) ? snap.historyLedger : [];
-            if (hm.reportsLoading && !allEntries.length) {
-                return `<div style="padding:32px;text-align:center;color:${theme.muted};">Loading FYERS Official Ledger statement (/ledger-history)…</div>`;
+            if ((hm.reportsLoading || hm.loading) && !allEntries.length) {
+                const pct = Math.max(5, Math.min(99, Math.round(Number(ss.pct || 12))));
+                const msg = hm.syncProgress || 'Regulated background sync in progress (respecting FYERS rate limits)…';
+                return `
+                    <div style="padding:28px 20px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:10px;max-width:420px;margin:0 auto;">
+                        <div style="font-weight:700;color:${theme.text};font-size:12.5px;">Syncing FYERS Official Ledger</div>
+                        <div style="font-size:11.5px;color:${ss.paused ? '#d97706' : theme.muted};">${escHtml(msg)}</div>
+                        <div style="width:100%;height:4px;border-radius:99px;background:${theme.border};overflow:hidden;">
+                            <div style="height:100%;width:${pct}%;background:${ss.paused ? '#f59e0b' : theme.accent};transition:width 0.25s ease;"></div>
+                        </div>
+                    </div>
+                `;
             }
             if (!allEntries.length && !hm.reportsLoadedOnce) {
                 return `
@@ -6925,6 +7012,22 @@
                     this.renderOrPatch(brokerKey, true);
                 };
             });
+            if (!slot._tvFySyncDelegated) {
+                slot._tvFySyncDelegated = true;
+                slot.addEventListener('click', (e) => {
+                    const pauseBtn = e.target && e.target.closest ? e.target.closest('.tv-bp-fy-sync-pause') : null;
+                    if (pauseBtn && window.FyersAPI && typeof window.FyersAPI.pauseHistorySync === 'function') {
+                        e.stopPropagation();
+                        window.FyersAPI.pauseHistorySync();
+                        return;
+                    }
+                    const resumeBtn = e.target && e.target.closest ? e.target.closest('.tv-bp-fy-sync-resume') : null;
+                    if (resumeBtn && window.FyersAPI && typeof window.FyersAPI.resumeHistorySync === 'function') {
+                        e.stopPropagation();
+                        window.FyersAPI.resumeHistorySync();
+                    }
+                });
+            }
             slot.querySelectorAll('.tv-bp-fyers-ledger-sync, .tv-bp-fyers-sync-reports').forEach((btn) => {
                 btn.onclick = () => {
                     if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
@@ -7905,10 +8008,12 @@
             this._pendingRefreshRaf = requestAnimationFrame(() => {
                 this._pendingRefreshRaf = null;
                 this.syncBadgesToDock();
+                const dock = window.TVBottomDock;
+                if (!dock || !dock.isOpen) return;
                 const resolved = this._resolveVisibleBrokerKey();
-                const target = (brokerKey && this.slots.has(brokerKey) && (brokerKey === resolved || !resolved)) ? brokerKey : resolved;
-                if (target && this.slots.has(target)) {
-                    this.renderOrPatch(target, false);
+                if (!resolved || (brokerKey && brokerKey !== resolved)) return;
+                if (this.slots.has(resolved)) {
+                    this.renderOrPatch(resolved, false);
                 }
             });
         }
@@ -7943,6 +8048,13 @@
                     this.scheduleRefresh(evName.startsWith('fyers') ? 'fyers' : 'mt5');
                     this.syncBadgesToDock();
                 });
+            });
+            window.addEventListener('fyers_history_progress', () => {
+                const dock = window.TVBottomDock;
+                if (!dock || !dock.isOpen || this._resolveVisibleBrokerKey() !== 'fyers') return;
+                const slot = this.slots.get('fyers');
+                const snap = this.getBrokerSnapshot('fyers');
+                if (slot && snap) this.patchFyersSyncProgress(slot, snap);
             });
             window.addEventListener('fyers_quote_m2m_updated', () => {
                 this.syncBadgesToDock();
