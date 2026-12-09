@@ -2177,7 +2177,7 @@
                 ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
                 : 0;
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -3009,8 +3009,12 @@
             if (!snap || !Array.isArray(snap.history) || !snap.history.length) return null;
             const paMod = window.TVPropAudit;
             if (!paMod || typeof paMod.buildPairedTradeHistory !== 'function') return null;
+            const estimateCharges = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function')
+                ? (rec) => window.FyersAPI.estimateTradeCharges(rec)
+                : null;
             return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
-                includeOpenLots: brokerKey === 'fyers'
+                includeOpenLots: brokerKey === 'fyers',
+                estimateCharges
             });
         }
 
@@ -3586,8 +3590,12 @@
             const qtyDec = isFyers ? 0 : 2;
             const showSlTp = !isFyers;
             const showSwap = !isFyers;
-            const showComm = !isFyers;
+            const showComm = true;
             const showProd = isFyers;
+            const formatFeeTip = (brk, curSym) => {
+                if (!brk) return '';
+                return `Est. (${String(brk.plan || 'standard').toUpperCase()} ₹${brk.capPerOrder || 20}/ord) · Brokerage: ${curSym}${fmtNum(brk.brokerage, 2)} | STT/CTT: ${curSym}${fmtNum(brk.stt, 2)} | Exch+CM: ${curSym}${fmtNum(brk.transaction, 2)} | Stamp: ${curSym}${fmtNum(brk.stamp, 2)} | SEBI: ${curSym}${fmtNum(brk.sebi, 2)}${brk.ipft ? ` | IPFT: ${curSym}${fmtNum(brk.ipft, 2)}` : ''} | GST 18%: ${curSym}${fmtNum(brk.gst, 2)} · Turnover: ${curSym}${fmtNum(brk.turnover, 2)}`;
+            };
             const tzLabel = this.getHistoryTzLabel(snap);
             const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;">Time (${escHtml(tzLabel)} ↻)</button>`;
             const sliceRows = rowsList.slice(0, 150);
@@ -3603,7 +3611,7 @@
                             <th style="${thStyle}">Side</th><th style="${thStyle}">${qtyLbl}</th><th style="${thStyle}">Open</th><th style="${thStyle}">Close</th>
                             ${showSlTp ? `<th style="${thStyle}">SL / TP</th>` : ''}
                             ${showSwap ? `<th style="${thStyle}">Swap</th>` : ''}
-                            ${showComm ? `<th style="${thStyle}">Comm</th>` : ''}
+                            ${showComm ? `<th style="${thStyle}" title="${isFyers ? 'Estimated Brokerage + STT/CTT + Exch + SEBI + Stamp + GST (FYERS Calculator)' : ''}">${isFyers ? 'Est. Charges' : 'Comm'}</th>` : ''}
                             <th style="${thStyle}">Net Profit</th><th style="${thStyle}">${tzHeaderBtn}</th>
                         </tr></thead>
                         <tbody>
@@ -3662,7 +3670,10 @@
                                         ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">${targetParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
                                         : `<span style="color:${theme.muted};">—</span>`;
                                 }
-                                const feeTip = `Gross: ${fmtSignedMoney(gross, snap.currencySym)}${showSwap ? ` | Swap: ${fmtSignedMoney(swp, snap.currencySym)}` : ''}${showComm ? ` | Comm: ${fmtSignedMoney(comm, snap.currencySym)}` : ''}`;
+                                const feeTip = r.chargesBreakdown
+                                    ? `Gross: ${fmtSignedMoney(gross, snap.currencySym)} | Charges: ${fmtSignedMoney(comm, snap.currencySym)} | Net: ${fmtSignedMoney(net, snap.currencySym)}\n${formatFeeTip(r.chargesBreakdown, snap.currencySym)}`
+                                    : `Gross: ${fmtSignedMoney(gross, snap.currencySym)}${showSwap ? ` | Swap: ${fmtSignedMoney(swp, snap.currencySym)}` : ''}${showComm ? ` | Comm: ${fmtSignedMoney(comm, snap.currencySym)}` : ''}`;
+                                const commTip = r.chargesBreakdown ? formatFeeTip(r.chargesBreakdown, snap.currencySym) : '';
                                 const durStr = paMod && typeof paMod.fmtDuration === 'function' ? paMod.fmtDuration(r.durationMs) : '';
                                 const closeStr = r.closeTime > 0 ? this.formatHistoryTime(r.closeTime, snap, mainLeg) : (r.openTime > 0 ? this.formatHistoryTime(r.openTime, snap, openLeg) : '—');
                                 const openStr = (r.openTime && Number(r.openTime) !== Number(r.closeTime)) ? this.formatHistoryTime(r.openTime, snap, openLeg) : '';
@@ -3681,7 +3692,7 @@
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.close_price ? fmtNum(r.close_price, pxDec) : '—'}</td>
                                         ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
                                         ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
-                                        ${showComm ? `<td style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
+                                        ${showComm ? `<td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</td>` : ''}
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
                                         <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;" title="${escHtml(timeTip)}">${durStr && durStr !== '—' ? `<strong style="color:${theme.text};">${escHtml(durStr)}</strong> · ` : ''}${escHtml(closeStr)}</td>
                                     </tr>
@@ -3698,14 +3709,18 @@
                         <th style="${thStyle}">Symbol / ${isFyers ? 'Trade #' : 'Ticket'}</th>
                         ${showProd ? `<th style="${thStyle}">Product</th>` : ''}
                         <th style="${thStyle}">Side</th><th style="${thStyle}">${qtyLbl}</th><th style="${thStyle}">${isFyers ? 'Price' : 'Open'}</th>
-                        ${!isFyers ? `<th style="${thStyle}">Close</th><th style="${thStyle}">SL / TP</th><th style="${thStyle}">Swap</th><th style="${thStyle}">Comm</th><th style="${thStyle}">Profit</th>` : `<th style="${thStyle}">Value</th>`}
+                        ${!isFyers ? `<th style="${thStyle}">Close</th><th style="${thStyle}">SL / TP</th><th style="${thStyle}">Swap</th><th style="${thStyle}">Comm</th><th style="${thStyle}">Profit</th>` : `<th style="${thStyle}">Value</th><th style="${thStyle}" title="Estimated Brokerage + STT/CTT + Exch + SEBI + Stamp + GST">Est. Charges</th>`}
                         <th style="${thStyle}">${tzHeaderBtn}</th>
                     </tr></thead>
                     <tbody>
                         ${sliceRows.map((h, rIdx) => {
                             const prof = Number(h.profit || 0);
                             const swp = Number(h.swap || 0);
-                            const comm = Number(h.commission || 0) + Number(h.fee || 0);
+                            const fyLegBrk = (isFyers && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function')
+                                ? window.FyersAPI.estimateTradeCharges(h)
+                                : null;
+                            const comm = fyLegBrk ? -Number(fyLegBrk.total || 0) : (Number(h.commission || 0) + Number(h.fee || 0));
+                            const rawCommTip = fyLegBrk ? formatFeeTip(fyLegBrk, snap.currencySym) : '';
                             const pxVal = Number(h.close_price || h.tradePrice || h.price || 0);
                             const qtyVal = Number(h.lots ?? h.tradedQty ?? h.volume ?? 0);
                             const valAmt = Number(h.tradeValue || (qtyVal * pxVal) || 0);
@@ -3748,6 +3763,7 @@
                                     ${isFyers ? `
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(pxVal, 2)}</td>
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(valAmt, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : '₹0'}</td>
                                     ` : `
                                         <td style="border-bottom:1px solid ${theme.border};">${h.open_price ? fmtNum(h.open_price, 3) : '—'}</td>
                                         <td style="border-bottom:1px solid ${theme.border};">${pxVal ? fmtNum(pxVal, 3) : '—'}</td>
@@ -6223,7 +6239,11 @@
                     paired.filter((r) => this.matchesSymbolFilter(r.symbol)).forEach((r) => rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${r.lots},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`));
                 } else {
                     rows.push(`Ticket,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,Swap,Commission,Profit,Time(${this.getHistoryTzLabel(snap)})`);
-                    (snap.history || []).filter((h) => this.matchesSymbolFilter(h.symbol)).forEach((h) => rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${Number(h.commission || 0) + Number(h.fee || 0)},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`));
+                    (snap.history || []).filter((h) => this.matchesSymbolFilter(h.symbol)).forEach((h) => {
+                        const fyBrk = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function') ? window.FyersAPI.estimateTradeCharges(h) : null;
+                        const feeVal = fyBrk ? -Number(fyBrk.total || 0) : (Number(h.commission || 0) + Number(h.fee || 0));
+                        rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
+                    });
                 }
             } else if (brokerKey === 'fyers') {
                 if (sub === 'orders') {

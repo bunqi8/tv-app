@@ -33,6 +33,97 @@
     const HOLDINGS_CACHE_TTL_MS = 5 * 60 * 1000;       // Delivery holdings -> 5m cooldown between background syncs
     const HISTORY_INC_COOLDOWN_MS = 2 * 60 * 1000;     // Incremental history check cooldown -> 2m
 
+    // Official FYERS Brokerage & Statutory Charges Table (from assets.fyers.in/Lib/calculators/3.0/brokrage-calc.js)
+    const FYERS_ZERO_CTT_MCX = new Set(['COTTON', 'COTTONOIL', 'KAPAS']);
+    const FYERS_FEE_PROFILES = {
+        EQUITY_INTRADAY_NSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18, roundStamp: true },
+        EQUITY_DELIVERY_NSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0.000000001, gst: 0.18, roundStamp: true },
+        EQUITY_FUTURES_NSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000018299, exchSell: 0.000018299, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0.000000001, gst: 0.18, roundStamp: true },
+        EQUITY_OPTIONS_NSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.000355299, exchSell: 0.000355299, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18, roundStamp: true },
+        EQUITY_INTRADAY_BSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: true },
+        EQUITY_DELIVERY_BSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0, gst: 0.18, roundStamp: true },
+        EQUITY_FUTURES_BSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0, exchSell: 0, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18, roundStamp: true },
+        EQUITY_OPTIONS_BSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.00005, exchSell: 0.00005, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: true },
+        CD_FUTURES_NSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000035, exchSell: 0.0000035, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.0000005, gst: 0.18, roundStamp: true },
+        CD_OPTIONS_NSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.000311, exchSell: 0.000311, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.00002, gst: 0.18, roundStamp: true },
+        CD_FUTURES_BSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000045, exchSell: 0.0000045, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18, roundStamp: true },
+        CD_OPTIONS_BSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.00001, exchSell: 0.00001, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18, roundStamp: true },
+        MCX_FUTURES:         { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0001, exchBuy: 0.000021, exchSell: 0.000021, cmBuy: 0.000018, cmSell: 0.000018, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18, roundStamp: false },
+        MCX_OPTIONS:         { brokPct: 100,    sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000418, exchSell: 0.000418, cmBuy: 0.0005, cmSell: 0.0005, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: false }
+    };
+
+    function classifyFyersFeeProfile({ symbol = '', exchange = 0, segment = 0, productType = '' } = {}) {
+        const symU = String(symbol || '').toUpperCase().trim();
+        const prefix = symU.includes(':') ? symU.split(':')[0] : '';
+        const bare = symU.includes(':') ? symU.split(':').pop() : symU;
+        const exchCode = Number(exchange || 0);
+        const segCode = Number(segment || 0);
+        const exch = (prefix === 'MCX' || exchCode === 11) ? 'MCX' : ((prefix === 'BSE' || exchCode === 12) ? 'BSE' : 'NSE');
+        const isOpt = /(CE|PE)$/.test(bare);
+        const isFut = /FUT$/.test(bare);
+        if (exch === 'MCX' || segCode === 20) {
+            const rootSym = bare.replace(/\d{2}[A-Z]{3}.*$/, '');
+            const key = isOpt ? 'MCX_OPTIONS' : 'MCX_FUTURES';
+            const def = { ...FYERS_FEE_PROFILES[key] };
+            if (!isOpt && FYERS_ZERO_CTT_MCX.has(rootSym)) def.sttSell = 0;
+            return { key, exchange: 'MCX', def };
+        }
+        const isCur = segCode === 12 || /^(USD|EUR|GBP|JPY)INR/.test(bare);
+        if (isCur) {
+            const key = `${isOpt ? 'CD_OPTIONS' : 'CD_FUTURES'}_${exch}`;
+            return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.CD_FUTURES_NSE };
+        }
+        if (segCode === 11 || isOpt || isFut) {
+            const key = `${isOpt ? 'EQUITY_OPTIONS' : 'EQUITY_FUTURES'}_${exch}`;
+            return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_FUTURES_NSE };
+        }
+        const prodU = String(productType || '').toUpperCase();
+        const isDelivery = prodU === 'CNC' || prodU === 'DELIVERY' || prodU === 'MTF';
+        const key = `${isDelivery ? 'EQUITY_DELIVERY' : 'EQUITY_INTRADAY'}_${exch}`;
+        return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_INTRADAY_NSE };
+    }
+
+    function computeFyersBrokerage({ symbol = '', exchange = 0, segment = 0, productType = '', buyTurnover = 0, sellTurnover = 0, buyOrderCount = 1, sellOrderCount = 1, plan = 'standard' } = {}) {
+        const { key, exchange: exchName, def } = classifyFyersFeeProfile({ symbol, exchange, segment, productType });
+        const capPerOrd = plan === 'prime' ? 15 : 20;
+        const bTurn = Math.max(0, Number(buyTurnover) || 0);
+        const sTurn = Math.max(0, Number(sellTurnover) || 0);
+        const bOrdW = Math.max(0, Number(buyOrderCount) || 0);
+        const sOrdW = Math.max(0, Number(sellOrderCount) || 0);
+
+        const brokBuy = bTurn > 0 ? Math.min(capPerOrd * (bOrdW > 0 ? bOrdW : 1), bTurn * def.brokPct) : 0;
+        const brokSell = sTurn > 0 ? Math.min(capPerOrd * (sOrdW > 0 ? sOrdW : 1), sTurn * def.brokPct) : 0;
+        const brokerage = brokBuy + brokSell;
+
+        const exchTxn = (bTurn * def.exchBuy) + (sTurn * def.exchSell) + (bTurn * def.cmBuy) + (sTurn * def.cmSell);
+        const sebi = (bTurn + sTurn) * def.sebi;
+        const ipft = exchName === 'NSE' ? ((bTurn + sTurn) * (def.ipft || 0)) : 0;
+        const stt = Math.round(bTurn * def.sttBuy) + Math.round(sTurn * def.sttSell);
+        const rawStamp = bTurn * def.stampBuy;
+        const stamp = def.roundStamp ? Math.round(rawStamp) : rawStamp;
+        const gst = def.gst * (brokerage + exchTxn + sebi);
+        const total = brokerage + exchTxn + gst + sebi + stt + stamp + ipft;
+
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        return {
+            profileKey: key,
+            exchange: exchName,
+            plan: plan === 'prime' ? 'prime' : 'standard',
+            capPerOrder: capPerOrd,
+            turnover: r2(bTurn + sTurn),
+            buyTurnover: r2(bTurn),
+            sellTurnover: r2(sTurn),
+            brokerage: r2(brokerage),
+            transaction: r2(exchTxn),
+            stt: r2(stt),
+            stamp: r2(stamp),
+            sebi: r2(sebi),
+            ipft: r2(ipft),
+            gst: r2(gst),
+            total: r2(total)
+        };
+    }
+
     function todayIstKey() {
         return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     }
@@ -2032,6 +2123,69 @@
                     const p = this.rateLimiter.setPlan(plan);
                     this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
                     return p;
+                },
+                calculateBrokerage: (params = {}) => computeFyersBrokerage({
+                    plan: this.rateLimiter.getPlan(),
+                    ...params
+                }),
+                estimateTradeCharges: (item) => {
+                    if (!item) return null;
+                    const plan = this.rateLimiter.getPlan();
+                    const legs = Array.isArray(item.legs) && item.legs.length ? item.legs : [item];
+                    const ref = legs[legs.length - 1] || item;
+                    let buyTurn = 0;
+                    let sellTurn = 0;
+                    const buyOrders = new Set();
+                    const sellOrders = new Set();
+                    const inferLegUnitMult = (leg) => {
+                        const q = Number(leg.tradedQty ?? leg.lots ?? leg.volume ?? 0);
+                        const p = Number(leg.tradePrice || leg.price || leg.close_price || 0);
+                        const tv = Number(leg.tradeValue || 0);
+                        if (q > 0 && p > 0 && tv > 0) {
+                            const ratio = tv / (q * p);
+                            if (ratio > 1.5 && Math.abs(ratio - Math.round(ratio)) < 0.05) return Math.round(ratio);
+                        }
+                        return 1;
+                    };
+                    if (Array.isArray(item.legs) && item.legs.length && Number(item.open_price) > 0 && Number(item.close_price) > 0 && !item.isOpenInventory) {
+                        const unitMult = inferLegUnitMult(ref);
+                        const closedQty = Number(item.lots || 0) * unitMult;
+                        const buyIsOpen = String(item.type || '').toUpperCase() === 'BUY';
+                        buyTurn = (buyIsOpen ? Number(item.open_price) : Number(item.close_price)) * closedQty;
+                        sellTurn = (buyIsOpen ? Number(item.close_price) : Number(item.open_price)) * closedQty;
+                        for (const lg of legs) {
+                            const sideS = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                            const oId = String(lg.orderNumber || lg.order || lg.ticket || '');
+                            if (sideS === 'BUY' && oId) buyOrders.add(oId);
+                            if (sideS === 'SELL' && oId) sellOrders.add(oId);
+                        }
+                    } else {
+                        for (const lg of legs) {
+                            const sideS = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                            const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                            const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
+                            const tv = Number(lg.tradeValue || 0) || (q * p);
+                            const oId = String(lg.orderNumber || lg.order || lg.ticket || '');
+                            if (sideS === 'BUY') {
+                                buyTurn += tv;
+                                if (oId) buyOrders.add(oId);
+                            } else {
+                                sellTurn += tv;
+                                if (oId) sellOrders.add(oId);
+                            }
+                        }
+                    }
+                    return computeFyersBrokerage({
+                        symbol: item.symbol || ref.symbol || '',
+                        exchange: ref.exchange || item.exchange || 0,
+                        segment: ref.segment || item.segment || 0,
+                        productType: item.productType || ref.productType || '',
+                        buyTurnover: buyTurn,
+                        sellTurnover: sellTurn,
+                        buyOrderCount: buyTurn > 0 ? Math.max(1, buyOrders.size) : 0,
+                        sellOrderCount: sellTurn > 0 ? Math.max(1, sellOrders.size) : 0,
+                        plan
+                    });
                 },
                 onAccountStreamUpdate: (cb) => {
                     if (typeof cb === 'function') this._listeners.add(cb);

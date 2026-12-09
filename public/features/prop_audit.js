@@ -538,10 +538,13 @@
                 if (matchedTotal > 1e-8 || hasExplicitExitTag || hasExplicitPnl) {
                     const closedLots = matchedTotal > 1e-8 ? matchedTotal : vol;
                     const avgOpen = matchedTotal > 1e-8 ? (weightedOpenSum / matchedTotal) : 0;
+                    const legTv = Number(d.tradeValue || 0);
+                    const unitMult = (vol > 0 && px > 0 && legTv > 0 && (legTv / (vol * px)) > 1.5 && Math.abs((legTv / (vol * px)) - Math.round(legTv / (vol * px))) < 0.05)
+                        ? Math.round(legTv / (vol * px))
+                        : 1;
                     const calcGross = (hasExplicitPnl || avgOpen <= 0 || px <= 0)
                         ? prof
-                        : (openedSide === 'BUY' ? (px - avgOpen) * closedLots : (avgOpen - px) * closedLots);
-                    const net = calcGross + swp + comFee + allocCf + allocSwp;
+                        : ((openedSide === 'BUY' ? (px - avgOpen) : (avgOpen - px)) * closedLots * unitMult);
                     let fTp = 0;
                     let fSl = 0;
                     for (const lg of [...usedIns, d]) {
@@ -549,7 +552,7 @@
                         if (lt.tp > 0) fTp = lt.tp;
                         if (lt.sl > 0) fSl = lt.sl;
                     }
-                    pairedTrades.push({
+                    const rec = {
                         kind: 'trade',
                         ticket: d.ticket || d.tradeNumber || d.id || '',
                         order: d.order || d.orderNumber || '',
@@ -572,14 +575,25 @@
                         gross_profit: Math.round(calcGross * 100) / 100,
                         swap: Math.round((swp + allocSwp) * 100) / 100,
                         commission: Math.round((comFee + allocCf) * 100) / 100,
-                        profit: Math.round(net * 100) / 100,
+                        profit: 0,
                         openTime: firstOpen || 0,
                         closeTime: tMs,
                         time: tMs,
                         durationMs: firstOpen && tMs >= firstOpen ? (tMs - firstOpen) : 0,
                         comment: d.comment || '',
                         legs: [...usedIns, d],
-                    });
+                    };
+                    let estTotalFee = 0;
+                    if (opts && typeof opts.estimateCharges === 'function') {
+                        const brk = opts.estimateCharges(rec);
+                        if (brk && Number(brk.total) > 0) {
+                            estTotalFee = Number(brk.total);
+                            rec.chargesBreakdown = brk;
+                            rec.commission = -Math.round(estTotalFee * 100) / 100;
+                        }
+                    }
+                    rec.profit = Math.round((calcGross + swp + comFee + allocCf + allocSwp - estTotalFee) * 100) / 100;
+                    pairedTrades.push(rec);
                 }
 
                 // If reversed / excess size remained (e.g. net short after flat long in FYERS), open remaining on opposite queue
@@ -594,7 +608,7 @@
                     for (const h of queue) {
                         if (!(h.rem > 1e-8)) continue;
                         const ld = h.deal || {};
-                        pairedTrades.push({
+                        const openRec = {
                             kind: 'trade',
                             isOpenInventory: true,
                             ticket: ld.ticket || ld.tradeNumber || ld.id || '',
@@ -623,7 +637,15 @@
                             durationMs: 0,
                             comment: ld.comment || '',
                             legs: [ld],
-                        });
+                        };
+                        if (opts && typeof opts.estimateCharges === 'function') {
+                            const brk = opts.estimateCharges(openRec);
+                            if (brk && Number(brk.total) > 0) {
+                                openRec.chargesBreakdown = brk;
+                                openRec.commission = -Math.round(Number(brk.total) * 100) / 100;
+                            }
+                        }
+                        pairedTrades.push(openRec);
                     }
                 };
                 pushLeftover(openBuyLots);
