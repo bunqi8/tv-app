@@ -175,6 +175,7 @@
             this.expandedCampaignKeys = new Set();
             this.pnlGranularity = 'month';
             this.pnlSelectedPeriodKey = '';
+            this.pnlMobSection = 'all';
             this.pnlInspectedTrade = null;
             this._pnlInspectReturn = null;
             this._flashHistReturnKey = '';
@@ -2932,7 +2933,7 @@
                 ? Array.from(this.fyersLedgerSelectedTypes).sort().join(',')
                 : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -3118,9 +3119,9 @@
                 slot._tvMobCompactIcons = false;
             }
             const isDockFsNow = Boolean(window.TVBottomDock && window.TVBottomDock.isFullscreen);
-            if (!isMobNow || isDockFsNow) slot._tvMobCompactIcons = false;
+            if (!isMobNow || isDockFsNow || activeSub === 'history') slot._tvMobCompactIcons = false;
             const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop >= (isMobOrdersNow ? 1 : 16));
-            const keepCompactIcons = !forceUncollapsed && !this.mobileSubtabsOpen && isMobNow && !isDockFsNow && Boolean(slot._tvMobCompactIcons && prevScrollTop >= 1);
+            const keepCompactIcons = !forceUncollapsed && !this.mobileSubtabsOpen && isMobNow && !isDockFsNow && activeSub !== 'history' && Boolean(slot._tvMobCompactIcons && prevScrollTop >= 1);
             slot.innerHTML = `
                 <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}" style="background:${theme.bg};color:${theme.text};">
                     <div class="tv-bp-chrome-collapse">
@@ -3211,9 +3212,11 @@
                     if (wrapEl) wrapEl.classList.toggle('tv-bp-hdr-collapsed', next);
                     slot._tvLastScrollTop = newBody.scrollTop || 0;
                 };
-                const isMobNonFullscreen = () => (window.innerWidth || 1200) <= 720 && !(window.TVBottomDock && window.TVBottomDock.isFullscreen);
+                const isMobCompactAllowed = () => (window.innerWidth || 1200) <= 720
+                    && !(window.TVBottomDock && window.TVBottomDock.isFullscreen)
+                    && (this.subTabs[brokerKey] || 'positions') !== 'history';
                 const setMobCompactIcons = (compact) => {
-                    const next = Boolean(compact) && isMobNonFullscreen() && !this.mobileSubtabsOpen && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
+                    const next = Boolean(compact) && isMobCompactAllowed() && !this.mobileSubtabsOpen && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
                     if (Boolean(slot._tvMobCompactIcons) === next) return;
                     slot._tvMobCompactIcons = next;
                     if (next) slot._tvCompactCollapseLockUntil = Date.now() + 340;
@@ -3232,7 +3235,7 @@
                     const prevCompactTop = slot._tvLastCompactTop || 0;
                     const deltaCompactY = curTop - prevCompactTop;
                     slot._tvLastCompactTop = curTop;
-                    if (isMobNonFullscreen()) {
+                    if (isMobCompactAllowed()) {
                         if (now < (slot._tvCompactCollapseLockUntil || 0)) {
                             // Ignore passive scrollTop clamping caused by header/subbar shrink right after collapsing
                         } else {
@@ -3269,7 +3272,7 @@
                     }
                 }, { passive: true });
                 newBody.addEventListener('wheel', (e) => {
-                    if (isMobNonFullscreen()) {
+                    if (isMobCompactAllowed()) {
                         const mobOrdW = isMobOrdersActive();
                         if (!slot._tvMobCompactIcons && e.deltaY >= (mobOrdW ? 1 : 6) && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdW ? 1 : 12)) {
                             setMobCompactIcons(true);
@@ -3289,7 +3292,7 @@
                     if (!e.touches || !e.touches[0]) return;
                     const dyFinger = e.touches[0].clientY - touchY0;
                     const mobOrdT = isMobOrdersActive();
-                    if (isMobNonFullscreen() && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdT ? 1 : 12)) {
+                    if (isMobCompactAllowed() && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdT ? 1 : 12)) {
                         if (!slot._tvMobCompactIcons && (mobOrdT ? dyFinger <= -1 : dyFinger <= -10)) {
                             setMobCompactIcons(true);
                         } else if (slot._tvMobCompactIcons && dyFinger >= 12) {
@@ -5516,6 +5519,7 @@
                 theme,
                 state: {
                     granularity: this.pnlGranularity || 'month',
+                    mobSection: this.pnlMobSection || 'all',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
                     fromDate: this.historyFromDate || '',
@@ -8077,6 +8081,12 @@
                     this.renderOrPatch(brokerKey, true);
                 };
             });
+            slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => {
+                btn.onclick = () => {
+                    this.pnlMobSection = btn.getAttribute('data-sec') || 'all';
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
 
             const togglePnlPeriod = (key) => {
                 if (!key) return;
@@ -8111,6 +8121,7 @@
                     const item = Number.isInteger(idx) && Array.isArray(this._pnlShownTrades) ? this._pnlShownTrades[idx] : null;
                     if (item) {
                         this.pnlInspectedTrade = item;
+                        if ((window.innerWidth || 1200) <= 720) this._pendingScrollToDetail = true;
                         this.renderOrPatch(brokerKey, true);
                     }
                 };
@@ -8122,6 +8133,7 @@
                     const item = Number.isInteger(idx) && Array.isArray(this._pnlShownTrades) ? this._pnlShownTrades[idx] : null;
                     if (item) {
                         this.pnlInspectedTrade = item;
+                        if ((window.innerWidth || 1200) <= 720) this._pendingScrollToDetail = true;
                         this.renderOrPatch(brokerKey, true);
                     }
                 };
@@ -8655,6 +8667,7 @@
                 snap,
                 state: {
                     granularity: this.pnlGranularity || 'month',
+                    mobSection: this.pnlMobSection || 'all',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
                     fromDate: this.historyFromDate || '',

@@ -208,29 +208,191 @@
                     grid-column: auto;
                 }
             }
+            .tv-pnl-mob-pills {
+                display: none;
+            }
+            .tv-pnl-detail-metrics-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+                gap: 8px;
+                font-size: 11.5px;
+            }
+            .tv-pnl-detail-fees-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+                gap: 6px;
+                font-size: 11px;
+            }
             @media (max-width: 720px) {
                 .tv-pnl-wrap {
-                    padding: 8px 8px 16px;
-                    gap: 8px;
+                    padding: 6px 8px 12px;
+                    gap: 6px;
                 }
                 .tv-pnl-official-bar {
-                    padding: 7px 9px;
-                    gap: 6px;
+                    padding: 5px 8px;
+                    gap: 4px 8px;
+                    font-size: 10px;
+                    line-height: 1.35;
                 }
                 .tv-pnl-kpi-grid {
                     grid-template-columns: repeat(2, minmax(0, 1fr));
-                    gap: 6px;
+                    gap: 5px;
                 }
                 .tv-pnl-kpi-card {
-                    padding: 7px 8px;
+                    padding: 5px 7px;
                 }
                 .tv-pnl-chart-card {
-                    padding: 8px 9px 7px;
+                    padding: 6px 8px 5px;
                 }
                 .tv-pnl-yaxis {
-                    width: 40px;
+                    width: 38px;
                     font-size: 9px;
                 }
+                .tv-pnl-mini-grid {
+                    gap: 5px;
+                    margin-top: 5px;
+                }
+                .tv-pnl-insight-tile {
+                    padding: 6px 7px;
+                    gap: 2px;
+                }
+                .tv-pnl-mob-pills {
+                    display: flex;
+                    align-items: center;
+                    gap: 4px;
+                    overflow-x: auto;
+                    flex-wrap: nowrap;
+                    padding: 1px 0;
+                    scrollbar-width: none;
+                    -webkit-overflow-scrolling: touch;
+                }
+                .tv-pnl-mob-pills::-webkit-scrollbar { display: none; }
+                .tv-pnl-mob-sec-btn {
+                    flex-shrink: 0;
+                    height: 23px !important;
+                    min-block-size: 23px !important;
+                    padding: 0 8px !important;
+                    font-size: 10.5px !important;
+                    border-radius: 999px !important;
+                }
+                .tv-pnl-wrap[data-mob-sec="charts"] .tv-pnl-sec-official,
+                .tv-pnl-wrap[data-mob-sec="charts"] .tv-pnl-sec-kpis,
+                .tv-pnl-wrap[data-mob-sec="charts"] .tv-pnl-grid-3 { display: none !important; }
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-sec-official,
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-sec-kpis,
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-sec-charts,
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-insights-grid,
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-sec-symbols,
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-sec-trades { display: none !important; }
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-sec-official,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-sec-kpis,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-sec-charts,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-insights-grid,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-sec-summary,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-sec-trades { display: none !important; }
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-sec-official,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-sec-kpis,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-sec-charts,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-insights-grid,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-sec-summary,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-sec-symbols { display: none !important; }
+                .tv-pnl-wrap[data-mob-sec="summary"] .tv-pnl-tbl-scroll,
+                .tv-pnl-wrap[data-mob-sec="symbols"] .tv-pnl-tbl-scroll,
+                .tv-pnl-wrap[data-mob-sec="trades"] .tv-pnl-tbl-scroll { max-height: none !important; }
+                .tv-pnl-tbl-scroll { overflow-x: hidden !important; }
+                .tv-pnl-mob-tbl,
+                .tv-pnl-mob-tbl tbody {
+                    display: block !important;
+                    width: 100% !important;
+                    min-width: 0 !important;
+                }
+                .tv-pnl-mob-tbl thead { display: none !important; }
+                .tv-pnl-mob-tbl td { border-bottom: none !important; padding: 0 !important; min-width: 0; }
+                .tv-pnl-tbl-summary tbody tr {
+                    display: grid !important;
+                    grid-template-columns: auto auto auto minmax(0, 1fr);
+                    gap: 2px 10px;
+                    padding: 6px 9px;
+                    border-bottom: 1px solid rgba(128,128,128,0.16);
+                    align-items: baseline;
+                }
+                .tv-pnl-tbl-summary td[data-col="period"] { grid-column: 1 / 4; grid-row: 1; font-size: 11.5px; }
+                .tv-pnl-tbl-summary td[data-col="net"] { grid-column: 4; grid-row: 1; justify-self: end; text-align: right; font-size: 11.5px; }
+                .tv-pnl-tbl-summary td[data-col="trades"] { grid-column: 1; grid-row: 2; font-size: 10px; opacity: 0.8; }
+                .tv-pnl-tbl-summary td[data-col="trades"]::after { content: " trd"; opacity: 0.7; }
+                .tv-pnl-tbl-summary td[data-col="wr"] { grid-column: 2; grid-row: 2; font-size: 10px; opacity: 0.8; }
+                .tv-pnl-tbl-summary td[data-col="gross"] { grid-column: 3; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-summary td[data-col="chg"] { grid-column: 4; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
+                .tv-pnl-tbl-sym tbody tr {
+                    display: grid !important;
+                    grid-template-columns: auto auto minmax(0, 1fr);
+                    gap: 2px 10px;
+                    padding: 6px 9px;
+                    border-bottom: 1px solid rgba(128,128,128,0.16);
+                    align-items: baseline;
+                }
+                .tv-pnl-tbl-sym td[data-col="sym"] { grid-column: 1 / 3; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+                .tv-pnl-tbl-sym td[data-col="net"] { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; font-size: 11.5px; }
+                .tv-pnl-tbl-sym td[data-col="trades"] { grid-column: 1; grid-row: 2; font-size: 10px; opacity: 0.8; }
+                .tv-pnl-tbl-sym td[data-col="trades"]::after { content: " trd"; opacity: 0.7; }
+                .tv-pnl-tbl-sym td[data-col="wr"] { grid-column: 2; grid-row: 2; font-size: 10px; opacity: 0.8; }
+                .tv-pnl-tbl-sym td[data-col="chg"] { grid-column: 3; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
+                .tv-pnl-tbl-trades tbody tr.tv-bp-pnl-trade-row {
+                    display: grid !important;
+                    grid-template-columns: auto minmax(0, 1fr) auto;
+                    gap: 2px 8px;
+                    padding: 7px 9px;
+                    border-bottom: 1px solid rgba(128,128,128,0.16);
+                    align-items: center;
+                }
+                .tv-pnl-tbl-trades td[data-col="sym"] { grid-column: 1 / 3; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+                .tv-pnl-tbl-trades td[data-col="net"] { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; font-size: 12px; }
+                .tv-pnl-tbl-trades td[data-col="side"] { grid-column: 1; grid-row: 2; white-space: nowrap; font-size: 10.5px; }
+                .tv-pnl-tbl-trades td[data-col="px"] { grid-column: 2; grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
+                .tv-pnl-tbl-trades td[data-col="chg"] { grid-column: 3; grid-row: 2; justify-self: end; text-align: right; white-space: nowrap; font-size: 10px; }
+                .tv-pnl-tbl-trades td[data-col="act"] { grid-column: 1 / 4; grid-row: 3; display: flex; justify-content: flex-end; gap: 5px; padding-top: 2px !important; }
+                .tv-bp-pnl-detail { padding: 8px 9px !important; gap: 8px !important; }
+                .tv-pnl-detail-metrics-grid,
+                .tv-pnl-detail-fees-grid {
+                    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+                    gap: 4px !important;
+                    font-size: 10px !important;
+                }
+                .tv-pnl-detail-metrics-grid > div,
+                .tv-pnl-detail-fees-grid > div {
+                    padding: 4px 6px !important;
+                }
+                .tv-pnl-tbl-orders tbody tr {
+                    display: grid !important;
+                    grid-template-columns: auto auto minmax(0, 1fr) auto;
+                    gap: 2px 8px;
+                    padding: 6px 8px;
+                    border-bottom: 1px solid rgba(128,128,128,0.16);
+                    align-items: baseline;
+                }
+                .tv-pnl-tbl-orders td[data-col="ord"] { grid-column: 1 / 4; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+                .tv-pnl-tbl-orders td[data-col="fee"] { grid-column: 4; grid-row: 1; justify-self: end; text-align: right; font-size: 11px; }
+                .tv-pnl-tbl-orders td[data-col="side"] { grid-column: 1; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-orders td[data-col="qty"] { grid-column: 2; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-orders td[data-col="px"] { grid-column: 3; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-orders td[data-col="val"] { grid-column: 4; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
+                .tv-pnl-tbl-orders td[data-col="time"] { grid-column: 1 / 5; grid-row: 3; font-size: 9.5px; }
+                .tv-pnl-tbl-legs tbody tr.tv-bp-detail-leg-row {
+                    display: grid !important;
+                    grid-template-columns: auto auto auto minmax(0, 1fr);
+                    gap: 2px 8px;
+                    padding: 6px 8px;
+                    border-bottom: 1px solid rgba(128,128,128,0.16);
+                    align-items: center;
+                }
+                .tv-pnl-tbl-legs td[data-col="fill"] { grid-column: 1 / 4; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+                .tv-pnl-tbl-legs td[data-col="fee"] { grid-column: 4; grid-row: 1; justify-self: end; text-align: right; font-size: 11px; }
+                .tv-pnl-tbl-legs td[data-col="side"] { grid-column: 1; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-legs td[data-col="qty"] { grid-column: 2; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-legs td[data-col="px"] { grid-column: 3; grid-row: 2; font-size: 10px; }
+                .tv-pnl-tbl-legs td[data-col="val"] { grid-column: 4; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
+                .tv-pnl-tbl-legs td[data-col="time"] { grid-column: 1 / 3; grid-row: 3; font-size: 9.5px; }
+                .tv-pnl-tbl-legs td[data-col="act"] { grid-column: 3 / 5; grid-row: 3; justify-self: end; }
             }
         `;
         document.head.appendChild(st);
@@ -761,7 +923,7 @@
                     <strong style="font-size:12px;">FYERS Calculator Itemized Breakdown (${escHtml(String(brk.plan || 'standard').toUpperCase())} · ₹${brk.capPerOrder || 20}/ord)</strong>
                     ${primeComp ? `<span style="font-size:11px;color:${theme.muted};">${primeComp.altPlan.toUpperCase()} would be <strong>${sym}${fmtNum(primeComp.altTotal, 2)}</strong></span>` : ''}
                 </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;font-size:11px;">
+                <div class="tv-pnl-detail-fees-grid">
                     <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Turnover</div><strong>${sym}${fmtNum(brk.turnover, 2)}</strong></div>
                     <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Brokerage</div><strong>${sym}${fmtNum(brk.brokerage, 2)}</strong></div>
                     <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Transaction (Exch+CM)</div><strong>${sym}${fmtNum(brk.transaction, 2)}</strong></div>
@@ -794,7 +956,7 @@
                     </div>
                 </div>
 
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:11.5px;">
+                <div class="tv-pnl-detail-metrics-grid">
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Open Price</div><strong>${item.open_price > 0 ? `${sym}${fmtNum(item.open_price, pxDec)}` : '—'}</strong></div>
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Close Price</div><strong>${item.close_price > 0 ? `${sym}${fmtNum(item.close_price, pxDec)}` : (item.isExpiredContract ? '₹0 (Expired)' : '—')}</strong></div>
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Points Captured</div><strong style="color:${ptsCaptured >= 0 ? '#089981' : '#f23645'};">${ptsCaptured !== 0 ? fmtSigned(ptsCaptured, '', 2) : '—'}</strong></div>
@@ -808,7 +970,7 @@
                 <div>
                     <div style="font-size:11.5px;font-weight:700;margin-bottom:5px;color:${theme.text};">Order-by-Order Breakdown (${orderGroups.length})</div>
                     <div style="overflow-x:auto;border:1px solid ${theme.border};border-radius:6px;">
-                        <table class="tv-bp-table" style="font-size:11px;">
+                        <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-orders" style="font-size:11px;">
                             <thead><tr>
                                 <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Order #</th>
                                 <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Side / Type</th>
@@ -826,13 +988,13 @@
                                     const brkTip = og.brk ? `Brok ${sym}${fmtNum(og.brk.brokerage)} | Txn ${sym}${fmtNum(og.brk.transaction)} | STT ${sym}${fmtNum(og.brk.stt)} | GST ${sym}${fmtNum(og.brk.gst)} | SEBI ${sym}${fmtNum(og.brk.sebi)} | Stamp ${sym}${fmtNum(og.brk.stamp)}` : '';
                                     return `
                                         <tr>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};"><strong>#${escHtml(og.oid)}</strong>${og.fills.length > 1 ? ` <span style="color:${theme.muted};">(${og.fills.length} fills)</span>` : ''}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${og.side === 'BUY' ? '#089981' : '#f23645'};">${escHtml(ordTypeLbl)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(og.qty, qtyDec)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.avgPx, pxDec)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.val, 2)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;" title="${escHtml(brkTip)}">${og.effectiveCharge > 0 ? `-${sym}${fmtNum(og.effectiveCharge, 2)}` : '—'}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${srcLbl ? `${escHtml(srcLbl)} · ` : ''}${escHtml(formatTime(og.time, og.ref))}</td>
+                                            <td data-col="ord" style="padding:5px 8px;border-bottom:1px solid ${theme.border};"><strong>#${escHtml(og.oid)}</strong>${og.fills.length > 1 ? ` <span style="color:${theme.muted};">(${og.fills.length} fills)</span>` : ''}</td>
+                                            <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${og.side === 'BUY' ? '#089981' : '#f23645'};">${escHtml(ordTypeLbl)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(og.qty, qtyDec)}</td>
+                                            <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.avgPx, pxDec)}</td>
+                                            <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.val, 2)}</td>
+                                            <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;" title="${escHtml(brkTip)}">${og.effectiveCharge > 0 ? `-${sym}${fmtNum(og.effectiveCharge, 2)}` : '—'}</td>
+                                            <td data-col="time" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${srcLbl ? `${escHtml(srcLbl)} · ` : ''}${escHtml(formatTime(og.time, og.ref))}</td>
                                         </tr>
                                     `;
                                 }).join('')}
@@ -844,7 +1006,7 @@
                 <div>
                     <div style="font-size:11.5px;font-weight:700;margin-bottom:5px;color:${theme.text};">Execution Fills Ledger (${legs.length}) — click any leg to point chart to that fill within the full campaign</div>
                     <div style="overflow-x:auto;border:1px solid ${theme.border};border-radius:6px;">
-                        <table class="tv-bp-table" style="font-size:11px;">
+                        <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-legs" style="font-size:11px;">
                             <thead><tr>
                                 <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Fill # / Order #</th>
                                 <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Side</th>
@@ -864,14 +1026,14 @@
                                     const lFee = Math.abs(Number(lg._estCharge || lg.commission || 0));
                                     return `
                                         <tr class="tv-bp-detail-leg-row" data-leg-idx="${lIdx}" style="cursor:pointer;" title="Point chart to Fill #${lIdx + 1} while displaying full campaign flow">
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};">#${escHtml(lg.tradeNumber || lg.ticket || (lIdx + 1))}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${lSide === 'BUY' ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lPx, pxDec)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lVal, 2)}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">${lFee > 0 ? `-${sym}${fmtNum(lFee, 2)}` : '—'}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(formatTime(lg.time || lg.updatedAtMs, lg))}</td>
-                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-detail-leg-chart" data-leg-idx="${lIdx}" style="height:20px;padding:0 6px;font-size:10px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">📍 Point Leg</button></td>
+                                            <td data-col="fill" style="padding:5px 8px;border-bottom:1px solid ${theme.border};">#${escHtml(lg.tradeNumber || lg.ticket || (lIdx + 1))}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
+                                            <td data-col="side" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${lSide === 'BUY' ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
+                                            <td data-col="qty" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td data-col="px" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lPx, pxDec)}</td>
+                                            <td data-col="val" style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lVal, 2)}</td>
+                                            <td data-col="fee" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">${lFee > 0 ? `-${sym}${fmtNum(lFee, 2)}` : '—'}</td>
+                                            <td data-col="time" style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(formatTime(lg.time || lg.updatedAtMs, lg))}</td>
+                                            <td data-col="act" style="padding:5px 8px;border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-detail-leg-chart" data-leg-idx="${lIdx}" style="height:20px;padding:0 6px;font-size:10px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">📍 Point Leg</button></td>
                                         </tr>
                                     `;
                                 }).join('')}
@@ -1041,8 +1203,10 @@
         const serverOffSec = (state && state.serverOffSec) || 0;
         const selPeriodKey = (state && state.selectedPeriodKey) || '';
         const inspectTrade = (state && state.inspectedTrade) || null;
-        const chartH = isFullscreen ? 210 : 152;
-        const tblMaxH = isFullscreen ? 340 : 250;
+        const mobSec = (state && state.mobSection) || 'all';
+        const isMobViewport = typeof window !== 'undefined' && (window.innerWidth || 1200) <= 720;
+        const chartH = isMobViewport ? 116 : (isFullscreen ? 210 : 152);
+        const tblMaxH = isMobViewport ? 240 : (isFullscreen ? 340 : 250);
 
         let skippedOpen = 0;
         let skippedPrior = 0;
@@ -1107,7 +1271,7 @@
                 : 'Ledger Closing Balance';
 
             fyersOfficialHtml = `
-                <div class="tv-pnl-official-bar" style="border:1px solid ${theme.border};background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};">
+                <div class="tv-pnl-official-bar tv-pnl-sec-official" style="border:1px solid ${theme.border};background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};">
                     <div class="tv-pnl-official-metrics">
                         <strong style="color:${theme.accent};">Official Statement vs Tradebook:</strong>
                         ${off.offGross !== null ? `<span>Official Gross${realScopeTag}: <strong style="color:${off.offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(off.offGross, sym)}</strong></span>` : ''}
@@ -1236,7 +1400,7 @@
         };
 
         const symPanelHtml = isFullscreen ? `
-            <div class="tv-pnl-card" style="border:1px solid ${theme.border};">
+            <div class="tv-pnl-card tv-pnl-sec-symbols" style="border:1px solid ${theme.border};">
                 <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <strong style="font-size:11.5px;">Symbol Breakdown (${symbolRows.length})</strong>
                     <span style="display:inline-flex;align-items:center;gap:6px;">
@@ -1245,7 +1409,7 @@
                     </span>
                 </div>
                 <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
-                    <table class="tv-bp-table" style="font-size:11px;">
+                    <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-sym" style="font-size:11px;">
                         <thead><tr>
                             <th style="${thStyle}">Symbol</th>
                             <th style="${thStyle}">Trades</th>
@@ -1259,11 +1423,11 @@
                                 const isSymSel = symMatchesRow(sb.symbol);
                                 return `
                                     <tr class="tv-bp-pnl-sym-row" data-sym="${escHtml(sb.symbol)}" style="cursor:pointer;background:${isSymSel ? (theme.isDark ? 'rgba(41,98,255,0.18)' : 'rgba(41,98,255,0.09)') : 'transparent'};" data-tv-tooltip="Click to filter History/P&amp;L by ${escHtml(sb.symbol)}">
-                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(sb.symbol)}</strong></td>
-                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${sb.count}</td>
-                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
-                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(sb.charges, 2)}</td>
-                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${sb.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(sb.net, sym)}</td>
+                                        <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(sb.symbol)}</strong></td>
+                                        <td data-col="trades" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${sb.count}</td>
+                                        <td data-col="wr" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
+                                        <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(sb.charges, 2)}</td>
+                                        <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${sb.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(sb.net, sym)}</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -1273,12 +1437,24 @@
             </div>
         ` : '';
 
+        const mobSecDefs = [
+            { id: 'all', label: 'All' },
+            { id: 'charts', label: 'Charts' },
+            { id: 'summary', label: `${gran.charAt(0).toUpperCase() + gran.slice(1)} (${agg.periodsDesc.length})` },
+            ...(isFullscreen ? [{ id: 'symbols', label: `Symbols (${symbolRows.length})` }] : []),
+            { id: 'trades', label: `Trades (${shownTrades.length})` }
+        ];
+        const mobActSt = `background:${theme.isDark ? theme.accent : '#131722'};color:#fff;border-color:transparent;`;
+        const mobDefSt = `background:${theme.bg};color:${theme.text};border:1px solid ${theme.border};`;
+        const mobNavHtml = `<div class="tv-pnl-mob-pills">${mobSecDefs.map((s) => `<button type="button" class="tv-bp-btn tv-pnl-mob-sec-btn" data-sec="${s.id}" style="${mobSec === s.id ? mobActSt : mobDefSt}">${escHtml(s.label)}</button>`).join('')}</div>`;
+
         return {
             shownTrades,
             html: `
-                <div class="tv-pnl-wrap tv-bp-pnl-wrap">
+                <div class="tv-pnl-wrap tv-bp-pnl-wrap" data-mob-sec="${escHtml(mobSec)}">
+                    ${mobNavHtml}
                     ${fyersOfficialHtml}
-                    <div class="tv-pnl-kpi-grid">
+                    <div class="tv-pnl-kpi-grid tv-pnl-sec-kpis">
                         ${kpiCard('Net P&L', fmtSigned(agg.totalNet, sym), `Gross: ${fmtSigned(agg.totalGross, sym)}`, agg.totalNet >= 0 ? '#089981' : '#f23645')}
                         ${kpiCard('Total Charges', `-${sym}${fmtNum(agg.totalCharges, 2)}`, `${agg.totalTrades} closed · Avg -${sym}${fmtNum(agg.totalTrades ? agg.totalCharges / agg.totalTrades : 0, 2)}`, '#f23645')}
                         ${kpiCard('Win Rate', `${fmtNum(agg.winRate, 1)}%`, `${agg.winCount}W / ${agg.lossCount}L`, agg.winRate >= 50 ? '#089981' : '#f23645', winBarHtml)}
@@ -1287,7 +1463,7 @@
                         ${isFullscreen && symbolRows.length ? kpiCard('Top Winner', symbolRows[0].symbol, fmtSigned(symbolRows[0].net, sym), symbolRows[0].net >= 0 ? '#089981' : '#f23645') : ''}
                     </div>
 
-                    <div class="tv-pnl-grid-2">
+                    <div class="tv-pnl-grid-2 tv-pnl-sec-charts">
                         <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))}-wise Net P&amp;L (click bar to filter)</strong>
@@ -1310,10 +1486,10 @@
                     ${insightsHtml}
 
                     <div class="tv-pnl-grid-3${isFullscreen ? '' : ' is-compact'}">
-                        <div class="tv-pnl-card" style="border:1px solid ${theme.border};">
+                        <div class="tv-pnl-card tv-pnl-sec-summary" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;font-weight:700;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))} Summary (${agg.periodsDesc.length})</div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
-                                <table class="tv-bp-table" style="font-size:11px;">
+                                <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-summary" style="font-size:11px;">
                                     <thead><tr>
                                         <th style="${thStyle}">Period</th>
                                         <th style="${thStyle}">Trades</th>
@@ -1328,12 +1504,12 @@
                                             const isSel = selPeriodKey === b.key;
                                             return `
                                                 <tr class="tv-bp-pnl-period-row" data-period-key="${escHtml(b.key)}" style="cursor:pointer;background:${isSel ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(b.label)}</strong></td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${b.trades.length}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:${b.gross >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.gross, sym)}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(b.charges, 2)}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${b.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.net, sym)}</td>
+                                                    <td data-col="period" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(b.label)}</strong></td>
+                                                    <td data-col="trades" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${b.trades.length}</td>
+                                                    <td data-col="wr" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
+                                                    <td data-col="gross" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:${b.gross >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.gross, sym)}</td>
+                                                    <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(b.charges, 2)}</td>
+                                                    <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${b.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.net, sym)}</td>
                                                 </tr>
                                             `;
                                         }).join('')}
@@ -1344,13 +1520,13 @@
 
                         ${symPanelHtml}
 
-                        <div class="tv-pnl-card" style="border:1px solid ${theme.border};">
+                        <div class="tv-pnl-card tv-pnl-sec-trades" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
                                 <span style="font-size:10.5px;color:${theme.muted};">Click row for full breakdown</span>
                             </div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
-                                <table class="tv-bp-table" style="font-size:11px;">
+                                <table class="tv-bp-table tv-pnl-mob-tbl tv-pnl-tbl-trades" style="font-size:11px;">
                                     <thead><tr>
                                         <th style="${thStyle}">Symbol</th>
                                         <th style="${thStyle}">Side · Qty</th>
@@ -1366,12 +1542,12 @@
                                             const isInsp = inspectTrade && (inspectTrade === t || (inspectTrade.campaignId && inspectTrade.campaignId === t.campaignId));
                                             return `
                                                 <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
-                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                                    <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
+                                                    <td data-col="side" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}</td>
+                                                    <td data-col="px" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
+                                                    <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
+                                                    <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
+                                                    <td data-col="act" style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>
