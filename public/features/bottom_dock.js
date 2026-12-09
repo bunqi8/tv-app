@@ -1613,13 +1613,30 @@
                     window.TVBrokerPanel.syncBadgesToDock();
                 }
             }
-            const targetId = this.tabs.has(id) ? id : this.resolvePreferredTabId();
+            const pendingRestore = (!opts || opts.autoSync !== true) ? this._chartJumpRestore : null;
+            if (pendingRestore && (!opts.fromToggle && id && id !== pendingRestore.activeTabId)) {
+                this._chartJumpRestore = null;
+            }
+            const activeRestore = (pendingRestore && (opts.fromToggle || !id || id === pendingRestore.activeTabId)) ? pendingRestore : null;
+            if (activeRestore) {
+                this._chartJumpRestore = null;
+                this.height = Math.max(MIN_HEIGHT, Number(activeRestore.height || this.height || 310));
+                if (window.TVBrokerPanel && activeRestore.subTab && window.TVBrokerPanel.subTabs) {
+                    window.TVBrokerPanel.subTabs[activeRestore.activeTabId] = activeRestore.subTab;
+                }
+                if (window.TVBrokerPanel && activeRestore.wideTabPreState !== undefined) {
+                    window.TVBrokerPanel._wideTabPreState = activeRestore.wideTabPreState;
+                }
+            }
+            const targetId = activeRestore ? activeRestore.activeTabId : (this.tabs.has(id) ? id : this.resolvePreferredTabId());
             const tab = this.tabs.get(targetId);
             if (!tab) return;
             if (!tab.visible) tab.visible = true;
             if (!opts || (opts.autoSync !== true && opts.fromBootRestore !== true)) {
                 this.userSelectedTabId = targetId;
                 this._inspectingUnavailableTabId = this.isTabAvailable(targetId) ? null : targetId;
+                const isTabPaperNow = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+                this._lastPrefBrokerId = isTabPaperNow ? 'paper' : this.getChartBrokerId();
             }
             const targetSlot = this.slots.get(targetId);
             const slotIsActive = Boolean(targetSlot && targetSlot.classList.contains('active'));
@@ -1633,16 +1650,64 @@
                 this.applyTheme();
                 this.renderTabs(false);
                 this.mountTab(targetId);
-                this.updateWindowButtons();
-                this.syncLayout();
+                if (activeRestore && activeRestore.isFullscreen) {
+                    this.setFullscreen(true, { skipMount: true });
+                } else {
+                    this.updateWindowButtons();
+                    this.syncLayout();
+                }
                 this.saveState();
+                if (activeRestore && Number(activeRestore.scrollTop) > 0 && targetSlot) {
+                    const restoreY = Number(activeRestore.scrollTop);
+                    requestAnimationFrame(() => {
+                        const b = targetSlot.querySelector('.tv-bp-body');
+                        if (b) b.scrollTop = restoreY;
+                    });
+                }
             } else if (opts && opts.userInitiated) {
                 this.saveState();
             }
         }
 
+        minimizeForChartJump() {
+            if (!this.isOpen || !this.root) return false;
+            const vh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 0) || 800;
+            const dockH = Math.round(this.root.getBoundingClientRect().height || 0);
+            if (!this.isFullscreen && dockH <= (vh * 0.5)) return false;
+            const curTabId = this.activeTabId;
+            const slot = curTabId && this.slots ? this.slots.get(curTabId) : null;
+            const bodyEl = slot ? slot.querySelector('.tv-bp-body') : null;
+            const bp = window.TVBrokerPanel;
+            this._chartJumpRestore = {
+                activeTabId: curTabId,
+                isFullscreen: Boolean(this.isFullscreen),
+                height: Number(this.height || 310),
+                subTab: (bp && bp.subTabs && curTabId) ? bp.subTabs[curTabId] : null,
+                wideTabPreState: bp ? bp._wideTabPreState : null,
+                scrollTop: bodyEl ? Number(bodyEl.scrollTop || 0) : 0
+            };
+            recordUiDiag('dock', 'minimizeForChartJump', { activeTabId: curTabId, dockH, vh, isFullscreen: this.isFullscreen });
+            this.isOpen = false;
+            this.isFullscreen = false;
+            if (this.root) this.root.classList.remove('dock-fullscreen');
+            for (const [tid, sl] of this.slots.entries()) {
+                sl.classList.remove('active');
+                const t = this.tabs.get(tid);
+                if (t && typeof t.unmount === 'function') {
+                    try { t.unmount(sl, this); } catch (_) {}
+                }
+            }
+            this.applyTheme();
+            this.renderTabs(false);
+            this.updateWindowButtons();
+            this.syncLayout();
+            this.saveState();
+            return true;
+        }
+
         collapse(reason = 'api') {
             recordUiDiag('dock', 'collapse', { reason, activeTab: this.activeTabId, wasOpen: this.isOpen });
+            this._chartJumpRestore = null;
             this.isOpen = false;
             this.isFullscreen = false;
             this.userSelectedTabId = null;
@@ -1670,7 +1735,7 @@
             if (this.isOpen) {
                 this.collapse();
             } else {
-                this.openTab(this.activeTabId);
+                this.openTab(this.activeTabId, { fromToggle: true, userInitiated: true });
             }
         }
 

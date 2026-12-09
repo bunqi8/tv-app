@@ -166,7 +166,7 @@
             this._livePxFlashColors = new Map();
             this.historyCache = new Map();
             this.historyViewMode = 'paired';
-            this.reversalMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_rev_mode')) || 'keep_flip';
+            this.reversalMode = 'keep_flip';
             this.historyRangePreset = 'all';
             this.historyFromDate = '';
             this.historyToDate = '';
@@ -383,7 +383,9 @@
                     -webkit-tap-highlight-color: transparent;
                     transition: background-color 60ms ease, border-color 60ms ease, color 60ms ease, transform 70ms ease, opacity 80ms ease;
                 }
-                .tv-bp-btn svg, .tv-bp-icon-btn svg, .tv-bp-hist-expand svg {
+                .tv-bp-btn svg, .tv-bp-icon-btn svg, .tv-bp-hist-expand svg, .tv-bp-mob-sub-trigger svg, .tv-bp-mob-qtab svg {
+                    width: 12px;
+                    height: 12px;
                     flex-shrink: 0;
                     display: block;
                     pointer-events: none;
@@ -1587,8 +1589,10 @@
             const dock = window.TVBottomDock;
             if (!dock || typeof dock.setFullscreen !== 'function') return;
             if (!dock.isOpen) {
-                this._pnlPreFullscreen = null;
-                this._wideTabPreState = null;
+                if (!dock._chartJumpRestore) {
+                    this._pnlPreFullscreen = null;
+                    this._wideTabPreState = null;
+                }
                 return;
             }
             if (this.isWideSubtab(activeSub)) {
@@ -2706,13 +2710,16 @@
         }
 
         matchesSymbolFilter(rawSym) {
+            const rawU = String(rawSym || '').trim().toUpperCase();
             const s = cleanSymName(rawSym);
-            if (!s) return false;
+            if (!s && !rawU) return false;
             if (this.selectedSymbols && this.selectedSymbols.size > 0) {
-                return this.selectedSymbols.has(s);
+                return this.selectedSymbols.has(s) || this.selectedSymbols.has(rawU);
             }
             const symQ = this.symbolFilter.trim().toUpperCase();
-            return !symQ || s.includes(symQ);
+            if (!symQ) return true;
+            const cleanQ = cleanSymName(symQ);
+            return rawU.includes(symQ) || s.includes(symQ) || (cleanQ ? s.includes(cleanQ) : false);
         }
 
         closeSymbolSuggestDropdown() {
@@ -3688,17 +3695,17 @@
 
         getSubTabIconSvg(id) {
             const icons = {
-                positions: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.5L8 2.5l6 3-6 3-6-3z"/><path d="M2 8.5l6 3 6-3"/><path d="M2 11.5l6 3 6-3"/></svg>',
-                orders: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.4 1.4"/></svg>',
-                trades: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h10M10.5 2.5L13 5l-2.5 2.5M13 11H3M5.5 8.5L3 11l2.5 2.5"/></svg>',
-                holdings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="4" width="11" height="9" rx="1.5"/><path d="M5.5 4V2.8a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4"/></svg>',
-                fleet: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="4" r="1.7"/><circle cx="12.5" cy="12" r="1.7"/><path d="M5 7.2l5.9-2.5M5 8.8l5.9 2.5"/></svg>',
-                all_accounts: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.5h12M10.5 9.5h2"/></svg>',
-                prop_rules: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
-                history: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
-                pnl: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.5" y="7.5" width="2" height="4" rx=".4"/><rect x="7" y="4" width="2" height="7.5" rx=".4"/><rect x="10.5" y="5.5" width="2" height="6" rx=".4"/></svg>',
-                ledger: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1.4"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>',
-                activity: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
+                positions: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.5L8 2.5l6 3-6 3-6-3z"/><path d="M2 8.5l6 3 6-3"/><path d="M2 11.5l6 3 6-3"/></svg>',
+                orders: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.4 1.4"/></svg>',
+                trades: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h10M10.5 2.5L13 5l-2.5 2.5M13 11H3M5.5 8.5L3 11l2.5 2.5"/></svg>',
+                holdings: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="4" width="11" height="9" rx="1.5"/><path d="M5.5 4V2.8a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4"/></svg>',
+                fleet: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="4" r="1.7"/><circle cx="12.5" cy="12" r="1.7"/><path d="M5 7.2l5.9-2.5M5 8.8l5.9 2.5"/></svg>',
+                all_accounts: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.5h12M10.5 9.5h2"/></svg>',
+                prop_rules: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
+                history: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
+                pnl: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.5" y="7.5" width="2" height="4" rx=".4"/><rect x="7" y="4" width="2" height="7.5" rx=".4"/><rect x="10.5" y="5.5" width="2" height="6" rx=".4"/></svg>',
+                ledger: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1.4"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>',
+                activity: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
             };
             return icons[id] || '';
         }
@@ -4516,13 +4523,7 @@
                 const pairedCnt = pairedAll ? pairedAll.filter((r) => r.kind === 'trade').length : snap.history.length;
                 const usePaired = !isOrdersMode && Boolean(pairedAll) && this.historyViewMode !== 'raw';
                 const useRaw = !isOrdersMode && !usePaired;
-                const revFlipOn = this.reversalMode !== 'split_at_zero';
-                const revSwitcherHtml = usePaired ? `
-                    <span class="tv-bp-seg" style="${segBorder}" title="Paired &amp; P&amp;L grouping when a single order reverses across 0 (e.g. +10 then SELL 25 → -15)">
-                        <button type="button" class="tv-bp-btn tv-bp-rev-mode" data-rev="keep_flip" style="${revFlipOn ? actBtnStyle : defBtnStyle}" title="Keep flip across 0 inside 1 campaign (0→0)">0→0 Flip</button>
-                        <button type="button" class="tv-bp-btn tv-bp-rev-mode" data-rev="split_at_zero" style="border-left:1px solid ${theme.border} !important;${!revFlipOn ? actBtnStyle : defBtnStyle}" title="Split reversal order at 0 into closing + new opening campaigns">Split @0</button>
-                    </span>
-                ` : '';
+                const revSwitcherHtml = '';
                 const syncProgHtml = hm.syncProgress
                     ? `<span style="font-size:10.5px;color:${theme.accent};font-weight:600;">${escHtml(hm.syncProgress)}</span>`
                     : '';
@@ -4559,13 +4560,7 @@
                     const on = this.pnlGranularity === g.id;
                     return `<button type="button" class="tv-bp-btn tv-bp-pnl-gran" data-gran="${g.id}" style="${on ? actBtnStyle : defBtnStyle}">${g.label}</button>`;
                 }).join('');
-                const revFlipOn = this.reversalMode !== 'split_at_zero';
-                const fyersRevHtml = isFyersHist ? `
-                    <span class="tv-bp-seg" style="${segBorder}" title="Paired &amp; P&amp;L grouping when a single order reverses straight across 0">
-                        <button type="button" class="tv-bp-btn tv-bp-rev-mode" data-rev="keep_flip" style="${revFlipOn ? actBtnStyle : defBtnStyle}">0→0 Flip</button>
-                        <button type="button" class="tv-bp-btn tv-bp-rev-mode" data-rev="split_at_zero" style="border-left:1px solid ${theme.border} !important;${!revFlipOn ? actBtnStyle : defBtnStyle}">Split @0</button>
-                    </span>
-                ` : '';
+                const fyersRevHtml = '';
                 const pHm = snap.historyMeta || {};
                 const pSh = pHm.syncHealth || {};
                 const pErrCnt = Number(pSh.failedCount || 0) + Number(pSh.partialCount || 0);
@@ -5342,7 +5337,9 @@
                     fromDate: this.historyFromDate || '',
                     toDate: this.historyToDate || '',
                     selectedPeriodKey: this.pnlSelectedPeriodKey || '',
-                    inspectedTrade: this.pnlInspectedTrade || null
+                    inspectedTrade: this.pnlInspectedTrade || null,
+                    symbolFilter: this.symbolFilter || '',
+                    selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
                 },
                 formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
                 fmtDur: (ms) => (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function' ? window.TVPropAudit.fmtDuration(ms) : ''),
@@ -7912,11 +7909,24 @@
                     if (t) this.jumpChartToTrade(t, Boolean(this._pnlIsPaired), snap, leg);
                 };
             });
+            slot.querySelectorAll('.tv-bp-pnl-clear-sym').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    this.symbolFilter = '';
+                    if (this.selectedSymbols) this.selectedSymbols.clear();
+                    this.pnlSelectedPeriodKey = '';
+                    this.pnlInspectedTrade = null;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
             slot.querySelectorAll('.tv-bp-pnl-sym-row').forEach((row) => {
                 row.onclick = () => {
                     const sym = row.getAttribute('data-sym') || '';
                     if (!sym) return;
-                    this.symbolFilter = (this.symbolFilter === sym) ? '' : sym;
+                    if (this.selectedSymbols) this.selectedSymbols.clear();
+                    const curC = cleanSymName(this.symbolFilter);
+                    const nextC = cleanSymName(sym);
+                    this.symbolFilter = (this.symbolFilter === sym || (curC && nextC && curC === nextC)) ? '' : sym;
                     this.pnlSelectedPeriodKey = '';
                     this.pnlInspectedTrade = null;
                     this.renderOrPatch(brokerKey, true);
@@ -8539,11 +8549,182 @@
             return 300;
         }
 
-        jumpChartToTrade(item, isPaired, snap, specificLeg = null) {
+        _notifyChartJumpError(msg, type = 'warning') {
+            const txt = String(msg || 'Chart data unavailable for this symbol');
+            try {
+                if (window.TVNotify && typeof window.TVNotify.show === 'function') {
+                    window.TVNotify.show({ id: 'tv-chart-jump-notice', type, icon: type === 'error' ? '✕' : '⚠', durationMs: 5500, message: txt });
+                } else if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                    window.FyersAPI.showToast(txt, type);
+                } else if (window.TradeUIInstance && typeof window.TradeUIInstance.logActivity === 'function') {
+                    window.TradeUIInstance.logActivity('Chart Navigation', txt);
+                }
+            } catch (_) {}
+        }
+
+        async _verifyAndPreloadTradeChartData({ targetSym, brokerKey, chart, resStr, tMinSec, tMaxSec, isExpiredHint = false, symAlreadyMatches = false }) {
+            const clean = cleanSymName(targetSym).replace(/[^A-Z0-9]/g, '');
+            const rawSym = cleanSymName(targetSym);
+            const upperFull = String(targetSym || '').trim().toUpperCase();
+            const isFyersSym = brokerKey === 'fyers' || /^(NSE|BSE|MCX):/i.test(targetSym);
+
+            let genKey = `${clean}_${resStr}`;
+            const candidateKeys = new Set([genKey, `${rawSym}_${resStr}`, `${upperFull}_${resStr}`]);
+            if (isFyersSym) {
+                candidateKeys.add(`${upperFull.replace(/:/g, '_')}_${resStr}`);
+            } else if (window.MT5API) {
+                const acc = typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+                const accId = (acc && acc.id) ? acc.id : 'default';
+                genKey = `MT5_${accId}_${clean}_${resStr}`;
+                candidateKeys.add(genKey);
+            }
+
+            const cacheCoversOrHasBars = (bars) => {
+                if (!Array.isArray(bars) || bars.length === 0) return false;
+                if (!(tMinSec > 0)) return true;
+                const firstMs = Number(bars[0] && bars[0].time || 0);
+                const lastMs = Number(bars[bars.length - 1] && bars[bars.length - 1].time || 0);
+                const padMs = 7 * 86400 * 1000;
+                return (firstMs <= (tMaxSec * 1000 + padMs) && lastMs >= (tMinSec * 1000 - padMs)) || !isExpiredHint;
+            };
+
+            const seedPreloadedBars = (bars, source) => {
+                if (!Array.isArray(bars) || !bars.length) return;
+                const dedup = new Map();
+                for (const b of bars) {
+                    if (b && Number(b.time) > 0 && Number.isFinite(Number(b.close))) dedup.set(Number(b.time), b);
+                }
+                const sorted = Array.from(dedup.values()).sort((a, b) => Number(a.time) - Number(b.time));
+                if (!sorted.length) return;
+                if (!window._barsCache) window._barsCache = {};
+                if (!window._tvPreloadedBarsMeta) window._tvPreloadedBarsMeta = {};
+                const cur = window._barsCache[genKey] || [];
+                const mergedMap = new Map();
+                for (const b of cur) { if (b && Number(b.time) > 0) mergedMap.set(Number(b.time), b); }
+                for (const b of sorted) mergedMap.set(Number(b.time), b);
+                window._barsCache[genKey] = Array.from(mergedMap.values()).sort((a, b) => Number(a.time) - Number(b.time));
+                window._tvPreloadedBarsMeta[genKey] = { verifiedAt: Date.now(), symbol: targetSym, source };
+            };
+
+            // 1. Check active chart loaded bars if symbol is already active
+            if (symAlreadyMatches && chart) {
+                try {
+                    const cw = chart._chartWidget;
+                    const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (typeof chart.model === 'function' ? chart.model() : null);
+                    const model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
+                    const ms = model && typeof model.mainSeries === 'function' ? model.mainSeries() : null;
+                    const barsObj = ms && typeof ms.bars === 'function' ? ms.bars() : null;
+                    const items = barsObj && (typeof barsObj.items === 'function' ? barsObj.items() : (Array.isArray(barsObj._items) ? barsObj._items : null));
+                    if (Array.isArray(items) && items.length > 0) {
+                        const toSecLocal = (b) => {
+                            const rawT = b && (b.time != null ? b.time : (Array.isArray(b.value) ? b.value[0] : 0));
+                            const n = Number(rawT || 0);
+                            return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
+                        };
+                        const fSec = toSecLocal(items[0]);
+                        const lSec = toSecLocal(items[items.length - 1]);
+                        if (!(tMinSec > 0) || (fSec <= tMaxSec + 7 * 86400 && lSec >= tMinSec - 7 * 86400)) {
+                            return { ok: true, source: 'chart' };
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            // 2. Check local in-memory window._barsCache
+            if (window._barsCache) {
+                for (const k of candidateKeys) {
+                    const bList = window._barsCache[k];
+                    if (cacheCoversOrHasBars(bList)) {
+                        seedPreloadedBars(bList, 'barsCache');
+                        return { ok: true, source: 'barsCache' };
+                    }
+                }
+            }
+
+            // 3. Check local DuckDB / Parquet files via Datafeed
+            const nowSec = Math.floor(Date.now() / 1000);
+            const exchGuess = isFyersSym
+                ? (targetSym.includes(':') ? targetSym.split(':')[0].toUpperCase() : 'NSE')
+                : 'MT5';
+            const baseFromSec = tMinSec > 0 ? Math.max(0, tMinSec - 5 * 86400) : (nowSec - 30 * 86400);
+            const baseToSec = Math.min(nowSec, Math.max((tMaxSec > 0 ? tMaxSec : nowSec) + 5 * 86400, baseFromSec + 10 * 86400));
+            if (window.Datafeed && typeof window.Datafeed.resolveParquetFiles === 'function') {
+                try {
+                    const symInfoMock = { name: targetSym, ticker: targetSym, exchange: exchGuess };
+                    const pFiles = await window.Datafeed.resolveParquetFiles(symInfoMock, resStr, baseFromSec, baseToSec);
+                    if (Array.isArray(pFiles) && pFiles.length > 0) {
+                        return { ok: true, source: 'parquet' };
+                    }
+                } catch (_) {}
+            }
+
+            // 4. Check FYERS IndexedDB history store locally before touching network
+            if (isFyersSym && window.FyersAPI && window.FyersAPI.dbPromise) {
+                try {
+                    const db = await window.FyersAPI.dbPromise;
+                    const prefix = `${targetSym}_${resStr}_`;
+                    const idbBars = await new Promise((resolve) => {
+                        const tx = db.transaction('history', 'readonly');
+                        const req = tx.objectStore('history').getAll();
+                        req.onsuccess = () => {
+                            const rows = Array.isArray(req.result) ? req.result : [];
+                            const hit = rows.find((r) => r && typeof r.cacheKey === 'string' && r.cacheKey.startsWith(prefix) && Array.isArray(r.data) && r.data.length > 0 && cacheCoversOrHasBars(r.data));
+                            resolve(hit ? hit.data : null);
+                        };
+                        req.onerror = () => resolve(null);
+                    });
+                    if (Array.isArray(idbBars) && idbBars.length > 0) {
+                        seedPreloadedBars(idbBars, 'idb');
+                        return { ok: true, source: 'idb' };
+                    }
+                } catch (_) {}
+            }
+
+            // 5. Single API verification call (cached straight into window._barsCache so TV Datafeed doesn't refetch)
+            if (isFyersSym) {
+                if (!window.FyersAPI || !window.FyersAPI.token || typeof window.FyersAPI.getHistory !== 'function') {
+                    return { ok: false, reason: `No local chart data for ${targetSym} (FYERS API is not connected).` };
+                }
+                const isIntraday = /^\d+$/.test(String(resStr));
+                const maxSpanSec = isIntraday ? (85 * 86400) : (350 * 86400);
+                const spanTo = Math.min(nowSec, (nowSec - baseFromSec) <= maxSpanSec ? nowSec : baseToSec);
+                const spanFrom = Math.max(0, Math.min(baseFromSec, spanTo - 5 * 86400));
+                try {
+                    const bars = await window.FyersAPI.getHistory(targetSym, resStr, spanFrom, spanTo);
+                    if (Array.isArray(bars) && bars.length > 0) {
+                        seedPreloadedBars(bars, 'fyers_api');
+                        return { ok: true, source: 'fyers_api' };
+                    }
+                } catch (_) {}
+                const looksOptOrFut = isExpiredHint || /\d{2}(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|[1-9OND]\d{2})\d*(CE|PE|FUT)$/i.test(rawSym);
+                return {
+                    ok: false,
+                    reason: looksOptOrFut
+                        ? `Chart data not available for ${targetSym} — expired option/futures contracts require a separate historical endpoint (not configured yet).`
+                        : `No historical chart data found for ${targetSym} on local cache or FYERS API.`
+                };
+            }
+
+            if (window.MT5API && window.MT5API.isConnected && typeof window.MT5API.fetchBars === 'function') {
+                const acc = typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+                const accId = (acc && acc.id) ? acc.id : 'default';
+                try {
+                    const bars = await window.MT5API.fetchBars(rawSym, resStr, baseFromSec, baseToSec, 400, accId);
+                    if (Array.isArray(bars) && bars.length > 0) {
+                        seedPreloadedBars(bars, 'mt5_api');
+                        return { ok: true, source: 'mt5_api' };
+                    }
+                } catch (_) {}
+            }
+            return { ok: false, reason: `Chart data unavailable for ${targetSym} locally and broker bridge returned no bars.` };
+        }
+
+        async jumpChartToTrade(item, isPaired, snap, specificLeg = null) {
             if (!item || item.kind === 'balance' || item.kind === 'ledger') return;
             if (window.TVPropAudit && typeof window.TVPropAudit.isBalanceOrLedgerDeal === 'function' && window.TVPropAudit.isBalanceOrLedgerDeal(item)) {
                 return;
             }
+            if (this._chartJumpInFlight) return;
             const targetItem = specificLeg || item;
             const hasFullFlowWithLeg = Boolean(specificLeg && isPaired && item.kind === 'trade');
             const jumpIsPaired = Boolean(isPaired && (!specificLeg || hasFullFlowWithLeg));
@@ -8551,8 +8732,33 @@
             const chart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : null;
             if (!chart) return;
 
-            this.clearHistoryChartHighlight();
-            const preZoom = this._captureChartZoomSnapshot(chart);
+            const toSec = (v) => {
+                const n = Number(v || 0);
+                if (!n) return 0;
+                return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
+            };
+            const flowItem = hasFullFlowWithLeg ? item : targetItem;
+            const rawCloseMs = Number(flowItem.closeTime || flowItem.lastFillTime || flowItem.time || 0);
+            const closeSec = toSec(rawCloseMs);
+            const openSecRaw = toSec(flowItem.openTime || 0);
+            const legFocusSec = specificLeg ? toSec(specificLeg.time || specificLeg.updatedAtMs || specificLeg.closeTime || specificLeg.openTime || 0) : 0;
+            const primarySec = openSecRaw || closeSec || legFocusSec;
+            if (!(primarySec > 0)) return;
+            const hasMultiLegs = Boolean(jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 1);
+            const hasPairedExit = Boolean(jumpIsPaired && item.kind === 'trade' && ((openSecRaw > 0 && closeSec > 0 && Number(item.open_price) > 0 && Number(item.close_price) > 0) || hasMultiLegs));
+            const openSec = hasPairedExit ? (openSecRaw || primarySec) : (closeSec || primarySec);
+            const effCloseSec = hasPairedExit ? (closeSec || openSec) : (closeSec || primarySec);
+            let checkMinSec = Math.min(openSec, effCloseSec);
+            let checkMaxSec = Math.max(openSec, effCloseSec);
+            if (jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
+                for (const lg of item.legs) {
+                    const s = toSec(lg.time || lg.updatedAtMs || 0);
+                    if (s > 0) {
+                        checkMinSec = Math.min(checkMinSec, s);
+                        checkMaxSec = Math.max(checkMaxSec, s);
+                    }
+                }
+            }
 
             const brokerKey = (snap && snap.brokerKey) || this.activeBroker || 'mt5';
             const rawFull = String(targetItem.symbol || item.symbol || '').trim();
@@ -8562,6 +8768,41 @@
             const symAlreadyMatches = (brokerKey === 'fyers' || rawFull.includes(':'))
                 ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || (!curFull.includes(':') && rawSym === curChartSym)))
                 : (rawSym && rawSym === curChartSym);
+            const exch = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function')
+                ? window.MT5API.getCleanBrokerExchange(snap ? snap.targetAccount : null)
+                : 'MT5';
+            const targetSym = (brokerKey === 'fyers' || rawFull.includes(':'))
+                ? rawFull
+                : (exch ? `${exch}:${rawSym}` : rawSym);
+            const resStr = typeof chart.resolution === 'function' ? String(chart.resolution()) : '5';
+
+            this._chartJumpInFlight = true;
+            let verifyRes = { ok: true };
+            try {
+                verifyRes = await this._verifyAndPreloadTradeChartData({
+                    targetSym: targetSym || rawFull,
+                    brokerKey,
+                    chart,
+                    resStr,
+                    tMinSec: checkMinSec,
+                    tMaxSec: checkMaxSec,
+                    isExpiredHint: Boolean(item.isExpiredContract),
+                    symAlreadyMatches
+                });
+            } finally {
+                this._chartJumpInFlight = false;
+            }
+            if (!verifyRes || !verifyRes.ok) {
+                this._notifyChartJumpError((verifyRes && verifyRes.reason) || `Historical chart data unavailable for ${targetSym || rawFull}`, 'warning');
+                return;
+            }
+
+            if (window.TVBottomDock && typeof window.TVBottomDock.minimizeForChartJump === 'function') {
+                window.TVBottomDock.minimizeForChartJump();
+            }
+
+            this.clearHistoryChartHighlight();
+            const preZoom = this._captureChartZoomSnapshot(chart);
 
             const performJumpAndDraw = () => {
                 const activeChart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : chart;
@@ -8573,36 +8814,11 @@
                 const targetBarSpacing = preZoom.barSpacing > 0 ? preZoom.barSpacing : curZoom.barSpacing;
                 const targetVisBars = preZoom.visBars > 0 ? preZoom.visBars : curZoom.visBars;
 
-                const toSec = (v) => {
-                    const n = Number(v || 0);
-                    if (!n) return 0;
-                    return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
-                };
-                const flowItem = hasFullFlowWithLeg ? item : targetItem;
-                const rawCloseMs = Number(flowItem.closeTime || flowItem.lastFillTime || flowItem.time || 0);
-                const closeSec = toSec(rawCloseMs);
-                const openSecRaw = toSec(flowItem.openTime || 0);
-                const legFocusSec = specificLeg ? toSec(specificLeg.time || specificLeg.updatedAtMs || specificLeg.closeTime || specificLeg.openTime || 0) : 0;
                 const legFocusPx = specificLeg ? Number(specificLeg.tradePrice || specificLeg.price || specificLeg.close_price || 0) : 0;
                 const legFocusSide = specificLeg ? String(specificLeg.type || (Number(specificLeg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase() : '';
                 const legFocusQty = specificLeg ? Number(specificLeg.tradedQty ?? specificLeg.lots ?? specificLeg.volume ?? 0) : 0;
-                const primarySec = openSecRaw || closeSec || legFocusSec;
-                if (!(primarySec > 0)) return;
-                const hasMultiLegs = Boolean(jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 1);
-                const hasPairedExit = Boolean(jumpIsPaired && item.kind === 'trade' && ((openSecRaw > 0 && closeSec > 0 && Number(item.open_price) > 0 && Number(item.close_price) > 0) || hasMultiLegs));
-                const openSec = hasPairedExit ? (openSecRaw || primarySec) : (closeSec || primarySec);
-                const effCloseSec = hasPairedExit ? (closeSec || openSec) : (closeSec || primarySec);
-                let tMin = Math.min(openSec, effCloseSec);
-                let tMax = Math.max(openSec, effCloseSec);
-                if (jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
-                    for (const lg of item.legs) {
-                        const s = toSec(lg.time || lg.updatedAtMs || 0);
-                        if (s > 0) {
-                            tMin = Math.min(tMin, s);
-                            tMax = Math.max(tMax, s);
-                        }
-                    }
-                }
+                const tMin = checkMinSec;
+                const tMax = checkMaxSec;
                 const anchorFocusSec = legFocusSec > 0 ? legFocusSec : tMin;
 
                 let drawn = false;
@@ -8906,12 +9122,6 @@
             };
 
             if (rawFull && !symAlreadyMatches && typeof chart.setSymbol === 'function') {
-                const exch = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function')
-                    ? window.MT5API.getCleanBrokerExchange(snap ? snap.targetAccount : null)
-                    : 'MT5';
-                const targetSym = (brokerKey === 'fyers' || rawFull.includes(':'))
-                    ? rawFull
-                    : (exch ? `${exch}:${rawSym}` : rawSym);
                 try {
                     chart.setSymbol(targetSym, () => setTimeout(performJumpAndDraw, 450));
                     return;

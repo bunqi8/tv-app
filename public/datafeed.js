@@ -1754,13 +1754,18 @@ const Datafeed = {
             }
             window._barsCache[generalCacheKey] = cachedBars;
 
+            const preMeta = window._tvPreloadedBarsMeta && window._tvPreloadedBarsMeta[generalCacheKey];
+            const hasPreverified = Boolean(preMeta && (Date.now() - Number(preMeta.verifiedAt || 0)) < 120000);
+
             // Invalidate cache if an abnormal data gap (>3.5 calendar days) exists inside cached bars
             let hasCacheGap = false;
-            for (let i = Math.max(0, cachedBars.length - 2000); i < cachedBars.length - 1; i++) {
-                const diffMs = cachedBars[i + 1].time - cachedBars[i].time;
-                if (diffMs > (86400 * 3.5 * 1000)) {
-                    hasCacheGap = true;
-                    break;
+            if (!hasPreverified) {
+                for (let i = Math.max(0, cachedBars.length - 2000); i < cachedBars.length - 1; i++) {
+                    const diffMs = cachedBars[i + 1].time - cachedBars[i].time;
+                    if (diffMs > (86400 * 3.5 * 1000)) {
+                        hasCacheGap = true;
+                        break;
+                    }
                 }
             }
 
@@ -1773,7 +1778,7 @@ const Datafeed = {
                 const n = parseInt(s, 10);
                 return (isNaN(n) || n <= 0 ? 60 : n * 60) * 1000;
             })(resolution);
-            const isFresh = lastCached && ((Date.now() - lastCached.time) < (intervalMs * 1.5));
+            const isFresh = hasPreverified || Boolean(lastCached && ((Date.now() - lastCached.time) < (intervalMs * 1.5)));
 
             if (hasCacheGap) {
                 console.log(`[datafeed] Detected data gap inside cached bars for ${generalCacheKey}. Purging stale cache for fresh Parquet+Live stitch.`);

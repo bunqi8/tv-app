@@ -1180,11 +1180,28 @@
             </div>
         ` : '';
 
+        const symFilterActive = String((state && state.symbolFilter) || '').trim();
+        const symSelectedList = (state && Array.isArray(state.selectedSymbols) && state.selectedSymbols.length) ? state.selectedSymbols : [];
+        const activeSymLabel = symSelectedList.length ? symSelectedList.join(', ') : symFilterActive;
+        const symChipHtml = activeSymLabel
+            ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-sym" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);" title="Clear symbol filter">Symbol: ${escHtml(activeSymLabel)} ✕</button>`
+            : '';
+        const stripPrefix = (s) => String(s || '').trim().toUpperCase().replace(/^[A-Z0-9_-]+:/, '');
+        const symMatchesRow = (sbSym) => {
+            if (!activeSymLabel) return false;
+            const c = stripPrefix(sbSym);
+            if (symSelectedList.length) return symSelectedList.some((x) => stripPrefix(x) === c || String(x).toUpperCase() === String(sbSym).toUpperCase());
+            return stripPrefix(symFilterActive) === c || symFilterActive.toUpperCase() === String(sbSym).toUpperCase();
+        };
+
         const symPanelHtml = isFullscreen ? `
             <div class="tv-pnl-card" style="border:1px solid ${theme.border};">
-                <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;">
+                <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <strong style="font-size:11.5px;">Symbol Breakdown (${symbolRows.length})</strong>
-                    <span style="font-size:10px;color:${theme.muted};">Sorted by Net P&amp;L</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px;">
+                        ${symChipHtml}
+                        <span style="font-size:10px;color:${theme.muted};">Sorted by Net P&amp;L</span>
+                    </span>
                 </div>
                 <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
                     <table class="tv-bp-table" style="font-size:11px;">
@@ -1198,8 +1215,9 @@
                         <tbody>
                             ${symbolRows.map((sb) => {
                                 const wr = sb.count > 0 ? (sb.wins / sb.count) * 100 : 0;
+                                const isSymSel = symMatchesRow(sb.symbol);
                                 return `
-                                    <tr class="tv-bp-pnl-sym-row" data-sym="${escHtml(sb.symbol)}" style="cursor:pointer;" data-tv-tooltip="Click to filter History/P&amp;L by ${escHtml(sb.symbol)}">
+                                    <tr class="tv-bp-pnl-sym-row" data-sym="${escHtml(sb.symbol)}" style="cursor:pointer;background:${isSymSel ? (theme.isDark ? 'rgba(41,98,255,0.18)' : 'rgba(41,98,255,0.09)') : 'transparent'};" data-tv-tooltip="Click to filter History/P&amp;L by ${escHtml(sb.symbol)}">
                                         <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(sb.symbol)}</strong></td>
                                         <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${sb.count}</td>
                                         <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
@@ -1232,7 +1250,10 @@
                         <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))}-wise Net P&amp;L (click bar to filter)</strong>
-                                ${selPeriod ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-period" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);">Showing: ${escHtml(selPeriod.label)} ✕</button>` : `<span style="font-size:10.5px;color:${theme.muted};">${agg.periodsAsc.length} periods${agg.periodsAsc.length > 180 ? ' (latest 180)' : ''}</span>`}
+                                <span style="display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                                    ${symChipHtml}
+                                    ${selPeriod ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-period" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);">Showing: ${escHtml(selPeriod.label)} ✕</button>` : `<span style="font-size:10.5px;color:${theme.muted};">${agg.periodsAsc.length} periods${agg.periodsAsc.length > 180 ? ' (latest 180)' : ''}</span>`}
+                                </span>
                             </div>
                             ${renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme, chartH)}
                         </div>
