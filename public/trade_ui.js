@@ -443,10 +443,23 @@
             } catch (_) {}
         }
 
-        logActivity(event, details, broker = 'Paper Trading', status = 'Success') {
+        logActivity(event, details, broker = 'Paper Trading', status = 'Success', meta = null) {
             const now = new Date();
             const timeStr = now.toISOString().replace('T', ' ').substring(0, 19);
-            this.activityLogs.unshift({ ts: now.getTime(), time: timeStr, event, broker, details, status });
+            const evL = String(event || '').toLowerCase();
+            const isTradeEv = /(position|order|limit|fill|dynamic sl|reverse|inline|batch|pending|exit all)/i.test(evL);
+            const inferredSym = (meta && meta.symbol) || (isTradeEv && this.currentSymbol ? String(this.currentSymbol) : '');
+            const accId = (meta && meta.accountId) || '';
+            this.activityLogs.unshift({
+                ts: now.getTime(),
+                time: timeStr,
+                event,
+                broker,
+                details,
+                status,
+                ...(inferredSym ? { symbol: inferredSym } : {}),
+                ...(accId ? { accountId: accId } : {})
+            });
             this.saveActivityLogs();
             if (this.isBottomPanelOpen && this.bottomActiveTab === 'activity') {
                 this.renderBottomTradingPanel();

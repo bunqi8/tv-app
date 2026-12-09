@@ -390,6 +390,81 @@ window.getCustomIndicators = function (PineJS) {
     return new Promise((resolve, reject) => {
         let hardcodedIndicators = [
             {
+                name: "Trade Flow Highlight",
+                metainfo: {
+                    _metainfoVersion: 52,
+                    isTVScript: false,
+                    is_hidden_study: true,
+                    is_price_study: true,
+                    defaults: {
+                        styles: {
+                            plot_bg: { transparency: 88, visible: true }
+                        },
+                        palettes: {
+                            pal_bg: {
+                                colors: {
+                                    0: { color: "#089981", width: 1, style: 0 },
+                                    1: { color: "#f23645", width: 1, style: 0 },
+                                    2: { color: "#2962ff", width: 1, style: 0 }
+                                }
+                            }
+                        },
+                        inputs: {
+                            from_sec: 0,
+                            to_sec: 0,
+                            color_idx: 0,
+                            res_sec: 300
+                        }
+                    },
+                    plots: [
+                        { id: "plot_bg", type: "bg_colorer", palette: "pal_bg" }
+                    ],
+                    palettes: {
+                        pal_bg: {
+                            colors: {
+                                0: { name: "Win Profit" },
+                                1: { name: "Loss" },
+                                2: { name: "Open Campaign" }
+                            }
+                        }
+                    },
+                    styles: {
+                        plot_bg: { title: "Trade Range Background" }
+                    },
+                    description: "Trade Flow Highlight",
+                    shortDescription: "Trade Flow",
+                    inputs: [
+                        { id: "from_sec", name: "From (Unix Sec)", defval: 0, type: "integer", min: 0 },
+                        { id: "to_sec", name: "To (Unix Sec)", defval: 0, type: "integer", min: 0 },
+                        { id: "color_idx", name: "Color Index", defval: 0, type: "integer", min: 0, max: 2 },
+                        { id: "res_sec", name: "Bar Seconds", defval: 300, type: "integer", min: 1 }
+                    ],
+                    id: "Trade_Flow_Highlight@tv-basicstudies-1",
+                    scriptIdPart: "",
+                    name: "Trade Flow Highlight"
+                },
+                constructor: function () {
+                    this.init = function (ctx, get_input) {
+                        this._context = ctx;
+                        this._input = get_input;
+                    };
+                    this.main = function (ctx, get_input) {
+                        this._context = ctx || this._context;
+                        this._input = get_input || this._input;
+                        var fromSec = Number(this._input(0) || 0);
+                        var toSec = Number(this._input(1) || 0);
+                        var colorIdx = Number(this._input(2) || 0);
+                        var resSec = Math.max(1, Number(this._input(3) || 300));
+                        var rawTime = Number(PineJS.Std.time(this._context) || 0);
+                        var barSec = rawTime > 1e11 ? Math.floor(rawTime / 1000) : Math.floor(rawTime);
+                        if (fromSec > 0 && toSec >= fromSec && (barSec + resSec) > fromSec && barSec <= toSec) {
+                            return [colorIdx];
+                        }
+                        return [NaN];
+                    };
+                }
+            },
+            {
                 name: "SuperTrend Custom",
                 metainfo: {
                     _metainfoVersion: 52,

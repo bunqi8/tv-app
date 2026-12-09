@@ -1659,9 +1659,13 @@
                 this.saveState();
                 if (activeRestore && Number(activeRestore.scrollTop) > 0 && targetSlot) {
                     const restoreY = Number(activeRestore.scrollTop);
-                    requestAnimationFrame(() => {
+                    const applyScroll = () => {
                         const b = targetSlot.querySelector('.tv-bp-body');
                         if (b) b.scrollTop = restoreY;
+                    };
+                    requestAnimationFrame(() => {
+                        applyScroll();
+                        setTimeout(applyScroll, 60);
                     });
                 }
             } else if (opts && opts.userInitiated) {
@@ -1669,11 +1673,40 @@
             }
         }
 
-        minimizeForChartJump() {
+        setChartJumpExtra(extra) {
+            if (!extra || typeof extra !== 'object') return;
+            if (!this._chartJumpRestore) {
+                this._chartJumpRestore = { activeTabId: this.activeTabId, isFullscreen: Boolean(this.isFullscreen), height: Number(this.height || 310), scrollTop: 0 };
+            }
+            Object.assign(this._chartJumpRestore, extra);
+        }
+
+        restoreAfterChartJump() {
+            const snap = this._chartJumpRestore;
+            if (snap && snap.prevSymbol && typeof snap.onRestoreChart === 'function') {
+                try { snap.onRestoreChart(snap); } catch (_) {}
+            }
+            if (snap && snap.activeTabId) {
+                this.openTab(snap.activeTabId, { fromToggle: true, userInitiated: true });
+                return true;
+            }
+            if (!this.isOpen) {
+                this.openTab(this.activeTabId, { fromToggle: true, userInitiated: true });
+                return true;
+            }
+            return false;
+        }
+
+        minimizeForChartJump(extraMeta = null) {
             if (!this.isOpen || !this.root) return false;
             const vh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 0) || 800;
             const dockH = Math.round(this.root.getBoundingClientRect().height || 0);
-            if (!this.isFullscreen && dockH <= (vh * 0.5)) return false;
+            if (!this.isFullscreen && dockH <= (vh * 0.5)) {
+                if (extraMeta && typeof extraMeta === 'object') {
+                    this._chartJumpExtraOnly = extraMeta;
+                }
+                return false;
+            }
             const curTabId = this.activeTabId;
             const slot = curTabId && this.slots ? this.slots.get(curTabId) : null;
             const bodyEl = slot ? slot.querySelector('.tv-bp-body') : null;
@@ -1684,7 +1717,8 @@
                 height: Number(this.height || 310),
                 subTab: (bp && bp.subTabs && curTabId) ? bp.subTabs[curTabId] : null,
                 wideTabPreState: bp ? bp._wideTabPreState : null,
-                scrollTop: bodyEl ? Number(bodyEl.scrollTop || 0) : 0
+                scrollTop: bodyEl ? Number(bodyEl.scrollTop || 0) : 0,
+                ...(extraMeta && typeof extraMeta === 'object' ? extraMeta : {})
             };
             recordUiDiag('dock', 'minimizeForChartJump', { activeTabId: curTabId, dockH, vh, isFullscreen: this.isFullscreen });
             this.isOpen = false;

@@ -726,30 +726,31 @@
                         }
                         #tv-mob-quick-draft-bar {
                             position: absolute !important;
-                            bottom: 48px !important;
-                            left: var(--tv-mob-plot-cx, 50%) !important;
-                            transform: translateX(-50%) !important;
+                            top: var(--tv-mob-qd-top, 46px) !important;
+                            left: var(--tv-mob-qd-left, 8px) !important;
+                            bottom: auto !important;
+                            transform: none !important;
                             max-width: calc(var(--tv-mob-plot-w, 100%) - 12px) !important;
                             z-index: 6 !important;
                             display: inline-flex !important;
                             align-items: center !important;
-                            gap: 5px !important;
+                            gap: 4px !important;
                             padding: 2px !important;
-                            border-radius: 8px !important;
+                            border-radius: 7px !important;
                             background: rgba(255, 255, 255, 0.88) !important;
                             border: 1px solid rgba(19, 23, 34, 0.14) !important;
                             backdrop-filter: blur(6px) !important;
                             -webkit-backdrop-filter: blur(6px) !important;
-                            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
-                            transition: opacity 0.22s ease, visibility 0.22s ease !important;
+                            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.10) !important;
+                            transition: opacity 0.18s ease, visibility 0.18s ease !important;
                         }
                         .chart-widget--themed-dark #tv-mob-quick-draft-bar {
                             background: rgba(30, 34, 45, 0.90) !important;
                             border-color: rgba(255, 255, 255, 0.16) !important;
-                            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.38) !important;
+                            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36) !important;
                         }
                         body.tv-mob-hud-visible #tv-mob-quick-draft-bar,
-                        body.tv-mob-scrolling #tv-mob-quick-draft-bar,
+                        body.tv-mob-scrolling #tv-mob-native-placeholder-never,
                         body.tv-mob-scrolling #tv-native-onchart-trade-widget,
                         #tv-mob-quick-draft-bar.tv-mob-qd-unavailable,
                         body.tv-mob-hud-visible #tv-mob-quick-draft-bar.tv-mob-qd-unavailable,
@@ -791,11 +792,11 @@
                         .tv-mob-qd-btn {
                             position: relative !important;
                             overflow: hidden !important;
-                            height: 24px !important;
-                            padding: 0 9px !important;
-                            border-radius: 6px !important;
+                            height: 22px !important;
+                            padding: 0 7px !important;
+                            border-radius: 5px !important;
                             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-                            font-size: 10.5px !important;
+                            font-size: 10px !important;
                             font-weight: 800 !important;
                             letter-spacing: 0.2px !important;
                             cursor: pointer !important;
@@ -1789,9 +1790,48 @@
                             const cwRect = cw.getBoundingClientRect();
                             const plotRect = plotEl.getBoundingClientRect();
                             if (plotRect.width > 40 && cwRect.width > 40) {
-                                const cx = Math.round((plotRect.left - cwRect.left) + (plotRect.width / 2));
+                                const plotLeftRel = Math.round(plotRect.left - cwRect.left);
+                                const plotRightRel = Math.round(plotRect.right - cwRect.left);
+                                const cx = Math.round(plotLeftRel + (plotRect.width / 2));
                                 cw.style.setProperty('--tv-mob-plot-cx', `${cx}px`);
                                 cw.style.setProperty('--tv-mob-plot-w', `${Math.round(plotRect.width)}px`);
+
+                                const qdEl = cw.querySelector('#tv-mob-quick-draft-bar');
+                                const qdW = (qdEl && qdEl.offsetWidth > 40) ? qdEl.offsetWidth : 134;
+                                const srcItems = Array.from(cw.querySelectorAll('[data-qa-id="legend-sources-wrapper"] [data-qa-id="legend-source-item"]'));
+                                const volItem = srcItems.find((el) => /\bvol/i.test((el.textContent || ''))) || srcItems[0] || null;
+                                const seriesItem = cw.querySelector('[data-qa-id="legend-series-item"]');
+                                let qdTop = 44;
+                                let qdLeft = Math.max(6, plotLeftRel + 8);
+                                if (volItem) {
+                                    const vRect = volItem.getBoundingClientRect();
+                                    if (vRect.height > 4) {
+                                        const tParts = Array.from(volItem.querySelectorAll('[data-qa-id="legend-source-title"], [data-qa-id="legend-values-wrapper"] > *, [class*="valuesWrapper-"] > *'))
+                                            .filter((el) => {
+                                                const r = el.getBoundingClientRect();
+                                                return r.width > 0 && r.height > 0 && r.right <= plotRect.right;
+                                            });
+                                        const textRightAbs = tParts.length
+                                            ? Math.max(...tParts.map((el) => el.getBoundingClientRect().right))
+                                            : (vRect.left + Math.min(115, Math.max(76, vRect.width * 0.45)));
+                                        const textRightRel = Math.round(textRightAbs - cwRect.left);
+                                        const vTopRel = Math.round(vRect.top - cwRect.top);
+                                        if (textRightRel + 10 + qdW <= plotRightRel - 4) {
+                                            qdTop = Math.max(4, vTopRel + Math.round((vRect.height - 24) / 2));
+                                            qdLeft = Math.max(plotLeftRel + 6, textRightRel + 10);
+                                        } else {
+                                            qdTop = Math.max(4, Math.round(vRect.bottom - cwRect.top + 3));
+                                            qdLeft = Math.max(6, plotLeftRel + 8);
+                                        }
+                                    }
+                                } else if (seriesItem) {
+                                    const sRect = seriesItem.getBoundingClientRect();
+                                    if (sRect.height > 4) {
+                                        qdTop = Math.max(4, Math.round(sRect.bottom - cwRect.top + 3));
+                                    }
+                                }
+                                cw.style.setProperty('--tv-mob-qd-top', `${qdTop}px`);
+                                cw.style.setProperty('--tv-mob-qd-left', `${qdLeft}px`);
                             }
                         }
                     } catch (_) {}
@@ -1862,8 +1902,13 @@
                                 allowed = Boolean(!window.TradingEngine || window.TradingEngine.isBrokerConnected(ui.currentSymbol));
                             }
                         }
+                        syncPlotCenter(qd.closest('.chart-widget'));
+                        const mainHudVisible = Boolean(
+                            iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible')
+                            && widget && iframeDoc.defaultView && iframeDoc.defaultView.getComputedStyle(widget).display !== 'none'
+                        );
                         qd.classList.toggle('tv-mob-qd-unavailable', !allowed);
-                        if (allowed) {
+                        if (allowed && !mainHudVisible) {
                             qd.style.removeProperty('display');
                         } else {
                             qd.style.setProperty('display', 'none', 'important');

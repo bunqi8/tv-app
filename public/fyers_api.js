@@ -1759,9 +1759,21 @@ class FyersEngine {
         }
     }
 
+    normalizeSymbol(symbol) {
+        let s = String(symbol || '').trim().toUpperCase();
+        if (!s) return '';
+        s = s.replace(/^(?:FYERS|PAPER):/i, '');
+        // Collapse repeated exchange prefixes e.g. MCX:MCX:FOO or NSE:MCX:FOO -> MCX:FOO
+        s = s.replace(/^(?:NSE|BSE|MCX):+(?=(?:NSE|BSE|MCX):)/i, '');
+        s = s.replace(/^(?:NSE|BSE|MCX):+/i, (m) => `${m.split(':')[0]}:`);
+        return s;
+    }
+
     async getHistory(symbol, resolution, from, to) {
         // Fyers history API: resolution is '1', '5', '1D', etc.
         // Fyers format: Exchange:Symbol
+        symbol = this.normalizeSymbol(symbol);
+        if (!symbol) return [];
         
         // Check local cache for today's requests
         const cacheKey = `${symbol}_${resolution}_${from}_${to}`;
@@ -1781,7 +1793,7 @@ class FyersEngine {
         const datef = new Date(from * 1000).toISOString().split('T')[0];
         const datet = new Date(to * 1000).toISOString().split('T')[0];
         
-        const url = `https://api-t1.fyers.in/data/history?symbol=${symbol}&resolution=${resolution}&date_format=1&range_from=${datef}&range_to=${datet}`;
+        const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
         
         try {
             const res = await fetch(url, {
@@ -1803,7 +1815,7 @@ class FyersEngine {
                 tx.objectStore('history').put({ cacheKey, data: bars, timestamp: Date.now() });
                 
                 return bars;
-            } else if (data.code === -300 || (data.message && data.message.toLowerCase().includes('token')) || res.status === 401) {
+            } else if (res.status === 401 || (data && data.message && /(token|expired|unauthori)/i.test(data.message))) {
                 // Attempt automatic reactive refresh if account has refresh token
                 const active = this.getActiveAccount();
                 if (active && active.webuiRefreshToken && !this.isRefreshExpired(active)) {
@@ -1843,6 +1855,8 @@ class FyersEngine {
 
     async getDeepHistory(symbol, resolution, from, to) {
         if (!this.token) return { data: [], isEnd: false };
+        symbol = this.normalizeSymbol(symbol);
+        if (!symbol) return { data: [], isEnd: false };
         
         let maxDays = 100;
         if (resolution === '1D' || resolution === 'D') maxDays = 366;
@@ -1881,7 +1895,7 @@ class FyersEngine {
             if (!isCovered) {
                 const datef = new Date(currentFrom * 1000).toISOString().split('T')[0];
                 const datet = new Date(currentTo * 1000).toISOString().split('T')[0];
-                const url = `https://api-t1.fyers.in/data/history?symbol=${symbol}&resolution=${resolution}&date_format=1&range_from=${datef}&range_to=${datet}`;
+                const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
                 
                 try {
                     const res = await fetch(url, { headers: { 'Authorization': this.token } });
@@ -1901,7 +1915,8 @@ class FyersEngine {
                             volume: c[5]
                         }));
                     } else if (data.s === 'error' || data.s === 'no_data') {
-                        if (data.code === -300 || (data.message && data.message.toLowerCase().includes('token')) || res.status === 401) {
+                        const isAuthErr = res.status === 401 || Boolean(data.message && /(token|expired|unauthori)/i.test(data.message));
+                        if (isAuthErr) {
                             const active = this.getActiveAccount();
                             if (active && active.webuiRefreshToken && !this.isRefreshExpired(active)) {
                                 console.log("[FyersEngine] Token expired during getDeepHistory, attempting reactive refresh...");
@@ -2305,7 +2320,8 @@ class FyersEngine {
     }
 
     async resolveHsmSymbol(symbol) {
-        const cleanSym = symbol.trim().toUpperCase();
+        const cleanSym = this.normalizeSymbol(symbol);
+        if (!cleanSym) return null;
         if (this.symbolToHsm.has(cleanSym)) {
             return this.symbolToHsm.get(cleanSym);
         }
@@ -2400,6 +2416,7 @@ class FyersEngine {
     }
 
     async subscribeWsSymbol(symbol) {
+        symbol = this.normalizeSymbol(symbol);
         if (!symbol) return;
         if (!this.isWsConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
             this.pendingHsmSubQueue.add(symbol);
@@ -2790,7 +2807,7 @@ class FyersEngine {
         this._lastQuotesRequestTime = now;
 
         const formatted = symList.map(s => {
-            let clean = s.trim().toUpperCase();
+            let clean = this.normalizeSymbol(s);
             if (clean.includes('BANKNIFTY')) {
                 clean = clean.replace('BANKNIFTY', 'NIFTYBANK');
             }

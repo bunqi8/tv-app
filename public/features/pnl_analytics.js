@@ -37,6 +37,49 @@
                 width: 100%;
                 min-width: 0;
             }
+            .tv-pnl-sticky-kpis {
+                display: none;
+                position: sticky;
+                top: 2px;
+                z-index: 15;
+                padding: 4px 7px;
+                border-radius: 7px;
+                align-items: center;
+                justify-content: space-between;
+                gap: 5px;
+                overflow-x: auto;
+                flex-wrap: nowrap;
+                scrollbar-width: none;
+                -webkit-overflow-scrolling: touch;
+                backdrop-filter: blur(8px);
+                -webkit-backdrop-filter: blur(8px);
+                box-shadow: 0 3px 12px rgba(15, 23, 42, 0.12);
+                box-sizing: border-box;
+                max-width: 100%;
+            }
+            .tv-pnl-sticky-kpis::-webkit-scrollbar { display: none; }
+            .tv-pnl-wrap.tv-pnl-past-kpis .tv-pnl-sticky-kpis {
+                display: flex;
+            }
+            .tv-pnl-skpi-item {
+                display: inline-flex;
+                align-items: baseline;
+                gap: 4px;
+                white-space: nowrap;
+                flex-shrink: 0;
+                font-size: 10.5px;
+                padding: 2px 6px;
+                border-radius: 5px;
+                font-variant-numeric: tabular-nums;
+            }
+            .tv-pnl-skpi-lbl {
+                font-size: 9.5px;
+                font-weight: 600;
+                opacity: 0.72;
+            }
+            .tv-pnl-skpi-val {
+                font-weight: 700;
+            }
             .tv-pnl-official-bar {
                 border-radius: 8px;
                 padding: 8px 12px;
@@ -1448,10 +1491,33 @@
         const mobDefSt = `background:${theme.bg};color:${theme.text};border:1px solid ${theme.border};`;
         const mobNavHtml = `<div class="tv-pnl-mob-pills">${mobSecDefs.map((s) => `<button type="button" class="tv-bp-btn tv-pnl-mob-sec-btn" data-sec="${s.id}" style="${mobSec === s.id ? mobActSt : mobDefSt}">${escHtml(s.label)}</button>`).join('')}</div>`;
 
+        const topWinnerLabel = symbolRows.length
+            ? `${stripPrefix(symbolRows[0].symbol)} ${fmtSigned(symbolRows[0].net, sym, 0)}`
+            : (agg.bestPeriod ? `${agg.bestPeriod.shortLabel} ${fmtSigned(agg.bestPeriod.net, sym, 0)}` : '—');
+        const topWinnerCol = symbolRows.length
+            ? (symbolRows[0].net >= 0 ? '#089981' : '#f23645')
+            : (agg.bestPeriod && agg.bestPeriod.net >= 0 ? '#089981' : theme.text);
+        const stickyItems = [
+            { lbl: 'Net', val: fmtSigned(agg.totalNet, sym), col: agg.totalNet >= 0 ? '#089981' : '#f23645' },
+            { lbl: 'Chg', val: `-${sym}${fmtNum(agg.totalCharges, 2)}`, col: '#f23645' },
+            { lbl: 'Win', val: `${fmtNum(agg.winRate, 1)}% (${agg.winCount}W/${agg.lossCount}L)`, col: agg.winRate >= 50 ? '#089981' : '#f23645' },
+            { lbl: 'PF', val: pfStr, col: agg.profitFactor >= 1 ? '#089981' : '#f23645' },
+            { lbl: 'DD', val: agg.maxDd > 0 ? `-${sym}${fmtNum(agg.maxDd, 0)}` : `${sym}0`, col: '#f23645' },
+            { lbl: 'Top', val: topWinnerLabel, col: topWinnerCol }
+        ];
+        const stickyKpiBg = theme.isDark ? 'rgba(24,28,39,0.95)' : 'rgba(255,255,255,0.96)';
+        const stickyChipBg = theme.isDark ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.04)';
+        const stickyKpisHtml = `
+            <div class="tv-pnl-sticky-kpis" style="background:${stickyKpiBg};border:1px solid ${theme.border};">
+                ${stickyItems.map((it) => `<span class="tv-pnl-skpi-item" style="background:${stickyChipBg};"><span class="tv-pnl-skpi-lbl" style="color:${theme.muted};">${escHtml(it.lbl)}</span><span class="tv-pnl-skpi-val" style="color:${it.col};">${escHtml(it.val)}</span></span>`).join('')}
+            </div>
+        `;
+
         return {
             shownTrades,
             html: `
                 <div class="tv-pnl-wrap tv-bp-pnl-wrap" data-mob-sec="${escHtml(mobSec)}">
+                    ${stickyKpisHtml}
                     ${mobNavHtml}
                     ${fyersOfficialHtml}
                     <div class="tv-pnl-kpi-grid tv-pnl-sec-kpis">

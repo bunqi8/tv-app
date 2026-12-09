@@ -22,6 +22,7 @@
     const STORAGE_KEY_LAST_CRASH = 'tv_fr_last_crash_report';
     const STORAGE_KEY_TIMELINE = 'tv_fr_timeline_ring';
     const STORAGE_KEY_ERRORS = 'tv_fr_errors_ring';
+    const STORAGE_KEY_NOTIFICATIONS = 'tv_fr_notifications_v1';
     const STORAGE_KEY_SETTINGS = 'tv_fr_settings';
     const DB_NAME = 'TV_FlightRecorder_DB';
     const DB_VERSION = 2;
@@ -51,6 +52,12 @@
             // In-memory ring buffers (mirrored to localStorage)
             this.timeline = [];
             this.errors = [];
+            this.consoleLogs = [];
+            this.notifications = [];
+            try {
+                const rawNotifs = JSON.parse(localStorage.getItem(STORAGE_KEY_NOTIFICATIONS) || '[]');
+                if (Array.isArray(rawNotifs)) this.notifications = rawNotifs.slice(0, 200);
+            } catch (_) {}
             this._rawArgsById = new Map();
             this._origConsole = null;
             this._hudLogTimer = null;
@@ -200,171 +207,55 @@
         _sanitizeResourceName(rawUrl) {
             try {
                 const u = new URL(String(rawUrl), window.location.origin);
-                if (u.origin === window.location.origin) {
-                    const cleanPath = this._maskSensitiveText(u.pathname.replace(/^\/+/, ''), 64);
-                    return cleanPath || 'index.html';
-                }
+                if (u.origin === window.location.origin) return this._maskSensitiveText(u.pathname.replace(/^\/+/, ''), 64) || 'index.html';
                 const host = u.hostname.toLowerCase();
-                if (host.endsWith('.trycloudflare.com')) {
-                    return `https://<tunnel-redacted>${this._maskSensitiveText(u.pathname, 32)}`;
-                }
-                if (host.includes('github.com') || host.includes('githubusercontent.com')) {
-                    return `https://${host}/<path-redacted>`;
-                }
-                if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
-                    return `http://<private-host>${this._maskSensitiveText(u.pathname, 24)}`;
-                }
+                if (host.endsWith('.trycloudflare.com')) return `https://<tunnel-redacted>${this._maskSensitiveText(u.pathname, 32)}`;
+                if (host.includes('github.com') || host.includes('githubusercontent.com')) return `https://${host}/<path-redacted>`;
+                if (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return `http://<private-host>${this._maskSensitiveText(u.pathname, 24)}`;
                 return `${u.protocol}//${host}${this._maskSensitiveText(u.pathname, 32)}`;
-            } catch (_) {
-                return '<resource>';
-            }
-        }
-
-        _sanitizeStorageAudit() {
-            const topKeys = [];
-            let totalBytes = 0;
-            let keyCount = 0;
-            try {
-                keyCount = localStorage.length;
-                for (let i = 0; i < keyCount; i++) {
-                    const k = localStorage.key(i);
-                    if (!k) continue;
-                    const v = localStorage.getItem(k) || '';
-                    const bytes = k.length + v.length;
-                    totalBytes += bytes;
-                    if (bytes >= 4096) {
-                        topKeys.push({
-                            key: this._maskSensitiveText(k, 48),
-                            kb: +(bytes / 1024).toFixed(1)
-                        });
-                    }
-                }
-                topKeys.sort((a, b) => b.kb - a.kb);
-            } catch (_) {}
-            return {
-                keyCount,
-                totalKB: +(totalBytes / 1024).toFixed(1),
-                topKeys: topKeys.slice(0, 10)
-            };
-        }
-
-        _getUserAgentFamily() {
-            const ua = (navigator.userAgent || '').toLowerCase();
-            if (ua.includes('edg/')) return 'Edge';
-            if (ua.includes('chrome/') || ua.includes('chromium/')) return 'Chromium';
-            if (ua.includes('firefox/')) return 'Firefox';
-            if (ua.includes('safari/')) return 'Safari';
-            return 'Other';
+            } catch (_) { return '<resource>'; }
         }
 
         initSlowBootMonitor() {
             try {
-                if (typeof PerformanceObserver === 'function') {
-                    const supported = PerformanceObserver.supportedEntryTypes || [];
-                    if (supported.includes('longtask')) {
-                        const obs = new PerformanceObserver((list) => {
-                            if (this._bootState.chartReadyMs !== null) return;
-                            for (const entry of list.getEntries()) {
-                                const dur = Math.round(entry.duration || 0);
-                                if (dur > this._bootState.maxLongTaskMs) {
-                                    this._bootState.maxLongTaskMs = dur;
-                                }
-                                if (dur >= 100 && this._bootState.longTasks.length < 20) {
-                                    this._bootState.longTasks.push({
-                                        startMs: Math.round(entry.startTime || 0),
-                                        durationMs: dur
-                                    });
-                                }
-                            }
-                        });
-                        obs.observe({ entryTypes: ['longtask'] });
-                        this._bootState.longTaskObserver = obs;
-                    }
+                if (typeof PerformanceObserver === 'function' && (PerformanceObserver.supportedEntryTypes || []).includes('longtask')) {
+                    const obs = new PerformanceObserver((list) => {
+                        if (this._bootState.chartReadyMs !== null) return;
+                        for (const entry of list.getEntries()) {
+                            const dur = Math.round(entry.duration || 0);
+                            if (dur > this._bootState.maxLongTaskMs) this._bootState.maxLongTaskMs = dur;
+                            if (dur >= 100 && this._bootState.longTasks.length < 20) this._bootState.longTasks.push({ startMs: Math.round(entry.startTime || 0), durationMs: dur });
+                        }
+                    });
+                    obs.observe({ entryTypes: ['longtask'] });
+                    this._bootState.longTaskObserver = obs;
                 }
             } catch (_) {}
-
-            if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', () => this.markBootPhase('dom_content_loaded'), { once: true });
-            } else {
-                this.markBootPhase('dom_content_loaded');
-            }
-
-            setTimeout(() => {
-                if (this._bootState.chartReadyMs === null && !this._bootState.slowBootSaved) {
-                    this.maybeRecordSlowBoot('watchdog_timeout');
-                }
-            }, SLOW_BOOT_SAFETY_CHECK_MS);
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => this.markBootPhase('dom_content_loaded'), { once: true });
+            else this.markBootPhase('dom_content_loaded');
+            setTimeout(() => { if (this._bootState.chartReadyMs === null && !this._bootState.slowBootSaved) this.maybeRecordSlowBoot('watchdog_timeout'); }, SLOW_BOOT_SAFETY_CHECK_MS);
         }
 
         markBootPhase(name, meta) {
             if (!name || !this._bootState) return;
             const atMs = this._perfNow();
             const safeMeta = this._sanitizeBootMeta(meta);
-            if (this._bootState.marks.length < 40) {
-                this._bootState.marks.push(safeMeta ? { name: String(name).slice(0, 40), atMs, meta: safeMeta } : { name: String(name).slice(0, 40), atMs });
-            }
-            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) {
-                this._bootState.bootWidgetMs = atMs;
-            }
+            if (this._bootState.marks.length < 40) this._bootState.marks.push(safeMeta ? { name: String(name).slice(0, 40), atMs, meta: safeMeta } : { name: String(name).slice(0, 40), atMs });
+            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) this._bootState.bootWidgetMs = atMs;
             if (name === 'chart_ready' && this._bootState.chartReadyMs === null) {
                 this._bootState.chartReadyMs = atMs;
-                if (this._bootState.longTaskObserver) {
-                    try { this._bootState.longTaskObserver.disconnect(); } catch (_) {}
-                    this._bootState.longTaskObserver = null;
-                }
+                if (this._bootState.longTaskObserver) { try { this._bootState.longTaskObserver.disconnect(); } catch (_) {} this._bootState.longTaskObserver = null; }
                 this.maybeRecordSlowBoot('chart_ready');
             }
         }
 
-        buildSanitizedSlowBootReport(reasons) {
-            const p = window.performance;
-            const nav = (p && typeof p.getEntriesByType === 'function') ? p.getEntriesByType('navigation')[0] : null;
-            const resources = (p && typeof p.getEntriesByType === 'function') ? p.getEntriesByType('resource') : [];
-            const slowResources = [];
-            for (const r of resources) {
-                const dur = Math.round(r.duration || 0);
-                if (dur >= 150 || r.initiatorType === 'script') {
-                    slowResources.push({
-                        name: this._sanitizeResourceName(r.name),
-                        type: String(r.initiatorType || 'other').slice(0, 16),
-                        durationMs: dur,
-                        ttfbMs: Math.max(0, Math.round((r.responseStart || 0) - (r.requestStart || 0))),
-                        dlMs: Math.max(0, Math.round((r.responseEnd || 0) - (r.responseStart || 0))),
-                        transferKB: r.transferSize ? +(r.transferSize / 1024).toFixed(1) : 0
-                    });
-                }
-            }
-            slowResources.sort((a, b) => b.durationMs - a.durationMs);
-
-            const chartReadyMs = this._bootState.chartReadyMs;
-            const bootWidgetMs = this._bootState.bootWidgetMs;
-            const widgetPhaseMs = (chartReadyMs !== null && bootWidgetMs !== null)
-                ? Math.max(0, chartReadyMs - bootWidgetMs)
-                : null;
-
-            return {
-                id: 'slow_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-                schema: 'tv_slow_boot_v1',
-                recordedAt: new Date().toISOString(),
-                reasons: reasons.slice(0, 6),
-                summary: {
-                    chartReadyMs,
-                    elapsedMs: this._perfNow(),
-                    domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd || 0) : null,
-                    bootWidgetMs,
-                    widgetPhaseMs,
-                    maxLongTaskMs: this._bootState.maxLongTaskMs,
-                    longTaskCount: this._bootState.longTasks.length,
-                    navType: nav ? String(nav.type || 'unknown') : 'unknown',
-                    ttfbMs: nav ? Math.max(0, Math.round((nav.responseStart || 0) - (nav.requestStart || 0))) : null,
-                    htmlDownloadMs: nav ? Math.max(0, Math.round((nav.responseEnd || 0) - (nav.responseStart || 0))) : null
-                },
-                milestones: this._bootState.marks.slice(),
-                slowResources: slowResources.slice(0, 25),
-                longTasks: this._bootState.longTasks.slice(0, 15),
-                storageAudit: this._sanitizeStorageAudit(),
-                userAgentFamily: this._getUserAgentFamily()
-            };
+        saveSlowBootToIndexedDB(report) {
+            if (!this.db) { this._pendingSlowBootReport = report; return; }
+            try {
+                const tx = this.db.transaction([STORE_SLOW_BOOTS], 'readwrite');
+                const store = tx.objectStore(STORE_SLOW_BOOTS);
+                store.put(report);
+            } catch (_) {}
         }
 
         maybeRecordSlowBoot(triggerSource) {
@@ -375,103 +266,21 @@
                 ? Math.max(0, chartReadyMs - this._bootState.bootWidgetMs)
                 : null;
             const reasons = [];
-            if (chartReadyMs !== null && chartReadyMs > SLOW_BOOT_CHART_READY_MS) {
-                reasons.push(`chart_ready_${chartReadyMs}ms_gt_${SLOW_BOOT_CHART_READY_MS}ms`);
-            }
-            if (widgetPhaseMs !== null && widgetPhaseMs > SLOW_BOOT_WIDGET_STALL_MS) {
-                reasons.push(`widget_stall_${widgetPhaseMs}ms_gt_${SLOW_BOOT_WIDGET_STALL_MS}ms`);
-            }
-            if (this._bootState.maxLongTaskMs > SLOW_BOOT_FREEZE_MS) {
-                reasons.push(`freeze_${this._bootState.maxLongTaskMs}ms_gt_${SLOW_BOOT_FREEZE_MS}ms`);
-            }
-            if (chartReadyMs === null && triggerSource === 'watchdog_timeout') {
-                reasons.push(`chart_not_ready_after_${elapsedMs}ms`);
-            }
+            if (chartReadyMs !== null && chartReadyMs > SLOW_BOOT_CHART_READY_MS) reasons.push(`chart_ready_${chartReadyMs}ms_gt_${SLOW_BOOT_CHART_READY_MS}ms`);
+            if (widgetPhaseMs !== null && widgetPhaseMs > SLOW_BOOT_WIDGET_STALL_MS) reasons.push(`widget_stall_${widgetPhaseMs}ms_gt_${SLOW_BOOT_WIDGET_STALL_MS}ms`);
+            if (this._bootState.maxLongTaskMs > SLOW_BOOT_FREEZE_MS) reasons.push(`freeze_${this._bootState.maxLongTaskMs}ms_gt_${SLOW_BOOT_FREEZE_MS}ms`);
+            if (chartReadyMs === null && triggerSource === 'watchdog_timeout') reasons.push(`chart_not_ready_after_${elapsedMs}ms`);
             if (!reasons.length) return;
-
             this._bootState.slowBootSaved = true;
-            const report = this.buildSanitizedSlowBootReport(reasons);
-            this._bootState.lastReport = report;
-            this.saveSlowBootToIndexedDB(report);
-
-            // Only show the warning toast when total boot actually exceeds 5s or watchdog times out
-            const shouldToast = triggerSource === 'watchdog_timeout'
-                || (chartReadyMs !== null && chartReadyMs > SLOW_BOOT_CHART_READY_MS)
-                || this._bootState.maxLongTaskMs > SLOW_BOOT_FREEZE_MS;
-            if (!shouldToast) return;
-
-            const showToast = () => this.showSlowBootToast(report);
-            if (document.body) {
-                showToast();
-            } else {
-                document.addEventListener('DOMContentLoaded', showToast, { once: true });
-            }
-        }
-
-        saveSlowBootToIndexedDB(report) {
-            if (!this.db) {
-                this._pendingSlowBootReport = report;
-                return;
-            }
-            try {
-                const tx = this.db.transaction([STORE_SLOW_BOOTS], 'readwrite');
-                const store = tx.objectStore(STORE_SLOW_BOOTS);
-                store.put(report);
-                const keysReq = store.getAllKeys();
-                keysReq.onsuccess = () => {
-                    const keys = (keysReq.result || []).sort();
-                    while (keys.length > 30) {
-                        const oldest = keys.shift();
-                        if (oldest !== undefined) store.delete(oldest);
-                    }
-                };
-            } catch (_) {}
+            this._loadModal(() => { if (typeof window.TVFlightRecorderBuildSlowBootReport === 'function') window.TVFlightRecorderBuildSlowBootReport(this, reasons, triggerSource); });
         }
 
         downloadSlowBootReport(report) {
-            const target = report || this._bootState.lastReport;
-            if (!target) return;
-            try {
-                const blob = new Blob([JSON.stringify(target, null, 2)], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `tv_slow_boot_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-            } catch (_) {}
+            this._loadModal(() => { if (typeof window.TVFlightRecorderDownloadSlowBoot === 'function') window.TVFlightRecorderDownloadSlowBoot(this, report); });
         }
 
         showSlowBootToast(report) {
-            if (!document.body || !report || !window.TVNotify) return;
-            const ms = report.summary.chartReadyMs !== null ? report.summary.chartReadyMs : report.summary.elapsedMs;
-            const sec = (ms / 1000).toFixed(1);
-            const jsonStr = JSON.stringify(report, null, 2);
-            window.TVNotify.show({
-                id: 'tv-fr-slowboot-toast',
-                type: 'warning',
-                icon: '⚠️',
-                durationMs: 10000,
-                message: `Slow boot (${sec}s) · Sanitized log saved`,
-                actions: [
-                    {
-                        label: 'Copy',
-                        primary: true,
-                        onClick: async (btn) => {
-                            try {
-                                await navigator.clipboard.writeText(jsonStr);
-                                if (btn) btn.textContent = 'Copied';
-                            } catch (_) {}
-                        }
-                    },
-                    {
-                        label: 'Download',
-                        onClick: () => this.downloadSlowBootReport(report)
-                    }
-                ]
-            });
+            this._loadModal(() => { if (typeof window.TVFlightRecorderShowSlowBootToast === 'function') window.TVFlightRecorderShowSlowBootToast(this, report); });
         }
 
         // ==========================================
@@ -554,11 +363,12 @@
             });
             try{
                 const oc=win.console;if(!oc)return;
-                const oe=oc.error,ow=oc.warn;
-                if(win===window&&!self._origConsole)self._origConsole={error:oe.bind(oc),warn:ow.bind(oc),log:oc.log?oc.log.bind(oc):()=>{},group:oc.group?oc.group.bind(oc):null,groupEnd:oc.groupEnd?oc.groupEnd.bind(oc):null};
-                const cap=(lvl,tp,fn,args)=>{try{const msg=self._formatConsoleArgs(args),ea=args.find(a=>a instanceof Error&&a.stack),m=self._extractStackMeta(ea?ea.stack:(new Error()).stack);self.recordError({level:lvl,type:tp,message:msg||`[Empty ${tp}]`,source:m.source,stack:m.stack,time:Date.now()},args);}catch(_){}return fn.apply(oc,args);};
+                const oe=oc.error,ow=oc.warn,ol=oc.log;
+                if(win===window&&!self._origConsole)self._origConsole={error:oe.bind(oc),warn:ow.bind(oc),log:ol?ol.bind(oc):()=>{},group:oc.group?oc.group.bind(oc):null,groupEnd:oc.groupEnd?oc.groupEnd.bind(oc):null};
+                const cap=(lvl,tp,fn,args)=>{try{const msg=self._formatConsoleArgs(args),ea=args.find(a=>a instanceof Error&&a.stack),m=self._extractStackMeta(ea?ea.stack:(new Error()).stack);const payload={level:lvl,type:tp,message:msg||`[Empty ${tp}]`,source:m.source,stack:m.stack,time:Date.now()};if(lvl==='log')self.recordConsoleLog(payload,args);else self.recordError(payload,args);}catch(_){}return fn.apply(oc,args);};
                 oc.error=function(...a){return cap('error','console_error',oe,a);};
                 oc.warn=function(...a){return cap('warn','console_warn',ow,a);};
+                if(typeof ol==='function')oc.log=function(...a){return cap('log','console_log',ol,a);};
             }catch(_){}
         }
         _scanIframes(){try{const f=document.querySelectorAll?document.querySelectorAll('iframe'):[];for(let i=0;i<f.length;i++)try{if(f[i].contentWindow)this._hookWin(f[i].contentWindow);}catch(_){}}catch(_){}}
@@ -613,6 +423,84 @@
                     try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
                 }, 80);
             }
+        }
+
+        recordConsoleLog(logObj, rawArgs) {
+            if (!logObj) return;
+            const now = Number(logObj.time || Date.now());
+            const norm = { ...logObj, level: 'log', type: 'console_log', time: now, count: Number(logObj.count || 1) };
+            let mi = -1;
+            for (let i = this.consoleLogs.length - 1; i >= Math.max(0, this.consoleLogs.length - 15); i--) {
+                const it = this.consoleLogs[i];
+                if (it && it.message === norm.message && (it.source || '') === (norm.source || '') && (now - Number(it.time || 0)) < 15000) {
+                    mi = i; break;
+                }
+            }
+            let lid = '';
+            if (mi >= 0) {
+                const h = this.consoleLogs[mi];
+                if (!h.firstTime) h.firstTime = h.time;
+                h.count = Number(h.count || 1) + 1;
+                h.time = now;
+                lid = h.id;
+                if (mi !== this.consoleLogs.length - 1) { this.consoleLogs.splice(mi, 1); this.consoleLogs.push(h); }
+            } else {
+                lid = 'log_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+                norm.id = lid;
+                this.consoleLogs.push(norm);
+                if (this.consoleLogs.length > ERRORS_MAX_ITEMS) {
+                    const d = this.consoleLogs.shift();
+                    if (d && d.id) this._rawArgsById.delete(d.id);
+                }
+            }
+            if (Array.isArray(rawArgs) && lid) {
+                this._rawArgsById.set(lid, rawArgs.slice(0, 6));
+            }
+            if (!this._hudLogUpdateTimer) {
+                this._hudLogUpdateTimer = setTimeout(() => {
+                    this._hudLogUpdateTimer = null;
+                    try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
+                }, 150);
+            }
+        }
+
+        clearConsoleLogs() {
+            this.consoleLogs = [];
+            try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
+        }
+
+        recordNotification(entry) {
+            if (!entry || !entry.message) return;
+            const now = Number(entry.time || Date.now());
+            const rec = {
+                id: 'ntf_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                time: now,
+                type: entry.type || 'info',
+                priority: entry.priority || 'low',
+                message: String(entry.message || '').slice(0, 500),
+                noticeId: entry.noticeId || ''
+            };
+            const top = this.notifications[0];
+            if (top && top.message === rec.message && top.type === rec.type && (now - Number(top.time || 0)) < 2500) {
+                top.count = Number(top.count || 1) + 1;
+                top.time = now;
+            } else {
+                this.notifications.unshift(rec);
+                if (this.notifications.length > 200) this.notifications.length = 200;
+            }
+            try { localStorage.setItem(STORAGE_KEY_NOTIFICATIONS, JSON.stringify(this.notifications)); } catch (_) {}
+            if (!this._hudLogUpdateTimer) {
+                this._hudLogUpdateTimer = setTimeout(() => {
+                    this._hudLogUpdateTimer = null;
+                    try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
+                }, 150);
+            }
+        }
+
+        clearNotifications() {
+            this.notifications = [];
+            try { localStorage.removeItem(STORAGE_KEY_NOTIFICATIONS); } catch (_) {}
+            try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
         }
 
         getConsoleCounts() {
@@ -757,176 +645,13 @@
             }, HEARTBEAT_INTERVAL_MS);
         }
 
-        triggerStage1DefensivePurge(mem) {
-            const now = Date.now();
-            if (this._lastStage1Purge && (now - this._lastStage1Purge < 90000)) return;
-            this._lastStage1Purge = now;
-
-            console.warn(`[FlightRecorder] ⚡ Tier-1 Proactive Auto-Heal: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit). Executing defensive cache & stream cleanup...`);
-
-            this.recordError({
-                type: 'auto_heal_stage1',
-                message: `Tier-1 Memory Hygiene triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`,
-                time: now
-            });
-
-            // 1. Purge historical caches for all symbols except the active chart symbol
-            let activeSym = '';
-            try {
-                if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
-                    activeSym = (window.tvWidget.activeChart().symbol() || '').replace(/[^A-Za-z0-9_]/g, '');
-                }
-            } catch (_) {}
-
-            if (window._barsCache) {
-                const keys = Object.keys(window._barsCache);
-                for (let i = 0; i < keys.length; i++) {
-                    const k = keys[i];
-                    if (!activeSym || !k.includes(activeSym)) {
-                        delete window._barsCache[k];
-                    }
-                }
-            }
-
-            // 2. Request TradingView to rerequest active series data (flushes stale barset)
-            // Defer series reset while user is actively focused unless memory crosses 2,600 MB,
-            // and never invoke onResetCacheNeededCallback directly (which can unhook real-time streaming).
-            const isUserFocused = (window.TVFocusTracker && typeof window.TVFocusTracker.isFocusedAndActive === 'function')
-                ? window.TVFocusTracker.isFocusedAndActive()
-                : (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
-
-            if (!isUserFocused || mem.usedMB >= 2600) {
-                try {
-                    if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
-                        const chart = window.tvWidget.activeChart();
-                        if (chart && typeof chart.resetData === 'function') {
-                            chart.resetData();
-                        }
-                    }
-                } catch (_) {}
-            }
-
-            if (window.gc) {
-                try { window.gc(); } catch (_) {}
-            }
-        }
-
-        triggerStage2DeepPurge(mem) {
-            const now = Date.now();
-            if (this._lastStage2Purge && (now - this._lastStage2Purge < 90000)) return;
-            this._lastStage2Purge = now;
-
-            console.warn(`[FlightRecorder] 🚨 Tier-2 Auto-Heal Deep Purge: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit). Flushing sockets and resetting engine buffers...`);
-
-            this.recordError({
-                type: 'auto_heal_stage2',
-                message: `Tier-2 Deep Purge triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`,
-                time: now
-            });
-
-            this.triggerStage1DefensivePurge(mem);
-
-            // Reconnect MT5 WebSockets to flush buffered frames
-            if (window.MT5API && typeof window.MT5API.reconnectWebSocket === 'function') {
-                try { window.MT5API.reconnectWebSocket(); } catch (_) {}
-            }
-            if (window.FyersAPI && typeof window.FyersAPI.reconnectWebSocket === 'function') {
-                try { window.FyersAPI.reconnectWebSocket(); } catch (_) {}
-            }
-
-            this.showToast(`⚡ Auto-Healer: Deep memory purge executed (${mem.usedMB} MB)`);
-        }
-
-        triggerStage3AutoReloadCircuitBreaker(mem) {
-            if (this._stage3ReloadTriggered) return;
-            this._stage3ReloadTriggered = true;
-
-            console.error(`[FlightRecorder] 🚨🚨 CRITICAL CIRCUIT-BREAKER: Memory reached ${mem.usedMB} MB (${mem.pctOfLimit}% limit). Executing orderly auto-reload to protect session state against Chrome OOM kill...`);
-
-            this.recordError({
-                type: 'auto_heal_stage3_reload',
-                message: `Critical Circuit-Breaker: Orderly session refresh triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`,
-                time: Date.now()
-            });
-
-            // 1. Mark session as orderly with autoHealReload flag so autopsy modal knows this was intentional
-            try {
-                const raw = localStorage.getItem(STORAGE_KEY_SESSION);
-                if (raw) {
-                    const sess = JSON.parse(raw);
-                    sess.orderlyShutdown = true;
-                    sess.autoHealReload = true;
-                    sess.shutdownTime = Date.now();
-                    sess.finalMem = mem;
-                    localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sess));
-                }
-            } catch (_) {}
-
-            // 2. Persist chart layout & state
-            if (window.tvWidget && typeof window.tvWidget.saveChartToServer === 'function') {
-                try { window.tvWidget.saveChartToServer(); } catch (_) {}
-            }
-
-            // 3. Save emergency checkpoint to IndexedDB and export file
-            try {
-                this.exportAndDownloadLog('auto_heal_checkpoint', false);
-            } catch (_) {}
-
-            // 4. Show visual countdown overlay
-            const overlay = document.createElement('div');
-            overlay.id = 'tv-auto-heal-notice';
-            overlay.style.cssText = `
-                position: fixed;
-                top: 20px;
-                right: 20px;
-                max-width: 420px;
-                background: rgba(19, 23, 34, 0.96);
-                border: 1px solid #3b82f6;
-                box-shadow: 0 12px 36px rgba(0,0,0,0.6);
-                border-radius: 8px;
-                padding: 14px 18px;
-                z-index: 9999999;
-                color: #ffffff;
-                font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, sans-serif;
-            `;
-            overlay.innerHTML = `
-                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
-                    <span style="font-size: 18px;">⚡</span>
-                    <span style="font-size: 13.5px; font-weight: 700; color: #60a5fa;">Session Auto-Healer Active</span>
-                </div>
-                <div style="font-size: 12px; line-height: 1.5; color: #cbd5e1; margin-bottom: 10px;">
-                    V8 memory reached <strong>${mem.usedMB} MB</strong>. Performing a seamless, state-preserving refresh in <span id="tv-auto-heal-countdown" style="color: #60a5fa; font-weight: 700;">3</span>s to prevent browser tab crash. All drawings and layouts are saved.
-                </div>
-                <div style="height: 3px; background: rgba(255,255,255,0.1); border-radius: 2px; overflow: hidden;">
-                    <div style="height: 100%; background: #3b82f6; width: 100%;"></div>
-                </div>
-            `;
-            document.body.appendChild(overlay);
-
-            let remainingSec = 3;
-            const cdInterval = setInterval(() => {
-                remainingSec--;
-                const cdEl = document.getElementById('tv-auto-heal-countdown');
-                if (cdEl) cdEl.textContent = String(remainingSec);
-                if (remainingSec <= 0) {
-                    clearInterval(cdInterval);
-                    window.location.reload();
-                }
-            }, 1000);
-        }
-
-        // Backward compatibility
-        triggerEmergencyMemoryPurge(mem) {
-            this.triggerStage1DefensivePurge(mem);
-        }
-
-        // ==========================================
-        // 4. Hourly Automated Flight Log Downloader
-        // ==========================================
+        triggerStage1DefensivePurge(mem) { this._loadModal(() => { if (typeof window.TVFlightRecorderRunHealer === 'function') window.TVFlightRecorderRunHealer(this, 1, mem); }); }
+        triggerStage2DeepPurge(mem) { this._loadModal(() => { if (typeof window.TVFlightRecorderRunHealer === 'function') window.TVFlightRecorderRunHealer(this, 2, mem); }); }
+        triggerStage3AutoReloadCircuitBreaker(mem) { this._loadModal(() => { if (typeof window.TVFlightRecorderRunHealer === 'function') window.TVFlightRecorderRunHealer(this, 3, mem); }); }
+        triggerEmergencyMemoryPurge(mem) { this.triggerStage1DefensivePurge(mem); }
 
         startHourlyDownloader() {
             const interval = this.settings.autoDownloadIntervalMs || DEFAULT_AUTO_DL_INTERVAL_MS;
-
             this.hourlyTimer = setInterval(() => {
                 if (!this.settings.autoDownloadHourly) return;
                 this.hourCount++;
@@ -935,64 +660,7 @@
         }
 
         exportAndDownloadLog(label = 'manual', isAutoHourly = false) {
-            try {
-                const now = new Date();
-                const pad = (n) => String(n).padStart(2, '0');
-                const timeStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-                const filename = `tv_flight_record_${this.sessionId}_${label}_${timeStr}.json`;
-
-                const exportPayload = {
-                    metadata: {
-                        sessionId: this.sessionId,
-                        exportedAt: now.toISOString(),
-                        exportType: isAutoHourly ? 'hourly_automated_checkpoint' : 'manual_export',
-                        sessionStartTime: new Date(this.startTime).toISOString(),
-                        uptimeMinutes: Math.floor((Date.now() - this.startTime) / 60000),
-                        userAgent: navigator.userAgent,
-                        screen: {
-                            width: window.screen ? window.screen.width : null,
-                            height: window.screen ? window.screen.height : null,
-                            devicePixelRatio: window.devicePixelRatio || 1
-                        }
-                    },
-                    diagnosis: this.analyzeTelemetry(this.timeline, this.errors),
-                    latestSnapshot: this.takeSnapshot(),
-                    timeline: this.timeline,
-                    errorLogs: this.errors
-                };
-
-                // Also save checkpoint to IndexedDB for persistent multi-day safety
-                this.saveCheckpointToIndexedDB({
-                    id: `${this.sessionId}_${label}_${Date.now()}`,
-                    sessionId: this.sessionId,
-                    timestamp: Date.now(),
-                    label: label,
-                    data: exportPayload
-                });
-
-                // Trigger automatic file download in browser
-                const jsonStr = JSON.stringify(exportPayload, null, 2);
-                const blob = new Blob([jsonStr], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-
-                const a = document.createElement('a');
-                a.style.display = 'none';
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                setTimeout(() => {
-                    document.body.removeChild(a);
-                    URL.revokeObjectURL(url);
-                }, 2000);
-
-                console.log(`[FlightRecorder] 💾 ${isAutoHourly ? 'Hourly automated checkpoint' : 'Flight log'} downloaded: ${filename}`);
-
-                // Show discreet toast
-                this.showToast(`💾 ${isAutoHourly ? 'Hourly Checkpoint Saved' : 'Flight Log Exported'}: ${filename}`);
-            } catch (err) {
-                console.error('[FlightRecorder] Failed to export flight log:', err);
-            }
+            this._loadModal(() => { if (typeof window.TVFlightRecorderExportLog === 'function') window.TVFlightRecorderExportLog(this, label, isAutoHourly); });
         }
 
         // ==========================================
@@ -1122,7 +790,7 @@
         _loadModal(fn) {
             if (this._loadingModal) return;
             this._loadingModal = true;
-            const src = 'features/flight_recorder_modal.js?v=20261209frm10';
+            const src = 'features/flight_recorder_modal.js?v=20261209frm11';
             const done = () => { this._loadingModal = false; fn(); };
             if (typeof window.TVLazyLoadFeature === 'function') window.TVLazyLoadFeature(src, { immediate: true }).then(done, () => { this._loadingModal = false; });
             else { const s = document.createElement('script'); s.src = src; s.onload = done; s.onerror = () => { this._loadingModal = false; }; (document.head || document.documentElement).appendChild(s); }
@@ -1413,7 +1081,7 @@
             if (!document.head || document.getElementById('tv-unified-notice-styles')) return;
             const st = document.createElement('style');
             st.id = 'tv-unified-notice-styles';
-            st.textContent = `@keyframes tvNbShrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}@keyframes tvNbEnter{0%{transform:translateY(8px) scale(0.985);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}@keyframes tvNbAttention{0%{box-shadow:0 0 0 0 var(--tv-nb-ring,rgba(41,98,255,0.45)),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.16))}55%{box-shadow:0 0 0 4px var(--tv-nb-ring,rgba(41,98,255,0.22)),0 6px 20px var(--tv-nb-glow,rgba(15,23,42,0.28))}100%{box-shadow:0 0 0 0 rgba(0,0,0,0),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.18))}}#tv-top-notice-hub,#tv-back-notice-hub{position:fixed;bottom:40px;left:12px;right:12px;width:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif}#tv-top-notice-hub{z-index:2147483640}#tv-back-notice-hub{z-index:5}#tv-app-notice-stack{display:flex;flex-direction:column;gap:6px;align-items:inherit;width:100%;max-width:100%;pointer-events:none}#tv-top-notice-hub>*:not(#tv-app-notice-stack),#tv-back-notice-hub>*:not(#tv-app-notice-stack),.tv-nb-bar{pointer-events:auto!important;position:relative!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;margin:0!important;width:fit-content!important;max-width:100%!important;border-radius:8px!important;box-sizing:border-box!important}#tv-back-notice-hub .tv-nb-bar,#tv-back-notice-hub #tv-commit-alert-banner,#tv-back-notice-hub #tv-oci-ip-alert-banner{opacity:0.82!important}.tv-nb-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;min-height:34px;overflow:hidden;font-size:12px;line-height:1.3;opacity:0;transition:opacity 0.18s ease,background-color 0.18s ease,transform 0.18s ease;animation:tvNbEnter 0.22s ease-out forwards}@media(max-width:720px){#tv-top-notice-hub,#tv-back-notice-hub{left:8px;right:8px;align-items:center}.tv-nb-bar{padding:6px 9px;margin:4px 6px;width:calc(100% - 12px);gap:6px;font-size:11px;min-height:34px}}.tv-nb-bar.tv-nb-pulse{animation:tvNbEnter 0.22s ease-out forwards,tvNbAttention 0.9s ease-out 2}.tv-nb-msg{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;overflow:hidden}.tv-nb-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;font-size:11.5px;font-weight:800;flex-shrink:0}.tv-nb-badge{font-size:9.5px;font-weight:800;letter-spacing:0.45px;text-transform:uppercase;padding:2px 7px;border-radius:4px;flex-shrink:0}.tv-nb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.tv-nb-bar:hover .tv-nb-text{white-space:normal;word-break:break-word}.tv-nb-actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}.tv-nb-btn{border:1px solid transparent;border-radius:5px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;transition:transform 0.08s ease,filter 0.14s ease,box-shadow 0.14s ease}.tv-nb-btn:hover{filter:brightness(1.08);box-shadow:0 1px 4px rgba(0,0,0,0.2);transform:translateY(-0.5px)}.tv-nb-btn:active{transform:translateY(1px) scale(0.95)!important;filter:brightness(0.9);box-shadow:none}.tv-nb-close,.tv-nb-icon{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;line-height:1;opacity:0.72;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;transition:transform 0.08s ease,background-color 0.14s ease,opacity 0.14s ease}.tv-nb-close:hover,.tv-nb-icon:hover{opacity:1;background:rgba(128,128,128,0.18)}.tv-nb-close:active,.tv-nb-icon:active{transform:scale(0.9)}.tv-nb-icon.active{opacity:1;background:rgba(128,128,128,0.22)}#tv-fr-hud-pill:hover{filter:brightness(0.96)}#tv-fr-hud-pill:active{transform:translateY(1px) scale(0.95)}.tv-nb-progress{position:absolute;left:0;right:0;bottom:0;height:2.5px;transform-origin:left center;opacity:0.72;pointer-events:none}.tv-nb-bar:hover .tv-nb-progress{animation-play-state:paused!important;opacity:1}`;
+            st.textContent = `@keyframes tvNbShrink{from{transform:scaleX(1)}to{transform:scaleX(0)}}@keyframes tvNbEnter{0%{transform:translateY(8px) scale(0.985);opacity:0}100%{transform:translateY(0) scale(1);opacity:1}}@keyframes tvNbAttention{0%{box-shadow:0 0 0 0 var(--tv-nb-ring,rgba(41,98,255,0.45)),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.16))}55%{box-shadow:0 0 0 4px var(--tv-nb-ring,rgba(41,98,255,0.22)),0 6px 20px var(--tv-nb-glow,rgba(15,23,42,0.28))}100%{box-shadow:0 0 0 0 rgba(0,0,0,0),0 4px 14px var(--tv-nb-glow,rgba(15,23,42,0.18))}}#tv-top-notice-hub,#tv-back-notice-hub{position:fixed;bottom:40px;left:12px;right:12px;width:auto;display:flex;flex-direction:column;gap:6px;align-items:flex-end;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif}#tv-top-notice-hub{z-index:2147483640}#tv-back-notice-hub{z-index:5}#tv-app-notice-stack{display:flex;flex-direction:column;gap:6px;align-items:inherit;width:100%;max-width:100%;pointer-events:none}#tv-top-notice-hub>*:not(#tv-app-notice-stack),#tv-back-notice-hub>*:not(#tv-app-notice-stack),.tv-nb-bar{pointer-events:auto!important;position:relative!important;top:auto!important;bottom:auto!important;left:auto!important;right:auto!important;margin:0!important;width:fit-content!important;max-width:100%!important;border-radius:8px!important;box-sizing:border-box!important}#tv-back-notice-hub .tv-nb-bar,#tv-back-notice-hub #tv-commit-alert-banner,#tv-back-notice-hub #tv-oci-ip-alert-banner{opacity:0.82!important}.tv-nb-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;min-height:34px;overflow:hidden;font-size:12px;line-height:1.3;opacity:0;transition:opacity 0.18s ease,background-color 0.18s ease,transform 0.18s ease;animation:tvNbEnter 0.22s ease-out forwards}.tv-nb-bar.tv-nb-pulse{animation:tvNbEnter 0.22s ease-out forwards,tvNbAttention 0.9s ease-out 2}.tv-nb-msg{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;overflow:hidden}.tv-nb-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;font-size:11.5px;font-weight:800;flex-shrink:0}.tv-nb-badge{font-size:9.5px;font-weight:800;letter-spacing:0.45px;text-transform:uppercase;padding:2px 7px;border-radius:4px;flex-shrink:0}.tv-nb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.tv-nb-bar.tv-nb-expanded .tv-nb-text{white-space:normal;overflow-wrap:anywhere;word-break:normal}@media(hover:hover){.tv-nb-bar:hover .tv-nb-text{white-space:normal;overflow-wrap:anywhere;word-break:normal}}.tv-nb-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}.tv-nb-btn{border:1px solid transparent;border-radius:5px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;transition:transform 0.08s ease,filter 0.14s ease,box-shadow 0.14s ease}.tv-nb-btn:hover{filter:brightness(1.08);box-shadow:0 1px 4px rgba(0,0,0,0.2);transform:translateY(-0.5px)}.tv-nb-btn:active{transform:translateY(1px) scale(0.95)!important;filter:brightness(0.9);box-shadow:none}.tv-nb-close,.tv-nb-icon{background:none;border:none;cursor:pointer;font-size:13px;padding:2px 4px;line-height:1;opacity:0.72;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;transition:transform 0.08s ease,background-color 0.14s ease,opacity 0.14s ease}.tv-nb-close:hover,.tv-nb-icon:hover{opacity:1;background:rgba(128,128,128,0.18)}.tv-nb-close:active,.tv-nb-icon:active{transform:scale(0.9)}.tv-nb-icon.active{opacity:1;background:rgba(128,128,128,0.22)}#tv-fr-hud-pill:hover{filter:brightness(0.96)}#tv-fr-hud-pill:active{transform:translateY(1px) scale(0.95)}.tv-nb-progress{position:absolute;left:0;right:0;bottom:0;height:2.5px;transform-origin:left center;opacity:0.72;pointer-events:none}.tv-nb-bar:hover .tv-nb-progress{animation-play-state:paused!important;opacity:1}@media(max-width:720px){#tv-top-notice-hub,#tv-back-notice-hub{left:8px;right:8px;align-items:stretch}#tv-app-notice-stack{align-items:stretch}.tv-nb-bar{padding:6px 8px!important;margin:0!important;width:auto!important;max-width:100%!important;min-width:0!important;gap:6px!important;font-size:11px!important;min-height:32px!important;align-items:center!important}.tv-nb-msg{gap:6px!important;min-width:0!important;flex:1 1 auto!important}.tv-nb-ico{width:19px!important;height:19px!important;font-size:10.5px!important;border-radius:5px!important}.tv-nb-badge{font-size:8.5px!important;padding:1px 5px!important}.tv-nb-text{white-space:normal!important;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;word-break:normal;line-height:1.3}.tv-nb-bar.tv-nb-expanded .tv-nb-text{-webkit-line-clamp:unset;display:block}.tv-nb-actions{gap:2px!important;flex-wrap:wrap;justify-content:flex-end;max-width:44%}.tv-nb-btn{padding:2px 7px!important;font-size:10px!important}.tv-nb-close,.tv-nb-icon{padding:2px 3px!important;font-size:12px!important}}`;
             document.head.appendChild(st);
         };
         const ensureHub = (behind = false) => {
@@ -1736,13 +1404,24 @@
             if (closable !== false) actWrap.appendChild(cls);
 
             bar.append(msgWrap, actWrap);
+            msgWrap.onclick = (ev) => {
+                if (ev && ev.target && ev.target.closest && ev.target.closest('button')) return;
+                bar.classList.toggle('tv-nb-expanded');
+            };
+            try {
+                if (window.FlightRecorder && typeof window.FlightRecorder.recordNotification === 'function') {
+                    window.FlightRecorder.recordNotification({ noticeId: key, type, priority: activePrio, message: displayMsg, time: Date.now() });
+                }
+            } catch (_) {}
             restartBarProgress(bar, st.durationMs, pal.accent);
             requestAnimationFrame(() => { bar.style.opacity = '1'; syncDock(); });
 
             scheduleBarDismiss(key);
             return key;
         };
-        window.TVNotify = { show, dismiss, hasGroup, placeBanner, ensureHub };
+        const getHistory = () => (window.FlightRecorder && Array.isArray(window.FlightRecorder.notifications)) ? window.FlightRecorder.notifications : [];
+        const clearHistory = () => { if (window.FlightRecorder && typeof window.FlightRecorder.clearNotifications === 'function') window.FlightRecorder.clearNotifications(); };
+        window.TVNotify = { show, dismiss, hasGroup, placeBanner, ensureHub, getHistory, clearHistory };
     })();
 
     // Early Wave-1 GitHub API & Multi-PAT Quota Tracker + In-Flight Deduplication

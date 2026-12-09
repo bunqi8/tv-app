@@ -6,7 +6,9 @@
 
     const SOURCE_CACHE = new Map();
     const STATE = {
-        filter: 'all', // 'all' | 'error' | 'warn' | 'ui'
+        tab: 'logs', // 'logs' | 'notifications' | 'activity'
+        selectedTypes: new Set(['error', 'log']), // Default: ONLY Error & Log selected; Warn & UI Events deselected
+        checkedLogIds: new Set(),
         search: '',
         sizeMode: 'auto', // 'auto' | 'compact' | 'wide'
         expandedIds: new Set(),
@@ -15,6 +17,27 @@
         autoExpandedLatestId: '',
         consoleHint: ''
     };
+
+    function getNotificationHistory(fr) {
+        try {
+            if (fr && Array.isArray(fr.notifications)) return fr.notifications;
+            if (window.TVNotify && typeof window.TVNotify.getHistory === 'function') return window.TVNotify.getHistory();
+            const raw = JSON.parse(localStorage.getItem('tv_fr_notifications_v1') || '[]');
+            return Array.isArray(raw) ? raw : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
+    function getAllActivityLogs() {
+        try {
+            if (window.TradeUIInstance && Array.isArray(window.TradeUIInstance.activityLogs)) return window.TradeUIInstance.activityLogs;
+            const raw = JSON.parse(localStorage.getItem('tv_trading_activity_logs') || '[]');
+            return Array.isArray(raw) ? raw : [];
+        } catch (_) {
+            return [];
+        }
+    }
 
     function getCombinedUiEvents(fr) {
         try {
@@ -250,27 +273,49 @@
         const counts = typeof fr.getConsoleCounts === 'function'
             ? fr.getConsoleCounts()
             : { errCount: (fr.errors || []).length, warnCount: 0 };
+        const consoleLogEntries = Array.isArray(fr.consoleLogs) ? fr.consoleLogs : [];
+        const logCount = consoleLogEntries.reduce((acc, it) => acc + Math.max(1, Number((it && it.count) || 1)), 0);
         const uiList = getCombinedUiEvents(fr);
         const uiCount = uiList.length;
+        const notifList = getNotificationHistory(fr);
+        const activityList = getAllActivityLogs();
         const rawErrWarn = Array.isArray(fr.errors) ? fr.errors : [];
-        const allLogs = rawErrWarn.concat(uiList).filter(Boolean).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+        const allLogs = rawErrWarn.concat(consoleLogEntries, uiList).filter(Boolean).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+
+        const getEntryCategory = (entry) => {
+            if (!entry) return 'error';
+            if (entry.type === 'ui_event' || entry.level === 'ui') return 'ui';
+            if (entry.level === 'log' || entry.type === 'console_log') return 'log';
+            if (entry.level === 'warn' || entry.type === 'console_warn') return 'warn';
+            return 'error';
+        };
 
         const q = STATE.search.trim().toLowerCase();
         const filteredLogs = allLogs.filter((entry) => {
             if (!entry) return false;
-            const isUi = entry.type === 'ui_event' || entry.level === 'ui';
-            const isWarn = !isUi && (entry.level === 'warn' || entry.type === 'console_warn');
-            if (STATE.filter === 'ui' && !isUi) return false;
-            if (STATE.filter === 'error' && (isWarn || isUi)) return false;
-            if (STATE.filter === 'warn' && !isWarn) return false;
+            const cat = getEntryCategory(entry);
+            if (!STATE.selectedTypes.has(cat)) return false;
             if (q) {
                 const hay = `${entry.message || ''} ${entry.category || ''} ${entry.source || ''} ${entry.type || ''} ${entry.meta ? JSON.stringify(entry.meta) : ''} ${entry.stack || ''}`.toLowerCase();
                 if (!hay.includes(q)) return false;
             }
             return true;
         });
+        const filteredNotifs = notifList.filter((n) => {
+            if (!n) return false;
+            if (!q) return true;
+            return `${n.message || ''} ${n.type || ''} ${n.priority || ''}`.toLowerCase().includes(q);
+        });
+        const filteredActivities = activityList.filter((a) => {
+            if (!a) return false;
+            if (!q) return true;
+            return `${a.event || ''} ${a.details || ''} ${a.broker || ''} ${a.symbol || ''} ${a.status || ''}`.toLowerCase().includes(q);
+        });
 
-        const sizeCls = computeAutoSizeClass(allLogs);
+        const activeTabEntries = STATE.tab === 'notifications'
+            ? filteredNotifs
+            : (STATE.tab === 'activity' ? filteredActivities : filteredLogs);
+        const sizeCls = computeAutoSizeClass(STATE.tab === 'logs' ? allLogs : activeTabEntries);
         modal.classList.remove('fr-size-empty', 'fr-size-compact', 'fr-size-medium', 'fr-size-wide');
         modal.classList.add(sizeCls);
 
@@ -290,6 +335,9 @@
                 const tag = String(entry.category || 'UI').toUpperCase().slice(0, 6);
                 return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;flex-shrink:0;color:var(--fr-acc);background:rgba(37,99,235,0.12);border:1px solid rgba(37,99,235,0.28);">${escapeHtml(tag)}</span>`;
             }
+            if (entry.level === 'log' || entry.type === 'console_log') {
+                return `<span style="display:inline-block;padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;flex-shrink:0;color:var(--fr-ok);background:rgba(5,150,105,0.12);border:1px solid rgba(5,150,105,0.28);">LOG</span>`;
+            }
             const isWarn = entry.level === 'warn' || entry.type === 'console_warn';
             const lblMap = { uncaught_exception: 'EX', unhandled_rejection: 'PROMISE', network_error: 'NET', http_error: 'HTTP', ws_error: 'WS', resource_error: 'ASSET', console_warn: 'WARN', console_error: 'ERR' };
             const lbl = lblMap[entry.type] || (isWarn ? 'WARN' : 'ERR');
@@ -302,46 +350,82 @@
             ? 'Size: Auto'
             : (STATE.sizeMode === 'wide' ? 'Size: Wide' : 'Size: Compact');
 
-        // When zero logs exist, show sleek compact Diagnostics card without empty toolbar clutter
-        if (allLogs.length === 0) {
+        const tabsRibbonHtml = `
+            <div style="padding:6px 11px;background:var(--fr-bg);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex-shrink:0;">
+                <button type="button" class="fr-chip ${STATE.tab === 'logs' ? 'active' : ''}" data-fr-view="logs">Console Logs (${counts.errCount + logCount + counts.warnCount + uiCount})</button>
+                <button type="button" class="fr-chip ${STATE.tab === 'notifications' ? 'active' : ''}" data-fr-view="notifications">Notifications (${notifList.length})</button>
+                <button type="button" class="fr-chip ${STATE.tab === 'activity' ? 'active' : ''}" data-fr-view="activity">All Activity (${activityList.length})</button>
+            </div>
+        `;
+
+        if (STATE.tab === 'notifications' || STATE.tab === 'activity') {
+            const rowsHtml = STATE.tab === 'notifications'
+                ? (filteredNotifs.length ? filteredNotifs.map((n) => {
+                    const colMap = { error: 'var(--fr-err)', warning: 'var(--fr-warn)', success: 'var(--fr-ok)', info: 'var(--fr-acc)' };
+                    const c = colMap[n.type] || 'var(--fr-acc)';
+                    return `
+                        <div class="fr-log-item" style="border-left-color:${c};padding:6px 10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                            <div style="min-width:0;flex:1;">
+                                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:2px;">
+                                    <span style="padding:1px 5px;border-radius:4px;font-size:9px;font-weight:800;text-transform:uppercase;color:${c};background:rgba(148,163,184,0.12);">${escapeHtml(n.type || 'info')}</span>
+                                    ${n.priority ? `<span style="font-size:9.5px;color:var(--fr-mut);">${escapeHtml(n.priority)}</span>` : ''}
+                                    ${Number(n.count || 1) > 1 ? `<span style="font-size:9.5px;font-weight:700;color:var(--fr-mut);">×${n.count}</span>` : ''}
+                                </div>
+                                <div style="font-size:11px;line-height:1.35;color:var(--fr-fg);overflow-wrap:anywhere;">${escapeHtml(n.message || '')}</div>
+                            </div>
+                            <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;flex-shrink:0;">${formatClock(n.time)}</span>
+                        </div>
+                    `;
+                }).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No notifications logged yet.</div>`)
+                : (filteredActivities.length ? filteredActivities.map((a) => `
+                    <div class="fr-log-item is-ui" style="padding:6px 10px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                        <div style="min-width:0;flex:1;">
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:2px;">
+                                <strong style="font-size:11px;color:var(--fr-fg);">${escapeHtml(a.event || 'Event')}</strong>
+                                ${a.broker ? `<span style="padding:1px 5px;border-radius:4px;font-size:9px;font-weight:700;color:var(--fr-acc);background:rgba(37,99,235,0.12);">${escapeHtml(a.broker)}</span>` : ''}
+                                ${a.symbol ? `<span style="font-size:10px;font-weight:700;color:var(--fr-ok);">${escapeHtml(a.symbol)}</span>` : ''}
+                            </div>
+                            <div style="font-size:11px;line-height:1.35;color:var(--fr-mut);overflow-wrap:anywhere;">${escapeHtml(a.details || '')}</div>
+                        </div>
+                        <span style="font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;flex-shrink:0;">${escapeHtml(String(a.time || '').slice(11) || formatClock(a.ts))}</span>
+                    </div>
+                `).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No activity logs recorded yet.</div>`);
+
             modal.innerHTML = `
                 <div class="fr-hd">
-                    <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
+                    <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;flex-wrap:wrap;min-width:0;">
                         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
-                        <span>Diagnostics</span>
+                        <span>Console Logs &amp; Diagnostics</span>
                     </div>
-                    <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close Diagnostics" title="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${sizeBtnLabel}</button>
+                        <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close Diagnostics" title="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
+                    </div>
                 </div>
                 ${crashHtml}
-                <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">JS Memory</span><b>${current.mem ? `${current.mem.usedMB} / ${current.mem.limitMB} MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b></div>
-                <div class="fr-row"><span style="color:var(--fr-mut);">DOM · Cache</span><b>${current.dom.total} nodes · ${current.cache.keys} keys</b></div>
-                <div class="fr-row" style="background:rgba(5,150,105,0.06);">
-                    <span style="color:var(--fr-mut);">Console Status</span>
-                    <b style="color:var(--fr-ok);">Clean · 0 errors, 0 warnings</b>
-                </div>
-                <div style="padding:9px 12px;background:var(--fr-sub);display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
-                    <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:11px;color:var(--fr-mut);user-select:none;">
-                        <input type="checkbox" id="tv-fr-cb-auto-dl" ${fr.settings.autoDownloadHourly ? 'checked' : ''} style="cursor:pointer;">
-                        <span>Auto-download hourly log (.json)</span>
-                    </label>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button id="tv-fr-btn-dl-now" type="button" class="fr-btn-pri" style="flex:1;padding:5px 10px;font-size:11px;">Export Flight Log</button>
-                        ${fr._bootState && fr._bootState.lastReport ? `<button id="tv-fr-btn-dl-slowboot" type="button" class="fr-btn-sm" style="padding:5px 8px;font-size:11px;">Slow-Boot Log</button>` : ''}
+                ${tabsRibbonHtml}
+                <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+                    <input id="tv-fr-log-search" type="search" value="${escapeHtml(STATE.search)}" placeholder="${STATE.tab === 'notifications' ? 'Search notifications…' : 'Search all activity…'}" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;flex:1 1 150px;min-width:130px;">
+                    <div style="display:flex;align-items:center;gap:5px;">
+                        <button id="tv-fr-btn-copy-all" type="button" class="fr-btn-sm">Copy (${activeTabEntries.length})</button>
+                        <button id="tv-fr-btn-clear-logs" type="button" class="fr-btn-sm" style="color:var(--fr-err);">Clear</button>
                     </div>
-                    <details class="fr-det">
-                        <summary>Tools ▾</summary>
-                        <button id="tv-fr-btn-test-crash" type="button" class="fr-btn-sm" style="margin-top:6px;width:100%;">Preview Crash Autopsy Modal</button>
-                    </details>
                 </div>
+                <div class="fr-log-list">${rowsHtml}</div>
             `;
         } else {
             const anyCollapsed = filteredLogs.some((e, i) => !STATE.expandedIds.has(e.id || 'idx_' + i));
+            const allCheckedCount = filteredLogs.filter((e, i) => STATE.checkedLogIds.has(e.id || 'idx_' + i)).length;
+            const copyCount = allCheckedCount > 0 ? allCheckedCount : filteredLogs.length;
+            const allFourSelected = ['error', 'log', 'warn', 'ui'].every((k) => STATE.selectedTypes.has(k));
             const logsHtml = filteredLogs.length ? filteredLogs.map((entry, idx) => {
                 const id = entry.id || ('idx_' + idx);
-                const isUi = entry.type === 'ui_event' || entry.level === 'ui';
-                const isWarn = !isUi && (entry.level === 'warn' || entry.type === 'console_warn');
+                const cat = getEntryCategory(entry);
+                const isUi = cat === 'ui';
+                const isWarn = cat === 'warn';
+                const isLog = cat === 'log';
                 const isExpanded = STATE.expandedIds.has(id);
+                const isChecked = STATE.checkedLogIds.has(id);
                 const cnt = Number(entry.count || 1);
                 const metaStr = (isUi && entry.meta && Object.keys(entry.meta).length) ? JSON.stringify(entry.meta, null, 2) : '';
                 const msgFormatted = isUi ? `${entry.message || ''}${metaStr ? '\n' + metaStr : ''}` : formatReadableMessage(entry.message || '');
@@ -349,9 +433,11 @@
                     ? `${entry.message || ''}${metaStr ? ' · ' + JSON.stringify(entry.meta) : ''}`.replace(/\s+/g, ' ')
                     : String(entry.message || '').replace(/\s+/g, ' ');
                 const timeSpan = (entry.firstTime && cnt > 1) ? `${formatClock(entry.firstTime)} → ${formatClock(entry.time)}` : formatClock(entry.time);
+                const clsType = isUi ? 'is-ui' : (isWarn ? 'is-warn' : (isLog ? '' : 'is-err'));
                 return `
-                    <div class="fr-log-item ${isUi ? 'is-ui' : (isWarn ? 'is-warn' : 'is-err')}" data-log-id="${escapeHtml(id)}">
+                    <div class="fr-log-item ${clsType}" data-log-id="${escapeHtml(id)}" style="${isLog ? 'border-left-color:var(--fr-ok);' : ''}">
                         <div class="fr-log-head" data-toggle-id="${escapeHtml(id)}" title="Click to ${isExpanded ? 'collapse' : 'expand'} details">
+                            <input type="checkbox" class="fr-log-cb" data-select-id="${escapeHtml(id)}" ${isChecked ? 'checked' : ''} title="Select log entry for copy" style="margin:0;cursor:pointer;flex-shrink:0;">
                             <span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;">${isExpanded ? '▾' : '▸'}</span>
                             ${typeBadge(entry)}
                             ${cnt > 1 ? `<span style="font-size:9.5px;font-weight:800;color:var(--fr-mut);background:var(--fr-card);padding:0 5px;border-radius:4px;flex-shrink:0;">×${cnt}</span>` : ''}
@@ -376,7 +462,7 @@
                         ` : ''}
                     </div>
                 `;
-            }).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No logs match current filter/search.</div>`;
+            }).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No logs match selected types/search.</div>`;
 
             modal.innerHTML = `
                 <div class="fr-hd">
@@ -392,22 +478,24 @@
                     </div>
                 </div>
                 ${crashHtml}
-
+                ${tabsRibbonHtml}
                 <div class="fr-vitals-ribbon">
                     <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · RAM <b>${current.mem ? `${current.mem.usedMB}/${current.mem.limitMB}MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
                 </div>
 
                 <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="fr-chip ${STATE.filter === 'all' ? 'active' : ''}" data-fr-filter="all">All (${counts.errCount + counts.warnCount + uiCount})</button>
-                        <button type="button" class="fr-chip ${STATE.filter === 'ui' ? 'active' : ''}" data-fr-filter="ui">UI Events (${uiCount})</button>
-                        <button type="button" class="fr-chip ${STATE.filter === 'error' ? 'active' : ''}" data-fr-filter="error">Errors (${counts.errCount})</button>
-                        <button type="button" class="fr-chip ${STATE.filter === 'warn' ? 'active' : ''}" data-fr-filter="warn">Warnings (${counts.warnCount})</button>
+                        <button type="button" class="fr-chip ${STATE.selectedTypes.has('error') ? 'active' : ''}" data-fr-type="error">${STATE.selectedTypes.has('error') ? '✓ ' : ''}Errors (${counts.errCount})</button>
+                        <button type="button" class="fr-chip ${STATE.selectedTypes.has('log') ? 'active' : ''}" data-fr-type="log">${STATE.selectedTypes.has('log') ? '✓ ' : ''}Logs (${logCount})</button>
+                        <button type="button" class="fr-chip ${STATE.selectedTypes.has('warn') ? 'active' : ''}" data-fr-type="warn">${STATE.selectedTypes.has('warn') ? '✓ ' : ''}Warnings (${counts.warnCount})</button>
+                        <button type="button" class="fr-chip ${STATE.selectedTypes.has('ui') ? 'active' : ''}" data-fr-type="ui">${STATE.selectedTypes.has('ui') ? '✓ ' : ''}UI Events (${uiCount})</button>
+                        <button type="button" class="fr-chip ${allFourSelected ? 'active' : ''}" id="tv-fr-btn-toggle-all-types" title="Select all log categories">${allFourSelected ? '✓ All' : 'Select All'}</button>
                     </div>
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                         <input id="tv-fr-log-search" type="search" value="${escapeHtml(STATE.search)}" placeholder="Search message, file…" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;min-width:130px;">
+                        <button id="tv-fr-btn-select-visible" type="button" class="fr-btn-sm" title="Check/Uncheck visible rows for Copy">${allCheckedCount > 0 && allCheckedCount === filteredLogs.length ? 'Uncheck Vis' : 'Check Vis'}</button>
                         <button id="tv-fr-btn-expand-all" type="button" class="fr-btn-sm">${anyCollapsed ? 'Expand All' : 'Collapse All'}</button>
-                        <button id="tv-fr-btn-copy-all" type="button" class="fr-btn-sm">Copy All</button>
+                        <button id="tv-fr-btn-copy-all" type="button" class="fr-btn-sm" title="Copy strictly selected/checked logs only">${allCheckedCount > 0 ? `Copy Checked (${copyCount})` : `Copy Selected (${copyCount})`}</button>
                         <button id="tv-fr-btn-clear-logs" type="button" class="fr-btn-sm" style="color:var(--fr-err);">Clear</button>
                     </div>
                 </div>
@@ -452,10 +540,57 @@
             };
         }
 
-        modal.querySelectorAll('[data-fr-filter]').forEach((btn) => {
+        modal.querySelectorAll('[data-fr-view]').forEach((btn) => {
             btn.onclick = () => {
-                STATE.filter = btn.getAttribute('data-fr-filter') || 'all';
+                STATE.tab = btn.getAttribute('data-fr-view') || 'logs';
                 renderInspectorContents(fr, modal);
+            };
+        });
+        modal.querySelectorAll('[data-fr-type]').forEach((btn) => {
+            btn.onclick = () => {
+                const t = btn.getAttribute('data-fr-type');
+                if (!t) return;
+                if (STATE.selectedTypes.has(t)) STATE.selectedTypes.delete(t);
+                else STATE.selectedTypes.add(t);
+                renderInspectorContents(fr, modal);
+            };
+        });
+        const toggleAllTypesBtn = document.getElementById('tv-fr-btn-toggle-all-types');
+        if (toggleAllTypesBtn) {
+            toggleAllTypesBtn.onclick = () => {
+                const allFour = ['error', 'log', 'warn', 'ui'];
+                if (allFour.every((k) => STATE.selectedTypes.has(k))) {
+                    STATE.selectedTypes = new Set(['error', 'log']);
+                } else {
+                    STATE.selectedTypes = new Set(allFour);
+                }
+                renderInspectorContents(fr, modal);
+            };
+        }
+        const selectVisBtn = document.getElementById('tv-fr-btn-select-visible');
+        if (selectVisBtn) {
+            selectVisBtn.onclick = () => {
+                const allChecked = filteredLogs.length > 0 && filteredLogs.every((e, i) => STATE.checkedLogIds.has(e.id || 'idx_' + i));
+                filteredLogs.forEach((e, i) => {
+                    const id = e.id || 'idx_' + i;
+                    if (allChecked) STATE.checkedLogIds.delete(id);
+                    else STATE.checkedLogIds.add(id);
+                });
+                renderInspectorContents(fr, modal);
+            };
+        }
+        modal.querySelectorAll('.fr-log-cb[data-select-id]').forEach((cb) => {
+            cb.onclick = (ev) => ev.stopPropagation();
+            cb.onchange = () => {
+                const id = cb.getAttribute('data-select-id');
+                if (!id) return;
+                if (cb.checked) STATE.checkedLogIds.add(id);
+                else STATE.checkedLogIds.delete(id);
+                const copyBtn = document.getElementById('tv-fr-btn-copy-all');
+                if (copyBtn) {
+                    const checkedNow = filteredLogs.filter((e, i) => STATE.checkedLogIds.has(e.id || 'idx_' + i)).length;
+                    copyBtn.textContent = checkedNow > 0 ? `Copy Checked (${checkedNow})` : `Copy Selected (${filteredLogs.length})`;
+                }
             };
         });
         const searchEl = document.getElementById('tv-fr-log-search');
@@ -491,27 +626,47 @@
         const copyAllBtn = document.getElementById('tv-fr-btn-copy-all');
         if (copyAllBtn) {
             copyAllBtn.onclick = async () => {
-                const txt = filteredLogs.map((e) => {
-                    const isUi = e.type === 'ui_event' || e.level === 'ui';
-                    const body = isUi ? `${e.message || ''}${e.meta ? '\n' + JSON.stringify(e.meta, null, 2) : ''}` : `${e.message || ''}${e.stack ? '\n' + e.stack : ''}`;
-                    return `[${(e.level || 'error').toUpperCase()}] ${new Date(e.time || Date.now()).toISOString()}${e.source ? ' (' + e.source + ')' : ''}\n${body}`;
-                }).join('\n\n---\n\n');
+                let txt = '';
+                if (STATE.tab === 'notifications') {
+                    txt = filteredNotifs.map((n) => `[${String(n.type || 'info').toUpperCase()}] ${new Date(n.time || Date.now()).toISOString()} (${n.priority || 'low'})\n${n.message || ''}`).join('\n\n---\n\n');
+                } else if (STATE.tab === 'activity') {
+                    txt = filteredActivities.map((a) => `[${a.event || 'Event'}] ${a.time || ''} (${a.broker || ''}${a.symbol ? ' · ' + a.symbol : ''})\n${a.details || ''}`).join('\n\n---\n\n');
+                } else {
+                    const checkedItems = filteredLogs.filter((e, i) => STATE.checkedLogIds.has(e.id || 'idx_' + i));
+                    const targetLogs = checkedItems.length > 0 ? checkedItems : filteredLogs;
+                    txt = targetLogs.map((e) => {
+                        const isUi = e.type === 'ui_event' || e.level === 'ui';
+                        const body = isUi ? `${e.message || ''}${e.meta ? '\n' + JSON.stringify(e.meta, null, 2) : ''}` : `${e.message || ''}${e.stack ? '\n' + e.stack : ''}`;
+                        return `[${(e.level || 'error').toUpperCase()}] ${new Date(e.time || Date.now()).toISOString()}${e.source ? ' (' + e.source + ')' : ''}\n${body}`;
+                    }).join('\n\n---\n\n');
+                }
                 try {
                     await navigator.clipboard.writeText(txt);
-                    copyAllBtn.textContent = 'Copied All ✓';
+                    copyAllBtn.textContent = 'Copied ✓';
                 } catch (_) {}
             };
         }
         const clearLogsBtn = document.getElementById('tv-fr-btn-clear-logs');
         if (clearLogsBtn) {
             clearLogsBtn.onclick = () => {
-                STATE.expandedIds.clear();
-                STATE.userCollapsedIds.clear();
-                STATE.autoExpandedLatestId = '';
-                STATE.consoleHint = '';
-                if (typeof fr.clearErrors === 'function') fr.clearErrors();
-                if (Array.isArray(fr.uiEvents)) fr.uiEvents = [];
-                try { localStorage.removeItem('tv_fr_ui_events_v1'); } catch (_) {}
+                if (STATE.tab === 'notifications') {
+                    if (typeof fr.clearNotifications === 'function') fr.clearNotifications();
+                } else if (STATE.tab === 'activity') {
+                    if (window.TradeUIInstance) {
+                        window.TradeUIInstance.activityLogs = [];
+                        if (typeof window.TradeUIInstance.saveActivityLogs === 'function') window.TradeUIInstance.saveActivityLogs();
+                    }
+                } else {
+                    STATE.expandedIds.clear();
+                    STATE.userCollapsedIds.clear();
+                    STATE.checkedLogIds.clear();
+                    STATE.autoExpandedLatestId = '';
+                    STATE.consoleHint = '';
+                    if (typeof fr.clearErrors === 'function') fr.clearErrors();
+                    if (typeof fr.clearConsoleLogs === 'function') fr.clearConsoleLogs();
+                    if (Array.isArray(fr.uiEvents)) fr.uiEvents = [];
+                    try { localStorage.removeItem('tv_fr_ui_events_v1'); } catch (_) {}
+                }
                 renderInspectorContents(fr, modal);
             };
         }
@@ -547,7 +702,7 @@
 
         modal.querySelectorAll('[data-code-slot]').forEach(async (slot) => {
             const id = slot.getAttribute('data-code-slot');
-            const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
+            const entry = (fr.errors || []).concat(fr.consoleLogs || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
             const loc = entry && parseSourceLoc(entry.source, entry.stack);
             const snip = await fetchSourceSnippet(loc);
             if (!document.body.contains(slot)) return;
@@ -565,7 +720,7 @@
             btn.onclick = (ev) => {
                 ev.stopPropagation();
                 const id = btn.getAttribute('data-replay-id');
-                const entry = (fr.errors || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
+                const entry = (fr.errors || []).concat(fr.consoleLogs || []).find((e, i) => (e && (e.id || 'idx_' + i)) === id);
                 if (replayEntryToConsole(fr, entry)) {
                     STATE.consoleHint = 'Printed to Browser Console (web pages cannot force DevTools open — press ⌥⌘J / Ctrl+Shift+J / F12 to view, or click { } Code to view the line here).';
                     renderInspectorContents(fr, modal);
@@ -577,7 +732,7 @@
             btn.onclick = async (ev) => {
                 ev.stopPropagation();
                 const id = btn.getAttribute('data-copy-id');
-                const entry = (fr.errors || []).concat(getCombinedUiEvents(fr)).find((e, i) => e && (e.id || 'idx_' + i) === id);
+                const entry = (fr.errors || []).concat(fr.consoleLogs || [], getCombinedUiEvents(fr)).find((e, i) => e && (e.id || 'idx_' + i) === id);
                 if (!entry) return;
                 const isUi = entry.type === 'ui_event' || entry.level === 'ui';
                 const payload = isUi
@@ -776,5 +931,245 @@
             a.click();
             setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 2000);
         };
+    };
+
+    window.TVFlightRecorderDownloadSlowBoot = function (fr, report) {
+        const target = report || (fr && fr._bootState && fr._bootState.lastReport);
+        if (!target) return;
+        try {
+            const blob = new Blob([JSON.stringify(target, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `tv_slow_boot_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (_) {}
+    };
+
+    window.TVFlightRecorderShowSlowBootToast = function (fr, report) {
+        if (!document.body || !report || !window.TVNotify) return;
+        const ms = report.summary.chartReadyMs !== null ? report.summary.chartReadyMs : report.summary.elapsedMs;
+        const sec = (ms / 1000).toFixed(1);
+        const jsonStr = JSON.stringify(report, null, 2);
+        window.TVNotify.show({
+            id: 'tv-fr-slowboot-toast',
+            type: 'warning',
+            icon: '⚠️',
+            durationMs: 10000,
+            message: `Slow boot (${sec}s) · Sanitized log saved`,
+            actions: [
+                {
+                    label: 'Copy',
+                    primary: true,
+                    onClick: async (btn) => {
+                        try {
+                            await navigator.clipboard.writeText(jsonStr);
+                            if (btn) btn.textContent = 'Copied';
+                        } catch (_) {}
+                    }
+                },
+                {
+                    label: 'Download',
+                    onClick: () => window.TVFlightRecorderDownloadSlowBoot(fr, report)
+                }
+            ]
+        });
+    };
+
+    window.TVFlightRecorderBuildSlowBootReport = function (fr, reasons, triggerSource) {
+        if (!fr || !fr._bootState) return;
+        const p = window.performance;
+        const nav = (p && typeof p.getEntriesByType === 'function') ? p.getEntriesByType('navigation')[0] : null;
+        const resources = (p && typeof p.getEntriesByType === 'function') ? p.getEntriesByType('resource') : [];
+        const slowResources = [];
+        for (const r of resources) {
+            const dur = Math.round(r.duration || 0);
+            if (dur >= 150 || r.initiatorType === 'script') {
+                slowResources.push({
+                    name: fr._sanitizeResourceName(r.name),
+                    type: String(r.initiatorType || 'other').slice(0, 16),
+                    durationMs: dur,
+                    ttfbMs: Math.max(0, Math.round((r.responseStart || 0) - (r.requestStart || 0))),
+                    dlMs: Math.max(0, Math.round((r.responseEnd || 0) - (r.responseStart || 0))),
+                    transferKB: r.transferSize ? +(r.transferSize / 1024).toFixed(1) : 0
+                });
+            }
+        }
+        slowResources.sort((a, b) => b.durationMs - a.durationMs);
+        const topKeys = [];
+        let totalBytes = 0;
+        let keyCount = 0;
+        try {
+            keyCount = localStorage.length;
+            for (let i = 0; i < keyCount; i++) {
+                const k = localStorage.key(i);
+                if (!k) continue;
+                const v = localStorage.getItem(k) || '';
+                const bytes = k.length + v.length;
+                totalBytes += bytes;
+                if (bytes >= 4096) topKeys.push({ key: fr._maskSensitiveText(k, 48), kb: +(bytes / 1024).toFixed(1) });
+            }
+            topKeys.sort((a, b) => b.kb - a.kb);
+        } catch (_) {}
+        const ua = (navigator.userAgent || '').toLowerCase();
+        const uaFam = ua.includes('edg/') ? 'Edge' : (ua.includes('chrome/') || ua.includes('chromium/') ? 'Chromium' : (ua.includes('firefox/') ? 'Firefox' : (ua.includes('safari/') ? 'Safari' : 'Other')));
+        const chartReadyMs = fr._bootState.chartReadyMs;
+        const bootWidgetMs = fr._bootState.bootWidgetMs;
+        const report = {
+            id: 'slow_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            schema: 'tv_slow_boot_v1',
+            recordedAt: new Date().toISOString(),
+            reasons: reasons.slice(0, 6),
+            summary: {
+                chartReadyMs,
+                elapsedMs: fr._perfNow(),
+                domContentLoadedMs: nav ? Math.round(nav.domContentLoadedEventEnd || 0) : null,
+                bootWidgetMs,
+                widgetPhaseMs: (chartReadyMs !== null && bootWidgetMs !== null) ? Math.max(0, chartReadyMs - bootWidgetMs) : null,
+                maxLongTaskMs: fr._bootState.maxLongTaskMs,
+                longTaskCount: fr._bootState.longTasks.length,
+                navType: nav ? String(nav.type || 'unknown') : 'unknown',
+                ttfbMs: nav ? Math.max(0, Math.round((nav.responseStart || 0) - (nav.requestStart || 0))) : null,
+                htmlDownloadMs: nav ? Math.max(0, Math.round((nav.responseEnd || 0) - (nav.responseStart || 0))) : null
+            },
+            milestones: fr._bootState.marks.slice(),
+            slowResources: slowResources.slice(0, 25),
+            longTasks: fr._bootState.longTasks.slice(0, 15),
+            storageAudit: { keyCount, totalKB: +(totalBytes / 1024).toFixed(1), topKeys: topKeys.slice(0, 10) },
+            userAgentFamily: uaFam
+        };
+        fr._bootState.lastReport = report;
+        if (fr.db) {
+            try {
+                const tx = fr.db.transaction(['slow_boot_reports'], 'readwrite');
+                const store = tx.objectStore('slow_boot_reports');
+                store.put(report);
+                const keysReq = store.getAllKeys();
+                keysReq.onsuccess = () => {
+                    const keys = (keysReq.result || []).sort();
+                    while (keys.length > 30) {
+                        const oldest = keys.shift();
+                        if (oldest !== undefined) store.delete(oldest);
+                    }
+                };
+            } catch (_) {}
+        } else {
+            fr._pendingSlowBootReport = report;
+        }
+        const shouldToast = triggerSource === 'watchdog_timeout' || (chartReadyMs !== null && chartReadyMs > 5000) || fr._bootState.maxLongTaskMs > 600;
+        if (shouldToast) {
+            if (document.body) window.TVFlightRecorderShowSlowBootToast(fr, report);
+            else document.addEventListener('DOMContentLoaded', () => window.TVFlightRecorderShowSlowBootToast(fr, report), { once: true });
+        }
+    };
+
+    window.TVFlightRecorderRunHealer = function (fr, stage, mem) {
+        if (!fr || !mem) return;
+        const now = Date.now();
+        const runStage1 = () => {
+            if (fr._lastStage1Purge && (now - fr._lastStage1Purge < 90000)) return;
+            fr._lastStage1Purge = now;
+            console.warn(`[FlightRecorder] ⚡ Tier-1 Proactive Auto-Heal: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
+            fr.recordError({ type: 'auto_heal_stage1', message: `Tier-1 Memory Hygiene triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
+            let activeSym = '';
+            try {
+                if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                    activeSym = (window.tvWidget.activeChart().symbol() || '').replace(/[^A-Za-z0-9_]/g, '');
+                }
+            } catch (_) {}
+            if (window._barsCache) {
+                for (const k of Object.keys(window._barsCache)) {
+                    if (!activeSym || !k.includes(activeSym)) delete window._barsCache[k];
+                }
+            }
+            const isUserFocused = (window.TVFocusTracker && typeof window.TVFocusTracker.isFocusedAndActive === 'function')
+                ? window.TVFocusTracker.isFocusedAndActive()
+                : (!document.hidden && (typeof document.hasFocus !== 'function' || document.hasFocus()));
+            if (!isUserFocused || mem.usedMB >= 2600) {
+                try {
+                    if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                        const chart = window.tvWidget.activeChart();
+                        if (chart && typeof chart.resetData === 'function') chart.resetData();
+                    }
+                } catch (_) {}
+            }
+            if (window.gc) { try { window.gc(); } catch (_) {} }
+        };
+        if (stage === 1) { runStage1(); return; }
+        if (stage === 2) {
+            if (fr._lastStage2Purge && (now - fr._lastStage2Purge < 90000)) return;
+            fr._lastStage2Purge = now;
+            console.warn(`[FlightRecorder] 🚨 Tier-2 Auto-Heal Deep Purge: Memory at ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
+            fr.recordError({ type: 'auto_heal_stage2', message: `Tier-2 Deep Purge triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
+            runStage1();
+            if (window.MT5API && typeof window.MT5API.reconnectWebSocket === 'function') { try { window.MT5API.reconnectWebSocket(); } catch (_) {} }
+            if (window.FyersAPI && typeof window.FyersAPI.reconnectWebSocket === 'function') { try { window.FyersAPI.reconnectWebSocket(); } catch (_) {} }
+            fr.showToast(`⚡ Auto-Healer: Deep memory purge executed (${mem.usedMB} MB)`);
+            return;
+        }
+        if (stage === 3) {
+            if (fr._stage3ReloadTriggered) return;
+            fr._stage3ReloadTriggered = true;
+            console.error(`[FlightRecorder] 🚨🚨 CRITICAL CIRCUIT-BREAKER: Memory reached ${mem.usedMB} MB (${mem.pctOfLimit}% limit).`);
+            fr.recordError({ type: 'auto_heal_stage3_reload', message: `Critical Circuit-Breaker: Orderly session refresh triggered at ${mem.usedMB} MB (${mem.pctOfLimit}% limit)`, time: now });
+            try {
+                const raw = localStorage.getItem('tv_fr_session_current');
+                if (raw) {
+                    const sess = JSON.parse(raw);
+                    sess.orderlyShutdown = true; sess.autoHealReload = true; sess.shutdownTime = now; sess.finalMem = mem;
+                    localStorage.setItem('tv_fr_session_current', JSON.stringify(sess));
+                }
+            } catch (_) {}
+            if (window.tvWidget && typeof window.tvWidget.saveChartToServer === 'function') { try { window.tvWidget.saveChartToServer(); } catch (_) {} }
+            try { window.TVFlightRecorderExportLog(fr, 'auto_heal_checkpoint', false); } catch (_) {}
+            const overlay = document.createElement('div');
+            overlay.id = 'tv-auto-heal-notice';
+            overlay.style.cssText = 'position:fixed;top:20px;right:20px;max-width:420px;background:rgba(19,23,34,0.96);border:1px solid #3b82f6;box-shadow:0 12px 36px rgba(0,0,0,0.6);border-radius:8px;padding:14px 18px;z-index:9999999;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+            overlay.innerHTML = `<div style="font-size:13.5px;font-weight:700;color:#60a5fa;margin-bottom:6px;">⚡ Session Auto-Healer Active</div><div style="font-size:12px;line-height:1.5;color:#cbd5e1;">V8 memory reached <strong>${mem.usedMB} MB</strong>. Reloading cleanly in <span id="tv-auto-heal-countdown" style="color:#60a5fa;font-weight:700;">3</span>s.</div>`;
+            document.body.appendChild(overlay);
+            let rem = 3;
+            const iv = setInterval(() => {
+                rem--;
+                const el = document.getElementById('tv-auto-heal-countdown');
+                if (el) el.textContent = String(rem);
+                if (rem <= 0) { clearInterval(iv); window.location.reload(); }
+            }, 1000);
+        }
+    };
+
+    window.TVFlightRecorderExportLog = function (fr, label = 'manual', isAutoHourly = false) {
+        if (!fr) return;
+        try {
+            const now = new Date();
+            const pad = (n) => String(n).padStart(2, '0');
+            const timeStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+            const filename = `tv_flight_record_${fr.sessionId}_${label}_${timeStr}.json`;
+            const exportPayload = {
+                metadata: {
+                    sessionId: fr.sessionId, exportedAt: now.toISOString(), exportType: isAutoHourly ? 'hourly_automated_checkpoint' : 'manual_export',
+                    sessionStartTime: new Date(fr.startTime).toISOString(), uptimeMinutes: Math.floor((Date.now() - fr.startTime) / 60000),
+                    userAgent: navigator.userAgent
+                },
+                diagnosis: fr.analyzeTelemetry(fr.timeline, fr.errors),
+                latestSnapshot: fr.takeSnapshot(),
+                timeline: fr.timeline,
+                errorLogs: fr.errors,
+                consoleLogs: fr.consoleLogs || [],
+                notifications: fr.notifications || []
+            };
+            fr.saveCheckpointToIndexedDB({ id: `${fr.sessionId}_${label}_${Date.now()}`, sessionId: fr.sessionId, timestamp: Date.now(), label, data: exportPayload });
+            const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none'; a.href = url; a.download = filename;
+            document.body.appendChild(a); a.click();
+            setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 2000);
+            fr.showToast(`💾 ${isAutoHourly ? 'Hourly Checkpoint Saved' : 'Flight Log Exported'}: ${filename}`);
+        } catch (err) {
+            console.error('[FlightRecorder] Failed to export flight log:', err);
+        }
     };
 })(window);

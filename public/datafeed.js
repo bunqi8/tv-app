@@ -1403,10 +1403,17 @@ const Datafeed = {
             return;
         }
         
-        if (actualName.includes('SENSEX') || actualName.includes('BANKEX')) {
+        const explicitExchMatch = actualName.match(/^((?:NSE|BSE|MCX):)+/i);
+        if (explicitExchMatch) {
+            const exParts = explicitExchMatch[0].split(':').filter(Boolean);
+            exchange = (exParts[exParts.length - 1] || 'NSE').toUpperCase();
+            actualName = actualName.slice(explicitExchMatch[0].length).trim();
+        } else if (actualName.includes('SENSEX') || actualName.includes('BANKEX')) {
             exchange = 'BSE';
         } else if (actualName.includes('CRUDE') || actualName.includes('GOLD') || actualName.includes('SILVER') || actualName.includes('NATURALGAS') || actualName.includes('NATGASMINI') || actualName.includes('COPPER') || actualName.includes('ZINC')) {
             exchange = 'MCX';
+        }
+        if (exchange === 'MCX') {
             session = '0900-2355:23456'; // MCX trading hours Mon-Fri (up to 23:55 IST in winter)
         } else {
             session = '0915-1530:23456'; // Standard NSE/BSE trading hours Mon-Fri
@@ -2278,7 +2285,13 @@ const Datafeed = {
 
         try {
             // 2. Identify Fyers Base Symbol for stitching
-            let fyersSymbol = `${symbolInfo.exchange}:${symbolInfo.name}`;
+            const cleanFyersSym = (exch, nm) => {
+                const rawNm = String(nm || '').trim();
+                const hasEx = /^(NSE|BSE|MCX):/i.test(rawNm);
+                let out = hasEx ? rawNm : (exch ? `${exch}:${rawNm}` : rawNm);
+                return out.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
+            };
+            let fyersSymbol = cleanFyersSym(symbolInfo.exchange, symbolInfo.name);
             if (symbolInfo.type === 'futures') {
                 const expiriesForFut = (Array.isArray(window.HF_EXPIRIES) && window.HF_EXPIRIES.length > 0)
                     ? window.HF_EXPIRIES
@@ -2897,10 +2910,11 @@ const Datafeed = {
 
         if (!window.FyersAPI) return;
         
-        let fyersSymbol = symbolInfo.name;
-        if (!symbolInfo.isLive) {
-            fyersSymbol = `${symbolInfo.exchange}:${symbolInfo.name}`;
+        let fyersSymbol = String(symbolInfo.name || '').trim();
+        if (!symbolInfo.isLive && !/^(NSE|BSE|MCX):/i.test(fyersSymbol) && !fyersSymbol.includes(':')) {
+            fyersSymbol = `${symbolInfo.exchange}:${fyersSymbol}`;
         }
+        fyersSymbol = fyersSymbol.replace(/^(?:(?:NSE|BSE|MCX):)+(?=(?:NSE|BSE|MCX):)/i, '');
         
         if (!window._tvSubscribers) window._tvSubscribers = new Map();
         

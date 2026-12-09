@@ -190,6 +190,9 @@
             this.historyTzMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_hist_tz')) || 'ist';
             this._autoHistRequested = new Set();
             this._histChartHighlightIds = [];
+            this._histFocusIds = [];
+            this._histFlowState = null;
+            this._histJumpGen = 0;
             this._histOverlayEl = null;
             this._renderedHistoryRows = [];
             this._renderedHistoryIsPaired = true;
@@ -567,6 +570,120 @@
                     flex: 0 1 auto;
                     max-width: 100%;
                     margin-left: auto;
+                }
+                .tv-bp-filter-row {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 5px;
+                    flex: 0 1 auto;
+                    min-width: 0;
+                    max-width: 100%;
+                }
+                .tv-bp-subbar-syncrow {
+                    flex: 1 0 100%;
+                    width: 100%;
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                    gap: 8px;
+                    padding: 4px 8px;
+                    border-radius: 6px;
+                    font-size: 11px;
+                    line-height: 1.3;
+                    box-sizing: border-box;
+                }
+                .tv-bp-subbar-syncrow-txt {
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    overflow-wrap: anywhere;
+                }
+                #tv-hist-clear-overlay {
+                    position: fixed;
+                    top: 52px;
+                    right: 78px;
+                    z-index: 220;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 5px;
+                    padding: 6px 9px;
+                    border-radius: 9px;
+                    max-width: min(560px, calc(100vw - 140px));
+                    box-sizing: border-box;
+                    box-shadow: 0 6px 22px rgba(0, 0, 0, 0.18);
+                    font-size: 11.5px;
+                    font-weight: 600;
+                    backdrop-filter: blur(8px);
+                    -webkit-backdrop-filter: blur(8px);
+                }
+                .tv-hist-ov-top {
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    min-width: 0;
+                }
+                .tv-hist-ov-meta {
+                    display: flex;
+                    align-items: center;
+                    gap: 5px;
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    overflow: hidden;
+                }
+                .tv-hist-ov-sym {
+                    font-weight: 700;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    max-width: 185px;
+                }
+                .tv-hist-ov-desc {
+                    font-weight: 500;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    min-width: 0;
+                }
+                .tv-hist-ov-legs {
+                    display: flex;
+                    align-items: center;
+                    gap: 4px;
+                    overflow-x: auto;
+                    flex-wrap: nowrap;
+                    scrollbar-width: none;
+                    -webkit-overflow-scrolling: touch;
+                    padding-top: 2px;
+                }
+                .tv-hist-ov-legs::-webkit-scrollbar { display: none; }
+                .tv-hist-ov-leg-chip {
+                    flex-shrink: 0;
+                    height: 22px;
+                    padding: 0 7px;
+                    border-radius: 5px;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    cursor: pointer;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    white-space: nowrap;
+                    font-variant-numeric: tabular-nums;
+                    transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+                }
+                .tv-hist-ov-leg-chip:active { transform: scale(0.95); }
+                @media (max-width: 720px) {
+                    #tv-hist-clear-overlay {
+                        top: 46px;
+                        left: 8px;
+                        right: 8px;
+                        max-width: calc(100vw - 16px);
+                        padding: 6px 8px;
+                    }
+                    .tv-hist-ov-sym { max-width: 120px; }
+                    .tv-bp-filter-row {
+                        width: 100%;
+                        flex: 1 1 100%;
+                        flex-wrap: nowrap;
+                    }
                 }
                 .tv-bp-seg {
                     display: inline-flex;
@@ -2933,7 +3050,7 @@
                 ? Array.from(this.fyersLedgerSelectedTypes).sort().join(',')
                 : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}:${(snap.historyMeta && snap.historyMeta.loading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.reportsLoading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -3228,7 +3345,33 @@
                     const curSub = this.subTabs[brokerKey] || 'positions';
                     return curSub === 'orders' || (brokerKey === 'fyers' && curSub === 'history' && this.fyersHistoryMode === 'orders');
                 };
+                const updatePnlStickyKpis = () => {
+                    if (this.subTabs[brokerKey] !== 'pnl') return;
+                    const pnlWrap = wrapEl ? wrapEl.querySelector('.tv-pnl-wrap') : null;
+                    if (!pnlWrap) return;
+                    const kpiEl = pnlWrap.querySelector('.tv-pnl-sec-kpis');
+                    const curScroll = newBody.scrollTop || 0;
+                    if (curScroll <= 6) {
+                        pnlWrap.classList.remove('tv-pnl-past-kpis');
+                        return;
+                    }
+                    const kpiVis = Boolean(kpiEl && kpiEl.offsetHeight > 0);
+                    if (!kpiVis) {
+                        pnlWrap.classList.toggle('tv-pnl-past-kpis', curScroll >= 24);
+                        return;
+                    }
+                    const bodyR = newBody.getBoundingClientRect();
+                    const kpiR = kpiEl.getBoundingClientRect();
+                    const wasPast = pnlWrap.classList.contains('tv-pnl-past-kpis');
+                    const nextPast = wasPast
+                        ? (kpiR.bottom <= bodyR.top + 56 || kpiR.top <= bodyR.top - 8)
+                        : (kpiR.bottom <= bodyR.top + 16 || kpiR.top <= bodyR.top - 24);
+                    pnlWrap.classList.toggle('tv-pnl-past-kpis', nextPast);
+                };
+                updatePnlStickyKpis();
                 newBody.addEventListener('scroll', () => {
+                    updatePnlStickyKpis();
+                    requestAnimationFrame(updatePnlStickyKpis);
                     const now = Date.now();
                     const curTop = newBody.scrollTop || 0;
                     const mobOrd = isMobOrdersActive();
@@ -4614,6 +4757,8 @@
             `;
 
             let historyControlsHtml = '';
+            let filterSyncBadgeHtml = '';
+            let syncDedicatedRowHtml = '';
             const clearHlBtnHtml = this._histChartHighlightIds.length > 0
                 ? `<button type="button" class="tv-bp-btn tv-bp-hist-clear-hl" style="background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);" title="Remove trade highlight from chart">${BP_SVG.close}<span>Clear Mark</span></button>`
                 : '';
@@ -4706,9 +4851,14 @@
                 const shErrCnt = Number(syncHealth.failedCount || 0) + Number(syncHealth.partialCount || 0);
                 const shTot = Number(syncHealth.totalCells || 0);
                 const shVer = Number(syncHealth.verifiedCount || 0);
-                const syncBadgeHtml = shTot > 0
-                    ? `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;${shErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (syncHealth.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${shErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${shErrCnt > 0 ? `${shErrCnt} Err` : `${shVer}/${shTot} · 200`}</span></button>`
+                filterSyncBadgeHtml = shTot > 0
+                    ? `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;flex-shrink:0;${shErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (syncHealth.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${shErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${shErrCnt > 0 ? `${shErrCnt} Err` : `${shVer}/${shTot} · 200`}</span></button>`
                     : '';
+                const syncRawText = String(hm.syncProgress || '').trim();
+                const hasVerboseSync = Boolean(syncRawText && (syncRawText.length > 18 || hm.loading || hm.reportsLoading));
+                if (hasVerboseSync) {
+                    syncDedicatedRowHtml = `<div class="tv-bp-subbar-syncrow" style="background:${theme.bg};border:1px solid ${theme.border};color:${theme.accent};"><span class="tv-bp-subbar-syncrow-txt">${BP_SVG.sync} <strong>Sync:</strong> ${escHtml(syncRawText)}</span></div>`;
+                }
                 historyControlsHtml = `
                     <span class="tv-bp-seg" style="${segBorder}">
                         ${pairedAll ? `<button type="button" class="tv-bp-btn tv-bp-fyers-hist-mode" data-mode="paired" style="${usePaired ? actBtnStyle : defBtnStyle}">Paired (${pairedCnt})</button>` : ''}
@@ -4720,8 +4870,7 @@
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
                     <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
-                    ${syncProgHtml}
-                    ${syncBadgeHtml}
+                    ${(syncRawText && !hasVerboseSync) ? `<span style="font-size:10.5px;color:${theme.accent};font-weight:600;">${escHtml(syncRawText)}</span>` : ''}
                     ${!hm.fullHistoryComplete && !hm.priorFyLoaded ? `<button type="button" class="tv-bp-btn tv-bp-fyers-prior-fy" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Backfill all prior Financial Years &amp; cache locally">+ Prior FY</button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-fyers-hist-load" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Sync latest FYERS trade/order history">${BP_SVG.sync}<span>${hm.loading ? 'Syncing…' : 'Sync'}</span></button>
                 `;
@@ -4742,15 +4891,18 @@
                 const pErrCnt = Number(pSh.failedCount || 0) + Number(pSh.partialCount || 0);
                 const pTot = Number(pSh.totalCells || 0);
                 const pVer = Number(pSh.verifiedCount || 0);
-                const pnlSyncBadge = (isFyersHist && pTot > 0)
-                    ? `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;${pErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (pSh.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${pErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${pErrCnt > 0 ? `${pErrCnt} Err` : `${pVer}/${pTot} · 200`}</span></button>`
-                    : '';
+                if (isFyersHist && pTot > 0) {
+                    filterSyncBadgeHtml = `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;flex-shrink:0;${pErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (pSh.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${pErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${pErrCnt > 0 ? `${pErrCnt} Err` : `${pVer}/${pTot} · 200`}</span></button>`;
+                }
+                const pSyncTxt = String(pHm.syncProgress || '').trim();
+                if (isFyersHist && pSyncTxt && (pSyncTxt.length > 18 || pHm.loading || pHm.reportsLoading)) {
+                    syncDedicatedRowHtml = `<div class="tv-bp-subbar-syncrow" style="background:${theme.bg};border:1px solid ${theme.border};color:${theme.accent};"><span class="tv-bp-subbar-syncrow-txt">${BP_SVG.sync} <strong>Sync:</strong> ${escHtml(pSyncTxt)}</span></div>`;
+                }
                 historyControlsHtml = `
                     <span class="tv-bp-seg" style="${segBorder}">${granBtns}</span>
                     ${fyersRevHtml}
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
-                    ${pnlSyncBadge}
                 `;
             } else if (brokerKey === 'fyers' && activeSub === 'ledger') {
                 const hm = snap.historyMeta || {};
@@ -4758,9 +4910,13 @@
                 const lErrCnt = Number(lSh.failedCount || 0) + Number(lSh.partialCount || 0);
                 const lTot = Number(lSh.totalCells || 0);
                 const lVer = Number(lSh.verifiedCount || 0);
-                const ledgerSyncBadge = lTot > 0
-                    ? `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;${lErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (lSh.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${lErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${lErrCnt > 0 ? `${lErrCnt} Err` : `${lVer}/${lTot} · 200`}</span></button>`
-                    : '';
+                if (lTot > 0) {
+                    filterSyncBadgeHtml = `<button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:24px;min-block-size:24px;padding:0 7px;font-size:10.5px;flex-shrink:0;${lErrCnt > 0 ? 'background:rgba(242,54,69,0.10);color:#f23645;border-color:rgba(242,54,69,0.35);' : (lSh.allVerified ? 'background:rgba(8,153,129,0.10);color:#089981;border-color:rgba(8,153,129,0.35);' : defBtnStyle)}" title="Inspect per-FY HTTP 200 cache verification status">${lErrCnt > 0 ? BP_SVG.warn : BP_SVG.check}<span>${lErrCnt > 0 ? `${lErrCnt} Err` : `${lVer}/${lTot} · 200`}</span></button>`;
+                }
+                const lSyncTxt = String(hm.syncProgress || '').trim();
+                if (lSyncTxt && (lSyncTxt.length > 18 || hm.loading || hm.reportsLoading)) {
+                    syncDedicatedRowHtml = `<div class="tv-bp-subbar-syncrow" style="background:${theme.bg};border:1px solid ${theme.border};color:${theme.accent};"><span class="tv-bp-subbar-syncrow-txt">${BP_SVG.sync} <strong>Sync:</strong> ${escHtml(lSyncTxt)}</span></div>`;
+                }
                 const txBtns = [
                     { id: 'all', label: 'All Flows', tip: 'Show both Credit and Debit ledger entries' },
                     { id: 'credit', label: 'Credits', tip: 'Show only entries that credited funds to your ledger (+)' },
@@ -4773,7 +4929,6 @@
                 historyControlsHtml = `
                     <span class="tv-bp-seg" style="${segBorder}">${txBtns}</span>
                     ${buildDateFilterHtml()}
-                    ${ledgerSyncBadge}
                     <button type="button" class="tv-bp-btn tv-bp-fyers-ledger-sync" ${hm.reportsLoading ? 'disabled' : ''} style="${defBtnStyle}" title="Sync FYERS official Ledger, Charges &amp; Realised P&amp;L statements">${BP_SVG.sync}<span>${hm.reportsLoading ? 'Syncing…' : 'Sync'}</span></button>
                 `;
             } else if (clearHlBtnHtml) {
@@ -4794,7 +4949,7 @@
                 }
             }
             const hasFilterActive = selSyms.length > 0 || Boolean(this.symbolFilter);
-            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings' || (activeSub === 'ledger' && brokerKey === 'fyers');
+            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings' || activeSub === 'activity' || (activeSub === 'ledger' && brokerKey === 'fyers');
 
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
@@ -4802,13 +4957,17 @@
                     <div class="tv-bp-subtabs${this.mobileSubtabsOpen ? ' tv-bp-mob-open' : ''}">${tabsHtml}</div>
                     <div class="tv-bp-subtools">
                         ${historyControlsHtml}
-                        ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
-                            ${symChipsHtml}
-                            <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${activeSub === 'ledger' ? 'Search ledger...' : (selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...')}" style="height:24px;width:${isNarrow ? '106px' : '120px'};padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:6px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
-                            ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};display:inline-flex;align-items:center;padding:2px;cursor:pointer;">${BP_SVG.close}</button>` : ''}
-                        </div>` : ''}
-                        <button type="button" class="tv-bp-btn tv-bp-export-csv" title="Export active tab view to CSV (exports Full or Selected-Range P&amp;L report when P&amp;L tab is open)" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">${BP_SVG.csv}<span>CSV</span></button>
+                        <div class="tv-bp-filter-row">
+                            ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
+                                ${symChipsHtml}
+                                <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${activeSub === 'ledger' ? 'Search ledger...' : (selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...')}" style="height:24px;width:${isNarrow ? '106px' : '120px'};padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:6px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
+                                ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};display:inline-flex;align-items:center;padding:2px;cursor:pointer;">${BP_SVG.close}</button>` : ''}
+                            </div>` : ''}
+                            ${filterSyncBadgeHtml}
+                            <button type="button" class="tv-bp-btn tv-bp-export-csv" title="Export active tab view to CSV (exports Full or Selected-Range P&amp;L report when P&amp;L tab is open)" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">${BP_SVG.csv}<span>CSV</span></button>
+                        </div>
                     </div>
+                    ${syncDedicatedRowHtml}
                 </div>
             `;
         }
@@ -4876,7 +5035,7 @@
 
         renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle) {
             if (activeSub === 'activity') {
-                return this.renderBodyHtml('paper', snap, 'activity', positions, orders, theme);
+                return this.renderActivityBodyHtml('fyers', snap, theme, thStyle);
             }
 
             if (activeSub === 'all_accounts') {
@@ -5748,6 +5907,10 @@
         renderBodyHtml(brokerKey, snap, activeSub, positions, orders, theme) {
             const thStyle = `background:${theme.subBg};color:${theme.muted};box-shadow:inset 0 -1px 0 ${theme.border};`;
 
+            if (activeSub === 'activity') {
+                return this.renderActivityBodyHtml(brokerKey, snap, theme, thStyle);
+            }
+
             if (brokerKey === 'fyers') {
                 return this.renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle);
             }
@@ -6161,23 +6324,50 @@
                 `;
             }
 
-            const logs = (window.TradeUIInstance && Array.isArray(window.TradeUIInstance.activityLogs))
+            return this.renderActivityBodyHtml(brokerKey, snap, theme, thStyle);
+        }
+
+        renderActivityBodyHtml(brokerKey, snap, theme, thStyle) {
+            const allLogs = (window.TradeUIInstance && Array.isArray(window.TradeUIInstance.activityLogs))
                 ? window.TradeUIInstance.activityLogs
                 : [];
+            const activeAccId = snap && snap.targetAccount ? String(snap.targetAccount.id || snap.targetAccount.fy_id || '') : '';
+            const brokerNameMatch = (bStr) => {
+                const bl = String(bStr || '').toLowerCase();
+                if (!bl) return brokerKey === 'paper';
+                if (brokerKey === 'paper') return bl.includes('paper');
+                if (brokerKey === 'fyers') return bl.includes('fyers');
+                if (brokerKey === 'mt5') return bl.includes('mt5') || bl.includes('metatrader') || (!bl.includes('paper') && !bl.includes('fyers'));
+                return true;
+            };
+            const isTickerOrAccountEvent = (l) => {
+                const ev = String(l.event || '').trim();
+                if (!ev) return false;
+                if (/^chart navigation$/i.test(ev)) return false;
+                return /(position|order|limit|fill|dynamic sl|reverse|inline|batch|pending|exit all|deposit|withdraw|reset|algo|account)/i.test(ev);
+            };
+            const hasActSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
+            const logs = allLogs.filter((l) => {
+                if (!l || !isTickerOrAccountEvent(l)) return false;
+                if (!brokerNameMatch(l.broker)) return false;
+                if (l.accountId && activeAccId && String(l.accountId) !== activeAccId) return false;
+                if (hasActSymFilter && !this.matchesSymbolFilter(l.symbol || l.details || '')) return false;
+                return true;
+            });
             if (!logs.length) {
-                return `<div style="padding:28px;text-align:center;color:${theme.muted};">No recent order/position activity logged in this session.</div>`;
+                return `<div style="padding:28px;text-align:center;color:${theme.muted};">No ${escHtml(brokerKey.toUpperCase())} ticker/account activity logged${hasActSymFilter ? ' matching filter' : ''} in this session.</div>`;
             }
             return `
                 <table class="tv-bp-table">
                     <thead><tr>
-                        <th style="${thStyle}">Time</th><th style="${thStyle}">Event</th><th style="${thStyle}">Broker</th><th style="${thStyle}">Details</th>
+                        <th style="${thStyle}">Time</th><th style="${thStyle}">Event</th><th style="${thStyle}">Account / Broker</th><th style="${thStyle}">Details</th>
                     </tr></thead>
                     <tbody>
                         ${logs.slice(0, 100).map((l) => `
                             <tr>
                                 <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(l.time)}</td>
                                 <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(l.event)}</strong></td>
-                                <td style="border-bottom:1px solid ${theme.border};">${escHtml(l.broker || brokerKey.toUpperCase())}</td>
+                                <td style="border-bottom:1px solid ${theme.border};">${escHtml(l.broker || brokerKey.toUpperCase())}${l.symbol ? ` · <span style="color:${theme.accent};font-weight:700;">${escHtml(l.symbol)}</span>` : ''}</td>
                                 <td style="border-bottom:1px solid ${theme.border};">${escHtml(l.details)}</td>
                             </tr>
                         `).join('')}
@@ -8764,26 +8954,207 @@
             this._histOverlayEl = null;
         }
 
-        _showHistoryHighlightOverlay(symbol, descText, brokerKey) {
+        _panChartPreservingZoom(chart, focusSec, anchorSpanSec) {
+            if (!chart || !(focusSec > 0)) return;
+            const resSec = this._getChartResolutionSec(chart);
+            const span = Math.max(resSec * 20, Number(anchorSpanSec || resSec * 120));
+            const halfSpan = Math.max(resSec * 10, Math.floor(span / 2));
+            const from = focusSec - halfSpan;
+            const to = from + span;
+            try {
+                if (typeof chart.setVisibleRange === 'function') {
+                    chart.setVisibleRange({ from, to });
+                }
+            } catch (_) {}
+        }
+
+        _clearHistoryFocusMarkers() {
+            if (!this._histFocusIds || !this._histFocusIds.length) return;
+            try {
+                const chart = window.tvWidget && window.tvWidget.activeChart && window.tvWidget.activeChart();
+                if (chart && typeof chart.removeEntity === 'function') {
+                    for (const id of this._histFocusIds) {
+                        try { chart.removeEntity(id, { disableUndo: true }); } catch (_) {}
+                    }
+                }
+            } catch (_) {}
+            this._histFocusIds = [];
+        }
+
+        _focusCampaignLegOnChart(legIdx, opts = {}) {
+            const st = this._histFlowState;
+            if (!st || !Array.isArray(st.legs) || !st.legs.length) return;
+            const idx = Math.max(0, Math.min(st.legs.length - 1, Number(legIdx || 0)));
+            const leg = st.legs[idx];
+            if (!leg || !(leg.sec > 0)) return;
+            st.activeLegIdx = idx;
+            const chart = (window.tvWidget && window.tvWidget.activeChart && window.tvWidget.activeChart()) || st.chart;
+            if (chart && opts.pan !== false) {
+                const curSnap = this._captureChartZoomSnapshot(chart);
+                const span = (curSnap.spanSec > 0 ? curSnap.spanSec : st.anchorSpanSec);
+                this._panChartPreservingZoom(chart, leg.sec, span);
+            }
+            if (opts.drawMarker !== false && chart && typeof chart.createShape === 'function') {
+                this._clearHistoryFocusMarkers();
+                const gen = this._histJumpGen;
+                const trackFocus = (pr) => {
+                    Promise.resolve(pr).then((id) => {
+                        if (!id) return;
+                        if (this._histJumpGen !== gen) {
+                            try { chart.removeEntity(id, { disableUndo: true }); } catch (_) {}
+                            return;
+                        }
+                        this._histFocusIds.push(id);
+                    }).catch(() => {});
+                };
+                trackFocus(chart.createShape({ time: leg.sec }, {
+                    shape: 'vertical_line',
+                    lock: true,
+                    disableSelection: true,
+                    disableSave: true,
+                    disableUndo: true,
+                    overrides: { linecolor: '#f59e0b', linewidth: 2, linestyle: 0 }
+                }));
+                if (leg.px > 0) {
+                    const qtyDec = st.qtyDec != null ? st.qtyDec : 2;
+                    const pxDec = st.pxDec != null ? st.pxDec : 2;
+                    trackFocus(chart.createShape({ time: leg.sec, price: leg.px }, {
+                        shape: leg.side === 'BUY' ? 'arrow_up' : 'arrow_down',
+                        text: `★ #${idx + 1} ${leg.side} ${fmtNum(leg.qty, qtyDec)} @ ${fmtNum(leg.px, pxDec)}`,
+                        lock: true,
+                        disableSelection: true,
+                        disableSave: true,
+                        disableUndo: true,
+                        overrides: { color: '#f59e0b', arrowColor: '#f59e0b', fontsize: 12, bold: true }
+                    }));
+                }
+            }
+            if (this._histOverlayEl) {
+                const theme = this.getTheme();
+                this._histOverlayEl.querySelectorAll('.tv-hist-ov-leg-chip').forEach((ch) => {
+                    const isAct = Number(ch.getAttribute('data-leg-idx')) === idx;
+                    ch.style.background = isAct ? (theme.isDark ? theme.accent : '#131722') : (theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)');
+                    ch.style.color = isAct ? '#fff' : theme.text;
+                    ch.style.borderColor = isAct ? 'transparent' : theme.border;
+                    if (isAct && typeof ch.scrollIntoView === 'function') {
+                        try { ch.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
+                    }
+                });
+                const ctr = this._histOverlayEl.querySelector('.tv-hist-ov-counter');
+                if (ctr) ctr.textContent = `${idx + 1}/${st.legs.length}`;
+            }
+        }
+
+        _revertHistoryChartBack(brokerKey) {
+            const st = this._histFlowState;
+            const prevSymbol = st ? st.prevSymbol : '';
+            const prevRange = st ? st.prevVisibleRange : null;
+            this.clearHistoryChartHighlight();
+            try {
+                const chart = window.tvWidget && window.tvWidget.activeChart && window.tvWidget.activeChart();
+                const curSymbol = chart && typeof chart.symbol === 'function' ? String(chart.symbol() || '') : '';
+                if (chart && prevSymbol && curSymbol && prevSymbol.toUpperCase() !== curSymbol.toUpperCase() && typeof chart.setSymbol === 'function') {
+                    chart.setSymbol(prevSymbol, () => {
+                        if (prevRange && Number(prevRange.to) > Number(prevRange.from) && typeof chart.setVisibleRange === 'function') {
+                            try { chart.setVisibleRange(prevRange); } catch (_) {}
+                        }
+                    });
+                } else if (chart && prevRange && Number(prevRange.to) > Number(prevRange.from) && typeof chart.setVisibleRange === 'function') {
+                    chart.setVisibleRange(prevRange);
+                }
+            } catch (_) {}
+            if (window.TVBottomDock && typeof window.TVBottomDock.restoreAfterChartJump === 'function') {
+                window.TVBottomDock.restoreAfterChartJump();
+            } else {
+                this.renderOrPatch(brokerKey || this.activeBroker || 'mt5', true);
+            }
+        }
+
+        _showHistoryHighlightOverlay(symbol, descText, brokerKey, flowMeta = null) {
             this._removeHistoryHighlightOverlay();
             if (typeof document === 'undefined') return;
             const host = document.getElementById('tv_chart_container') || document.body;
             if (!host) return;
+            if (flowMeta) {
+                this._histFlowState = flowMeta;
+            }
             const theme = this.getTheme();
+            const legs = (flowMeta && Array.isArray(flowMeta.legs)) ? flowMeta.legs : [];
+            const activeIdx = flowMeta && Number.isFinite(Number(flowMeta.activeLegIdx)) ? Number(flowMeta.activeLegIdx) : -1;
             const el = document.createElement('div');
             el.id = 'tv-hist-clear-overlay';
-            el.style.cssText = `position:fixed;top:52px;right:78px;z-index:220;display:inline-flex;align-items:center;gap:8px;padding:5px 10px;border-radius:8px;border:1px solid ${theme.border};background:${theme.isDark ? 'rgba(24,28,39,0.94)' : 'rgba(255,255,255,0.95)'};color:${theme.text};box-shadow:0 4px 16px rgba(0,0,0,0.16);font-size:11.5px;font-weight:600;backdrop-filter:blur(6px);`;
+            el.style.cssText = `border:1px solid ${theme.border};background:${theme.isDark ? 'rgba(24,28,39,0.94)' : 'rgba(255,255,255,0.95)'};color:${theme.text};`;
+
+            const legsRowHtml = legs.length > 0 ? `
+                <div class="tv-hist-ov-legs">
+                    ${legs.length > 1 ? `<button type="button" class="tv-bp-btn tv-hist-ov-prev" title="Previous plotted point" style="height:22px;min-block-size:22px;padding:0 6px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">◀</button>` : ''}
+                    ${legs.map((lg, i) => {
+                        const isAct = i === activeIdx;
+                        const sideCol = lg.side === 'BUY' ? '#089981' : '#f23645';
+                        return `<button type="button" class="tv-hist-ov-leg-chip" data-leg-idx="${i}" style="border:1px solid ${isAct ? 'transparent' : theme.border};background:${isAct ? (theme.isDark ? theme.accent : '#131722') : (theme.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)')};color:${isAct ? '#fff' : theme.text};" title="Hover or tap to jump chart to ${escHtml(lg.label || '')}"><span style="color:${isAct ? '#fff' : sideCol};font-weight:800;">${i + 1}</span><span>${escHtml(lg.shortLabel || lg.label || `Pt ${i + 1}`)}</span></button>`;
+                    }).join('')}
+                    ${legs.length > 1 ? `<button type="button" class="tv-bp-btn tv-hist-ov-next" title="Next plotted point" style="height:22px;min-block-size:22px;padding:0 6px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">▶</button><span class="tv-hist-ov-counter" style="font-size:10px;color:${theme.muted};flex-shrink:0;padding:0 2px;">${activeIdx >= 0 ? `${activeIdx + 1}/${legs.length}` : `0/${legs.length}`}</span>` : ''}
+                </div>
+            ` : '';
+
             el.innerHTML = `
-                <span style="color:${theme.accent};font-weight:700;">${escHtml(symbol || '')}</span>
-                <span style="color:${theme.muted};font-weight:500;">${escHtml(descText || 'Trade Marked')}</span>
-                <button type="button" class="tv-bp-btn tv-bp-hist-clear-overlay-btn" style="height:24px;min-block-size:24px;padding:0 8px;border-radius:6px;border:1px solid rgba(242,54,69,0.4);background:rgba(242,54,69,0.12);color:#f23645;font-size:11px;font-weight:700;cursor:pointer;">${BP_SVG.close}<span>Clear Markings</span></button>
+                <div class="tv-hist-ov-top">
+                    <button type="button" class="tv-bp-btn tv-bp-hist-back-overlay-btn" title="Back to previous view" style="height:23px;min-block-size:23px;padding:0 7px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};color:${theme.text};font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">← Back</button>
+                    <div class="tv-hist-ov-meta">
+                        <span class="tv-hist-ov-sym" style="color:${theme.accent};">${escHtml(symbol || '')}</span>
+                        <span class="tv-hist-ov-desc" style="color:${theme.muted};">${escHtml(descText || 'Trade Marked')}</span>
+                    </div>
+                    <button type="button" class="tv-bp-btn tv-bp-hist-clear-overlay-btn" style="height:23px;min-block-size:23px;padding:0 7px;border-radius:6px;border:1px solid rgba(242,54,69,0.4);background:rgba(242,54,69,0.12);color:#f23645;font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.close}<span>Clear</span></button>
+                </div>
+                ${legsRowHtml}
             `;
-            const btn = el.querySelector('.tv-bp-hist-clear-overlay-btn');
-            if (btn) {
-                btn.onclick = (e) => {
+            const backBtn = el.querySelector('.tv-bp-hist-back-overlay-btn');
+            if (backBtn) {
+                backBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    this._revertHistoryChartBack(brokerKey);
+                };
+            }
+            const clearBtn = el.querySelector('.tv-bp-hist-clear-overlay-btn');
+            if (clearBtn) {
+                clearBtn.onclick = (e) => {
                     e.stopPropagation();
                     this.clearHistoryChartHighlight();
                     this.renderOrPatch(brokerKey || this.activeBroker || 'mt5', true);
+                };
+            }
+            let hoverTimer = null;
+            el.querySelectorAll('.tv-hist-ov-leg-chip').forEach((ch) => {
+                const idxVal = Number(ch.getAttribute('data-leg-idx'));
+                ch.onmouseenter = () => {
+                    if (hoverTimer) clearTimeout(hoverTimer);
+                    hoverTimer = setTimeout(() => this._focusCampaignLegOnChart(idxVal), 55);
+                };
+                ch.onmouseleave = () => {
+                    if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+                };
+                ch.onclick = (e) => {
+                    e.stopPropagation();
+                    if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+                    this._focusCampaignLegOnChart(idxVal);
+                };
+            });
+            const prevBtn = el.querySelector('.tv-hist-ov-prev');
+            if (prevBtn && legs.length > 1) {
+                prevBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    const cur = this._histFlowState ? Number(this._histFlowState.activeLegIdx) : -1;
+                    const nextIdx = cur <= 0 ? (legs.length - 1) : (cur - 1);
+                    this._focusCampaignLegOnChart(nextIdx);
+                };
+            }
+            const nextBtn = el.querySelector('.tv-hist-ov-next');
+            if (nextBtn && legs.length > 1) {
+                nextBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    const cur = this._histFlowState ? Number(this._histFlowState.activeLegIdx) : -1;
+                    const nextIdx = (cur < 0 || cur >= legs.length - 1) ? 0 : (cur + 1);
+                    this._focusCampaignLegOnChart(nextIdx);
                 };
             }
             document.body.appendChild(el);
@@ -8791,7 +9162,10 @@
         }
 
         clearHistoryChartHighlight() {
+            this._histJumpGen = (this._histJumpGen || 0) + 1;
             this._removeHistoryHighlightOverlay();
+            this._clearHistoryFocusMarkers();
+            this._histFlowState = null;
             if (!this._histChartHighlightIds || !this._histChartHighlightIds.length) return;
             try {
                 const chart = window.tvWidget && window.tvWidget.activeChart && window.tvWidget.activeChart();
@@ -9100,14 +9474,21 @@
                 return;
             }
 
+            let prevVisRange = null;
+            try {
+                if (typeof chart.getVisibleRange === 'function') prevVisRange = chart.getVisibleRange();
+            } catch (_) {}
+
             if (window.TVBottomDock && typeof window.TVBottomDock.minimizeForChartJump === 'function') {
-                window.TVBottomDock.minimizeForChartJump();
+                window.TVBottomDock.minimizeForChartJump({ prevSymbol: curFull, prevVisibleRange: prevVisRange });
             }
 
             this.clearHistoryChartHighlight();
             const preZoom = this._captureChartZoomSnapshot(chart);
+            const jumpGen = this._histJumpGen;
 
             const performJumpAndDraw = () => {
+                if (this._histJumpGen !== jumpGen) return;
                 const activeChart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : chart;
                 if (!activeChart) return;
                 const resSec = this._getChartResolutionSec(activeChart);
@@ -9126,7 +9507,7 @@
 
                 let drawn = false;
                 const drawShapes = () => {
-                    if (drawn) return;
+                    if (drawn || this._histJumpGen !== jumpGen) return;
                     drawn = true;
                     // If real bar data loaded around tMin with overnight gaps that skewed barSpacing, align bar count cleanly without zooming
                     try {
@@ -9167,7 +9548,12 @@
                     const shapeJobs = [];
                     const trackShape = (pr) => {
                         shapeJobs.push(Promise.resolve(pr).then((id) => {
-                            if (id) this._histChartHighlightIds.push(id);
+                            if (!id) return;
+                            if (this._histJumpGen !== jumpGen) {
+                                try { activeChart.removeEntity(id, { disableUndo: true }); } catch (_) {}
+                                return;
+                            }
+                            this._histChartHighlightIds.push(id);
                         }).catch(() => {}));
                     };
                     if (!hasPairedExit) {
@@ -9179,6 +9565,7 @@
                         const idNum = targetItem.ticket || targetItem.tradeNumber || targetItem.id_fyers || targetItem.id || '';
                         const qPart = qVal > 0 ? ` ${fmtNum(qVal, qtyDec)}` : '';
                         const fillSec = closeSec || primarySec;
+                        const singleLeg = [{ sec: fillSec, px, side: isBuy ? 'BUY' : 'SELL', qty: qVal, label: `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}`, shortLabel: `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}` }];
                         if (typeof activeChart.createShape === 'function') {
                             trackShape(activeChart.createShape({ time: fillSec }, {
                                 shape: 'vertical_line',
@@ -9200,53 +9587,43 @@
                                 }));
                             }
                         }
-                        this._showHistoryHighlightOverlay(targetItem.symbol || item.symbol, `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}`, brokerKey);
+                        this._showHistoryHighlightOverlay(targetItem.symbol || item.symbol, `${sideRaw}${qPart} @ ${px > 0 ? fmtNum(px, pxDec) : '—'}`, brokerKey, {
+                            legs: singleLeg,
+                            activeLegIdx: 0,
+                            chart: activeChart,
+                            anchorSpanSec,
+                            pxDec,
+                            qtyDec,
+                            prevSymbol: curFull,
+                            prevVisibleRange: prevVisRange
+                        });
                         Promise.allSettled(shapeJobs).then(() => this.renderOrPatch(brokerKey, true));
                         return;
                     }
 
-                    // Paired trade / campaign: highlight full start->end range + vertical bounds + Buy/Sell qty arrows
+                    // Paired trade / campaign: draw native TradingView indicator background shading + boundary lines + Buy/Sell qty arrows
                     const net = Number(item.profit || 0);
                     const isWin = item.isOpenInventory ? true : (net >= 0);
                     const tlCol = item.isOpenInventory ? '#2962ff' : (isWin ? '#089981' : '#f23645');
                     const pOpen = Number(item.open_price || item.close_price || 0);
                     const pClose = Number(item.close_price || item.open_price || 0);
-                    let boxTop = Math.max(pOpen, pClose);
-                    let boxBot = Math.min(pOpen, pClose);
-                    if (Array.isArray(item.legs) && item.legs.length) {
-                        for (const lg of item.legs) {
-                            const lp = Number(lg.tradePrice || lg.price || lg.close_price || 0);
-                            if (lp > 0) {
-                                boxTop = boxTop > 0 ? Math.max(boxTop, lp) : lp;
-                                boxBot = boxBot > 0 ? Math.min(boxBot, lp) : lp;
-                            }
-                        }
-                    }
                     const halfPad = tMax === tMin ? Math.max(30, Math.floor(resSec * 0.6)) : 0;
                     const boxFrom = tMin - halfPad;
                     const boxTo = tMax + halfPad;
-                    const refPx = pOpen || pClose || boxTop;
-                    const spreadPad = Math.max((boxTop - boxBot) * 0.14, refPx * 0.0012);
 
-                    if (typeof activeChart.createMultipointShape === 'function' && boxTop > 0 && boxBot > 0) {
-                        trackShape(activeChart.createMultipointShape([
-                            { time: boxFrom, price: boxTop + spreadPad },
-                            { time: boxTo, price: boxBot - spreadPad }
-                        ], {
-                            shape: 'rectangle',
-                            lock: true,
-                            disableSelection: true,
-                            disableSave: true,
-                            disableUndo: true,
-                            overrides: {
-                                color: tlCol,
-                                backgroundColor: item.isOpenInventory ? 'rgba(41, 98, 255, 0.12)' : (isWin ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)'),
-                                linewidth: 1,
-                                fillBackground: true,
-                                transparency: 86
-                            }
-                        }));
+                    if (typeof activeChart.createStudy === 'function') {
+                        try {
+                            const bgColorIdx = item.isOpenInventory ? 2 : (isWin ? 0 : 1);
+                            trackShape(activeChart.createStudy('Trade Flow Highlight', true, false, {
+                                from_sec: boxFrom,
+                                to_sec: boxTo,
+                                color_idx: bgColorIdx,
+                                res_sec: resSec
+                            }));
+                        } catch (_) {}
+                    }
 
+                    if (typeof activeChart.createMultipointShape === 'function') {
                         if (!item.isOpenInventory && pOpen > 0 && pClose > 0) {
                             trackShape(activeChart.createMultipointShape([
                                 { time: openSec, price: pOpen },
@@ -9289,6 +9666,7 @@
                         }
                     }
 
+                    const plottedPoints = [];
                     if (typeof activeChart.createShape === 'function') {
                         trackShape(activeChart.createShape({ time: tMin }, {
                             shape: 'vertical_line',
@@ -9336,6 +9714,8 @@
                                 const prefix = isEntryLeg ? (cIdx === 0 ? 'IN' : 'ADD') : (isFinalExit ? 'OUT' : 'PARTIAL');
                                 const suffix = isFinalExit ? ` (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})` : '';
                                 const lbl = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}${suffix}`;
+                                const shortLabel = `${prefix} ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`;
+                                plottedPoints.push({ sec: g.sec, side: g.side, px: g.px, qty: g.qty, label: lbl, shortLabel });
                                 const col = g.side === 'BUY' ? '#089981' : '#f23645';
                                 trackShape(activeChart.createShape({ time: g.sec, price: g.px }, {
                                     shape: g.side === 'BUY' ? 'arrow_up' : 'arrow_down',
@@ -9351,9 +9731,11 @@
                             const isBuy = String(item.type || '').toUpperCase() === 'BUY';
                             const exitSide = isBuy ? 'SELL' : 'BUY';
                             if (pOpen > 0) {
+                                const inLbl = `IN ${item.type} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`;
+                                plottedPoints.push({ sec: openSec, side: isBuy ? 'BUY' : 'SELL', px: pOpen, qty: Number(item.lots || 0), label: inLbl, shortLabel: inLbl });
                                 trackShape(activeChart.createShape({ time: openSec, price: pOpen }, {
                                     shape: isBuy ? 'arrow_up' : 'arrow_down',
-                                    text: `IN ${item.type} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`,
+                                    text: inLbl,
                                     lock: true,
                                     disableSelection: true,
                                     disableSave: true,
@@ -9362,9 +9744,12 @@
                                 }));
                             }
                             if (pClose > 0 && !item.isOpenInventory) {
+                                const outShort = `OUT ${exitSide} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pClose, pxDec)}`;
+                                const outLbl = `${outShort} (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})`;
+                                plottedPoints.push({ sec: effCloseSec, side: exitSide, px: pClose, qty: Number(item.lots || 0), label: outLbl, shortLabel: outShort });
                                 trackShape(activeChart.createShape({ time: effCloseSec, price: pClose }, {
                                     shape: exitSide === 'BUY' ? 'arrow_up' : 'arrow_down',
-                                    text: `OUT ${exitSide} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pClose, pxDec)} (${fmtSignedMoney(net, sym)}${dur ? `, ${dur}` : ''})`,
+                                    text: outLbl,
                                     lock: true,
                                     disableSelection: true,
                                     disableSave: true,
@@ -9374,9 +9759,38 @@
                             }
                         }
                     }
-                    const legsCount = Array.isArray(item.legs) ? item.legs.length : 1;
-                    if (legFocusSec > 0 && typeof activeChart.createShape === 'function') {
-                        trackShape(activeChart.createShape({ time: legFocusSec }, {
+
+                    let activeLegIdx = -1;
+                    if (legFocusSec > 0 && plottedPoints.length > 0) {
+                        activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 2 && (!(legFocusPx > 0) || Math.abs(p.px - legFocusPx) < 0.05));
+                        if (activeLegIdx < 0) activeLegIdx = plottedPoints.findIndex((p) => Math.abs(p.sec - legFocusSec) <= 60);
+                    }
+                    const legsCount = plottedPoints.length || (Array.isArray(item.legs) ? item.legs.length : 1);
+                    const flowSummary = `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} pts` : ''}${!item.isOpenInventory ? ` · ${fmtSignedMoney(net, sym)}` : ''}`;
+                    this._showHistoryHighlightOverlay(item.symbol, flowSummary, brokerKey, {
+                        legs: plottedPoints,
+                        activeLegIdx,
+                        chart: activeChart,
+                        anchorSpanSec,
+                        pxDec,
+                        qtyDec,
+                        prevSymbol: curFull,
+                        prevVisibleRange: prevVisRange
+                    });
+                    if (legFocusSec > 0 && activeLegIdx >= 0) {
+                        this._focusCampaignLegOnChart(activeLegIdx, { pan: false, drawMarker: true });
+                    } else if (legFocusSec > 0 && typeof activeChart.createShape === 'function') {
+                        const focusTrack = (pr) => {
+                            Promise.resolve(pr).then((id) => {
+                                if (!id) return;
+                                if (this._histJumpGen !== jumpGen) {
+                                    try { activeChart.removeEntity(id, { disableUndo: true }); } catch (_) {}
+                                    return;
+                                }
+                                this._histFocusIds.push(id);
+                            }).catch(() => {});
+                        };
+                        focusTrack(activeChart.createShape({ time: legFocusSec }, {
                             shape: 'vertical_line',
                             lock: true,
                             disableSelection: true,
@@ -9385,7 +9799,7 @@
                             overrides: { linecolor: '#f59e0b', linewidth: 2, linestyle: 0 }
                         }));
                         if (legFocusPx > 0) {
-                            trackShape(activeChart.createShape({ time: legFocusSec, price: legFocusPx }, {
+                            focusTrack(activeChart.createShape({ time: legFocusSec, price: legFocusPx }, {
                                 shape: legFocusSide === 'BUY' ? 'arrow_up' : 'arrow_down',
                                 text: `★ LEG ${legFocusSide} ${fmtNum(legFocusQty, qtyDec)} @ ${fmtNum(legFocusPx, pxDec)}`,
                                 lock: true,
@@ -9396,10 +9810,6 @@
                             }));
                         }
                     }
-                    const focusSub = (legFocusSec > 0 && legFocusPx > 0)
-                        ? ` · ★ Leg ${legFocusSide} ${fmtNum(legFocusQty, qtyDec)} @ ${fmtNum(legFocusPx, pxDec)}`
-                        : '';
-                    this._showHistoryHighlightOverlay(item.symbol, `${item.type} ${fmtNum(item.lots, qtyDec)}${legsCount > 1 ? ` · ${legsCount} legs` : ''}${focusSub}`, brokerKey);
                     Promise.allSettled(shapeJobs).then(() => this.renderOrPatch(brokerKey, true));
                 };
 
