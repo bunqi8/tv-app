@@ -4260,6 +4260,12 @@
             const dU = String((le && le.description) || '').toUpperCase();
             const cr = Number((le && le.credit) || 0);
             const dr = Number((le && le.debit) || 0);
+            if (txU.includes('OPENING BALANCE') || dU === 'OPENING BALANCE' || txU === 'OPENING') {
+                return { id: 'opening_balance', label: 'Opening Balance' };
+            }
+            if (dU.includes('INTER EXCHANGE') || dU.includes('INTER-EXCHANGE') || dU.includes('INTER SEGMENT')) {
+                return { id: 'internal_transfer', label: 'Inter-Exch Transfer' };
+            }
             if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
                 return { id: 'funds_in', label: 'Funds Added' };
             }
@@ -4269,7 +4275,7 @@
             if (dU.includes('CDSL') || dU.includes('NSDL') || dU.includes('DP ') || dU.includes('DEMAT') || dU.includes('AMC') || dU.includes('PLEDGE') || txU === 'DP') {
                 return { id: 'dp_charges', label: 'DP / AMC' };
             }
-            if (dU.includes('BROKERAGE') || dU.includes('PENALTY') || dU.includes('SHORT MARGIN') || dU.includes('INTEREST') || dU.includes('DELAYED') || dU.includes('CHARGES') || dU.includes('GST') || dU.includes('SEBI') || dU.includes('STT') || dU.includes('CTT')) {
+            if (dU.includes('BROKERAGE') || dU.includes('PENALTY') || dU.includes('SHORT MARGIN') || dU.includes('INTEREST') || dU.includes('DELAYED') || dU.includes('CHARGES') || dU.includes('CALL & TRADE') || dU.includes('SQUARE-OFF') || dU.includes('SQUARE OFF') || /\bFEES?\b/.test(dU) || dU.includes('GST') || dU.includes('SEBI') || dU.includes('STT') || dU.includes('CTT')) {
                 return { id: 'charges_fees', label: 'Charges / Fees' };
             }
             if (txU === 'SJ' || txU === 'JV' || txU === 'M2M' || txU === 'MTM' || txU === 'BILL' || dU.includes('BILL') || dU.includes('SETTLEMENT') || dU.includes('MTM') || dU.includes('REALIS') || dU.includes('OBLIGATION') || dU.includes('NSE') || dU.includes('MCX') || dU.includes('BSE') || dU.includes('F&O') || dU.includes('CDS')) {
@@ -4300,7 +4306,7 @@
             });
 
             // Build dynamic category list across entries matching current date filter
-            const catOrder = ['funds_in', 'funds_out', 'settlement', 'dp_charges', 'charges_fees', 'other'];
+            const catOrder = ['funds_in', 'funds_out', 'internal_transfer', 'settlement', 'dp_charges', 'charges_fees', 'opening_balance', 'other'];
             const catMap = new Map();
             for (const le of (dateBaseEntries.length ? dateBaseEntries : allEntries)) {
                 const cat = this.classifyLedgerEntry(le);
