@@ -128,11 +128,30 @@
         return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     }
 
-    function currentFyKeyIst() {
+    function currentFyStartYearIst() {
         const d = new Date(Date.now() + 19800000);
         const y = d.getUTCFullYear();
         const m = d.getUTCMonth() + 1;
-        return m >= 4 ? `FY${y}-${y + 1}` : `FY${y - 1}-${y}`;
+        return m >= 4 ? y : (y - 1);
+    }
+
+    function currentFyKeyIst() {
+        const y = currentFyStartYearIst();
+        return `FY${y}-${y + 1}`;
+    }
+
+    function fyBoundsForStartYear(startYear) {
+        return {
+            fyKey: `FY${startYear}-${startYear + 1}`,
+            fromDate: `${startYear}-04-01`,
+            toDate: `${startYear + 1}-03-31`
+        };
+    }
+
+    function shiftIstDateStr(dateStr, deltaDays) {
+        if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return '';
+        const ms = Date.parse(`${dateStr}T00:00:00Z`) + (deltaDays * 86400000);
+        return new Date(ms).toISOString().slice(0, 10);
     }
 
     // Official fyers-web-sdk-v3 key mappers (We, Ke, Je) & status remap ($e)
@@ -490,6 +509,9 @@
                     pageSize: 100,
                     loading: false,
                     loadedOnce: false,
+                    priorFyLoaded: false,
+                    fullHistoryComplete: false,
+                    syncProgress: '',
                     hasMoreTrades: false,
                     hasMoreOrders: false,
                     error: ''
@@ -527,7 +549,15 @@
             this._eagerHistoryPromise = null;
             this._profileSavedAt = 0;
             this._holdingsSavedAt = 0;
-            this._historySyncMeta = { fullFySyncedAt: 0, fyKey: '', lastIncrementalDate: '', historySyncedAt: 0 };
+            this._historySyncMeta = {
+                fullFySyncedAt: 0,
+                fyKey: '',
+                lastIncrementalDate: '',
+                historySyncedAt: 0,
+                completedFys: [],
+                fyCounts: {},
+                fullHistoryComplete: false
+            };
         }
 
         // ------------------ Persistent Local Cache (IndexedDB) ------------------
@@ -668,12 +698,21 @@
                 if (this.state.historyTrades.length || this.state.historyOrders.length || histRec.fullFySyncedAt) {
                     this.state.historyMeta.loadedOnce = true;
                 }
+                const compFys = Array.isArray(histRec.completedFys) ? histRec.completedFys : [];
+                const fullDone = Boolean(histRec.fullHistoryComplete && histRec.fyKey === fyNow);
                 this._historySyncMeta = {
                     fullFySyncedAt: (histRec.fyKey === fyNow) ? Number(histRec.fullFySyncedAt || 0) : 0,
                     fyKey: histRec.fyKey || fyNow,
                     lastIncrementalDate: String(histRec.lastIncrementalDate || ''),
-                    historySyncedAt: Number(histRec.historySyncedAt || 0)
+                    historySyncedAt: Number(histRec.historySyncedAt || 0),
+                    completedFys: compFys,
+                    fyCounts: (histRec.fyCounts && typeof histRec.fyCounts === 'object') ? { ...histRec.fyCounts } : {},
+                    fullHistoryComplete: fullDone
                 };
+                if (fullDone || compFys.length > 1) {
+                    this.state.historyMeta.priorFyLoaded = true;
+                    this.state.historyMeta.fullHistoryComplete = fullDone;
+                }
             }
 
             if (restored) {
@@ -716,7 +755,10 @@
                 fyKey: this._historySyncMeta.fyKey || currentFyKeyIst(),
                 fullFySyncedAt: this._historySyncMeta.fullFySyncedAt || 0,
                 lastIncrementalDate: this._historySyncMeta.lastIncrementalDate || '',
-                historySyncedAt: this._historySyncMeta.historySyncedAt || Date.now()
+                historySyncedAt: this._historySyncMeta.historySyncedAt || Date.now(),
+                completedFys: Array.isArray(this._historySyncMeta.completedFys) ? this._historySyncMeta.completedFys : [],
+                fyCounts: this._historySyncMeta.fyCounts || {},
+                fullHistoryComplete: Boolean(this._historySyncMeta.fullHistoryComplete)
             }).catch(() => {});
         }
 
@@ -1394,9 +1436,74 @@
             }
         }
 
+        async _callHistoryWithRetry(fn, params, accountKey, maxTransientRetries = 8) {
+            let errAttempt = 0;
+            let rlWaits = 0;
+            while (true) {
+                if (this._getCacheKey() !== accountKey) {
+                    return { s: 'error', aborted: true, message: 'Account changed' };
+                }
+                const res = await fn(params);
+                if (res && res.s === 'ok') return res;
+                const code = Number((res && res.code) || 0);
+                if (code === -15 || code === -16) {
+                    return res || { s: 'error', code: -15, message: 'Session token expired' };
+                }
+                if (res && res.rateLimited) {
+                    rlWaits++;
+                    if (rlWaits > 24) return res;
+                    const waitMs = Math.min(20000, Math.max(1050, Number(res.retryAfterMs || 1200) + 150));
+                    await new Promise((r) => setTimeout(r, waitMs));
+                    continue;
+                }
+                if (errAttempt >= maxTransientRetries) {
+                    return res || { s: 'error', code: -1, message: 'History API failed after retries' };
+                }
+                errAttempt++;
+                const backoffMs = Math.min(8000, 600 * Math.pow(2, errAttempt - 1));
+                await new Promise((r) => setTimeout(r, backoffMs));
+            }
+        }
+
+        async _paginateHistoryWindow({ fromDate = '', toDate = '', pageSize = 100, maxPages = 50, accountKey }) {
+            let totalRows = 0;
+            let lastErr = '';
+            const paginateEndpoint = async (fn) => {
+                let page = 1;
+                while (page <= maxPages) {
+                    const res = await this._callHistoryWithRetry(fn, {
+                        fromDate,
+                        toDate,
+                        pageNo: page,
+                        pageSize,
+                        merge: true
+                    }, accountKey);
+                    if (!res || res.s !== 'ok') {
+                        lastErr = (res && res.message) || lastErr || 'Failed to load history page';
+                        return false;
+                    }
+                    const len = Array.isArray(res.data) ? res.data.length : 0;
+                    totalRows += len;
+                    if (len < pageSize) return true;
+                    page++;
+                    await new Promise((r) => setTimeout(r, 260));
+                }
+                return true;
+            };
+            const tradesOk = await paginateEndpoint((o) => this.fetchTradeHistory(o));
+            const ordersOk = await paginateEndpoint((o) => this.fetchOrderHistory(o));
+            return {
+                complete: Boolean(tradesOk && ordersOk),
+                tradesOk,
+                ordersOk,
+                rowCount: totalRows,
+                error: lastErr
+            };
+        }
+
         /**
-         * Eagerly paginate ALL current financial-year historical trades & orders into IndexedDB
-         * on first load, and only perform tiny incremental today-range syncs on subsequent loads.
+         * Downloads ALL historical financial years on initial boot (retrying any transient/429 failure until
+         * clean completion), caches permanently in IndexedDB, and performs tiny incremental syncs thereafter.
          */
         async syncAllHistoricalReports(opts = {}) {
             const active = this.api.getActiveAccount();
@@ -1407,60 +1514,159 @@
 
             const accountKey = this._getCacheKey(active);
             const todayIst = todayIstKey();
+            const curFyStart = currentFyStartYearIst();
             const fyNow = currentFyKeyIst();
             const sm = this._historySyncMeta || {};
-            const alreadyComplete = Boolean(sm.fullFySyncedAt && sm.fyKey === fyNow);
-            if (!opts.force && alreadyComplete && sm.lastIncrementalDate === todayIst && sm.historySyncedAt && (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS) {
+            const completedSet = new Set(Array.isArray(sm.completedFys) ? sm.completedFys : []);
+            const fyCounts = { ...(sm.fyCounts || {}) };
+            const isAlreadyFull = Boolean(sm.fullHistoryComplete && sm.fyKey === fyNow && !opts.forceFull);
+
+            if (!opts.force && isAlreadyFull && sm.lastIncrementalDate === todayIst && sm.historySyncedAt && (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS) {
                 return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
             }
 
             this._eagerHistoryPromise = (async () => {
                 this.state.historyMeta.loading = true;
                 this.state.historyMeta.error = '';
+                this.state.historyMeta.syncProgress = isAlreadyFull ? 'Syncing recent trades…' : `Syncing ${fyNow}…`;
                 this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
                 try {
-                    const pageSize = 100;
-                    const maxPages = 20;
-                    const fromInc = alreadyComplete && sm.lastIncrementalDate ? sm.lastIncrementalDate : '';
-                    const toInc = alreadyComplete ? todayIst : '';
+                    const fyStartFloor = `${curFyStart}-04-01`;
+                    let curOk = false;
 
-                    const paginate = async (fn) => {
-                        let page = 1;
-                        let complete = true;
-                        while (page <= (alreadyComplete ? 3 : maxPages)) {
-                            if (this._getCacheKey() !== accountKey) { complete = false; break; }
-                            let res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
-                            if (res && res.rateLimited) {
-                                const waitMs = Math.min(2500, Math.max(1050, Number(res.retryAfterMs || 1100)));
-                                await new Promise((r) => setTimeout(r, waitMs));
-                                if (this._getCacheKey() !== accountKey) { complete = false; break; }
-                                res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
-                            }
-                            if (!res || res.s !== 'ok') { complete = false; break; }
-                            const len = Array.isArray(res.data) ? res.data.length : 0;
-                            if (len < pageSize) break;
-                            page++;
-                            await new Promise((r) => setTimeout(r, 320));
+                    if (isAlreadyFull) {
+                        const incDate = sm.lastIncrementalDate || todayIst;
+                        const fromInc = (incDate && incDate >= fyStartFloor) ? incDate : fyStartFloor;
+                        const incRes = await this._paginateHistoryWindow({
+                            fromDate: fromInc,
+                            toDate: todayIst,
+                            pageSize: 100,
+                            maxPages: 15,
+                            accountKey
+                        });
+                        curOk = incRes.complete;
+                        if (!incRes.complete && incRes.error) {
+                            this.state.historyMeta.error = incRes.error;
                         }
-                        return complete;
-                    };
+                        if (curOk) {
+                            this._historySyncMeta = {
+                                ...this._historySyncMeta,
+                                fyKey: fyNow,
+                                fullFySyncedAt: sm.fullFySyncedAt || Date.now(),
+                                lastIncrementalDate: todayIst,
+                                historySyncedAt: Date.now(),
+                                completedFys: Array.from(completedSet),
+                                fyCounts,
+                                fullHistoryComplete: true
+                            };
+                            this.state.historyMeta.loadedOnce = true;
+                            this.state.historyMeta.priorFyLoaded = true;
+                            this.state.historyMeta.fullHistoryComplete = true;
+                            this._saveHistoryCache();
+                        }
+                        return { success: curOk, trades: this.state.historyTrades, orders: this.state.historyOrders };
+                    }
 
-                    const tradesOk = await paginate((o) => this.fetchTradeHistory(o));
-                    const ordersOk = await paginate((o) => this.fetchOrderHistory(o));
-
-                    if (tradesOk || ordersOk) {
+                    // Initial cold boot or incomplete earlier backfill:
+                    // Step 1: Ensure current FY is complete cleanly
+                    const curDone = completedSet.has(fyNow) && !opts.forceFull;
+                    const curFromInc = curDone && sm.lastIncrementalDate
+                        ? (sm.lastIncrementalDate >= fyStartFloor ? sm.lastIncrementalDate : fyStartFloor)
+                        : '';
+                    const curToInc = curDone ? todayIst : '';
+                    const curWin = await this._paginateHistoryWindow({
+                        fromDate: curFromInc,
+                        toDate: curToInc,
+                        pageSize: 100,
+                        maxPages: 50,
+                        accountKey
+                    });
+                    curOk = curWin.complete;
+                    if (curWin.complete) {
+                        completedSet.add(fyNow);
+                        fyCounts[fyNow] = Number(fyCounts[fyNow] || 0) + curWin.rowCount;
                         this._historySyncMeta = {
-                            fullFySyncedAt: (alreadyComplete || (tradesOk && ordersOk)) ? (sm.fullFySyncedAt || Date.now()) : 0,
+                            fullFySyncedAt: Date.now(),
                             fyKey: fyNow,
                             lastIncrementalDate: todayIst,
-                            historySyncedAt: Date.now()
+                            historySyncedAt: Date.now(),
+                            completedFys: Array.from(completedSet),
+                            fyCounts,
+                            fullHistoryComplete: false
                         };
                         this.state.historyMeta.loadedOnce = true;
                         this._saveHistoryCache();
+                        this._emit('fyers_history_updated', {
+                            historyTrades: this.state.historyTrades,
+                            historyOrders: this.state.historyOrders,
+                            historyMeta: { ...this.state.historyMeta }
+                        });
+                    } else if (curWin.error) {
+                        this.state.historyMeta.error = curWin.error;
                     }
-                    return { success: Boolean(tradesOk || ordersOk), trades: this.state.historyTrades, orders: this.state.historyOrders };
+
+                    // Step 2: Backfill prior FYs sequentially back to 2016 or 2 consecutive completely empty FYs
+                    let allBackfillOk = curOk;
+                    if (curOk && opts.includeBackfill !== false) {
+                        let emptyStreak = 0;
+                        const minYear = Math.max(2016, curFyStart - 10);
+                        for (let yr = curFyStart - 1; yr >= minYear; yr--) {
+                            if (this._getCacheKey() !== accountKey) { allBackfillOk = false; break; }
+                            const b = fyBoundsForStartYear(yr);
+                            if (completedSet.has(b.fyKey) && !opts.forceFull) {
+                                const cachedCnt = Number(fyCounts[b.fyKey] || 0);
+                                emptyStreak = cachedCnt === 0 ? (emptyStreak + 1) : 0;
+                                if (emptyStreak >= 2) break;
+                                continue;
+                            }
+                            this.state.historyMeta.syncProgress = `Backfilling ${b.fyKey}…`;
+                            this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+
+                            const prevWin = await this._paginateHistoryWindow({
+                                fromDate: b.fromDate,
+                                toDate: b.toDate,
+                                pageSize: 100,
+                                maxPages: 50,
+                                accountKey
+                            });
+                            if (!prevWin.complete) {
+                                allBackfillOk = false;
+                                if (prevWin.error) this.state.historyMeta.error = prevWin.error;
+                                break;
+                            }
+                            completedSet.add(b.fyKey);
+                            fyCounts[b.fyKey] = prevWin.rowCount;
+                            this._historySyncMeta = {
+                                ...this._historySyncMeta,
+                                completedFys: Array.from(completedSet),
+                                fyCounts
+                            };
+                            this.state.historyMeta.priorFyLoaded = true;
+                            this._saveHistoryCache();
+                            if (prevWin.rowCount > 0) {
+                                emptyStreak = 0;
+                                this._emit('fyers_history_updated', {
+                                    historyTrades: this.state.historyTrades,
+                                    historyOrders: this.state.historyOrders,
+                                    historyMeta: { ...this.state.historyMeta }
+                                });
+                            } else {
+                                emptyStreak++;
+                                if (emptyStreak >= 2) break;
+                            }
+                        }
+                    }
+
+                    if (allBackfillOk) {
+                        this._historySyncMeta.fullHistoryComplete = true;
+                        this.state.historyMeta.priorFyLoaded = true;
+                        this.state.historyMeta.fullHistoryComplete = true;
+                        this._saveHistoryCache();
+                    }
+                    return { success: curOk, fullHistoryComplete: Boolean(allBackfillOk), trades: this.state.historyTrades, orders: this.state.historyOrders };
                 } finally {
                     this.state.historyMeta.loading = false;
+                    this.state.historyMeta.syncProgress = '';
                     this._eagerHistoryPromise = null;
                     this._emit('fyers_history_updated', {
                         historyTrades: this.state.historyTrades,
@@ -1473,61 +1679,11 @@
         }
 
         async loadPriorFyHistory() {
-            const active = this.api.getActiveAccount();
-            if (!active || !this.hasApiAccessToken(active)) {
-                return { success: false, error: 'FYERS API access token required' };
-            }
-            if (this._eagerHistoryPromise) return await this._eagerHistoryPromise;
-            const d = new Date(Date.now() + 19800000);
-            const curFyStartYear = (d.getUTCMonth() + 1) >= 4 ? d.getUTCFullYear() : (d.getUTCFullYear() - 1);
-            const prevYear = curFyStartYear - 1;
-            const fromDate = `${prevYear}-04-01`;
-            const toDate = `${curFyStartYear}-03-31`;
-            const accountKey = this._getCacheKey(active);
-
-            this._eagerHistoryPromise = (async () => {
-                this.state.historyMeta.loading = true;
-                this.state.historyMeta.error = '';
-                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
-                try {
-                    const pageSize = 100;
-                    const maxPages = 20;
-                    const paginate = async (fn) => {
-                        let page = 1;
-                        let complete = true;
-                        while (page <= maxPages) {
-                            if (this._getCacheKey() !== accountKey) { complete = false; break; }
-                            let res = await fn({ fromDate, toDate, pageNo: page, pageSize, merge: true });
-                            if (res && res.rateLimited) {
-                                const waitMs = Math.min(2500, Math.max(1050, Number(res.retryAfterMs || 1100)));
-                                await new Promise((r) => setTimeout(r, waitMs));
-                                if (this._getCacheKey() !== accountKey) { complete = false; break; }
-                                res = await fn({ fromDate, toDate, pageNo: page, pageSize, merge: true });
-                            }
-                            if (!res || res.s !== 'ok') { complete = false; break; }
-                            const len = Array.isArray(res.data) ? res.data.length : 0;
-                            if (len < pageSize) break;
-                            page++;
-                            await new Promise((r) => setTimeout(r, 320));
-                        }
-                        return complete;
-                    };
-                    const tOk = await paginate((o) => this.fetchTradeHistory(o));
-                    const oOk = await paginate((o) => this.fetchOrderHistory(o));
-                    this.state.historyMeta.priorFyLoaded = Boolean(tOk || oOk);
-                    this._saveHistoryCache();
-                    return { success: Boolean(tOk || oOk), fromDate, toDate };
-                } finally {
-                    this.state.historyMeta.loading = false;
-                    this._eagerHistoryPromise = null;
-                    this._emit('fyers_history_updated', {
-                        historyTrades: this.state.historyTrades,
-                        historyOrders: this.state.historyOrders,
-                        historyMeta: { ...this.state.historyMeta }
-                    });
-                }
-            })();
-            return await this._eagerHistoryPromise;
+            return await this.syncAllHistoricalReports({
+                force: true,
+                forceFull: !Boolean(this._historySyncMeta && this._historySyncMeta.fullHistoryComplete),
+                includeBackfill: true
+            });
         }
 
         async refreshAccountSnapshot(opts = {}) {
@@ -1946,7 +2102,15 @@
                 this._wsFatalAuthError = false;
                 this._profileSavedAt = 0;
                 this._holdingsSavedAt = 0;
-                this._historySyncMeta = { fullFySyncedAt: 0, fyKey: '', lastIncrementalDate: '', historySyncedAt: 0 };
+                this._historySyncMeta = {
+                    fullFySyncedAt: 0,
+                    fyKey: '',
+                    lastIncrementalDate: '',
+                    historySyncedAt: 0,
+                    completedFys: [],
+                    fyCounts: {},
+                    fullHistoryComplete: false
+                };
                 if (this._eagerHistoryTimer) {
                     clearTimeout(this._eagerHistoryTimer);
                     this._eagerHistoryTimer = null;
@@ -1963,7 +2127,7 @@
                     holdings: [],
                     historyTrades: [],
                     historyOrders: [],
-                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, hasMoreTrades: false, hasMoreOrders: false, error: '' },
+                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, priorFyLoaded: false, fullHistoryComplete: false, syncProgress: '', hasMoreTrades: false, hasMoreOrders: false, error: '' },
                     holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                     positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
                     lastUpdatedMs: 0,
@@ -2196,12 +2360,14 @@
                         const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${orderGroups.size}`);
                         let g = orderGroups.get(oid);
                         if (!g) {
-                            g = { oid, side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(), buyTurn: 0, sellTurn: 0, ref: lg };
+                            g = { oid, side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(), buyTurn: 0, sellTurn: 0, orderWeight: 0, ref: lg };
                             orderGroups.set(oid, g);
                         }
                         const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
                         const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
                         const tv = Number(lg.tradeValue || 0) || (q * p);
+                        const w = lg._chargeWeight != null ? Number(lg._chargeWeight) : 1;
+                        g.orderWeight = lg._chargeWeight != null ? (g.orderWeight + w) : 1;
                         if (g.side === 'BUY') g.buyTurn += tv;
                         else g.sellTurn += tv;
                     }
@@ -2211,19 +2377,36 @@
                         turnover: 0, buyTurnover: 0, sellTurnover: 0,
                         brokerage: 0, transaction: 0, stt: 0, stamp: 0, sebi: 0, ipft: 0, gst: 0, total: 0
                     };
+                    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
                     for (const g of orderGroups.values()) {
                         const ref = g.ref || {};
-                        const brk = computeFyersBrokerage({
+                        const ordW = Math.min(1, Math.max(0.0001, g.orderWeight || 1));
+                        const isSplitOrder = ordW < 0.9999;
+                        const fullBrk = computeFyersBrokerage({
                             symbol: campaign.symbol || ref.symbol || '',
                             exchange: ref.exchange || campaign.exchange || 0,
                             segment: ref.segment || campaign.segment || 0,
                             productType: ref.productType || campaign.productType || '',
-                            buyTurnover: g.buyTurn,
-                            sellTurnover: g.sellTurn,
+                            buyTurnover: isSplitOrder ? (g.buyTurn / ordW) : g.buyTurn,
+                            sellTurnover: isSplitOrder ? (g.sellTurn / ordW) : g.sellTurn,
                             buyOrderCount: g.buyTurn > 0 ? 1 : 0,
                             sellOrderCount: g.sellTurn > 0 ? 1 : 0,
                             plan
                         });
+                        const brk = isSplitOrder ? {
+                            ...fullBrk,
+                            turnover: r2(fullBrk.turnover * ordW),
+                            buyTurnover: r2(fullBrk.buyTurnover * ordW),
+                            sellTurnover: r2(fullBrk.sellTurnover * ordW),
+                            brokerage: r2(fullBrk.brokerage * ordW),
+                            transaction: r2(fullBrk.transaction * ordW),
+                            stt: r2(fullBrk.stt * ordW),
+                            stamp: r2(fullBrk.stamp * ordW),
+                            sebi: r2(fullBrk.sebi * ordW),
+                            ipft: r2(fullBrk.ipft * ordW),
+                            gst: r2(fullBrk.gst * ordW),
+                            total: r2(fullBrk.total * ordW)
+                        } : fullBrk;
                         perOrderMap.set(g.oid, brk);
                         if (!sum.profileKey) {
                             sum.profileKey = brk.profileKey;
@@ -2241,7 +2424,6 @@
                         sum.gst += brk.gst;
                         sum.total += brk.total;
                     }
-                    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
                     for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
                         sum[k] = r2(sum[k]);
                     }

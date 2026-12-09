@@ -181,6 +181,7 @@
 
     function buildZeroToZeroCampaigns(deals, opts = {}) {
         if (!Array.isArray(deals) || !deals.length) return [];
+        const reversalMode = (opts && opts.reversalMode === 'split_at_zero') ? 'split_at_zero' : 'keep_flip';
 
         const normProdBucket = (rawProd, symbol) => {
             const p = String(rawProd || '').toUpperCase().trim();
@@ -320,6 +321,7 @@
                     isPriorWindowExit,
                     isCrossProductConverted: isCrossProductMerged,
                     hasReversalFlip: c.hasFlippedSide,
+                    hasSplitReversal: Boolean(c.hasSplitReversal),
                     open_price: avgOpen,
                     close_price: statusKind === 'closed' ? avgClose : (isExpiredContract && isOption && c.netQty > 1e-8 ? 0 : (exitQty > 1e-8 ? avgClose : 0)),
                     tp: 0,
@@ -339,31 +341,26 @@
                 });
             };
 
-            for (const d of fills) {
-                const side = String(d.type || (Number(d.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
-                const fm = inferFillMetrics(d);
-                if (!(fm.qty > 0)) continue;
+            const openFreshCampaign = (d, hasSplitFlag = false) => ({
+                symbol: String(d.symbol || '—'),
+                productType: String(d.productType || d.product_type || ''),
+                initialSide: String(d.type || (Number(d.side) === 1 ? 'BUY' : 'SELL')).toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                netQty: 0,
+                buyQty: 0,
+                sellQty: 0,
+                buyVal: 0,
+                sellVal: 0,
+                buyPriceQtySum: 0,
+                sellPriceQtySum: 0,
+                peakQty: 0,
+                entryFillCount: 0,
+                hasFlippedSide: false,
+                hasSplitReversal: hasSplitFlag,
+                orderIds: new Set(),
+                legs: []
+            });
 
-                if (!cur) {
-                    cur = {
-                        symbol: String(d.symbol || '—'),
-                        productType: String(d.productType || d.product_type || ''),
-                        initialSide: side === 'SELL' ? 'SELL' : 'BUY',
-                        netQty: 0,
-                        buyQty: 0,
-                        sellQty: 0,
-                        buyVal: 0,
-                        sellVal: 0,
-                        buyPriceQtySum: 0,
-                        sellPriceQtySum: 0,
-                        peakQty: 0,
-                        entryFillCount: 0,
-                        hasFlippedSide: false,
-                        orderIds: new Set(),
-                        legs: []
-                    };
-                }
-
+            const pushFillToCur = (d, fm, side) => {
                 const signedDelta = side === 'SELL' ? -fm.qty : fm.qty;
                 const prevNet = cur.netQty;
                 cur.netQty = roundLots(cur.netQty + signedDelta);
@@ -384,11 +381,59 @@
                 const oId = String(d.orderNumber || d.order || d.ticket || '');
                 if (oId) cur.orderIds.add(oId);
                 cur.legs.push(d);
-
                 if (Math.abs(cur.netQty) <= 1e-8) {
                     finalizeCampaign(cur, 'closed');
                     cur = null;
                 }
+            };
+
+            for (const d of fills) {
+                const side = String(d.type || (Number(d.side) === 1 ? 'BUY' : 'SELL')).toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+                const fm = inferFillMetrics(d);
+                if (!(fm.qty > 0)) continue;
+
+                const signedDelta = side === 'SELL' ? -fm.qty : fm.qty;
+                const crossesZero = cur && ((cur.netQty > 1e-8 && (cur.netQty + signedDelta) < -1e-8) || (cur.netQty < -1e-8 && (cur.netQty + signedDelta) > 1e-8));
+
+                if (crossesZero && reversalMode === 'split_at_zero') {
+                    const closeQty = roundLots(Math.abs(cur.netQty));
+                    const openQty = roundLots(fm.qty - closeQty);
+                    const closeRatio = fm.qty > 0 ? (closeQty / fm.qty) : 0;
+                    const openRatio = Math.max(0, 1 - closeRatio);
+
+                    const closeLeg = {
+                        ...d,
+                        tradedQty: closeQty,
+                        lots: closeQty,
+                        volume: closeQty,
+                        tradeValue: Math.round(fm.effVal * closeRatio * 100) / 100,
+                        _chargeWeight: closeRatio,
+                        _splitReversal: true,
+                        _splitRole: 'close',
+                        _origQty: fm.qty
+                    };
+                    const openLeg = {
+                        ...d,
+                        tradedQty: openQty,
+                        lots: openQty,
+                        volume: openQty,
+                        tradeValue: Math.round(fm.effVal * openRatio * 100) / 100,
+                        _chargeWeight: openRatio,
+                        _splitReversal: true,
+                        _splitRole: 'open',
+                        _origQty: fm.qty
+                    };
+                    cur.hasSplitReversal = true;
+                    pushFillToCur(closeLeg, { qty: closeQty, price: fm.price, unitMult: fm.unitMult, effVal: fm.effVal * closeRatio }, side);
+                    cur = openFreshCampaign(openLeg, true);
+                    pushFillToCur(openLeg, { qty: openQty, price: fm.price, unitMult: fm.unitMult, effVal: fm.effVal * openRatio }, side);
+                    continue;
+                }
+
+                if (!cur) {
+                    cur = openFreshCampaign(d, false);
+                }
+                pushFillToCur(d, fm, side);
             }
 
             if (cur) {
