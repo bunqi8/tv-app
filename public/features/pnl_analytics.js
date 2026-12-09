@@ -1,0 +1,693 @@
+/**
+ * Unified P&L Analytics & Deep Order Breakdown Explorer (MT5 · FYERS · Paper)
+ * Lazy-loaded strictly post-chart init to keep boot critical path zero-impact.
+ */
+(function (global) {
+    'use strict';
+
+    function escHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function fmtNum(v, dec = 2) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '0.00';
+        return n.toLocaleString('en-IN', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    }
+
+    function fmtSigned(v, sym = '₹', dec = 2) {
+        const n = Number(v || 0);
+        if (!Number.isFinite(n) || Math.abs(n) < 0.0005) return `${sym}0.00`;
+        const sign = n > 0 ? '+' : '-';
+        return `${sign}${sym}${fmtNum(Math.abs(n), dec)}`;
+    }
+
+    function toMs(raw) {
+        const n = Number(raw || 0);
+        if (!(n > 0)) return 0;
+        return n > 1e11 ? n : n * 1000;
+    }
+
+    function getTzDateParts(ms, tzMode, serverOffSec = 0) {
+        let adjMs = ms;
+        if (tzMode === 'ist') adjMs = ms + 19800000;
+        else if (tzMode === 'server') adjMs = ms + (Number(serverOffSec || 0) * 1000);
+        const d = new Date(adjMs);
+        return {
+            year: d.getUTCFullYear(),
+            month: d.getUTCMonth() + 1,
+            day: d.getUTCDate(),
+            dow: d.getUTCDay(), // 0 Sun .. 6 Sat
+            isoDate: d.toISOString().slice(0, 10)
+        };
+    }
+
+    const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    function getPeriodMeta(ms, granularity, tzMode, serverOffSec) {
+        const p = getTzDateParts(ms, tzMode, serverOffSec);
+        if (granularity === 'day') {
+            return {
+                key: p.isoDate,
+                label: `${String(p.day).padStart(2, '0')} ${MONTHS_SHORT[p.month - 1]} ${p.year}`,
+                shortLabel: `${p.day} ${MONTHS_SHORT[p.month - 1]}`,
+                sortVal: Date.parse(p.isoDate)
+            };
+        }
+        if (granularity === 'week') {
+            const diffToMon = (p.dow + 6) % 7;
+            const monMs = Date.UTC(p.year, p.month - 1, p.day) - (diffToMon * 86400000);
+            const sunMs = monMs + (6 * 86400000);
+            const md = new Date(monMs);
+            const sd = new Date(sunMs);
+            const mIso = md.toISOString().slice(0, 10);
+            const mLbl = `${md.getUTCDate()} ${MONTHS_SHORT[md.getUTCMonth()]}`;
+            const sLbl = `${sd.getUTCDate()} ${MONTHS_SHORT[sd.getUTCMonth()]}`;
+            return {
+                key: `W:${mIso}`,
+                label: `${mLbl} – ${sLbl} ${md.getUTCFullYear()}`,
+                shortLabel: mLbl,
+                sortVal: monMs
+            };
+        }
+        if (granularity === 'month') {
+            const ym = `${p.year}-${String(p.month).padStart(2, '0')}`;
+            return {
+                key: `M:${ym}`,
+                label: `${MONTHS_SHORT[p.month - 1]} ${p.year}`,
+                shortLabel: `${MONTHS_SHORT[p.month - 1]} ${String(p.year).slice(-2)}`,
+                sortVal: Date.UTC(p.year, p.month - 1, 1)
+            };
+        }
+        // year (Indian FY label if FYERS / IST context alongside calendar year)
+        const fyStart = p.month >= 4 ? p.year : (p.year - 1);
+        return {
+            key: `Y:${p.year}`,
+            label: `${p.year} (FY ${fyStart}-${String(fyStart + 1).slice(-2)})`,
+            shortLabel: String(p.year),
+            sortVal: Date.UTC(p.year, 0, 1)
+        };
+    }
+
+    function normalizeRowsForAnalytics(brokerKey, rows) {
+        const out = [];
+        for (let i = 0; i < (rows || []).length; i++) {
+            const r = rows[i];
+            if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
+            if (r.isOpenInventory || r.isPriorWindowExit) continue;
+            if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) continue;
+            const tMs = toMs(r.closeTime || r.lastFillTime || r.time || r.openTime || 0);
+            if (!(tMs > 0)) continue;
+            const net = Number(r.profit || 0);
+            const gross = Number(r.gross_profit != null ? r.gross_profit : net);
+            const charges = brokerKey === 'fyers'
+                ? Math.abs(Number(r.commission || 0))
+                : Math.abs(Number(r.commission || 0) + Number(r.swap || 0));
+            out.push({
+                idx: i,
+                row: r,
+                tMs,
+                net,
+                gross,
+                charges
+            });
+        }
+        return out;
+    }
+
+    function computeAggregate(items, granularity, tzMode, serverOffSec) {
+        const periodMap = new Map();
+        let totalNet = 0;
+        let totalGross = 0;
+        let totalCharges = 0;
+        let winCount = 0;
+        let lossCount = 0;
+        let winSum = 0;
+        let lossSum = 0;
+
+        const chron = items.slice().sort((a, b) => a.tMs - b.tMs);
+        let peakEq = 0;
+        let runEq = 0;
+        let maxDd = 0;
+        const equityPoints = [];
+
+        for (const it of chron) {
+            totalNet += it.net;
+            totalGross += it.gross;
+            totalCharges += it.charges;
+            if (it.net > 0) {
+                winCount++;
+                winSum += it.net;
+            } else if (it.net < 0) {
+                lossCount++;
+                lossSum += Math.abs(it.net);
+            }
+            runEq += it.net;
+            if (runEq > peakEq) peakEq = runEq;
+            const dd = peakEq - runEq;
+            if (dd > maxDd) maxDd = dd;
+            equityPoints.push({ tMs: it.tMs, eq: runEq, sym: it.row.symbol });
+
+            const pm = getPeriodMeta(it.tMs, granularity, tzMode, serverOffSec);
+            let b = periodMap.get(pm.key);
+            if (!b) {
+                b = {
+                    key: pm.key,
+                    label: pm.label,
+                    shortLabel: pm.shortLabel,
+                    sortVal: pm.sortVal,
+                    trades: [],
+                    net: 0,
+                    gross: 0,
+                    charges: 0,
+                    wins: 0,
+                    losses: 0,
+                    best: -Infinity,
+                    worst: Infinity
+                };
+                periodMap.set(pm.key, b);
+            }
+            b.trades.push(it.row);
+            b.net += it.net;
+            b.gross += it.gross;
+            b.charges += it.charges;
+            if (it.net > 0) b.wins++;
+            else if (it.net < 0) b.losses++;
+            if (it.net > b.best) b.best = it.net;
+            if (it.net < b.worst) b.worst = it.net;
+        }
+
+        const periodsAsc = Array.from(periodMap.values()).sort((a, b) => a.sortVal - b.sortVal);
+        const periodsDesc = periodsAsc.slice().reverse();
+        for (const b of periodsAsc) {
+            b.trades.sort((a, x) => toMs(x.closeTime || x.lastFillTime || x.time) - toMs(a.closeTime || a.lastFillTime || a.time));
+            if (b.best === -Infinity) b.best = 0;
+            if (b.worst === Infinity) b.worst = 0;
+        }
+
+        const totalTrades = chron.length;
+        const winRate = totalTrades > 0 ? (winCount / totalTrades) * 100 : 0;
+        const profitFactor = lossSum > 0 ? (winSum / lossSum) : (winSum > 0 ? Infinity : 0);
+        const avgWin = winCount > 0 ? (winSum / winCount) : 0;
+        const avgLoss = lossCount > 0 ? (-lossSum / lossCount) : 0;
+        let bestPeriod = null;
+        let worstPeriod = null;
+        for (const p of periodsAsc) {
+            if (!bestPeriod || p.net > bestPeriod.net) bestPeriod = p;
+            if (!worstPeriod || p.net < worstPeriod.net) worstPeriod = p;
+        }
+
+        return {
+            totalNet, totalGross, totalCharges, totalTrades,
+            winCount, lossCount, winRate, profitFactor, avgWin, avgLoss, maxDd,
+            bestPeriod, worstPeriod, periodsAsc, periodsDesc, equityPoints
+        };
+    }
+
+    function renderBarSvg(periodsAsc, selectedKey, sym, theme) {
+        if (!periodsAsc.length) {
+            return `<div style="height:150px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">No closed trades in this range</div>`;
+        }
+        const W = 540;
+        const H = 152;
+        const padL = 8;
+        const padR = 8;
+        const padT = 16;
+        const padB = 24;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        const shown = periodsAsc.slice(-36);
+        const maxAbs = Math.max(1, ...shown.map((b) => Math.abs(b.net)));
+        const zeroY = padT + (plotH / 2);
+        const slotW = plotW / shown.length;
+        const barW = Math.max(4, Math.min(28, slotW * 0.68));
+        const labelStep = Math.max(1, Math.ceil(shown.length / 7));
+
+        const barsSvg = shown.map((b, i) => {
+            const x = padL + (i * slotW) + ((slotW - barW) / 2);
+            const hPx = Math.max(3, Math.round((Math.abs(b.net) / maxAbs) * ((plotH / 2) - 4)));
+            const isPos = b.net >= 0;
+            const y = isPos ? (zeroY - hPx) : zeroY;
+            const col = isPos ? '#089981' : '#f23645';
+            const isSel = selectedKey && b.key === selectedKey;
+            const op = selectedKey ? (isSel ? '1' : '0.42') : '0.9';
+            const stroke = isSel ? `stroke="${theme.accent}" stroke-width="2"` : '';
+            const tip = `${b.label} · Net ${fmtSigned(b.net, sym)} | Gross ${fmtSigned(b.gross, sym)} | Charges -${sym}${fmtNum(b.charges)} | ${b.trades.length} trades`;
+            const lbl = (i % labelStep === 0 || i === shown.length - 1)
+                ? `<text x="${x + barW / 2}" y="${H - 6}" text-anchor="middle" fill="${theme.muted}" font-size="9">${escHtml(b.shortLabel)}</text>`
+                : '';
+            return `
+                <g class="tv-bp-pnl-bar" data-period-key="${escHtml(b.key)}" style="cursor:pointer;">
+                    <title>${escHtml(tip)}</title>
+                    <rect x="${(padL + i * slotW).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH}" fill="transparent"></rect>
+                    <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPx}" rx="2" fill="${col}" opacity="${op}" ${stroke}></rect>
+                    ${lbl}
+                </g>
+            `;
+        }).join('');
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:152px;display:block;overflow:visible;">
+                <line x1="${padL}" y1="${zeroY}" x2="${W - padR}" y2="${zeroY}" stroke="${theme.border}" stroke-dasharray="3,3" stroke-width="1"></line>
+                ${barsSvg}
+            </svg>
+        `;
+    }
+
+    function renderEquitySvg(equityPoints, sym, theme) {
+        if (!equityPoints.length) {
+            return `<div style="height:152px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">Equity curve appears after closed trades</div>`;
+        }
+        const W = 420;
+        const H = 152;
+        const padX = 10;
+        const padT = 18;
+        const padB = 20;
+        const plotW = W - padX * 2;
+        const plotH = H - padT - padB;
+        const pts = [{ eq: 0 }, ...equityPoints];
+        const minV = Math.min(0, ...pts.map((p) => p.eq));
+        const maxV = Math.max(0, ...pts.map((p) => p.eq));
+        const span = Math.max(1e-6, maxV - minV);
+        const yOf = (v) => padT + ((maxV - v) / span) * plotH;
+        const xOf = (i) => padX + (pts.length > 1 ? (i / (pts.length - 1)) * plotW : plotW / 2);
+
+        const coords = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.eq).toFixed(1)}`);
+        const zeroY = yOf(0);
+        const areaCoords = [`${xOf(0).toFixed(1)},${zeroY.toFixed(1)}`, ...coords, `${xOf(pts.length - 1).toFixed(1)},${zeroY.toFixed(1)}`].join(' ');
+        const endEq = pts[pts.length - 1].eq;
+        const lineCol = endEq >= 0 ? '#089981' : '#f23645';
+        const areaCol = endEq >= 0 ? 'rgba(8,153,129,0.16)' : 'rgba(242,54,69,0.16)';
+
+        return `
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:152px;display:block;">
+                <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${W - padX}" y2="${zeroY.toFixed(1)}" stroke="${theme.border}" stroke-dasharray="3,3" stroke-width="1"></line>
+                <polygon points="${areaCoords}" fill="${areaCol}"></polygon>
+                <polyline points="${coords.join(' ')}" fill="none" stroke="${lineCol}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
+                <circle cx="${xOf(pts.length - 1).toFixed(1)}" cy="${yOf(endEq).toFixed(1)}" r="3.5" fill="${lineCol}"></circle>
+                <text x="${padX + 2}" y="12" fill="${theme.muted}" font-size="9.5">Peak: ${escHtml(fmtSigned(maxV, sym))} · Low: ${escHtml(fmtSigned(minV, sym))}</text>
+            </svg>
+        `;
+    }
+
+    function buildOrderGroups(item, brokerKey, snap) {
+        const legs = Array.isArray(item.legs) && item.legs.length ? item.legs : [item];
+        const ordHist = (snap && (snap.historyOrders || snap.allOrders)) || [];
+        const ordMetaMap = new Map();
+        for (const o of ordHist) {
+            const k = String(o.id_fyers || o.id || '');
+            if (k) ordMetaMap.set(k, o);
+        }
+
+        const groups = new Map();
+        const plan = (window.FyersAPI && typeof window.FyersAPI.getRatePlan === 'function') ? window.FyersAPI.getRatePlan() : 'standard';
+        const hasCalc = brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.calculateBrokerage === 'function';
+
+        for (const lg of legs) {
+            const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${groups.size}`);
+            let g = groups.get(oid);
+            if (!g) {
+                const meta = ordMetaMap.get(oid) || null;
+                const s = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                g = {
+                    oid,
+                    side: s,
+                    meta,
+                    qty: 0,
+                    val: 0,
+                    weight: 0,
+                    charge: 0,
+                    time: Number(lg.time || lg.updatedAtMs || 0),
+                    ref: lg,
+                    fills: []
+                };
+                groups.set(oid, g);
+            }
+            const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+            const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
+            const v = Number(lg.tradeValue || 0) || (q * p);
+            g.qty += q;
+            g.val += v;
+            const w = lg._chargeWeight != null ? Number(lg._chargeWeight) : 1;
+            g.weight = lg._chargeWeight != null ? (g.weight + w) : 1;
+            g.charge += Number(lg._estCharge || 0);
+            g.fills.push(lg);
+        }
+
+        const list = [];
+        for (const g of groups.values()) {
+            const avgPx = g.qty > 0 ? (g.val / g.qty) : 0;
+            const ordW = Math.min(1, Math.max(0.0001, g.weight || 1));
+            let brk = null;
+            if (hasCalc) {
+                const fullTurn = ordW < 0.9999 ? (g.val / ordW) : g.val;
+                const rawBrk = window.FyersAPI.calculateBrokerage({
+                    symbol: item.symbol || g.ref.symbol || '',
+                    exchange: g.ref.exchange || item.exchange || 0,
+                    segment: g.ref.segment || item.segment || 0,
+                    productType: g.ref.productType || item.productType || '',
+                    buyTurnover: g.side === 'BUY' ? fullTurn : 0,
+                    sellTurnover: g.side === 'SELL' ? fullTurn : 0,
+                    buyOrderCount: g.side === 'BUY' ? 1 : 0,
+                    sellOrderCount: g.side === 'SELL' ? 1 : 0,
+                    plan
+                });
+                if (ordW < 0.9999 && rawBrk) {
+                    const r2 = (n) => Math.round((Number(n) || 0) * ordW * 100) / 100;
+                    brk = {
+                        ...rawBrk,
+                        turnover: r2(rawBrk.turnover),
+                        brokerage: r2(rawBrk.brokerage),
+                        transaction: r2(rawBrk.transaction),
+                        stt: r2(rawBrk.stt),
+                        stamp: r2(rawBrk.stamp),
+                        sebi: r2(rawBrk.sebi),
+                        ipft: r2(rawBrk.ipft),
+                        gst: r2(rawBrk.gst),
+                        total: r2(rawBrk.total)
+                    };
+                } else {
+                    brk = rawBrk;
+                }
+            }
+            list.push({
+                ...g,
+                avgPx,
+                brk,
+                effectiveCharge: brk ? brk.total : g.charge
+            });
+        }
+        return list;
+    }
+
+    function renderDetailInspectorHtml({ brokerKey, item, snap, theme, formatTime, fmtDur }) {
+        const sym = snap ? (snap.currencySym || '₹') : '₹';
+        const isFyers = brokerKey === 'fyers';
+        const pxDec = isFyers ? 2 : 3;
+        const qtyDec = isFyers ? 0 : 2;
+        const net = Number(item.profit || 0);
+        const gross = Number(item.gross_profit != null ? item.gross_profit : net);
+        const charges = isFyers ? Math.abs(Number(item.commission || 0)) : Math.abs(Number(item.commission || 0) + Number(item.swap || 0));
+        const netCol = net >= 0 ? '#089981' : '#f23645';
+        const brk = item.chargesBreakdown;
+        const orderGroups = buildOrderGroups(item, brokerKey, snap);
+        const legs = Array.isArray(item.legs) && item.legs.length ? item.legs : [item];
+        const qtyBase = Number(item.totalEntryQty || item.lots || 0);
+        const ptsBreakEven = qtyBase > 0 ? (charges / qtyBase) : 0;
+        const ptsCaptured = Number(item.open_price) > 0 && Number(item.close_price) > 0
+            ? ((String(item.type || '').toUpperCase() === 'SELL' ? (item.open_price - item.close_price) : (item.close_price - item.open_price)))
+            : 0;
+        const durStr = fmtDur ? fmtDur(item.durationMs) : '—';
+
+        // Also compute alternative Standard vs Prime comparison when on FYERS
+        let primeComp = null;
+        if (isFyers && brk && window.FyersAPI && typeof window.FyersAPI.calculateBrokerage === 'function') {
+            const altPlan = brk.plan === 'prime' ? 'standard' : 'prime';
+            let altTotal = 0;
+            for (const og of orderGroups) {
+                const rawAlt = window.FyersAPI.calculateBrokerage({
+                    symbol: item.symbol || '',
+                    exchange: og.ref.exchange || item.exchange || 0,
+                    segment: og.ref.segment || item.segment || 0,
+                    productType: og.ref.productType || item.productType || '',
+                    buyTurnover: og.side === 'BUY' ? og.val : 0,
+                    sellTurnover: og.side === 'SELL' ? og.val : 0,
+                    plan: altPlan
+                });
+                altTotal += rawAlt ? rawAlt.total : 0;
+            }
+            primeComp = { altPlan, altTotal: Math.round(altTotal * 100) / 100 };
+        }
+
+        const feeRowsHtml = brk ? `
+            <div style="padding:10px 12px;border:1px solid ${theme.border};border-radius:7px;background:${theme.subBg};">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                    <strong style="font-size:12px;">FYERS Calculator Itemized Breakdown (${escHtml(String(brk.plan || 'standard').toUpperCase())} · ₹${brk.capPerOrder || 20}/ord)</strong>
+                    ${primeComp ? `<span style="font-size:11px;color:${theme.muted};">${primeComp.altPlan.toUpperCase()} would be <strong>${sym}${fmtNum(primeComp.altTotal, 2)}</strong></span>` : ''}
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:6px;font-size:11px;">
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Turnover</div><strong>${sym}${fmtNum(brk.turnover, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Brokerage</div><strong>${sym}${fmtNum(brk.brokerage, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Transaction (Exch+CM)</div><strong>${sym}${fmtNum(brk.transaction, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">CTT / STT</div><strong>${sym}${fmtNum(brk.stt, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">GST (18%)</div><strong>${sym}${fmtNum(brk.gst, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">SEBI Charges</div><strong>${sym}${fmtNum(brk.sebi, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Stamp Duty</div><strong>${sym}${fmtNum(brk.stamp, 2)}</strong></div>
+                    ${brk.exchange === 'NSE' ? `<div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">NSE IPFT</div><strong>${sym}${fmtNum(brk.ipft, 2)}</strong></div>` : ''}
+                    <div style="padding:6px 8px;border-radius:5px;background:rgba(242,54,69,0.08);border:1px solid rgba(242,54,69,0.28);"><div style="color:#f23645;">Total Charges</div><strong style="color:#f23645;">-${sym}${fmtNum(brk.total, 2)}</strong></div>
+                    <div style="padding:6px 8px;border-radius:5px;background:${theme.bg};border:1px solid ${theme.border};"><div style="color:${theme.muted};">Break-Even Pts</div><strong>${sym}${fmtNum(ptsBreakEven, 2)}</strong></div>
+                </div>
+            </div>
+        ` : '';
+
+        return `
+            <div class="tv-bp-pnl-detail" style="margin-top:10px;border:1px solid ${theme.accent};border-radius:8px;background:${theme.bg};padding:12px 14px;display:flex;flex-direction:column;gap:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid ${theme.border};padding-bottom:8px;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <strong style="font-size:13.5px;">${escHtml(item.symbol || '—')}</strong>
+                        ${item.productType ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(item.productType)}</span>` : ''}
+                        <span class="tv-bp-pill" style="background:${item.type === 'BUY' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${item.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(item.type)} ${fmtNum(item.lots, qtyDec)}</span>
+                        <span style="font-size:12px;font-weight:700;color:${netCol};">Net ${fmtSigned(net, sym)}</span>
+                        <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                        <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">📈 View Campaign on Chart</button>
+                        <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">✕ Close</button>
+                    </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;font-size:11.5px;">
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Open Price</div><strong>${item.open_price > 0 ? `${sym}${fmtNum(item.open_price, pxDec)}` : '—'}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Close Price</div><strong>${item.close_price > 0 ? `${sym}${fmtNum(item.close_price, pxDec)}` : (item.isExpiredContract ? '₹0 (Expired)' : '—')}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Points Captured</div><strong style="color:${ptsCaptured >= 0 ? '#089981' : '#f23645'};">${ptsCaptured !== 0 ? fmtSigned(ptsCaptured, '', 2) : '—'}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Orders / Fills</div><strong>${orderGroups.length} orders · ${legs.length} fills</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Entry Time</div><strong>${escHtml(formatTime(item.openTime, legs[0]))}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Exit Time</div><strong>${escHtml(formatTime(item.closeTime || item.lastFillTime || item.time, legs[legs.length - 1]))}</strong></div>
+                </div>
+
+                ${feeRowsHtml}
+
+                <div>
+                    <div style="font-size:11.5px;font-weight:700;margin-bottom:5px;color:${theme.text};">Order-by-Order Breakdown (${orderGroups.length})</div>
+                    <div style="overflow-x:auto;border:1px solid ${theme.border};border-radius:6px;">
+                        <table class="tv-bp-table" style="font-size:11px;">
+                            <thead><tr>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Order #</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Side / Type</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Qty</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Avg Price</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Turnover</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Order Fee</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Source / Time</th>
+                            </tr></thead>
+                            <tbody>
+                                ${orderGroups.map((og) => {
+                                    const m = og.meta;
+                                    const ordTypeLbl = m ? `${og.side} (${m.orderType || ''})` : og.side;
+                                    const srcLbl = m && m.ordSource ? m.ordSource : '';
+                                    const brkTip = og.brk ? `Brok ${sym}${fmtNum(og.brk.brokerage)} | Txn ${sym}${fmtNum(og.brk.transaction)} | STT ${sym}${fmtNum(og.brk.stt)} | GST ${sym}${fmtNum(og.brk.gst)} | SEBI ${sym}${fmtNum(og.brk.sebi)} | Stamp ${sym}${fmtNum(og.brk.stamp)}` : '';
+                                    return `
+                                        <tr>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};"><strong>#${escHtml(og.oid)}</strong>${og.fills.length > 1 ? ` <span style="color:${theme.muted};">(${og.fills.length} fills)</span>` : ''}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${og.side === 'BUY' ? '#089981' : '#f23645'};">${escHtml(ordTypeLbl)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(og.qty, qtyDec)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.avgPx, pxDec)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(og.val, 2)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;" title="${escHtml(brkTip)}">${og.effectiveCharge > 0 ? `-${sym}${fmtNum(og.effectiveCharge, 2)}` : '—'}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${srcLbl ? `${escHtml(srcLbl)} · ` : ''}${escHtml(formatTime(og.time, og.ref))}</td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size:11.5px;font-weight:700;margin-bottom:5px;color:${theme.text};">Execution Fills Ledger (${legs.length}) — click any leg to point chart to that fill within the full campaign</div>
+                    <div style="overflow-x:auto;border:1px solid ${theme.border};border-radius:6px;">
+                        <table class="tv-bp-table" style="font-size:11px;">
+                            <thead><tr>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Fill # / Order #</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Side</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Qty</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Price</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Value</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Est. Fee</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};">Time</th>
+                                <th style="padding:5px 8px;border-bottom:1px solid ${theme.border};background:${theme.subBg};text-align:right;">Chart</th>
+                            </tr></thead>
+                            <tbody>
+                                ${legs.map((lg, lIdx) => {
+                                    const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                                    const lQty = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                                    const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);
+                                    const lVal = Number(lg.tradeValue || (lQty * lPx));
+                                    const lFee = Math.abs(Number(lg._estCharge || lg.commission || 0));
+                                    return `
+                                        <tr class="tv-bp-detail-leg-row" data-leg-idx="${lIdx}" style="cursor:pointer;" title="Point chart to Fill #${lIdx + 1} while displaying full campaign flow">
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};">#${escHtml(lg.tradeNumber || lg.ticket || (lIdx + 1))}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${lSide === 'BUY' ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lPx, pxDec)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${sym}${fmtNum(lVal, 2)}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">${lFee > 0 ? `-${sym}${fmtNum(lFee, 2)}` : '—'}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(formatTime(lg.time || lg.updatedAtMs, lg))}</td>
+                                            <td style="padding:5px 8px;border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-detail-leg-chart" data-leg-idx="${lIdx}" style="height:20px;padding:0 6px;font-size:10px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">📍 Point Leg</button></td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle }) {
+        const sym = snap ? (snap.currencySym || '₹') : '₹';
+        const isFyers = brokerKey === 'fyers';
+        const pxDec = isFyers ? 2 : 3;
+        const qtyDec = isFyers ? 0 : 2;
+        const gran = (state && state.granularity) || 'day';
+        const tzMode = (state && state.tzMode) || 'ist';
+        const serverOffSec = (state && state.serverOffSec) || 0;
+        const selPeriodKey = (state && state.selectedPeriodKey) || '';
+        const inspectTrade = (state && state.inspectedTrade) || null;
+
+        const cleanItems = normalizeRowsForAnalytics(brokerKey, rows);
+        const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+        const selPeriod = selPeriodKey ? agg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
+        const shownTrades = selPeriod
+            ? selPeriod.trades
+            : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+
+        const pfStr = agg.profitFactor === Infinity ? '∞' : (agg.profitFactor > 0 ? fmtNum(agg.profitFactor, 2) : '0.00');
+        const kpiCard = (lbl, val, sub = '', col = theme.text) => `
+            <div style="padding:8px 10px;border-radius:7px;border:1px solid ${theme.border};background:${theme.subBg};min-width:118px;flex:1 1 118px;">
+                <div style="font-size:10px;color:${theme.muted};margin-bottom:2px;">${escHtml(lbl)}</div>
+                <div style="font-size:13.5px;font-weight:800;color:${col};font-variant-numeric:tabular-nums;">${escHtml(val)}</div>
+                ${sub ? `<div style="font-size:10px;color:${theme.muted};margin-top:1px;">${escHtml(sub)}</div>` : ''}
+            </div>
+        `;
+
+        return {
+            shownTrades,
+            html: `
+                <div class="tv-bp-pnl-wrap" style="padding:10px 14px 16px;display:flex;flex-direction:column;gap:12px;">
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                        ${kpiCard('Net P&L', fmtSigned(agg.totalNet, sym), `Gross: ${fmtSigned(agg.totalGross, sym)}`, agg.totalNet >= 0 ? '#089981' : '#f23645')}
+                        ${kpiCard('Total Charges', `-${sym}${fmtNum(agg.totalCharges, 2)}`, `${agg.totalTrades} closed trades`, '#f23645')}
+                        ${kpiCard('Win Rate', `${fmtNum(agg.winRate, 1)}%`, `${agg.winCount}W / ${agg.lossCount}L`, agg.winRate >= 50 ? '#089981' : '#f23645')}
+                        ${kpiCard('Profit Factor', pfStr, `Avg ${fmtSigned(agg.avgWin, sym, 0)} / ${fmtSigned(agg.avgLoss, sym, 0)}`, agg.profitFactor >= 1 ? '#089981' : '#f23645')}
+                        ${kpiCard('Max Drawdown', agg.maxDd > 0 ? `-${sym}${fmtNum(agg.maxDd, 2)}` : `${sym}0.00`, agg.bestPeriod ? `Best ${agg.bestPeriod.shortLabel}: ${fmtSigned(agg.bestPeriod.net, sym, 0)}` : '', '#f23645')}
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:minmax(280px,1.35fr) minmax(240px,1fr);gap:10px;">
+                        <div style="border:1px solid ${theme.border};border-radius:8px;padding:10px 12px;background:${theme.subBg};">
+                            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
+                                <strong style="font-size:11.5px;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))}-wise Net P&amp;L (click bar to filter)</strong>
+                                ${selPeriod ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-period" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);">Showing: ${escHtml(selPeriod.label)} ✕</button>` : `<span style="font-size:10.5px;color:${theme.muted};">${agg.periodsAsc.length} periods</span>`}
+                            </div>
+                            ${renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme)}
+                        </div>
+                        <div style="border:1px solid ${theme.border};border-radius:8px;padding:10px 12px;background:${theme.subBg};">
+                            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                                <strong style="font-size:11.5px;">Cumulative Equity Curve (Net)</strong>
+                                <span style="font-size:11px;font-weight:700;color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</span>
+                            </div>
+                            ${renderEquitySvg(agg.equityPoints, sym, theme)}
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:minmax(300px,1fr) minmax(360px,1.55fr);gap:10px;align-items:start;">
+                        <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
+                            <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;font-weight:700;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))} Summary (${agg.periodsDesc.length})</div>
+                            <div style="max-height:260px;overflow-y:auto;">
+                                <table class="tv-bp-table" style="font-size:11px;">
+                                    <thead><tr>
+                                        <th style="${thStyle}">Period</th>
+                                        <th style="${thStyle}">Trades</th>
+                                        <th style="${thStyle}">Win%</th>
+                                        <th style="${thStyle}">Gross</th>
+                                        <th style="${thStyle}">Charges</th>
+                                        <th style="${thStyle}">Net P&amp;L</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        ${agg.periodsDesc.map((b) => {
+                                            const wr = b.trades.length > 0 ? (b.wins / b.trades.length) * 100 : 0;
+                                            const isSel = selPeriodKey === b.key;
+                                            return `
+                                                <tr class="tv-bp-pnl-period-row" data-period-key="${escHtml(b.key)}" style="cursor:pointer;background:${isSel ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(b.label)}</strong></td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${b.trades.length}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:${b.gross >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.gross, sym)}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(b.charges, 2)}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${b.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(b.net, sym)}</td>
+                                                </tr>
+                                            `;
+                                        }).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
+                            <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;">
+                                <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
+                                <span style="font-size:10.5px;color:${theme.muted};">Click any trade for full Order &amp; Fee Breakdown</span>
+                            </div>
+                            <div style="max-height:260px;overflow-y:auto;">
+                                <table class="tv-bp-table" style="font-size:11px;">
+                                    <thead><tr>
+                                        <th style="${thStyle}">Symbol</th>
+                                        <th style="${thStyle}">Side · Qty</th>
+                                        <th style="${thStyle}">Open → Close</th>
+                                        <th style="${thStyle}">Charges</th>
+                                        <th style="${thStyle}">Net P&amp;L</th>
+                                        <th style="${thStyle};text-align:right;">Explore</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        ${shownTrades.slice(0, 100).map((t, tIdx) => {
+                                            const net = Number(t.profit || 0);
+                                            const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
+                                            const isInsp = inspectTrade && (inspectTrade === t || (inspectTrade.campaignId && inspectTrade.campaignId === t.campaignId));
+                                            return `
+                                                <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${t.type === 'BUY' ? '#089981' : '#f23645'};">${escHtml(t.type)} ${fmtNum(t.lots, qtyDec)}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.open_price, pxDec)} → ${t.close_price > 0 ? fmtNum(t.close_price, pxDec) : '₹0 (Exp)'}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
+                                                    <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:20px;padding:0 5px;font-size:10px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">📈</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:20px;padding:0 6px;font-size:10px;background:${isInsp ? theme.accent : theme.pillBg};color:${isInsp ? '#fff' : theme.text};border-color:${theme.border};">Details</button>
+                                                    </td>
+                                                </tr>
+                                            `;
+                                        }).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    ${inspectTrade ? renderDetailInspectorHtml({ brokerKey, item: inspectTrade, snap, theme, formatTime, fmtDur }) : ''}
+                </div>
+            `
+        };
+    }
+
+    global.TVPnlAnalytics = {
+        renderPanelHtml,
+        renderDetailInspectorHtml,
+        computeAggregate,
+        buildOrderGroups
+    };
+})(window);

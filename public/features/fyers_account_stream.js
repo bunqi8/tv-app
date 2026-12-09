@@ -36,20 +36,20 @@
     // Official FYERS Brokerage & Statutory Charges Table (from assets.fyers.in/Lib/calculators/3.0/brokrage-calc.js)
     const FYERS_ZERO_CTT_MCX = new Set(['COTTON', 'COTTONOIL', 'KAPAS']);
     const FYERS_FEE_PROFILES = {
-        EQUITY_INTRADAY_NSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18, roundStamp: true },
-        EQUITY_DELIVERY_NSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0.000000001, gst: 0.18, roundStamp: true },
-        EQUITY_FUTURES_NSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000018299, exchSell: 0.000018299, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0.000000001, gst: 0.18, roundStamp: true },
-        EQUITY_OPTIONS_NSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.000355299, exchSell: 0.000355299, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18, roundStamp: true },
-        EQUITY_INTRADAY_BSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: true },
-        EQUITY_DELIVERY_BSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0, gst: 0.18, roundStamp: true },
-        EQUITY_FUTURES_BSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0, exchSell: 0, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18, roundStamp: true },
-        EQUITY_OPTIONS_BSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.00005, exchSell: 0.00005, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: true },
-        CD_FUTURES_NSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000035, exchSell: 0.0000035, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.0000005, gst: 0.18, roundStamp: true },
-        CD_OPTIONS_NSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.000311, exchSell: 0.000311, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.00002, gst: 0.18, roundStamp: true },
-        CD_FUTURES_BSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000045, exchSell: 0.0000045, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18, roundStamp: true },
-        CD_OPTIONS_BSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.00001, exchSell: 0.00001, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18, roundStamp: true },
-        MCX_FUTURES:         { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0001, exchBuy: 0.000021, exchSell: 0.000021, cmBuy: 0.000018, cmSell: 0.000018, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18, roundStamp: false },
-        MCX_OPTIONS:         { brokPct: 100,    sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000418, exchSell: 0.000418, cmBuy: 0.0005, cmSell: 0.0005, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18, roundStamp: false }
+        EQUITY_INTRADAY_NSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18 },
+        EQUITY_DELIVERY_NSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.000030699, exchSell: 0.000030699, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0.000000001, gst: 0.18 },
+        EQUITY_FUTURES_NSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000018299, exchSell: 0.000018299, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0.000000001, gst: 0.18 },
+        EQUITY_OPTIONS_NSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.000355299, exchSell: 0.000355299, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0.000000001, gst: 0.18 },
+        EQUITY_INTRADAY_BSE: { brokPct: 0.0003, sttBuy: 0, sttSell: 0.00025, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18 },
+        EQUITY_DELIVERY_BSE: { brokPct: 0.003, sttBuy: 0.001, sttSell: 0.001, exchBuy: 0.0000375, exchSell: 0.0000375, cmBuy: 0, cmSell: 0, sebi: 0.000001, stampBuy: 0.00015, ipft: 0, gst: 0.18 },
+        EQUITY_FUTURES_BSE:  { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0005, exchBuy: 0, exchSell: 0, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18 },
+        EQUITY_OPTIONS_BSE:  { brokPct: 100,    sttBuy: 0, sttSell: 0.0015, exchBuy: 0.00005, exchSell: 0.00005, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18 },
+        CD_FUTURES_NSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000035, exchSell: 0.0000035, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.0000005, gst: 0.18 },
+        CD_OPTIONS_NSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.000311, exchSell: 0.000311, cmBuy: 0.00009, cmSell: 0.00009, sebi: 0.000001, stampBuy: 0.000001, ipft: 0.00002, gst: 0.18 },
+        CD_FUTURES_BSE:      { brokPct: 0.0003, sttBuy: 0, sttSell: 0, exchBuy: 0.0000045, exchSell: 0.0000045, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18 },
+        CD_OPTIONS_BSE:      { brokPct: 100,    sttBuy: 0, sttSell: 0, exchBuy: 0.00001, exchSell: 0.00001, cmBuy: 0.000005, cmSell: 0.000005, sebi: 0.000001, stampBuy: 0.000001, ipft: 0, gst: 0.18 },
+        MCX_FUTURES:         { brokPct: 0.0003, sttBuy: 0, sttSell: 0.0001, exchBuy: 0.000021, exchSell: 0.000021, cmBuy: 0.000018, cmSell: 0.000018, sebi: 0.000001, stampBuy: 0.00002, ipft: 0, gst: 0.18 },
+        MCX_OPTIONS:         { brokPct: 100,    sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000418, exchSell: 0.000418, cmBuy: 0.0005, cmSell: 0.0005, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18 }
     };
 
     function classifyFyersFeeProfile({ symbol = '', exchange = 0, segment = 0, productType = '' } = {}) {
@@ -98,10 +98,9 @@
         const exchTxn = (bTurn * def.exchBuy) + (sTurn * def.exchSell) + (bTurn * def.cmBuy) + (sTurn * def.cmSell);
         const sebi = (bTurn + sTurn) * def.sebi;
         const ipft = exchName === 'NSE' ? ((bTurn + sTurn) * (def.ipft || 0)) : 0;
-        const stt = Math.round(bTurn * def.sttBuy) + Math.round(sTurn * def.sttSell);
-        const rawStamp = bTurn * def.stampBuy;
-        const stamp = def.roundStamp ? Math.round(rawStamp) : rawStamp;
-        const gst = def.gst * (brokerage + exchTxn + sebi);
+        const stt = (bTurn * def.sttBuy) + (sTurn * def.sttSell);
+        const stamp = bTurn * def.stampBuy;
+        const gst = def.gst * (brokerage + exchTxn + sebi + ipft);
         const total = brokerage + exchTxn + gst + sebi + stt + stamp + ipft;
 
         const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
