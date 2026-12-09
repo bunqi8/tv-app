@@ -1016,7 +1016,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propD'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl4'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers12', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers12')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers13')),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {

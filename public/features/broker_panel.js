@@ -248,7 +248,8 @@
                     opacity: 0;
                     pointer-events: none;
                 }
-                .tv-bp-hdr-reveal-btn {
+                .tv-bp-hdr-reveal-btn,
+                .tv-bp-btn.tv-bp-hdr-reveal-btn {
                     display: none;
                     position: absolute;
                     bottom: 8px;
@@ -262,7 +263,8 @@
                     cursor: pointer;
                     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
                 }
-                .tv-bp-wrap.tv-bp-hdr-collapsed .tv-bp-hdr-reveal-btn {
+                .tv-bp-wrap.tv-bp-hdr-collapsed .tv-bp-hdr-reveal-btn,
+                .tv-bp-wrap.tv-bp-hdr-collapsed .tv-bp-btn.tv-bp-hdr-reveal-btn {
                     display: inline-flex;
                     align-items: center;
                     gap: 4px;
@@ -2517,6 +2519,10 @@
             const wrapEl = slot.querySelector('.tv-bp-wrap');
             const newBody = slot.querySelector('.tv-bp-body');
             if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
+            if (keepCollapsed && newBody && (newBody.scrollHeight - newBody.clientHeight) <= 24) {
+                slot._tvHdrCollapsed = false;
+                if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed');
+            }
             if (newBody && !newBody._tvScrollPatchBound) {
                 newBody._tvScrollPatchBound = true;
                 slot._tvLastScrollTop = newBody.scrollTop || 0;
