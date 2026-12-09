@@ -179,12 +179,270 @@
         };
     }
 
+    function buildZeroToZeroCampaigns(deals, opts = {}) {
+        if (!Array.isArray(deals) || !deals.length) return [];
+
+        const normProdBucket = (rawProd, symbol) => {
+            const p = String(rawProd || '').toUpperCase().trim();
+            if (p === 'INTRADAY' || p === 'CO' || p === 'BO') return 'INTRADAY';
+            if (p === 'CNC' || p === 'DELIVERY') return 'CNC';
+            if (p === 'MARGIN' || p === 'OVERNIGHT' || p === 'NRML') return 'OVERNIGHT';
+            if (p) return p;
+            return String(symbol || '').includes(':') ? 'DEFAULT' : 'ALL';
+        };
+
+        const inferFillMetrics = (d) => {
+            const q = Number(d.volume ?? d.lots ?? d.tradedQty ?? 0);
+            const p = Number(d.price ?? d.tradePrice ?? d.close_price ?? 0);
+            const tv = Number(d.tradeValue || 0);
+            const unitMult = (q > 0 && p > 0 && tv > 0 && (tv / (q * p)) > 1.5 && Math.abs((tv / (q * p)) - Math.round(tv / (q * p))) < 0.05)
+                ? Math.round(tv / (q * p))
+                : 1;
+            const effVal = tv > 0 ? tv : (q * p * unitMult);
+            return { qty: q, price: p, unitMult, effVal };
+        };
+
+        const cleanDeals = [];
+        for (const d of deals) {
+            if (!d || isBalanceOrLedgerDeal(d)) continue;
+            cleanDeals.push(d);
+        }
+        // Strict chronological order (oldest -> newest) so 0->non-zero->0 transitions track accurately
+        cleanDeals.sort((a, b) => {
+            const dt = Number(a.time || a.closeTime || a.updatedAtMs || 0) - Number(b.time || b.closeTime || b.updatedAtMs || 0);
+            if (dt !== 0) return dt;
+            const ao = String(a.order || a.orderNumber || '');
+            const bo = String(b.order || b.orderNumber || '');
+            if (ao !== bo) return ao.localeCompare(bo);
+            return String(a.ticket || a.tradeNumber || '').localeCompare(String(b.ticket || b.tradeNumber || ''));
+        });
+
+        const bySym = new Map();
+        for (const d of cleanDeals) {
+            const symU = String(d.symbol || 'UNKNOWN').toUpperCase().trim();
+            if (!bySym.has(symU)) bySym.set(symU, []);
+            bySym.get(symU).push(d);
+        }
+
+        const runStreamCampaigns = (fills, isCrossProductMerged = false) => {
+            const campaigns = [];
+            let cur = null;
+
+            const finalizeCampaign = (c, statusKind) => {
+                const legs = c.legs;
+                const firstLeg = legs[0] || {};
+                const lastLeg = legs[legs.length - 1] || firstLeg;
+                const isInitialBuy = c.initialSide === 'BUY';
+                const entryQty = isInitialBuy ? c.buyQty : c.sellQty;
+                const exitQty = isInitialBuy ? c.sellQty : c.buyQty;
+                const avgOpen = entryQty > 1e-8 ? ((isInitialBuy ? c.buyPriceQtySum : c.sellPriceQtySum) / entryQty) : 0;
+                const avgClose = exitQty > 1e-8 ? ((isInitialBuy ? c.sellPriceQtySum : c.buyPriceQtySum) / exitQty) : 0;
+
+                const bareSym = String(c.symbol || '').split(':').pop().toUpperCase();
+                const isOption = /(CE|PE)$/.test(bareSym);
+                const isDerivative = isOption || /FUT$/.test(bareSym) || Number(lastLeg.segment || 0) === 11 || Number(lastLeg.segment || 0) === 20;
+                const isPriorWindowExit = statusKind === 'open' && c.netQty < -1e-8 && !isDerivative;
+                const anyInactive = legs.some((lg) => lg.is_symbol_active === false);
+                const isExpiredContract = statusKind === 'open' && !isPriorWindowExit && anyInactive && isDerivative;
+
+                let gross = 0;
+                if (statusKind === 'closed') {
+                    gross = c.sellVal - c.buyVal;
+                } else if (isExpiredContract && isOption && c.netQty > 1e-8) {
+                    // Long option expired worthless (0 settlement): loss = net cash outflow (buyVal - sellVal)
+                    gross = c.sellVal - c.buyVal;
+                }
+
+                const estCharges = (opts && typeof opts.estimateCampaignCharges === 'function')
+                    ? opts.estimateCampaignCharges({
+                        symbol: c.symbol,
+                        productType: isCrossProductMerged ? (lastLeg.productType || c.productType) : c.productType,
+                        exchange: lastLeg.exchange || firstLeg.exchange || 0,
+                        segment: lastLeg.segment || firstLeg.segment || 0,
+                        legs
+                    })
+                    : null;
+
+                const totalFee = estCharges && Number(estCharges.total) > 0 ? Number(estCharges.total) : 0;
+                const perOrderFeeMap = (estCharges && estCharges.perOrderMap) || null;
+                if (perOrderFeeMap) {
+                    const orderTurnTotals = new Map();
+                    for (const lg of legs) {
+                        const oid = String(lg.orderNumber || lg.order || lg.ticket || '');
+                        const fm = inferFillMetrics(lg);
+                        orderTurnTotals.set(oid, (orderTurnTotals.get(oid) || 0) + fm.effVal);
+                    }
+                    for (const lg of legs) {
+                        const oid = String(lg.orderNumber || lg.order || lg.ticket || '');
+                        const oBrk = perOrderFeeMap.get(oid);
+                        const totO = orderTurnTotals.get(oid) || 0;
+                        const fm = inferFillMetrics(lg);
+                        if (oBrk) {
+                            const share = totO > 0 ? (fm.effVal / totO) : 1;
+                            lg._estCharge = Math.round(oBrk.total * share * 100) / 100;
+                            lg._orderChargeBrk = oBrk;
+                        }
+                    }
+                }
+
+                const hasProfit = statusKind === 'closed' || (isExpiredContract && isOption && c.netQty > 1e-8);
+                const netProfit = hasProfit ? Math.round((gross - totalFee) * 100) / 100 : 0;
+                const openT = Number(firstLeg.time || firstLeg.updatedAtMs || 0);
+                const lastT = Number(lastLeg.time || lastLeg.updatedAtMs || 0);
+                const prodLabel = isCrossProductMerged
+                    ? Array.from(new Set(legs.map((l) => String(l.productType || '').trim()).filter(Boolean))).join('→') || c.productType
+                    : c.productType;
+
+                campaigns.push({
+                    kind: 'trade',
+                    isCampaign: true,
+                    campaignId: `${c.symbol}_${openT}_${firstLeg.ticket || firstLeg.tradeNumber || campaigns.length}`,
+                    ticket: String(lastLeg.ticket || lastLeg.tradeNumber || firstLeg.ticket || ''),
+                    order: String(lastLeg.orderNumber || lastLeg.order || ''),
+                    positionId: `${c.symbol}_${openT}`,
+                    symbol: String(c.symbol || '—'),
+                    productType: prodLabel,
+                    type: c.initialSide,
+                    lots: statusKind === 'closed' ? Math.max(entryQty, c.peakQty) : Math.abs(c.netQty),
+                    totalEntryQty: roundLots(entryQty),
+                    totalExitQty: roundLots(exitQty),
+                    peakQty: roundLots(c.peakQty),
+                    remainingQty: roundLots(c.netQty),
+                    buyQty: roundLots(c.buyQty),
+                    sellQty: roundLots(c.sellQty),
+                    fillCount: legs.length,
+                    orderCount: c.orderIds.size,
+                    isPartialExit: exitQty > 1e-8 && statusKind === 'open',
+                    isScaledIn: c.entryFillCount > 1,
+                    inCount: c.entryFillCount,
+                    isOpenInventory: statusKind === 'open' && !isExpiredContract && !isPriorWindowExit,
+                    isExpiredContract,
+                    isPriorWindowExit,
+                    isCrossProductConverted: isCrossProductMerged,
+                    hasReversalFlip: c.hasFlippedSide,
+                    open_price: avgOpen,
+                    close_price: statusKind === 'closed' ? avgClose : (isExpiredContract && isOption && c.netQty > 1e-8 ? 0 : (exitQty > 1e-8 ? avgClose : 0)),
+                    tp: 0,
+                    sl: 0,
+                    hitTarget: '',
+                    gross_profit: Math.round(gross * 100) / 100,
+                    swap: 0,
+                    commission: totalFee > 0 ? -Math.round(totalFee * 100) / 100 : 0,
+                    chargesBreakdown: estCharges ? estCharges.totalBreakdown : null,
+                    profit: netProfit,
+                    openTime: openT,
+                    closeTime: statusKind === 'closed' ? lastT : 0,
+                    lastFillTime: lastT,
+                    time: statusKind === 'closed' ? lastT : openT,
+                    durationMs: (statusKind === 'closed' && lastT >= openT) ? (lastT - openT) : 0,
+                    legs,
+                });
+            };
+
+            for (const d of fills) {
+                const side = String(d.type || (Number(d.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                const fm = inferFillMetrics(d);
+                if (!(fm.qty > 0)) continue;
+
+                if (!cur) {
+                    cur = {
+                        symbol: String(d.symbol || '—'),
+                        productType: String(d.productType || d.product_type || ''),
+                        initialSide: side === 'SELL' ? 'SELL' : 'BUY',
+                        netQty: 0,
+                        buyQty: 0,
+                        sellQty: 0,
+                        buyVal: 0,
+                        sellVal: 0,
+                        buyPriceQtySum: 0,
+                        sellPriceQtySum: 0,
+                        peakQty: 0,
+                        entryFillCount: 0,
+                        hasFlippedSide: false,
+                        orderIds: new Set(),
+                        legs: []
+                    };
+                }
+
+                const signedDelta = side === 'SELL' ? -fm.qty : fm.qty;
+                const prevNet = cur.netQty;
+                cur.netQty = roundLots(cur.netQty + signedDelta);
+                if ((prevNet > 1e-8 && cur.netQty < -1e-8) || (prevNet < -1e-8 && cur.netQty > 1e-8)) {
+                    cur.hasFlippedSide = true;
+                }
+                if (side === 'SELL') {
+                    cur.sellQty = roundLots(cur.sellQty + fm.qty);
+                    cur.sellVal += fm.effVal;
+                    cur.sellPriceQtySum += (fm.price * fm.qty);
+                } else {
+                    cur.buyQty = roundLots(cur.buyQty + fm.qty);
+                    cur.buyVal += fm.effVal;
+                    cur.buyPriceQtySum += (fm.price * fm.qty);
+                }
+                if (side === cur.initialSide) cur.entryFillCount += 1;
+                cur.peakQty = Math.max(cur.peakQty, Math.abs(cur.netQty));
+                const oId = String(d.orderNumber || d.order || d.ticket || '');
+                if (oId) cur.orderIds.add(oId);
+                cur.legs.push(d);
+
+                if (Math.abs(cur.netQty) <= 1e-8) {
+                    finalizeCampaign(cur, 'closed');
+                    cur = null;
+                }
+            }
+
+            if (cur) {
+                finalizeCampaign(cur, 'open');
+            }
+            return campaigns;
+        };
+
+        const allCampaigns = [];
+        for (const [symU, symDeals] of bySym.entries()) {
+            const byProd = new Map();
+            for (const d of symDeals) {
+                const pb = normProdBucket(d.productType || d.product_type, symU);
+                if (!byProd.has(pb)) byProd.set(pb, []);
+                byProd.get(pb).push(d);
+            }
+            if (byProd.size === 1) {
+                const onlyList = byProd.values().next().value;
+                allCampaigns.push(...runStreamCampaigns(onlyList, false));
+                continue;
+            }
+            // Run isolated per productType first; if >=2 buckets leave opposite-sign remainders (convertPosition), unify by symbol
+            const prodResults = [];
+            let posBucketRem = 0;
+            let negBucketRem = 0;
+            for (const [, pDeals] of byProd.entries()) {
+                const camps = runStreamCampaigns(pDeals, false);
+                prodResults.push(camps);
+                const lastC = camps[camps.length - 1];
+                if (lastC && lastC.closeTime === 0) {
+                    if (lastC.remainingQty > 1e-8) posBucketRem++;
+                    else if (lastC.remainingQty < -1e-8) negBucketRem++;
+                }
+            }
+            if (posBucketRem > 0 && negBucketRem > 0) {
+                allCampaigns.push(...runStreamCampaigns(symDeals, true));
+            } else {
+                for (const camps of prodResults) allCampaigns.push(...camps);
+            }
+        }
+
+        allCampaigns.sort((a, b) => Number(b.closeTime || b.lastFillTime || b.time || 0) - Number(a.closeTime || a.lastFillTime || a.time || 0));
+        return allCampaigns;
+    }
+
     /**
      * Pairs MT5 raw IN/OUT/INOUT deals (including partial entries & partial exits) by position_id,
      * with FIFO symbol fallback for legacy cached deals lacking position_id.
      */
     function buildPairedTradeHistory(deals, openPositions = [], opts = {}) {
         if (!Array.isArray(deals) || !deals.length) return [];
+        if (opts && opts.mode === 'zero_to_zero') {
+            return buildZeroToZeroCampaigns(deals, opts);
+        }
 
         const ledgerRows = [];
         const prePairedRows = [];
@@ -1486,6 +1744,7 @@
     global.TVPropAudit = {
         THE5ERS_BASE_CATALOG,
         buildPairedTradeHistory,
+        buildZeroToZeroCampaigns,
         computeAccountHistoryTotals,
         extractDealTpSl,
         parseThe5ersProgramText,

@@ -144,6 +144,7 @@
             this._livePxFlashColors = new Map();
             this.historyCache = new Map();
             this.historyViewMode = 'paired';
+            this.expandedCampaignKeys = new Set();
             this.historyTzMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_hist_tz')) || 'ist';
             this._autoHistRequested = new Set();
             this._histChartHighlightIds = [];
@@ -2142,7 +2143,7 @@
                 return `${aid}:${a.connected !== false}:${hasEq}:${algoBit}:${pc ? pc.updatedAt : 0}`;
             }).join(',');
             const histSig = activeSub === 'history'
-                ? `${this.historyViewMode}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}`
+                ? `${this.historyViewMode}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -2177,7 +2178,7 @@
                 ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
                 : 0;
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -3009,11 +3010,18 @@
             if (!snap || !Array.isArray(snap.history) || !snap.history.length) return null;
             const paMod = window.TVPropAudit;
             if (!paMod || typeof paMod.buildPairedTradeHistory !== 'function') return null;
-            const estimateCharges = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function')
-                ? (rec) => window.FyersAPI.estimateTradeCharges(rec)
-                : null;
+            if (brokerKey === 'fyers') {
+                const estimateCampaignCharges = (window.FyersAPI && typeof window.FyersAPI.estimateCampaignCharges === 'function')
+                    ? (c) => window.FyersAPI.estimateCampaignCharges(c)
+                    : null;
+                return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
+                    mode: 'zero_to_zero',
+                    estimateCampaignCharges
+                });
+            }
+            const estimateCharges = null;
             return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
-                includeOpenLots: brokerKey === 'fyers',
+                includeOpenLots: false,
                 estimateCharges
             });
         }
@@ -3140,6 +3148,7 @@
                     <button type="button" class="tv-bp-btn tv-bp-fyers-hist-page" data-dir="-1" ${pg <= 1 || hm.loading ? 'disabled' : ''} style="${defBtnStyle}">‹</button>
                     <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">P${pg}</span>
                     <button type="button" class="tv-bp-btn tv-bp-fyers-hist-page" data-dir="1" ${!hasMore || hm.loading ? 'disabled' : ''} style="${defBtnStyle}">›</button>
+                    ${!hm.priorFyLoaded ? `<button type="button" class="tv-bp-btn tv-bp-fyers-prior-fy" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Fetch previous Financial Year trades/orders to resolve carry-forward positions">+ Prior FY</button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-fyers-hist-load" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Fetch FYERS historical reports">${hm.loading ? 'Loading…' : '↻ Sync'}</button>
                 `;
             } else if (clearHlBtnHtml) {
@@ -3641,10 +3650,21 @@
                                 const swp = Number(r.swap || 0);
                                 const comm = Number(r.commission || 0);
                                 const sideCol = r.type === 'BUY' ? '#089981' : '#f23645';
+                                const cKey = String(r.campaignId || `${r.symbol || ''}_${r.openTime || 0}_${rIdx}`);
+                                const hasLegs = Array.isArray(r.legs) && r.legs.length > 0;
+                                const isExpanded = Boolean(r.isCampaign && hasLegs && this.expandedCampaignKeys && this.expandedCampaignKeys.has(cKey));
+                                const expandBtn = (r.isCampaign && hasLegs)
+                                    ? `<button type="button" class="tv-bp-hist-expand" data-camp-key="${escHtml(cKey)}" title="${isExpanded ? 'Collapse fills & fees' : `Expand ${r.fillCount || r.legs.length} fills & per-order fees`}" style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-right:4px;padding:0;border:1px solid ${theme.border};border-radius:3px;background:${isExpanded ? theme.accent : theme.subBg};color:${isExpanded ? '#fff' : theme.text};font-size:10px;line-height:1;cursor:pointer;vertical-align:middle;">${isExpanded ? '▾' : '▸'}</button>`
+                                    : '';
                                 const tags = [
+                                    r.isExpiredContract ? `<span class="tv-bp-pill" style="background:rgba(245,158,11,0.14);color:#d97706;">Expired</span>` : '',
+                                    r.isPriorWindowExit ? `<span class="tv-bp-pill" style="background:rgba(245,158,11,0.12);color:#d97706;" title="Exit without opening leg in current FY — click + Prior FY above">Prior FY</span>` : '',
                                     r.isOpenInventory ? `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Open</span>` : '',
-                                    r.isPartialExit ? `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Partial${r.stillPartiallyOpen ? ' (Open)' : ''}</span>` : '',
-                                    r.isScaledIn ? `<span class="tv-bp-pill" style="background:rgba(139,92,246,0.12);color:#8b5cf6;">Scaled ×${r.inCount || 2}</span>` : '',
+                                    r.isCrossProductConverted ? `<span class="tv-bp-pill" style="background:rgba(139,92,246,0.12);color:#8b5cf6;">Converted</span>` : '',
+                                    r.hasReversalFlip ? `<span class="tv-bp-pill" style="background:rgba(139,92,246,0.12);color:#8b5cf6;">Flipped</span>` : '',
+                                    (r.isCampaign && r.fillCount > 1) ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.muted};">×${r.fillCount} fills</span>` : '',
+                                    (!r.isCampaign && r.isPartialExit) ? `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Partial${r.stillPartiallyOpen ? ' (Open)' : ''}</span>` : '',
+                                    (!r.isCampaign && r.isScaledIn) ? `<span class="tv-bp-pill" style="background:rgba(139,92,246,0.12);color:#8b5cf6;">Scaled ×${r.inCount || 2}</span>` : '',
                                     r.orphanOut ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.muted};">Prior Window</span>` : ''
                                 ].filter(Boolean).join(' ');
                                 let slTpHtml = '';
@@ -3678,24 +3698,55 @@
                                 const closeStr = r.closeTime > 0 ? this.formatHistoryTime(r.closeTime, snap, mainLeg) : (r.openTime > 0 ? this.formatHistoryTime(r.openTime, snap, openLeg) : '—');
                                 const openStr = (r.openTime && Number(r.openTime) !== Number(r.closeTime)) ? this.formatHistoryTime(r.openTime, snap, openLeg) : '';
                                 const timeTip = openStr ? `Open: ${openStr}${r.closeTime > 0 ? ` → Close: ${closeStr}` : ''}${durStr && durStr !== '—' ? ` (${durStr})` : ''}` : closeStr;
-                                const idLbl = isFyers ? `#${r.ticket || r.positionId || ''}` : `Pos #${r.positionId || r.ticket || ''}`;
-                                const netHtml = r.isOpenInventory
+                                const idLbl = isFyers
+                                    ? (r.isCampaign ? `${r.orderCount || r.fillCount || 1} ord · #${r.ticket || ''}` : `#${r.ticket || r.positionId || ''}`)
+                                    : `Pos #${r.positionId || r.ticket || ''}`;
+                                const closePxHtml = r.close_price > 0
+                                    ? fmtNum(r.close_price, pxDec)
+                                    : (r.isExpiredContract && r.close_price === 0 && !r.isOpenInventory && !r.isPriorWindowExit ? '₹0 (Exp)' : '—');
+                                const hideNetProfit = r.isOpenInventory || r.isPriorWindowExit || (r.isExpiredContract && r.close_price === 0 && Number(r.gross_profit) === 0);
+                                const netHtml = hideNetProfit
                                     ? `<span style="color:${theme.muted};font-weight:600;">—</span>`
                                     : `<span style="font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};" title="${escHtml(feeTip)}">${fmtSignedMoney(net, snap.currencySym)}</span>`;
+                                const legRowsHtml = isExpanded ? r.legs.map((lg, lIdx) => {
+                                    const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                                    const lIsBuy = lSide === 'BUY';
+                                    const lQty = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                                    const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);
+                                    const lFee = Number(lg._estCharge || 0);
+                                    const lFeeTip = lg._orderChargeBrk ? formatFeeTip(lg._orderChargeBrk, snap.currencySym) : '';
+                                    const lTime = Number(lg.time || lg.updatedAtMs || 0);
+                                    const lTimeStr = lTime > 0 ? this.formatHistoryTime(lTime, snap, lg) : (lg.orderDateTime || '—');
+                                    return `
+                                        <tr class="tv-bp-hist-row tv-bp-hist-leg-row" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" data-symbol="${escHtml(lg.symbol || r.symbol || '')}" title="Click to jump chart to this fill candle" style="background:${theme.isDark ? 'rgba(255,255,255,0.025)' : 'rgba(19,23,34,0.025)'};">
+                                            <td style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ #${escHtml(lg.tradeNumber || lg.ticket || '')}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}</td>
+                                            ${showProd ? `<td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
+                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
+                                            <td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)} <span style="color:${theme.muted};font-size:10px;">(Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)})</span></td>
+                                            ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};"></td>` : ''}
+                                            ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};"></td>` : ''}
+                                            ${showComm ? `<td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}">${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</td>` : ''}
+                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
+                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
+                                        </tr>
+                                    `;
+                                }).join('') : '';
                                 return `
                                     <tr class="tv-bp-hist-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(r.symbol || '')}" title="Click to jump chart &amp; highlight entry/exit timeline">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
                                         ${showProd ? `<td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
                                         <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.open_price ? fmtNum(r.open_price, pxDec) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.close_price ? fmtNum(r.close_price, pxDec) : '—'}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
                                         ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
                                         ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
                                         ${showComm ? `<td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</td>` : ''}
                                         <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
                                         <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;" title="${escHtml(timeTip)}">${durStr && durStr !== '—' ? `<strong style="color:${theme.text};">${escHtml(durStr)}</strong> · ` : ''}${escHtml(closeStr)}</td>
                                     </tr>
+                                    ${legRowsHtml}
                                 `;
                             }).join('')}
                         </tbody>
@@ -4946,6 +4997,16 @@
             });
             const fHistLoad = slot.querySelector('.tv-bp-fyers-hist-load');
             if (fHistLoad) fHistLoad.onclick = (e) => { e.stopPropagation(); runFyersHistFetch(1); };
+            const fPriorFyBtn = slot.querySelector('.tv-bp-fyers-prior-fy');
+            if (fPriorFyBtn && window.FyersAPI && typeof window.FyersAPI.loadPriorFyHistory === 'function') {
+                fPriorFyBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    fPriorFyBtn.disabled = true;
+                    fPriorFyBtn.textContent = 'Loading…';
+                    await window.FyersAPI.loadPriorFyHistory();
+                    this.renderOrPatch('fyers', true);
+                };
+            }
             const fFromIn = slot.querySelector('.tv-bp-fyers-hist-from');
             const fToIn = slot.querySelector('.tv-bp-fyers-hist-to');
             if (fFromIn) fFromIn.onchange = () => runFyersHistFetch(1);
@@ -5901,13 +5962,28 @@
                 };
             });
 
+            slot.querySelectorAll('.tv-bp-hist-expand').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    const cKey = btn.getAttribute('data-camp-key');
+                    if (!cKey) return;
+                    if (!this.expandedCampaignKeys) this.expandedCampaignKeys = new Set();
+                    if (this.expandedCampaignKeys.has(cKey)) this.expandedCampaignKeys.delete(cKey);
+                    else this.expandedCampaignKeys.add(cKey);
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+
             slot.querySelectorAll('.tv-bp-hist-row').forEach((row) => {
                 const triggerJump = (e) => {
                     if (e && e.target && e.target.closest && e.target.closest('button, input, a')) return;
                     const idx = Number(row.getAttribute('data-hist-idx'));
                     const item = Number.isInteger(idx) ? this._renderedHistoryRows[idx] : null;
                     if (item) {
-                        this.jumpChartToTrade(item, this._renderedHistoryIsPaired, snap);
+                        const legAttr = row.getAttribute('data-leg-idx');
+                        const legIdx = legAttr !== null && legAttr !== '' ? Number(legAttr) : -1;
+                        const specificLeg = (legIdx >= 0 && Array.isArray(item.legs)) ? (item.legs[legIdx] || null) : null;
+                        this.jumpChartToTrade(item, this._renderedHistoryIsPaired, snap, specificLeg);
                     }
                 };
                 row.onclick = triggerJump;
@@ -6306,11 +6382,13 @@
             return 300;
         }
 
-        jumpChartToTrade(item, isPaired, snap) {
+        jumpChartToTrade(item, isPaired, snap, specificLeg = null) {
             if (!item || item.kind === 'balance' || item.kind === 'ledger') return;
             if (window.TVPropAudit && typeof window.TVPropAudit.isBalanceOrLedgerDeal === 'function' && window.TVPropAudit.isBalanceOrLedgerDeal(item)) {
                 return;
             }
+            const targetItem = specificLeg || item;
+            const jumpIsPaired = Boolean(!specificLeg && isPaired);
             const widget = window.tvWidget;
             const chart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : null;
             if (!chart) return;
@@ -6318,7 +6396,7 @@
             this.clearHistoryChartHighlight();
 
             const brokerKey = (snap && snap.brokerKey) || this.activeBroker || 'mt5';
-            const rawFull = String(item.symbol || '').trim();
+            const rawFull = String(targetItem.symbol || item.symbol || '').trim();
             const rawSym = cleanSymName(rawFull);
             const curFull = String(typeof chart.symbol === 'function' ? chart.symbol() : '').trim();
             const curChartSym = cleanSymName(curFull);
@@ -6335,16 +6413,25 @@
                     if (!n) return 0;
                     return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
                 };
-                const rawCloseMs = Number(item.closeTime || item.time || 0);
+                const rawCloseMs = Number(targetItem.closeTime || targetItem.lastFillTime || targetItem.time || 0);
                 const closeSec = toSec(rawCloseMs);
-                const openSecRaw = toSec(item.openTime || 0);
+                const openSecRaw = toSec(targetItem.openTime || 0);
                 const primarySec = closeSec || openSecRaw;
                 if (!(primarySec > 0)) return;
-                const hasPairedExit = Boolean(isPaired && item.kind === 'trade' && !item.isOpenInventory && openSecRaw > 0 && closeSec > 0 && Number(item.open_price) > 0 && Number(item.close_price) > 0);
+                const hasPairedExit = Boolean(jumpIsPaired && item.kind === 'trade' && !item.isOpenInventory && !item.isPriorWindowExit && openSecRaw > 0 && closeSec > 0 && Number(item.open_price) > 0 && Number(item.close_price) > 0);
                 const openSec = hasPairedExit ? openSecRaw : primarySec;
                 const effCloseSec = hasPairedExit ? closeSec : primarySec;
-                const tMin = Math.min(openSec, effCloseSec);
-                const tMax = Math.max(openSec, effCloseSec);
+                let tMin = Math.min(openSec, effCloseSec);
+                let tMax = Math.max(openSec, effCloseSec);
+                if (jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 1) {
+                    for (const lg of item.legs) {
+                        const s = toSec(lg.time || lg.updatedAtMs || 0);
+                        if (s > 0) {
+                            tMin = Math.min(tMin, s);
+                            tMax = Math.max(tMax, s);
+                        }
+                    }
+                }
 
                 let drawn = false;
                 const drawShapes = () => {
@@ -6361,11 +6448,11 @@
                     };
                     if (!hasPairedExit) {
                         // Single fill / open inventory / order execution: jump & mark execution candle cleanly
-                        const px = Number(item.close_price || item.tradePrice || item.tradedPrice || item.price || item.open_price || 0);
-                        const sideRaw = String(item.type || (Number(item.side) === 1 ? 'BUY' : (Number(item.side) === -1 ? 'SELL' : ''))).toUpperCase();
+                        const px = Number(targetItem.close_price || targetItem.tradePrice || targetItem.tradedPrice || targetItem.price || targetItem.open_price || 0);
+                        const sideRaw = String(targetItem.type || (Number(targetItem.side) === 1 ? 'BUY' : (Number(targetItem.side) === -1 ? 'SELL' : ''))).toUpperCase();
                         const isBuy = sideRaw.includes('BUY');
                         const col = isBuy ? '#089981' : '#f23645';
-                        const idNum = item.ticket || item.tradeNumber || item.id_fyers || item.id || '';
+                        const idNum = targetItem.ticket || targetItem.tradeNumber || targetItem.id_fyers || targetItem.id || '';
                         if (typeof activeChart.createShape === 'function') {
                             trackShape(activeChart.createShape({ time: primarySec }, {
                                 shape: 'vertical_line',
@@ -6378,7 +6465,7 @@
                             if (px > 0) {
                                 trackShape(activeChart.createShape({ time: primarySec, price: px }, {
                                     shape: isBuy ? 'arrow_up' : 'arrow_down',
-                                    text: `#${idNum} ${sideRaw}${item.isOpenInventory ? ' (OPEN)' : ''} @ ${fmtNum(px, pxDec)}`,
+                                    text: `#${idNum} ${sideRaw}${targetItem.isOpenInventory ? ' (OPEN)' : ''} @ ${fmtNum(px, pxDec)}`,
                                     lock: true,
                                     disableSelection: true,
                                     disableSave: true,
@@ -6391,7 +6478,7 @@
                         return;
                     }
 
-                    // Paired trade: highlight entry->exit timeline (box + connector + markers + optional SL/TP)
+                    // Paired trade / campaign: highlight entry->exit timeline (box + connector + all leg arrows + optional SL/TP)
                     const net = Number(item.profit || 0);
                     const isWin = net >= 0;
                     const tlCol = isWin ? '#089981' : '#f23645';
@@ -6468,29 +6555,71 @@
                     }
 
                     if (typeof activeChart.createShape === 'function') {
-                        const isBuy = String(item.type || '').toUpperCase() === 'BUY';
-                        if (pOpen > 0) {
-                            trackShape(activeChart.createShape({ time: openSec, price: pOpen }, {
-                                shape: isBuy ? 'arrow_up' : 'arrow_down',
-                                text: `IN ${item.type} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`,
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { color: '#2962ff', arrowColor: '#2962ff', fontsize: 11, bold: true }
-                            }));
-                        }
-                        if (pClose > 0) {
-                            const dur = (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function') ? window.TVPropAudit.fmtDuration(item.durationMs) : '';
-                            trackShape(activeChart.createShape({ time: effCloseSec, price: pClose }, {
-                                shape: isWin ? 'arrow_up' : 'arrow_down',
-                                text: `OUT ${fmtSignedMoney(net, sym)}${dur ? ` (${dur})` : ''}`,
-                                lock: true,
-                                disableSelection: true,
-                                disableSave: true,
-                                disableUndo: true,
-                                overrides: { color: tlCol, arrowColor: tlCol, fontsize: 11, bold: true }
-                            }));
+                        const dur = (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function') ? window.TVPropAudit.fmtDuration(item.durationMs) : '';
+                        if (item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
+                            const initSide = String(item.type || 'BUY').toUpperCase();
+                            // Group fills occurring at the same second+side+price cleanly to avoid stacked duplicates
+                            const clustered = [];
+                            const clusterMap = new Map();
+                            for (const lg of item.legs) {
+                                const lSec = toSec(lg.time || lg.updatedAtMs || 0) || primarySec;
+                                const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
+                                const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);
+                                const lQty = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                                if (!(lPx > 0) || !(lSec > 0)) continue;
+                                const ck = `${lSec}_${lSide}_${lPx}`;
+                                let grp = clusterMap.get(ck);
+                                if (!grp) {
+                                    grp = { sec: lSec, side: lSide, px: lPx, qty: 0 };
+                                    clusterMap.set(ck, grp);
+                                    clustered.push(grp);
+                                }
+                                grp.qty += lQty;
+                            }
+                            const lastExitIdx = clustered.map((g, i) => g.side !== initSide ? i : -1).filter((i) => i >= 0).pop();
+                            clustered.forEach((g, cIdx) => {
+                                const isEntryLeg = g.side === initSide;
+                                const isFinalExit = cIdx === lastExitIdx;
+                                const lbl = isEntryLeg
+                                    ? `IN ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`
+                                    : (isFinalExit
+                                        ? `OUT ${fmtSignedMoney(net, sym)}${dur ? ` (${dur})` : ''}`
+                                        : `PARTIAL ${g.side} ${fmtNum(g.qty, qtyDec)} @ ${fmtNum(g.px, pxDec)}`);
+                                const col = isEntryLeg ? '#2962ff' : tlCol;
+                                trackShape(activeChart.createShape({ time: g.sec, price: g.px }, {
+                                    shape: g.side === 'BUY' ? 'arrow_up' : 'arrow_down',
+                                    text: lbl,
+                                    lock: true,
+                                    disableSelection: true,
+                                    disableSave: true,
+                                    disableUndo: true,
+                                    overrides: { color: col, arrowColor: col, fontsize: 11, bold: true }
+                                }));
+                            });
+                        } else {
+                            const isBuy = String(item.type || '').toUpperCase() === 'BUY';
+                            if (pOpen > 0) {
+                                trackShape(activeChart.createShape({ time: openSec, price: pOpen }, {
+                                    shape: isBuy ? 'arrow_up' : 'arrow_down',
+                                    text: `IN ${item.type} ${fmtNum(item.lots, qtyDec)} @ ${fmtNum(pOpen, pxDec)}`,
+                                    lock: true,
+                                    disableSelection: true,
+                                    disableSave: true,
+                                    disableUndo: true,
+                                    overrides: { color: '#2962ff', arrowColor: '#2962ff', fontsize: 11, bold: true }
+                                }));
+                            }
+                            if (pClose > 0) {
+                                trackShape(activeChart.createShape({ time: effCloseSec, price: pClose }, {
+                                    shape: isWin ? 'arrow_up' : 'arrow_down',
+                                    text: `OUT ${fmtSignedMoney(net, sym)}${dur ? ` (${dur})` : ''}`,
+                                    lock: true,
+                                    disableSelection: true,
+                                    disableSave: true,
+                                    disableUndo: true,
+                                    overrides: { color: tlCol, arrowColor: tlCol, fontsize: 11, bold: true }
+                                }));
+                            }
                         }
                     }
                     Promise.allSettled(shapeJobs).then(() => this.renderOrPatch(brokerKey, true));

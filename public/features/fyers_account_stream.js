@@ -1472,6 +1472,64 @@
             return await this._eagerHistoryPromise;
         }
 
+        async loadPriorFyHistory() {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active)) {
+                return { success: false, error: 'FYERS API access token required' };
+            }
+            if (this._eagerHistoryPromise) return await this._eagerHistoryPromise;
+            const d = new Date(Date.now() + 19800000);
+            const curFyStartYear = (d.getUTCMonth() + 1) >= 4 ? d.getUTCFullYear() : (d.getUTCFullYear() - 1);
+            const prevYear = curFyStartYear - 1;
+            const fromDate = `${prevYear}-04-01`;
+            const toDate = `${curFyStartYear}-03-31`;
+            const accountKey = this._getCacheKey(active);
+
+            this._eagerHistoryPromise = (async () => {
+                this.state.historyMeta.loading = true;
+                this.state.historyMeta.error = '';
+                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+                try {
+                    const pageSize = 100;
+                    const maxPages = 20;
+                    const paginate = async (fn) => {
+                        let page = 1;
+                        let complete = true;
+                        while (page <= maxPages) {
+                            if (this._getCacheKey() !== accountKey) { complete = false; break; }
+                            let res = await fn({ fromDate, toDate, pageNo: page, pageSize, merge: true });
+                            if (res && res.rateLimited) {
+                                const waitMs = Math.min(2500, Math.max(1050, Number(res.retryAfterMs || 1100)));
+                                await new Promise((r) => setTimeout(r, waitMs));
+                                if (this._getCacheKey() !== accountKey) { complete = false; break; }
+                                res = await fn({ fromDate, toDate, pageNo: page, pageSize, merge: true });
+                            }
+                            if (!res || res.s !== 'ok') { complete = false; break; }
+                            const len = Array.isArray(res.data) ? res.data.length : 0;
+                            if (len < pageSize) break;
+                            page++;
+                            await new Promise((r) => setTimeout(r, 320));
+                        }
+                        return complete;
+                    };
+                    const tOk = await paginate((o) => this.fetchTradeHistory(o));
+                    const oOk = await paginate((o) => this.fetchOrderHistory(o));
+                    this.state.historyMeta.priorFyLoaded = Boolean(tOk || oOk);
+                    this._saveHistoryCache();
+                    return { success: Boolean(tOk || oOk), fromDate, toDate };
+                } finally {
+                    this.state.historyMeta.loading = false;
+                    this._eagerHistoryPromise = null;
+                    this._emit('fyers_history_updated', {
+                        historyTrades: this.state.historyTrades,
+                        historyOrders: this.state.historyOrders,
+                        historyMeta: { ...this.state.historyMeta }
+                    });
+                }
+            })();
+            return await this._eagerHistoryPromise;
+        }
+
         async refreshAccountSnapshot(opts = {}) {
             const active = this.api.getActiveAccount();
             if (!active || !this.hasApiAccessToken(active)) {
@@ -2115,6 +2173,7 @@
                 fetchTradeHistory: (opts) => this.fetchTradeHistory(opts),
                 fetchOrderHistory: (opts) => this.fetchOrderHistory(opts),
                 fetchFyersHistory: (opts) => this.fetchFyersHistory(opts),
+                loadPriorFyHistory: () => this.loadPriorFyHistory(),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
                 getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
                 getRateLimitStats: () => this.rateLimiter.getStats(),
@@ -2128,6 +2187,66 @@
                     plan: this.rateLimiter.getPlan(),
                     ...params
                 }),
+                estimateCampaignCharges: (campaign) => {
+                    if (!campaign || !Array.isArray(campaign.legs) || !campaign.legs.length) return null;
+                    const plan = this.rateLimiter.getPlan();
+                    const legs = campaign.legs;
+                    const orderGroups = new Map();
+                    for (const lg of legs) {
+                        const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${orderGroups.size}`);
+                        let g = orderGroups.get(oid);
+                        if (!g) {
+                            g = { oid, side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(), buyTurn: 0, sellTurn: 0, ref: lg };
+                            orderGroups.set(oid, g);
+                        }
+                        const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                        const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
+                        const tv = Number(lg.tradeValue || 0) || (q * p);
+                        if (g.side === 'BUY') g.buyTurn += tv;
+                        else g.sellTurn += tv;
+                    }
+                    const perOrderMap = new Map();
+                    const sum = {
+                        profileKey: '', exchange: '', plan, capPerOrder: plan === 'prime' ? 15 : 20,
+                        turnover: 0, buyTurnover: 0, sellTurnover: 0,
+                        brokerage: 0, transaction: 0, stt: 0, stamp: 0, sebi: 0, ipft: 0, gst: 0, total: 0
+                    };
+                    for (const g of orderGroups.values()) {
+                        const ref = g.ref || {};
+                        const brk = computeFyersBrokerage({
+                            symbol: campaign.symbol || ref.symbol || '',
+                            exchange: ref.exchange || campaign.exchange || 0,
+                            segment: ref.segment || campaign.segment || 0,
+                            productType: ref.productType || campaign.productType || '',
+                            buyTurnover: g.buyTurn,
+                            sellTurnover: g.sellTurn,
+                            buyOrderCount: g.buyTurn > 0 ? 1 : 0,
+                            sellOrderCount: g.sellTurn > 0 ? 1 : 0,
+                            plan
+                        });
+                        perOrderMap.set(g.oid, brk);
+                        if (!sum.profileKey) {
+                            sum.profileKey = brk.profileKey;
+                            sum.exchange = brk.exchange;
+                        }
+                        sum.turnover += brk.turnover;
+                        sum.buyTurnover += brk.buyTurnover;
+                        sum.sellTurnover += brk.sellTurnover;
+                        sum.brokerage += brk.brokerage;
+                        sum.transaction += brk.transaction;
+                        sum.stt += brk.stt;
+                        sum.stamp += brk.stamp;
+                        sum.sebi += brk.sebi;
+                        sum.ipft += brk.ipft;
+                        sum.gst += brk.gst;
+                        sum.total += brk.total;
+                    }
+                    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+                    for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
+                        sum[k] = r2(sum[k]);
+                    }
+                    return { total: sum.total, totalBreakdown: sum, perOrderMap };
+                },
                 estimateTradeCharges: (item) => {
                     if (!item) return null;
                     const plan = this.rateLimiter.getPlan();
