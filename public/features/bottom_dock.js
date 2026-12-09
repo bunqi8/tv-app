@@ -16,6 +16,26 @@
     const STRIP_HEIGHT = 34;
     const MIN_HEIGHT = 180;
 
+    let _liveMeasureCtx = null;
+    function measureDockLiveSpanPx(text) {
+        const s = String(text || '');
+        if (!s) return 0;
+        try {
+            if (!_liveMeasureCtx && typeof document !== 'undefined') {
+                const c = document.createElement('canvas');
+                _liveMeasureCtx = c.getContext('2d');
+                if (_liveMeasureCtx) {
+                    _liveMeasureCtx.font = '600 11px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif';
+                }
+            }
+            if (_liveMeasureCtx) {
+                const w = _liveMeasureCtx.measureText(s).width;
+                if (Number.isFinite(w) && w > 0) return w;
+            }
+        } catch (_) {}
+        return s.length * 6.8;
+    }
+
     function recordUiDiag(category, message, meta = {}) {
         try {
             const now = Date.now();
@@ -326,6 +346,7 @@
                     display: inline-flex;
                     align-items: center;
                     gap: 4px;
+                    box-sizing: border-box;
                     min-width: 0;
                     max-width: 220px;
                     overflow: hidden;
@@ -337,14 +358,12 @@
                     padding-left: 6px;
                     margin-left: 2px;
                     border-left: 1px solid rgba(100, 116, 139, 0.22);
-                    transition: max-width 0.18s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.18s cubic-bezier(0.22, 1, 0.36, 1);
                 }
                 .tv-dock-live-main,
                 .tv-dock-live-delta {
                     display: inline-block;
                     font-variant-numeric: tabular-nums;
                     white-space: nowrap;
-                    transition: min-width 0.18s ease;
                 }
                 #tv-bottom-dock:not(.dock-open) .tv-dock-tab-live {
                     max-width: 195px;
@@ -1313,6 +1332,14 @@
                 ? (tab.openLiveText || tab.liveText)
                 : (tab.closedLiveText || tab.liveText);
 
+            const rawCtxTitle = String(tab.liveTitle || '').split('·')[0].trim();
+            const liveCtxKey = `${rawCtxTitle}|${tab.connected ? 1 : 0}|${tab.badge ? 1 : 0}|${this.isOpen ? 1 : 0}`;
+            if (refs._liveCtxKey !== liveCtxKey) {
+                refs._liveCtxKey = liveCtxKey;
+                refs._liveHighPx = 0;
+                refs._mainHighPx = 0;
+            }
+
             if (activeLiveText) {
                 const parenIdx = activeLiveText.indexOf(' (');
                 const hasDelta = parenIdx > 0 && activeLiveText.endsWith(')') && tab.liveColor && tab.liveColor !== theme.text && tab.liveColor !== theme.textMuted;
@@ -1320,27 +1347,41 @@
                 const deltaPart = hasDelta ? activeLiveText.slice(parenIdx + 1) : '';
                 if (refs.liveMainEl.textContent !== mainPart) refs.liveMainEl.textContent = mainPart;
                 refs.liveMainEl.style.color = hasDelta ? theme.text : (tab.liveColor || theme.text);
-                // Quantize min-width in 2ch bands so minor P&L / digit updates never cause layout breathing
-                const mainMinCh = Math.ceil(mainPart.length / 2) * 2;
-                const mainWidthStr = mainMinCh > 0 ? `${mainMinCh}ch` : '';
-                if (refs.liveMainEl.style.minWidth !== mainWidthStr) refs.liveMainEl.style.minWidth = mainWidthStr;
                 if (deltaPart) {
                     if (refs.liveDeltaEl.textContent !== deltaPart) refs.liveDeltaEl.textContent = deltaPart;
                     refs.liveDeltaEl.style.color = tab.liveColor;
-                    const dMinCh = Math.ceil(deltaPart.length / 2) * 2;
-                    const dWidthStr = dMinCh > 0 ? `${dMinCh}ch` : '';
-                    if (refs.liveDeltaEl.style.minWidth !== dWidthStr) refs.liveDeltaEl.style.minWidth = dWidthStr;
                     refs.liveDeltaEl.style.display = 'inline-block';
                 } else {
                     if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
-                    refs.liveDeltaEl.style.minWidth = '';
                     refs.liveDeltaEl.style.display = 'none';
                 }
+                // High-water pixel floor (with headroom for .XX decimals & sign) so tab size stays rock-steady on live price ticks
+                const mainW = Math.ceil(measureDockLiveSpanPx(mainPart));
+                const deltaW = deltaPart ? Math.ceil(measureDockLiveSpanPx(deltaPart)) : 0;
+                const hasTradeSlot = Boolean(tab.badge || deltaPart);
+                const maxLiveCap = this.isOpen ? 220 : 195;
+                const mainBandPx = Math.min(132, Math.ceil((mainW + (hasTradeSlot ? 14 : 8)) / 12) * 12);
+                const mainHighPx = Math.max(refs._mainHighPx || 0, mainBandPx);
+                refs._mainHighPx = mainHighPx;
+                const totalNeeded = Math.max(mainHighPx, mainW) + (deltaPart ? (deltaW + 4) : 0) + 7 + (hasTradeSlot ? 24 : 16);
+                const liveBandPx = Math.min(maxLiveCap, Math.ceil(totalNeeded / 16) * 16);
+                const liveHighPx = Math.max(refs._liveHighPx || 0, liveBandPx);
+                refs._liveHighPx = liveHighPx;
+                const mainWStr = mainHighPx > 0 ? `${mainHighPx}px` : '';
+                const liveWStr = liveHighPx > 0 ? `${liveHighPx}px` : '';
+                if (refs.liveMainEl.style.minWidth !== mainWStr) refs.liveMainEl.style.minWidth = mainWStr;
+                if (refs.liveDeltaEl.style.minWidth) refs.liveDeltaEl.style.minWidth = '';
+                if (refs.liveEl.style.minWidth !== liveWStr) refs.liveEl.style.minWidth = liveWStr;
                 refs.liveEl.style.color = theme.text;
                 refs.liveEl.style.display = 'inline-flex';
             } else {
+                refs._liveHighPx = 0;
+                refs._mainHighPx = 0;
                 if (refs.liveMainEl.textContent !== '') refs.liveMainEl.textContent = '';
                 if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
+                refs.liveMainEl.style.minWidth = '';
+                refs.liveDeltaEl.style.minWidth = '';
+                refs.liveEl.style.minWidth = '';
                 refs.liveDeltaEl.style.display = 'none';
                 refs.liveEl.style.display = 'none';
             }

@@ -909,7 +909,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk3', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk4', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
         }, 0);
     };
@@ -1003,7 +1003,7 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm3'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk3', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk4', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
