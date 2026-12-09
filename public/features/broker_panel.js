@@ -4260,31 +4260,10 @@
         }
 
         classifyLedgerEntry(le) {
+            if (window.FyersAPI && typeof window.FyersAPI.classifyLedgerEntry === 'function') {
+                return window.FyersAPI.classifyLedgerEntry(le);
+            }
             const txU = String((le && le.transactionType) || '').toUpperCase();
-            const dU = String((le && le.description) || '').toUpperCase();
-            const cr = Number((le && le.credit) || 0);
-            const dr = Number((le && le.debit) || 0);
-            if (txU.includes('OPENING BALANCE') || dU === 'OPENING BALANCE' || txU === 'OPENING') {
-                return { id: 'opening_balance', label: 'Opening Balance' };
-            }
-            if (dU.includes('INTER EXCHANGE') || dU.includes('INTER-EXCHANGE') || dU.includes('INTER SEGMENT')) {
-                return { id: 'internal_transfer', label: 'Inter-Exch Transfer' };
-            }
-            if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
-                return { id: 'funds_in', label: 'Funds Added' };
-            }
-            if (dr > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) {
-                return { id: 'funds_out', label: 'Withdrawals' };
-            }
-            if (dU.includes('CDSL') || dU.includes('NSDL') || dU.includes('DP ') || dU.includes('DEMAT') || dU.includes('AMC') || dU.includes('PLEDGE') || txU === 'DP') {
-                return { id: 'dp_charges', label: 'DP / AMC' };
-            }
-            if (dU.includes('BROKERAGE') || dU.includes('PENALTY') || dU.includes('SHORT MARGIN') || dU.includes('INTEREST') || dU.includes('DELAYED') || dU.includes('CHARGES') || dU.includes('CALL & TRADE') || dU.includes('SQUARE-OFF') || dU.includes('SQUARE OFF') || /\bFEES?\b/.test(dU) || dU.includes('GST') || dU.includes('SEBI') || dU.includes('STT') || dU.includes('CTT')) {
-                return { id: 'charges_fees', label: 'Charges / Fees' };
-            }
-            if (txU === 'SJ' || txU === 'JV' || txU === 'M2M' || txU === 'MTM' || txU === 'BILL' || dU.includes('BILL') || dU.includes('SETTLEMENT') || dU.includes('MTM') || dU.includes('REALIS') || dU.includes('OBLIGATION') || dU.includes('NSE') || dU.includes('MCX') || dU.includes('BSE') || dU.includes('F&O') || dU.includes('CDS')) {
-                return { id: 'settlement', label: 'Trade Settlement' };
-            }
             return { id: 'other', label: txU && txU !== 'ENTRY' ? txU : 'Other' };
         }
 
@@ -4372,6 +4351,21 @@
             const netFundsFlow = r2(fundsAdded - fundsWithdrawn);
             const actualNetChange = r2(closeBal - openBal);
             const tradingFeesNet = r2(actualNetChange - netFundsFlow);
+            const offScoped = (window.TVPnlAnalytics && typeof window.TVPnlAnalytics.resolveFyersScopedOfficial === 'function')
+                ? window.TVPnlAnalytics.resolveFyersScopedOfficial(snap, this.historyFromDate || '', this.historyToDate || '')
+                : null;
+            let taggedNonTrade = 0;
+            let taggedNonTradeCnt = 0;
+            for (const le of dateBaseEntries) {
+                const cat = this.classifyLedgerEntry(le);
+                if (cat.id === 'dp_charges' || cat.id === 'charges_fees') {
+                    taggedNonTrade += Number(le.credit || 0) - Number(le.debit || 0);
+                    taggedNonTradeCnt += 1;
+                }
+            }
+            taggedNonTrade = r2(taggedNonTrade);
+            const offTradeNet = (offScoped && offScoped.hasOffReal && offScoped.offNet !== null && !offScoped.isPartialRealRange) ? offScoped.offNet : null;
+            const otherLedgerAdj = (offTradeNet !== null) ? r2(tradingFeesNet - offTradeNet - taggedNonTrade) : 0;
 
             const totalCreditFilt = r2(filtered.reduce((s, l) => s + Number(l.credit || 0), 0));
             const totalDebitFilt = r2(filtered.reduce((s, l) => s + Number(l.debit || 0), 0));
@@ -4404,7 +4398,10 @@
                     <span style="${boxCss}" title="Deposits / Payins added into FYERS (${fundsAdded > 0 ? 'BR / UPI / Payin' : 'None'})">Funds Added: <strong style="color:#089981;">+₹${fmtNum(fundsAdded, 2)}</strong></span>
                     <span style="${boxCss}" title="Withdrawals / Payouts from FYERS">Withdrawn: <strong style="color:${fundsWithdrawn > 0 ? '#f23645' : theme.muted};">${fundsWithdrawn > 0 ? `-₹${fmtNum(fundsWithdrawn, 2)}` : '₹0.00'}</strong></span>
                     <span style="${boxCss}" title="Net Funds Flow = Funds Added minus Funds Withdrawn">Net Funds Flow: <strong style="color:${netFundsFlow >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(netFundsFlow)}</strong></span>
-                    <span style="${boxCss}" title="Non-transfer balance impact (Realised Trade Settlements, DP/AMC &amp; Charges) = Actual Net Change minus Net Funds Flow">Trading &amp; Fees Net: <strong style="color:${tradingFeesNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(tradingFeesNet)}</strong></span>
+                    ${offTradeNet !== null ? `<span style="${boxCss}" title="Official Realised Trading P&amp;L minus Trading Contract-Note Charges">Trading Net P&amp;L: <strong style="color:${offTradeNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(offTradeNet)}</strong></span>` : ''}
+                    ${Math.abs(taggedNonTrade) >= 0.01 ? `<span style="${boxCss}" title="Non-trade Ledger fees (${taggedNonTradeCnt} Charges/Fees &amp; DP/AMC entries: Call &amp; Trade, Auto Square-Off, IGST, DP/AMC)">Ledger Fees (${taggedNonTradeCnt}): <strong style="color:${taggedNonTrade >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(taggedNonTrade)}</strong></span>` : ''}
+                    ${(offTradeNet !== null && Math.abs(otherLedgerAdj) >= 0.01) ? `<span style="${boxCss}" title="Unclassified Ledger difference between Trading &amp; Fees Net and (Trading Net + Tagged Ledger Fees)">Other Ledger Adj: <strong style="color:${otherLedgerAdj >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(otherLedgerAdj)}</strong></span>` : ''}
+                    <span style="${boxCss}" title="${offTradeNet !== null ? `Trading Net (${fmtSignedInr(offTradeNet)}) + Ledger Fees (${fmtSignedInr(taggedNonTrade)})${Math.abs(otherLedgerAdj) >= 0.01 ? ` + Other Adj (${fmtSignedInr(otherLedgerAdj)})` : ''} = ${fmtSignedInr(tradingFeesNet)}` : 'Non-transfer balance impact (Realised Trade Settlements, DP/AMC &amp; Charges) = Actual Net Change minus Net Funds Flow'}">Trading &amp; Fees Net: <strong style="color:${tradingFeesNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(tradingFeesNet)}</strong></span>
                     <span style="${boxCss}" title="Actual Account Net Change = Closing Balance − Opening Balance = Net Funds Flow (${fmtSignedInr(netFundsFlow)}) + Trading &amp; Fees Net (${fmtSignedInr(tradingFeesNet)})">Actual Net Change: <strong style="color:${actualNetChange >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(actualNetChange)}</strong></span>
                     <span style="${boxCss}" title="Sum of all Credit (+) amounts across currently visible filtered rows (${creditCnt} entries)">${hasSubFilter ? 'Filtered Credits' : 'All Credits'} (${creditCnt}): <strong style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</strong></span>
                     <span style="${boxCss}" title="Sum of all Debit (-) amounts across currently visible filtered rows (${debitCnt} entries)">${hasSubFilter ? 'Filtered Debits' : 'All Debits'} (${debitCnt}): <strong style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</strong></span>

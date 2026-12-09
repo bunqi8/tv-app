@@ -204,6 +204,55 @@
         return `FY${y}-${y + 1}`;
     }
 
+    function fyKeyForDateStr(dateStr) {
+        const m = /^(\d{4})-(\d{2})-\d{2}/.exec(String(dateStr || '').trim());
+        if (!m) return currentFyKeyIst();
+        const y = Number(m[1]);
+        const mo = Number(m[2]);
+        const sy = mo >= 4 ? y : (y - 1);
+        return `FY${sy}-${sy + 1}`;
+    }
+
+    function normalizeFyKey(fk) {
+        const m = /^(?:FY)?(\d{4})-(\d{4})$/i.exec(String(fk || '').trim());
+        return m ? `FY${m[1]}-${m[2]}` : String(fk || '').trim();
+    }
+
+    function fyBoundsFromKey(fk) {
+        const m = /^(?:FY)?(\d{4})-(\d{4})$/i.exec(String(fk || '').trim());
+        if (!m) return { fyKey: fk, fromDate: '', toDate: '' };
+        return { fyKey: `FY${m[1]}-${m[2]}`, fromDate: `${m[1]}-04-01`, toDate: `${m[2]}-03-31` };
+    }
+
+    function classifyFyersLedgerEntry(le) {
+        const txU = String((le && le.transactionType) || '').toUpperCase();
+        const dU = String((le && le.description) || '').toUpperCase();
+        const cr = Number((le && le.credit) || 0);
+        const dr = Number((le && le.debit) || 0);
+        if (txU.includes('OPENING BALANCE') || dU === 'OPENING BALANCE' || txU === 'OPENING') {
+            return { id: 'opening_balance', label: 'Opening Balance' };
+        }
+        if (dU.includes('INTER EXCHANGE') || dU.includes('INTER-EXCHANGE') || dU.includes('INTER SEGMENT')) {
+            return { id: 'internal_transfer', label: 'Inter-Exch Transfer' };
+        }
+        if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
+            return { id: 'funds_in', label: 'Funds Added' };
+        }
+        if (dr > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) {
+            return { id: 'funds_out', label: 'Withdrawals' };
+        }
+        if (dU.includes('CDSL') || dU.includes('NSDL') || dU.includes('DP ') || dU.includes('DEMAT') || dU.includes('AMC') || dU.includes('PLEDGE') || txU === 'DP') {
+            return { id: 'dp_charges', label: 'DP / AMC' };
+        }
+        if (dU.includes('BROKERAGE') || dU.includes('PENALTY') || dU.includes('SHORT MARGIN') || dU.includes('INTEREST') || dU.includes('DELAYED') || dU.includes('CHARGES') || dU.includes('CALL & TRADE') || dU.includes('CALL AND TRADE') || dU.includes('SQUARE-OFF') || dU.includes('SQUARE OFF') || dU.includes('SQUAREOFF') || /\bRMS\b/.test(dU) || /\bFEES?\b/.test(dU) || dU.includes('GST') || dU.includes('SEBI') || dU.includes('STT') || dU.includes('CTT')) {
+            return { id: 'charges_fees', label: 'Charges / Fees' };
+        }
+        if (txU === 'SJ' || txU === 'JV' || txU === 'M2M' || txU === 'MTM' || txU === 'BILL' || dU.includes('BILL') || dU.includes('SETTLEMENT') || dU.includes('MTM') || dU.includes('REALIS') || dU.includes('OBLIGATION') || dU.includes('NSE') || dU.includes('MCX') || dU.includes('BSE') || dU.includes('F&O') || dU.includes('CDS')) {
+            return { id: 'settlement', label: 'Trade Settlement' };
+        }
+        return { id: 'other', label: txU && txU !== 'ENTRY' ? txU : 'Other' };
+    }
+
     function fyBoundsForStartYear(startYear) {
         return {
             fyKey: `FY${startYear}-${startYear + 1}`,
@@ -1683,22 +1732,44 @@
 
         _recomputeReportsAggregateSummary() {
             const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-            const byFy = (this.state.reportsSummary && this.state.reportsSummary.byFy) || {};
+            const rawByFy = (this.state.reportsSummary && this.state.reportsSummary.byFy) || {};
+            const byFy = {};
+            for (const [rawK, val] of Object.entries(rawByFy)) {
+                const nk = normalizeFyKey(rawK);
+                byFy[nk] = { ...(byFy[nk] || {}), ...(val || {}) };
+            }
+            this.state.reportsSummary.byFy = byFy;
+
             const realisedRowSumsByFy = {};
             for (const row of (this.state.historyRealisedPnl || [])) {
-                const fk = String(row.fyKey || currentFyKeyIst());
+                const fk = normalizeFyKey(row.fyKey || currentFyKeyIst());
                 realisedRowSumsByFy[fk] = (realisedRowSumsByFy[fk] || 0) + Number(row.realizedPnl || 0);
             }
             const chargesRowSumsByFy = {};
             for (const c of (this.state.historyCharges || [])) {
                 const ds = String(c.dateStr || c.date || '').trim();
-                const m = /^(\d{4})-(\d{2})-\d{2}/.exec(ds);
-                const fk = m ? ((Number(m[2]) >= 4 ? Number(m[1]) : Number(m[1]) - 1) + '-' + ((Number(m[2]) >= 4 ? Number(m[1]) + 1 : Number(m[1])))) : currentFyKeyIst();
+                const fk = fyKeyForDateStr(ds);
                 const cur = chargesRowSumsByFy[fk] || { brok: 0, total: 0 };
                 cur.brok += Number(c.brokerage || 0);
                 cur.total += Number(c.total || 0);
                 chargesRowSumsByFy[fk] = cur;
             }
+            const nonTradeByFy = {};
+            let totalNonTradeFees = 0;
+            let totalNonTradeCount = 0;
+            for (const le of (this.state.historyLedger || [])) {
+                const cat = classifyFyersLedgerEntry(le);
+                if (cat.id !== 'dp_charges' && cat.id !== 'charges_fees') continue;
+                const delta = Number(le.credit || 0) - Number(le.debit || 0);
+                const fk = fyKeyForDateStr(le.dateStr || normalizeIstDayStr(le.time || 0));
+                const cur = nonTradeByFy[fk] || { net: 0, count: 0 };
+                cur.net += delta;
+                cur.count += 1;
+                nonTradeByFy[fk] = cur;
+                totalNonTradeFees += delta;
+                totalNonTradeCount += 1;
+            }
+
             const fyKeySet = new Set([...Object.keys(byFy), ...Object.keys(realisedRowSumsByFy), ...Object.keys(chargesRowSumsByFy)]);
             const fyKeys = Array.from(fyKeySet).sort();
 
@@ -1775,9 +1846,11 @@
                     netRealised += fyNet;
                 }
                 const ls = entry.ledgerSummary || null;
+                const bounds = fyBoundsFromKey(fk);
+                const nt = nonTradeByFy[fk] || { net: 0, count: 0 };
                 entry.computed = {
-                    fromDate: `${fk.slice(0, 4)}-04-01`,
-                    toDate: `${Number(fk.slice(0, 4)) + 1}-03-31`,
+                    fromDate: bounds.fromDate,
+                    toDate: bounds.toDate,
                     hasRealised: fyHasReal,
                     grossRealised: fyHasReal ? fyGross : 0,
                     totalCharges: fyChg,
@@ -1787,7 +1860,9 @@
                     ledgerOpen: ls ? r2(ls.opening_balance || 0) : null,
                     ledgerClose: ls ? r2(ls.closing_balance || 0) : null,
                     fundsAdded: ls ? r2(ls.funds_added || 0) : null,
-                    fundsWithdrawn: ls ? r2(ls.funds_withdrawn || 0) : null
+                    fundsWithdrawn: ls ? r2(ls.funds_withdrawn || 0) : null,
+                    nonTradeFees: r2(nt.net),
+                    nonTradeCount: nt.count
                 };
             }
             if (hasRealised && chargesInRealised === 0 && hasCharges) {
@@ -1823,10 +1898,9 @@
                 for (const le of this.state.historyLedger) {
                     totalCredits += Number(le.credit || 0);
                     totalDebits += Number(le.debit || 0);
-                    const txU = String(le.transactionType || '').toUpperCase();
-                    const dU = String(le.description || '').toUpperCase();
-                    if (le.credit > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT'))) fundsAdded += le.credit;
-                    if (le.debit > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) fundsWithdrawn += le.debit;
+                    const cat = classifyFyersLedgerEntry(le);
+                    if (cat.id === 'funds_in') fundsAdded += le.credit;
+                    if (cat.id === 'funds_out') fundsWithdrawn += le.debit;
                 }
             }
 
@@ -1839,6 +1913,8 @@
                 funds_withdrawn: r2(fundsWithdrawn),
                 net_funds_flow: r2(fundsAdded - fundsWithdrawn),
                 actual_net_change: r2(closeBal - openBal),
+                non_trade_fees: r2(totalNonTradeFees),
+                non_trade_count: totalNonTradeCount,
                 total_credits: r2(totalCredits),
                 total_debits: r2(totalDebits)
             } : null;
@@ -3347,6 +3423,7 @@
                         tradeDate: normalizeIstDayStr(ref.time || ref.updatedAtMs || item.closeTime || item.time || 0)
                     });
                 },
+                classifyLedgerEntry: (le) => classifyFyersLedgerEntry(le),
                 onAccountStreamUpdate: (cb) => {
                     if (typeof cb === 'function') this._listeners.add(cb);
                 }

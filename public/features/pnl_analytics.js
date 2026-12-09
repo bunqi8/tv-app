@@ -635,6 +635,35 @@
             }
         }
 
+        let nonTradeFees = rs.ledger && rs.ledger.non_trade_fees != null ? Number(rs.ledger.non_trade_fees || 0) : 0;
+        let nonTradeCount = rs.ledger && rs.ledger.non_trade_count != null ? Number(rs.ledger.non_trade_count || 0) : 0;
+        const rawLedger = Array.isArray(snap && snap.historyLedger) ? snap.historyLedger : [];
+        if (rawLedger.length > 0 && global.FyersAPI && typeof global.FyersAPI.classifyLedgerEntry === 'function') {
+            let ntSum = 0;
+            let ntCnt = 0;
+            for (const le of rawLedger) {
+                const ds = String((le && (le.dateStr || le.date)) || '').trim();
+                if (fFrom && (!ds || ds === '—' || ds < fFrom)) continue;
+                if (fTo && (!ds || ds === '—' || ds > fTo)) continue;
+                const cat = global.FyersAPI.classifyLedgerEntry(le);
+                if (cat && (cat.id === 'dp_charges' || cat.id === 'charges_fees')) {
+                    ntSum += Number(le.credit || 0) - Number(le.debit || 0);
+                    ntCnt += 1;
+                }
+            }
+            nonTradeFees = r2(ntSum);
+            nonTradeCount = ntCnt;
+        } else if ((fFrom || fTo) && Object.keys(byFy).length > 0) {
+            const ov = Object.keys(byFy).filter((fk) => {
+                const c = byFy[fk] && byFy[fk].computed;
+                return c && (!fTo || c.fromDate <= fTo) && (!fFrom || c.toDate >= fFrom);
+            });
+            if (ov.length > 0) {
+                nonTradeFees = r2(ov.reduce((s, fk) => s + Number(byFy[fk].computed.nonTradeFees || 0), 0));
+                nonTradeCount = ov.reduce((s, fk) => s + Number(byFy[fk].computed.nonTradeCount || 0), 0);
+            }
+        }
+
         const offBrok = filtBrok !== null ? filtBrok : (rs.charges ? Number(rs.charges.total_brokerage || 0) : 0);
         const offTaxes = filtTaxes !== null ? filtTaxes : (rs.charges ? Number(rs.charges.total_taxes_and_charges || 0) : 0);
         const offChg = filtTot !== null ? filtTot : (rs.charges ? Number(rs.charges.grand_total || 0) : (scopedRealised ? scopedRealised.charges : null));
@@ -643,6 +672,14 @@
             ? ((offChg !== null && offGross !== null && scopedRealised.scopeLabel !== 'All FYs') ? r2(offGross - offChg) : (offGross !== null && offChg !== null ? r2(offGross - offChg) : scopedRealised.net))
             : null;
         const hasOffChg = filtTot !== null || Boolean(rs.charges);
+        if (scopedLedger) {
+            scopedLedger.netFundsFlow = r2(scopedLedger.fundsAdded - scopedLedger.fundsWithdrawn);
+            scopedLedger.actualNetChange = r2(scopedLedger.closing - scopedLedger.opening);
+            scopedLedger.tradingFeesNet = r2(scopedLedger.actualNetChange - scopedLedger.netFundsFlow);
+        }
+        const canReconcileCash = Boolean(scopedLedger && offNet !== null && !Boolean(scopedRealised && scopedRealised.isPartialRange));
+        const unclassifiedAdj = canReconcileCash ? r2(scopedLedger.tradingFeesNet - offNet - nonTradeFees) : 0;
+        const accountCashNet = canReconcileCash ? scopedLedger.tradingFeesNet : (offNet !== null ? r2(offNet + nonTradeFees) : null);
         return {
             hasOffReal: Boolean(scopedRealised),
             hasOffChg,
@@ -652,6 +689,11 @@
             offTaxes,
             offChg,
             offNet,
+            nonTradeFees,
+            nonTradeCount,
+            unclassifiedAdj,
+            canReconcileCash,
+            accountCashNet,
             realScopeLabel: scopedRealised ? scopedRealised.scopeLabel : '',
             isPartialRealRange: Boolean(scopedRealised && scopedRealised.isPartialRange),
             ledger: scopedLedger,
@@ -732,14 +774,22 @@
             ].filter(Boolean).join(', ');
             const realScopeTag = off.realScopeLabel ? ` (${escHtml(off.realScopeLabel)}${off.isPartialRealRange ? ' · FY Statement' : ''})` : '';
 
+            const showNonTrade = Math.abs(off.nonTradeFees || 0) >= 0.01;
+            const showUnclass = off.canReconcileCash && Math.abs(off.unclassifiedAdj || 0) >= 0.01;
+            const cashEquationTip = off.ledger && off.canReconcileCash
+                ? `Funds Flow (${fmtSigned(off.ledger.netFundsFlow, sym)}) + Trading Net (${fmtSigned(off.offNet, sym)})${showNonTrade ? ` + Ledger Fees (${fmtSigned(off.nonTradeFees, sym)})` : ''}${showUnclass ? ` + Other Ledger Adj (${fmtSigned(off.unclassifiedAdj, sym)})` : ''} = Closing (${sym}${fmtNum(off.ledger.closing, 2)})`
+                : 'Ledger Closing Balance';
+
             fyersOfficialHtml = `
                 <div style="border:1px solid ${theme.border};border-radius:8px;padding:9px 12px;background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;">
                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                         <strong style="color:${theme.accent};">FYERS Official Statement vs Campaign Tradebook:</strong>
                         ${off.offGross !== null ? `<span>Official Gross${realScopeTag}: <strong style="color:${off.offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(off.offGross, sym)}</strong></span>` : ''}
                         ${off.offChg !== null ? `<span>Exact Billed Charges${(fFrom || fTo) ? ' (Range)' : ''}: <strong style="color:#f23645;">-${sym}${fmtNum(off.offChg, 2)}</strong>${off.hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(off.offBrok, 2)} · Taxes ${sym}${fmtNum(off.offTaxes, 2)})</span>` : ''}</span>` : ''}
-                        ${off.offNet !== null ? `<span>Official Net P&amp;L${realScopeTag}: <strong style="color:${off.offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(off.offNet, sym)}</strong></span>` : ''}
-                        ${off.ledger ? `<span>Ledger Closing: <strong>${sym}${fmtNum(off.ledger.closing, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(off.ledger.fundsAdded, 0)} / Out ${sym}${fmtNum(off.ledger.fundsWithdrawn, 0)})</span></span>` : ''}
+                        ${off.offNet !== null ? `<span>Official Trading Net${realScopeTag}: <strong style="color:${off.offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(off.offNet, sym)}</strong></span>` : ''}
+                        ${showNonTrade ? `<span title="Non-trade Ledger fees (Call &amp; Trade / auto square-off / DP / AMC) excluded from trading contract notes (${off.nonTradeCount} entries)">Ledger Fees${off.nonTradeCount > 0 ? ` (${off.nonTradeCount})` : ''}: <strong style="color:${off.nonTradeFees >= 0 ? '#089981' : '#f23645'};">${fmtSigned(off.nonTradeFees, sym)}</strong></span>` : ''}
+                        ${showUnclass ? `<span title="Remaining Ledger difference outside Trading Net and tagged Non-Trade Fees (see Ledger tab)">Other Ledger Adj: <strong style="color:${off.unclassifiedAdj >= 0 ? '#089981' : '#f23645'};">${fmtSigned(off.unclassifiedAdj, sym)}</strong></span>` : ''}
+                        ${off.ledger ? `<span title="${escHtml(cashEquationTip)}">Ledger Closing: <strong>${sym}${fmtNum(off.ledger.closing, 2)}</strong> <span style="color:${theme.muted};">(Net Flow ${fmtSigned(off.ledger.netFundsFlow, sym)} · In ${sym}${fmtNum(off.ledger.fundsAdded, 0)} / Out ${sym}${fmtNum(off.ledger.fundsWithdrawn, 0)})</span></span>` : ''}
                         ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;">
@@ -998,12 +1048,19 @@
                 pushCsvRow(lines, ['FYERS Official Billed Brokerage', nFix(off.offBrok, 2)]);
                 pushCsvRow(lines, ['FYERS Official Statutory & Taxes', nFix(off.offTaxes, 2)]);
             }
+            if (Math.abs(off.nonTradeFees || 0) >= 0.01) {
+                pushCsvRow(lines, ['FYERS Ledger Non-Trade Fees (Sq-off/DP/AMC)', nFix(off.nonTradeFees, 2)]);
+            }
+            if (off.canReconcileCash && Math.abs(off.unclassifiedAdj || 0) >= 0.01) {
+                pushCsvRow(lines, ['FYERS Ledger Other Unclassified Adjustment', nFix(off.unclassifiedAdj, 2)]);
+            }
             if (off.ledger) {
                 const ledTag = off.ledger.scopeLabel ? ` (${off.ledger.scopeLabel})` : '';
                 pushCsvRow(lines, [`FYERS Ledger Closing Balance${ledTag}`, nFix(off.ledger.closing, 2)]);
                 pushCsvRow(lines, [`FYERS Ledger Opening Balance${ledTag}`, nFix(off.ledger.opening, 2)]);
-                pushCsvRow(lines, [`FYERS Ledger Net Funds Flow${ledTag}`, nFix(off.ledger.fundsAdded - off.ledger.fundsWithdrawn, 2)]);
-                pushCsvRow(lines, [`FYERS Ledger Actual Net Change${ledTag}`, nFix(off.ledger.closing - off.ledger.opening, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Net Funds Flow${ledTag}`, nFix(off.ledger.netFundsFlow, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Trading & Fees Net${ledTag}`, nFix(off.ledger.tradingFeesNet, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Actual Net Change${ledTag}`, nFix(off.ledger.actualNetChange, 2)]);
             }
         }
         lines.push('');
@@ -1164,6 +1221,7 @@
     global.TVPnlAnalytics = {
         renderPanelHtml,
         renderDetailInspectorHtml,
+        resolveFyersScopedOfficial,
         computeAggregate,
         buildOrderGroups,
         buildFullCsvReport
