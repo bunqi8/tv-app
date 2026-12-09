@@ -294,19 +294,10 @@
             }
             const sym = String(liveSym || '').toUpperCase().trim();
             if (!sym) return 'forex';
-            if (sym.includes('NSE:') || sym.includes('BSE:') || sym.includes('MCX:') ||
-                sym.includes('NFO:') || sym.includes('BFO:') || sym.includes('CDS:') ||
-                /-(?:EQ|INDEX|BE|SM|BL|BZ|IL)$/.test(sym) ||
-                /^[A-Z0-9&-]+?\d{2}[A-Z]{3}\d+(?:\.\d+)?(?:CE|PE)$|^[A-Z0-9&-]+?\d+(?:CE|PE|FUT)$/.test(sym) ||
-                sym.includes('NIFTY') || sym.includes('BANKNIFTY') || sym.includes('FINNIFTY') || sym.includes('MIDCPNIFTY') ||
-                sym.includes('SENSEX') || sym.includes('BANKEX') || sym.includes('CRUDEOIL') || sym.includes('GOLDM') ||
-                sym.includes('GOLDGUINEA') || sym.includes('GOLDPETAL') || sym.includes('SILVERM') || sym.includes('SILVERMIC') ||
-                sym.includes('NATURALGAS') || sym.includes('NATGASMINI') || sym.includes('COPPER') || sym.includes('ZINC') ||
-                sym.includes('RELIANCE') || sym.includes('TCS') || sym.includes('INFY') ||
-                sym.includes('HDFCBANK') || sym.includes('ICICIBANK') || sym.includes('SBIN')) {
-                return 'indian';
+            if (typeof window !== 'undefined' && typeof window.__tvIsIndianSymbol === 'function') {
+                return window.__tvIsIndianSymbol(sym) ? 'indian' : 'forex';
             }
-            return 'forex';
+            return /(?:NSE|BSE|MCX|NFO|BFO|CDS):|-(?:EQ|INDEX|BE|SM|BL|BZ|IL)$|^[A-Z0-9&-]+?\d{2}[A-Z]{3}\d+(?:\.\d+)?(?:CE|PE)$|^[A-Z0-9&-]+?\d+(?:CE|PE|FUT)$|NIFTY|SENSEX|BANKEX|CRUDEOIL|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|NATURALGAS|NATGASMINI|COPPER|ZINC|RELIANCE|TCS|INFY|HDFCBANK|ICICIBANK|SBIN/.test(sym) ? 'indian' : 'forex';
         }
 
         getActiveBrokerKey(symbol = null) {

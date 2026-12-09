@@ -75,6 +75,34 @@
     }, 1000);
 })();
 
+function _tvResolveUrlAcc(sym, rawAcc) {
+    const isInd = window.TradingEngine?.getMarketType ? window.TradingEngine.getMarketType(sym) === 'indian' : Boolean(window.__tvIsIndianSymbol?.(sym));
+    const isFy = Boolean(window.MT5API?._isFyersUrlAccount?.(rawAcc)) || (rawAcc && (rawAcc.startsWith('acc_') || /^[A-Z]{1,3}\d{4,}/.test(rawAcc)));
+    const ssGet = (k) => { try { return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(k) : null; } catch (_) { return null; } };
+    return isInd
+        ? (window.FyersAPI?.getUrlAccountKey?.() || window.FyersAPI?.getActiveAccountId?.() || ssGet('tv_tab_active_fyers_account_id') || (rawAcc && isFy ? rawAcc : null))
+        : (window.MT5API?.activeAccountId || ssGet('tv_tab_active_account_id') || (rawAcc && !isFy ? rawAcc : null));
+}
+
+function _tvUpdateUrlParams() {
+    if (typeof window === 'undefined') return;
+    const p = new URLSearchParams(window.location.search || '');
+    let sym = p.get('symbol') || '';
+    let res = p.get('interval') || '';
+    try {
+        const ch = window.tvWidget && typeof window.tvWidget.activeChart === 'function' ? window.tvWidget.activeChart() : null;
+        if (ch) { sym = ch.symbol?.() || sym; res = ch.resolution?.() || res; }
+    } catch (_) {}
+    const u = new URL(window.location.origin + window.location.pathname);
+    if (sym) u.searchParams.set('symbol', sym);
+    if (res) u.searchParams.set('interval', res);
+    if (p.get('layout')) u.searchParams.set('layout', p.get('layout'));
+    const acc = _tvResolveUrlAcc(sym, p.get('account_id'));
+    if (acc && String(acc).trim()) u.searchParams.set('account_id', String(acc).trim());
+    window.history.replaceState({}, '', u.toString());
+}
+if (typeof window !== 'undefined') window.__tvUpdateUrlParams = _tvUpdateUrlParams;
+
 // -----------------------------------------------------------------------
 // LocalStorage Save/Load Adapter
 // This ensures all user drawings and layouts are saved directly in their browser.
@@ -247,10 +275,7 @@ const localSaveLoadAdapter = {
             const existing = new URLSearchParams(window.location.search);
             const sym = existing.get('symbol') || (window.tvWidget ? window.tvWidget.activeChart().symbol() : null);
             const intv = existing.get('interval') || (window.tvWidget ? window.tvWidget.activeChart().resolution() : null);
-            const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
-            const accId = isIndian
-                ? ((window.FyersAPI?.getUrlAccountKey?.()) || (window.FyersAPI?.getActiveAccountId?.()) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_fyers_account_id') : null))
-                : ((window.MT5API && window.MT5API.activeAccountId) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null) || existing.get('account_id'));
+            const accId = _tvResolveUrlAcc(sym, existing.get('account_id'));
             if (sym) currentUrl.searchParams.set('symbol', sym);
             if (intv) currentUrl.searchParams.set('interval', intv);
             if (accId && String(accId).trim()) currentUrl.searchParams.set('account_id', String(accId).trim());
@@ -380,7 +405,7 @@ function bootWidget() {
             if (isFyAcc) {
                 const hit = window.FyersAPI?.getAccounts?.().find(a => a && (String(a.id) === trimAcc || String(a.fyId || '').toUpperCase() === trimAcc.toUpperCase()));
                 sessionStorage.setItem('tv_tab_active_fyers_account_id', String(hit ? hit.id : trimAcc));
-            } else {
+            } else if (!(window.__tvIsIndianSymbol && window.__tvIsIndianSymbol(urlSymbol || ''))) {
                 sessionStorage.setItem('tv_tab_active_account_id', trimAcc);
             }
         } catch (_) {}
@@ -678,29 +703,7 @@ function bootWidget() {
         const activeChart = widget.activeChart();
 
         // 4. Bind URL synchronization (Always clean URL parameters)
-        const updateUrl = () => {
-            const currentUrl = new URL(window.location.origin + window.location.pathname);
-            const sym = activeChart.symbol();
-            const res = activeChart.resolution();
-            const existingParams = new URLSearchParams(window.location.search);
-            const layout = existingParams.get('layout');
-            const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
-            const rawUrlAcc = existingParams.get('account_id');
-            const isRawFy = Boolean(window.MT5API?._isFyersUrlAccount?.(rawUrlAcc)) || (rawUrlAcc && rawUrlAcc.startsWith('acc_'));
-            const activeAccId = isIndian
-                ? ((window.FyersAPI?.getUrlAccountKey?.()) || (window.FyersAPI?.getActiveAccountId?.()) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_fyers_account_id') : null))
-                : ((window.MT5API && window.MT5API.activeAccountId)
-                    || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
-                    || (rawUrlAcc && !isRawFy ? rawUrlAcc : null));
-
-            if (sym) currentUrl.searchParams.set('symbol', sym);
-            if (res) currentUrl.searchParams.set('interval', res);
-            if (layout) currentUrl.searchParams.set('layout', layout);
-            if (activeAccId && String(activeAccId).trim()) currentUrl.searchParams.set('account_id', String(activeAccId).trim());
-
-            window.history.replaceState({}, '', currentUrl.toString());
-        };
-        window.__tvUpdateUrlParams = updateUrl;
+        const updateUrl = _tvUpdateUrlParams;
 
         const finishReadySync = () => {
             if (window.__tvChartReady) return;
@@ -1022,6 +1025,7 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => {
             if (typeof window.__tvEnsureCustomIndicatorsSetup === 'function') window.__tvEnsureCustomIndicatorsSetup();
+            if (typeof window.__tvUpdateUrlParams === 'function') window.__tvUpdateUrlParams();
             if (window.tvWidget && typeof window.tvWidget.headerReady === 'function') {
                 window.tvWidget.headerReady().then(() => {
                     const iframe = document.querySelector('iframe[id^="tradingview_"]');

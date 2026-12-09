@@ -36,13 +36,19 @@
                 try { return JSON.parse(localStorage.getItem('mt5_pref_acc_by_ex') || '{}') || {}; } catch (_) { return {}; }
             })();
 
+            if (typeof window !== 'undefined' && typeof window.__tvIsIndianSymbol !== 'function') {
+                window.__tvIsIndianSymbol = (s) => this._isIndianSymbol(s);
+            }
             // Sync URL ?account_id= into per-tab sessionStorage immediately at boot
             try {
                 if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
-                    const urlAcc = new URLSearchParams(window.location.search || '').get('account_id');
+                    const urlParams = new URLSearchParams(window.location.search || '');
+                    const urlAcc = urlParams.get('account_id');
+                    const urlSym = urlParams.get('symbol') || '';
                     const trimUrlAcc = urlAcc ? String(urlAcc).trim() : '';
                     const isFyers = this._isFyersUrlAccount(trimUrlAcc);
-                    if (trimUrlAcc && !isFyers) {
+                    const isIndianSym = this._isIndianSymbol(urlSym);
+                    if (trimUrlAcc && !isFyers && !isIndianSym) {
                         sessionStorage.setItem('tv_tab_active_account_id', trimUrlAcc);
                     }
                 }
@@ -2947,6 +2953,12 @@
             return null;
         }
 
+        _isIndianSymbol(rawSym) {
+            const s = String(rawSym || '').trim();
+            if (!s) return false;
+            return /(?:NSE|BSE|MCX|NFO|BFO|CDS):|-(?:EQ|INDEX|BE|SM|BL|BZ|IL)$|^[A-Z0-9&-]+?\d{2}[A-Z]{3}\d+(?:\.\d+)?(?:CE|PE)$|^[A-Z0-9&-]+?\d+(?:CE|PE|FUT)$|NIFTY|SENSEX|BANKEX|CRUDEOIL|GOLDM|GOLDGUINEA|GOLDPETAL|SILVERM|NATURALGAS|NATGASMINI|COPPER|ZINC|RELIANCE|TCS|INFY|HDFCBANK|ICICIBANK|SBIN/.test(s.toUpperCase());
+        }
+
         _setTabPinnedAccountId(accountId) {
             if (!accountId) return;
             try {
@@ -2959,9 +2971,13 @@
                     if (typeof window.__tvUpdateUrlParams === 'function') {
                         window.__tvUpdateUrlParams();
                     } else {
-                        const u = new URL(window.location.href);
-                        u.searchParams.set('account_id', String(accountId));
-                        window.history.replaceState({}, '', u.toString());
+                        const urlParams = new URLSearchParams(window.location.search || '');
+                        const openSym = (typeof this._getOpenChartSymbol === 'function' ? this._getOpenChartSymbol() : '') || urlParams.get('symbol') || '';
+                        if (!this._isIndianSymbol(openSym)) {
+                            const u = new URL(window.location.href);
+                            u.searchParams.set('account_id', String(accountId));
+                            window.history.replaceState({}, '', u.toString());
+                        }
                     }
                 }
             } catch (_) {}
