@@ -3258,6 +3258,12 @@
                     if (Array.isArray(parsed)) cachedHistory = parsed;
                 }
             } catch (_) {}
+            if (!cachedHistory.length && targetId && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.getRecords === 'function') {
+                try {
+                    const idbRec = await window.TVAccountArchiveDB.getRecords('mt5', targetId);
+                    if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
+                } catch (_) {}
+            }
 
             if (this._historyEndpointSupported !== false) {
                 try {
@@ -3316,6 +3322,18 @@
 
             const merged = Array.from(combinedMap.values());
             merged.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+            if (targetId && merged.length > 0 && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.saveAccountSnapshot === 'function') {
+                const tAcc = (this.accounts || []).find(a => String(a.id) === String(targetId) || String(a.login) === String(targetId));
+                window.TVAccountArchiveDB.saveAccountSnapshot('mt5', {
+                    accountId: targetId,
+                    canonId: (tAcc && tAcc.login) ? `${tAcc.login}_${tAcc.server || ''}` : targetId,
+                    login: tAcc ? String(tAcc.login || '') : '',
+                    label: tAcc ? (tAcc.nickname || tAcc.broker || `MT5 #${tAcc.login || targetId}`) : `MT5 #${targetId}`,
+                    server: tAcc ? String(tAcc.server || '') : '',
+                    currency: tAcc ? String(tAcc.currency || 'USD') : 'USD',
+                    summary: tAcc ? { balance: Number(tAcc.balance || 0), equity: Number(tAcc.equity || tAcc.balance || 0) } : {}
+                }, { history: merged }).catch(() => {});
+            }
             return merged;
         }
 
@@ -4344,6 +4362,31 @@
                             localStorage.setItem('mt5_client_vault', JSON.stringify(filtered));
                         }
                     } catch (_) {}
+                }
+
+                // Preserve account history, ledger & P&L summary in IndexedDB before removing active account/vault
+                if (targetAcc && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.archiveAccount === 'function') {
+                    let cachedDeals = this.getStoredTradeHistory(targetAcc.id);
+                    try {
+                        const rawM = localStorage.getItem(`mt5_history_cache_${targetAcc.id}`);
+                        const pM = rawM ? JSON.parse(rawM) : [];
+                        if (Array.isArray(pM) && pM.length > cachedDeals.length) cachedDeals = pM;
+                    } catch (_) {}
+                    const bpHist = (window.TVBrokerPanel && window.TVBrokerPanel.historyCache && window.TVBrokerPanel.historyCache.get(String(targetAcc.id))) || null;
+                    if (bpHist && Array.isArray(bpHist.rows) && bpHist.rows.length > cachedDeals.length) cachedDeals = bpHist.rows;
+                    await window.TVAccountArchiveDB.archiveAccount('mt5', {
+                        accountId: String(targetAcc.id),
+                        canonId: targetLogin ? `${targetLogin}_${targetAcc.server || ''}` : String(targetAcc.id),
+                        login: targetLogin,
+                        label: targetAcc.nickname || targetAcc.broker || `MT5 #${targetLogin || targetAcc.id}`,
+                        server: targetAcc.server || '',
+                        currency: targetAcc.currency || 'USD',
+                        summary: {
+                            balance: Number(targetAcc.balance || 0),
+                            equity: Number(targetAcc.equity || targetAcc.balance || 0),
+                            netPnl: cachedDeals.reduce((s, d) => s + Number(d.profit || 0) + Number(d.swap || 0) + Number(d.commission || 0), 0)
+                        }
+                    }, { history: cachedDeals }).catch(() => {});
                 }
 
                 // Clean from local state and caches

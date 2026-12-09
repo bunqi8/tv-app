@@ -266,6 +266,10 @@
                 gap: 6px;
                 font-size: 11px;
             }
+            .tv-pnl-mob-only-cell,
+            .tv-pnl-mob-trade-meta {
+                display: none;
+            }
             @media (max-width: 720px) {
                 .tv-pnl-wrap {
                     padding: 6px 8px 12px;
@@ -368,22 +372,24 @@
                 .tv-pnl-tbl-summary td[data-col="chg"] { grid-column: 4; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
                 .tv-pnl-tbl-sym tbody tr {
                     display: grid !important;
-                    grid-template-columns: auto auto minmax(0, 1fr);
-                    gap: 2px 10px;
+                    grid-template-columns: auto auto minmax(0, 1fr) auto;
+                    gap: 3px 8px;
                     padding: 6px 9px;
                     border-bottom: 1px solid rgba(128,128,128,0.16);
-                    align-items: baseline;
+                    align-items: center;
                 }
-                .tv-pnl-tbl-sym td[data-col="sym"] { grid-column: 1 / 3; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
-                .tv-pnl-tbl-sym td[data-col="net"] { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; font-size: 11.5px; }
-                .tv-pnl-tbl-sym td[data-col="trades"] { grid-column: 1; grid-row: 2; font-size: 10px; opacity: 0.8; }
+                .tv-pnl-tbl-sym td[data-col="sym"] { grid-column: 1 / 4; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+                .tv-pnl-tbl-sym td[data-col="net"] { grid-column: 4; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; font-size: 11.5px; }
+                .tv-pnl-tbl-sym td[data-col="trades"] { grid-column: 1; grid-row: 2; font-size: 10px; opacity: 0.8; white-space: nowrap; }
                 .tv-pnl-tbl-sym td[data-col="trades"]::after { content: " trd"; opacity: 0.7; }
-                .tv-pnl-tbl-sym td[data-col="wr"] { grid-column: 2; grid-row: 2; font-size: 10px; opacity: 0.8; }
-                .tv-pnl-tbl-sym td[data-col="chg"] { grid-column: 3; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; }
+                .tv-pnl-tbl-sym td[data-col="wr"] { grid-column: 2; grid-row: 2; font-size: 10px; opacity: 0.8; white-space: nowrap; }
+                .tv-pnl-tbl-sym td[data-col="wr"]::after { content: " win"; opacity: 0.7; }
+                .tv-pnl-tbl-sym td[data-col="gross"] { display: block !important; grid-column: 3; grid-row: 2; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+                .tv-pnl-tbl-sym td[data-col="chg"] { grid-column: 4; grid-row: 2; justify-self: end; text-align: right; font-size: 10px; white-space: nowrap; }
                 .tv-pnl-tbl-trades tbody tr.tv-bp-pnl-trade-row {
                     display: grid !important;
                     grid-template-columns: auto minmax(0, 1fr) auto;
-                    gap: 2px 8px;
+                    gap: 3px 8px;
                     padding: 7px 9px;
                     border-bottom: 1px solid rgba(128,128,128,0.16);
                     align-items: center;
@@ -393,7 +399,8 @@
                 .tv-pnl-tbl-trades td[data-col="side"] { grid-column: 1; grid-row: 2; white-space: nowrap; font-size: 10.5px; }
                 .tv-pnl-tbl-trades td[data-col="px"] { grid-column: 2; grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; }
                 .tv-pnl-tbl-trades td[data-col="chg"] { grid-column: 3; grid-row: 2; justify-self: end; text-align: right; white-space: nowrap; font-size: 10px; }
-                .tv-pnl-tbl-trades td[data-col="act"] { grid-column: 1 / 4; grid-row: 3; display: flex; justify-content: flex-end; gap: 5px; padding-top: 2px !important; }
+                .tv-pnl-tbl-trades td[data-col="act"] { grid-column: 1 / 4; grid-row: 3; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-top: 2px !important; }
+                .tv-pnl-mob-trade-meta { display: inline-flex !important; align-items: center; gap: 5px; margin-right: auto; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-variant-numeric: tabular-nums; }
                 .tv-bp-pnl-detail { padding: 8px 9px !important; gap: 8px !important; }
                 .tv-pnl-detail-metrics-grid,
                 .tv-pnl-detail-fees-grid {
@@ -1469,6 +1476,7 @@
                                         <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(sb.symbol)}</strong></td>
                                         <td data-col="trades" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${sb.count}</td>
                                         <td data-col="wr" style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
+                                        <td data-col="gross" class="tv-pnl-mob-only-cell" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:${theme.muted};">Gross <span style="font-weight:600;color:${sb.gross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(sb.gross, sym)}</span></td>
                                         <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(sb.charges, 2)}</td>
                                         <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${sb.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(sb.net, sym)}</td>
                                     </tr>
@@ -1604,8 +1612,12 @@
                                     <tbody>
                                         ${shownTrades.length ? shownTrades.slice(0, 100).map((t, tIdx) => {
                                             const net = Number(t.profit || 0);
+                                            const gross = Number(t.gross_profit != null ? t.gross_profit : net);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
                                             const isInsp = inspectTrade && (inspectTrade === t || (inspectTrade.campaignId && inspectTrade.campaignId === t.campaignId));
+                                            const tDur = fmtDur(t.openTime, t.closeTime || t.lastFillTime || t.time);
+                                            const fillCnt = Array.isArray(t.legs) && t.legs.length ? `${t.legs.length}f` : '';
+                                            const metaParts = [`Gross ${fmtSigned(gross, sym)}`, tDur, fillCnt].filter(Boolean).join(' · ');
                                             return `
                                                 <tr class="tv-bp-pnl-trade-row" data-pnl-idx="${tIdx}" style="cursor:pointer;background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : 'transparent'};">
                                                     <td data-col="sym" style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol || '—')}</strong>${t.productType ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType)}</span>` : ''}</td>
@@ -1614,6 +1626,7 @@
                                                     <td data-col="chg" style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
                                                     <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
                                                     <td data-col="act" style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                                        <span class="tv-pnl-mob-trade-meta" style="color:${theme.muted};">${escHtml(metaParts)}</span>
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>

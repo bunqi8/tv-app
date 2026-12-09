@@ -462,7 +462,7 @@
             this._closeMenus();
             this._renderBar();
 
-            const chartPane = doc.querySelector('.chart-markup-table') || doc.querySelector('.chart-gui-wrapper') || doc.body;
+            const chartPane = doc.querySelector('.chart-gui-wrapper') || doc.querySelector('.chart-markup-table') || doc.body;
             const prevCursor = chartPane ? chartPane.style.cursor : '';
             if (chartPane) chartPane.style.cursor = 'crosshair';
 
@@ -485,23 +485,27 @@
             const vRight = veil.querySelector('#tv-rp-veil-right');
             const vDate = veil.querySelector('#tv-rp-veil-date');
 
+            const getPlotPane = () => doc.querySelector('.chart-gui-wrapper') || doc.querySelector('.chart-markup-table') || chartPane;
+
             const updateVeilPosition = (clientX, timeSec = null) => {
-                if (!veil || !chartPane) return;
-                const r = chartPane.getBoundingClientRect();
+                const paneEl = getPlotPane();
+                if (!veil || !paneEl) return;
+                const r = paneEl.getBoundingClientRect();
                 if (clientX < r.left || clientX > r.right) { veil.style.display = 'none'; return; }
+                const docWinH = (doc.defaultView && doc.defaultView.innerHeight) || window.innerHeight || 600;
                 const clampedX = Math.max(r.left, Math.min(r.right, clientX));
                 veil.style.display = 'block';
                 vLine.style.left = `${Math.round(clampedX)}px`;
                 vLine.style.top = `${Math.round(r.top)}px`;
-                vLine.style.bottom = `${Math.max(24, window.innerHeight - r.bottom)}px`;
+                vLine.style.bottom = `${Math.max(24, docWinH - r.bottom)}px`;
                 vRight.style.left = `${Math.round(clampedX)}px`;
                 vRight.style.top = `${Math.round(r.top)}px`;
-                vRight.style.bottom = `${Math.max(24, window.innerHeight - r.bottom)}px`;
+                vRight.style.bottom = `${Math.max(24, docWinH - r.bottom)}px`;
                 vRight.style.width = `${Math.max(0, Math.round(r.right - clampedX))}px`;
                 vDate.style.left = `${Math.round(Math.max(r.left + 64, Math.min(r.right - 64, clampedX)))}px`;
-                vDate.style.top = `${Math.round(r.bottom + 2)}px`;
+                vDate.style.top = `${Math.round(Math.min(docWinH - 24, r.bottom + 2))}px`;
                 const tMs = (timeSec && timeSec > 0) ? timeSec * 1000 : (this._hoverSec > 0 ? this._hoverSec * 1000 : 0);
-                vDate.textContent = tMs > 0 ? fmtAxisDate(tMs) : 'Click bar to start replay';
+                vDate.textContent = tMs > 0 ? fmtAxisDate(tMs) : 'Tap bar to start replay';
             };
 
             try {
@@ -524,54 +528,162 @@
             } catch (_) {}
 
             const resolveTimeAtX = (x) => {
-                if (this._hoverSec > 0) return this._hoverSec;
+                const paneEl = getPlotPane();
+                const rect = paneEl ? paneEl.getBoundingClientRect() : null;
+                const localX = rect ? Math.max(0, Math.min(rect.width, x - rect.left)) : 0;
+                if (this._hoverSec > 0 && Math.abs(x - (this._hoverClientX || 0)) <= 4) {
+                    return this._hoverSec;
+                }
                 try {
                     const ts = chart.getTimeScale && chart.getTimeScale();
                     if (ts && typeof ts.coordinateToTime === 'function') {
-                        const rect = chartPane.getBoundingClientRect();
-                        const t = ts.coordinateToTime(x - rect.left);
+                        const t = ts.coordinateToTime(localX);
                         if (t && Number(t) > 0) return Number(t);
+                    }
+                } catch (_) {}
+                try {
+                    const cw = chart._chartWidget;
+                    const mdl = cw && cw.model && cw.model().model ? cw.model().model() : null;
+                    const tsMdl = mdl && typeof mdl.timeScale === 'function' ? mdl.timeScale() : null;
+                    if (tsMdl && typeof tsMdl.coordinateToIndex === 'function') {
+                        const barIdx = tsMdl.coordinateToIndex(localX);
+                        if (typeof tsMdl.indexToUserTime === 'function') {
+                            const ut = tsMdl.indexToUserTime(barIdx);
+                            const tVal = (ut && typeof ut.getTime === 'function') ? Math.floor(ut.getTime() / 1000) : Number(ut || 0);
+                            if (tVal > 0) return tVal;
+                        }
                     }
                 } catch (_) {}
                 // Fallback estimate from visible range
                 try {
                     const vr = chart.getVisibleRange && chart.getVisibleRange();
-                    const rect = chartPane.getBoundingClientRect();
-                    if (vr && vr.from && vr.to && rect.width > 0) {
-                        const frac = Math.max(0, Math.min(1, (x - rect.left) / rect.width));
+                    if (vr && vr.from && vr.to && rect && rect.width > 0) {
+                        const frac = Math.max(0, Math.min(1, localX / rect.width));
                         return Math.floor(vr.from + frac * (vr.to - vr.from));
                     }
                 } catch (_) {}
-                return 0;
+                return this._hoverSec > 0 ? this._hoverSec : 0;
+            };
+
+            const isBlockedTarget = (t) => Boolean(
+                t && t.closest && t.closest('#tv-native-onchart-trade-widget, #tv-mob-quick-draft-bar, #tv-mob-pin-left, #tv-mob-pin-right, .layout__area--left, .chart-controls-bar, .price-axis-container, .price-axis, button, [role="button"], .tv-dialog, #overlap-manager-root [class*="dialog"]')
+            );
+
+            let activeTouchTap = null;
+            let lastCommitTs = 0;
+
+            const commitSelectionAt = async (clientX, ev) => {
+                if (!this.selectingBar) return;
+                const nowTs = Date.now();
+                if (nowTs - lastCommitTs < 250) return;
+                const paneEl = getPlotPane();
+                if (paneEl) {
+                    const pr = paneEl.getBoundingClientRect();
+                    if (clientX < pr.left - 8 || clientX > pr.right + 8) return;
+                }
+                const cutT = resolveTimeAtX(clientX);
+                if (!(cutT > 0)) return;
+                lastCommitTs = nowTs;
+                if (ev) {
+                    try { if (ev.cancelable) ev.preventDefault(); } catch (_) {}
+                    try { ev.stopPropagation(); } catch (_) {}
+                    if (typeof ev.stopImmediatePropagation === 'function') {
+                        try { ev.stopImmediatePropagation(); } catch (_) {}
+                    }
+                }
+                this.stopSelectBar();
+                await this.jumpToTimestamp(cutT, true);
+            };
+
+            const onPointerDown = (ev) => {
+                if (!this.selectingBar || !ev || ev.isPrimary === false) return;
+                if (isBlockedTarget(ev.target)) return;
+                activeTouchTap = {
+                    id: ev.pointerId,
+                    x: ev.clientX,
+                    y: ev.clientY,
+                    ts: Date.now(),
+                    moved: false,
+                    pointerType: ev.pointerType || 'mouse'
+                };
+                if (ev.pointerType === 'touch') {
+                    this._hoverClientX = ev.clientX;
+                    const t = resolveTimeAtX(ev.clientX);
+                    if (t > 0) this._hoverSec = t;
+                    updateVeilPosition(ev.clientX, t);
+                }
             };
 
             const onPointerMove = (ev) => {
-                if (!this.selectingBar) return;
+                if (!this.selectingBar || !ev) return;
+                if (activeTouchTap && ev.pointerId === activeTouchTap.id) {
+                    if (Math.hypot(ev.clientX - activeTouchTap.x, ev.clientY - activeTouchTap.y) > 14) {
+                        activeTouchTap.moved = true;
+                    }
+                }
                 this._hoverClientX = ev.clientX;
                 const t = resolveTimeAtX(ev.clientX);
                 updateVeilPosition(ev.clientX, t);
             };
+
+            const onPointerUp = async (ev) => {
+                if (!this.selectingBar || !ev) return;
+                const tap = (activeTouchTap && ev.pointerId === activeTouchTap.id) ? activeTouchTap : null;
+                if (tap) activeTouchTap = null;
+                if (isBlockedTarget(ev.target)) return;
+                // On touch/pen (where TV canvas often suppresses synthetic click), commit directly on clean short tap!
+                if (ev.pointerType !== 'mouse') {
+                    const isShortTap = tap
+                        ? (!tap.moved && (Date.now() - tap.ts) < 900)
+                        : true;
+                    if (!isShortTap) return;
+                    await commitSelectionAt(ev.clientX, ev);
+                }
+            };
+
+            const onTouchEndFallback = async (ev) => {
+                if (!this.selectingBar || !ev) return;
+                if (Date.now() - lastCommitTs < 250) return;
+                if (ev.touches && ev.touches.length > 0) return;
+                const ct = ev.changedTouches && ev.changedTouches[0];
+                if (!ct) return;
+                if (isBlockedTarget(ev.target)) return;
+                if (activeTouchTap && activeTouchTap.moved) {
+                    activeTouchTap = null;
+                    return;
+                }
+                activeTouchTap = null;
+                await commitSelectionAt(ct.clientX, ev);
+            };
+
+            const onPointerCancel = () => {
+                activeTouchTap = null;
+            };
+
             const onClickCapture = async (ev) => {
-                if (!this.selectingBar) return;
-                if (ev.target && ev.target.closest && ev.target.closest('#tv-native-onchart-trade-widget, button, [role="button"], .tv-dialog')) return;
-                const cutT = resolveTimeAtX(ev.clientX);
-                if (!(cutT > 0)) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                this.stopSelectBar();
-                await this.jumpToTimestamp(cutT, true);
+                if (!this.selectingBar || !ev) return;
+                if (isBlockedTarget(ev.target)) return;
+                await commitSelectionAt(ev.clientX, ev);
             };
             const onKey = (ev) => {
                 if (ev.key === 'Escape') this.stopSelectBar();
             };
 
+            doc.addEventListener('pointerdown', onPointerDown, true);
             doc.addEventListener('pointermove', onPointerMove, true);
+            doc.addEventListener('pointerup', onPointerUp, true);
+            doc.addEventListener('pointercancel', onPointerCancel, true);
+            doc.addEventListener('touchend', onTouchEndFallback, true);
             doc.addEventListener('click', onClickCapture, true);
             doc.addEventListener('keydown', onKey, true);
             window.addEventListener('keydown', onKey, true);
             this._selectCleanup = () => {
                 if (chartPane) chartPane.style.cursor = prevCursor || '';
+                doc.removeEventListener('pointerdown', onPointerDown, true);
                 doc.removeEventListener('pointermove', onPointerMove, true);
+                doc.removeEventListener('pointerup', onPointerUp, true);
+                doc.removeEventListener('pointercancel', onPointerCancel, true);
+                doc.removeEventListener('touchend', onTouchEndFallback, true);
                 doc.removeEventListener('click', onClickCapture, true);
                 doc.removeEventListener('keydown', onKey, true);
                 window.removeEventListener('keydown', onKey, true);

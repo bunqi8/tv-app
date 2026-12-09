@@ -1154,6 +1154,33 @@
                 reportsAllComplete: Boolean(this._historySyncMeta.reportsAllComplete),
                 syncManifest: this._historySyncMeta.syncManifest || {}
             }).catch(() => {});
+            if (window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.saveAccountSnapshot === 'function') {
+                const prof = this.state.profile || {};
+                const funds = this.state.funds || {};
+                const repSum = this.state.reportsSummary || {};
+                window.TVAccountArchiveDB.saveAccountSnapshot('fyers', {
+                    accountId: accountKey,
+                    canonId: accountKey,
+                    fyId: accountKey,
+                    label: prof.name || prof.display_name || accountKey,
+                    currency: 'INR',
+                    currencySym: '₹',
+                    summary: {
+                        balance: Number(funds.availableBalance || funds.totalBalance || 0),
+                        equity: Number(funds.totalBalance || funds.availableBalance || 0),
+                        netPnl: Number(repSum.net || 0)
+                    }
+                }, {
+                    history: this.state.historyTrades,
+                    historyOrders: this.state.historyOrders,
+                    ledger: this.state.historyLedger,
+                    realisedPnl: this.state.historyRealisedPnl,
+                    chargesBreakdown: this.state.historyCharges,
+                    syncManifest: this._historySyncMeta.syncManifest,
+                    profile: prof,
+                    funds
+                }).catch(() => {});
+            }
         }
 
         // ------------------ Read-Only Normalizers ------------------

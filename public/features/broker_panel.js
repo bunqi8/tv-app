@@ -210,6 +210,7 @@
             this.expandedMobileRows = new Set();
             this._selectInteractingUntil = 0;
             this.tableRowLimits = new Map();
+            this.archivedInspect = { mt5: null, fyers: null, paper: null };
 
             this.injectStyles();
             this.bindLiveListeners();
@@ -369,7 +370,8 @@
                     font-size: 12px;
                     font-weight: 600;
                     cursor: pointer;
-                    max-width: clamp(160px, 21vw, 275px);
+                    width: clamp(168px, 19vw, 235px);
+                    max-width: clamp(168px, 19vw, 235px);
                     text-overflow: ellipsis;
                 }
                 .tv-bp-btn {
@@ -451,8 +453,7 @@
                     flex-direction: column;
                     gap: 0px;
                     flex-shrink: 0;
-                    min-width: 58px;
-                    transition: min-width 0.18s ease;
+                    min-width: 72px;
                 }
                 .tv-bp-kpi-lbl {
                     font-size: 9.5px;
@@ -1170,6 +1171,7 @@
                     .tv-bp-kpis-mob-drawer::-webkit-scrollbar { display: none; }
                     .tv-bp-kpi {
                         flex-shrink: 0;
+                        min-width: 56px;
                     }
                     .tv-bp-kpi-lbl {
                         font-size: 9px;
@@ -2147,7 +2149,158 @@
             return { positions: sortByLatestUpdate(positions), orders: sortByLatestUpdate(orders), history, balance, equity, unrealizedPnl, margin, freeMargin, marginPct, currencySym };
         }
 
+        buildArchivedSnapshot(brokerKey, bundle) {
+            const accRec = (bundle && bundle.account) || {};
+            const rec = (bundle && bundle.records) || {};
+            const sum = accRec.summary || {};
+            const curSym = accRec.currencySym || (brokerKey === 'fyers' ? '₹' : '$');
+            const hRows = sortByLatestUpdate(Array.isArray(rec.history) ? rec.history : []);
+            const hOrds = sortByLatestUpdate(Array.isArray(rec.historyOrders) ? rec.historyOrders : []);
+            const hLed = Array.isArray(rec.ledger) ? rec.ledger : [];
+            const hChg = rec.chargesBreakdown || [];
+            const hReal = Array.isArray(rec.realisedPnl) ? rec.realisedPnl : [];
+            const tAcc = {
+                id: accRec.accountId || accRec.canonId || 'archived',
+                login: accRec.login || '',
+                fyId: accRec.fyId || accRec.canonId || '',
+                fy_id: accRec.fyId || accRec.canonId || '',
+                nickname: `${accRec.label || accRec.canonId || 'Archived'} (Archived)`,
+                name: accRec.label || accRec.canonId || 'Archived',
+                displayName: accRec.label || accRec.canonId || 'Archived',
+                server: accRec.server || '',
+                currency: accRec.currency || (brokerKey === 'fyers' ? 'INR' : 'USD'),
+                connected: false
+            };
+            return {
+                brokerKey,
+                isArchivedReadOnly: true,
+                archivedAt: accRec.archivedAt || 0,
+                archiveKey: accRec.archiveKey || '',
+                readOnly: true,
+                connected: false,
+                hasApiToken: brokerKey === 'fyers',
+                accounts: [tAcc],
+                targetAccount: tAcc,
+                activeAccountId: String(tAcc.id),
+                isInspectingOther: false,
+                positions: [],
+                positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
+                orders: [],
+                allOrders: [],
+                trades: [],
+                history: hRows,
+                historyTrades: hRows,
+                historyOrders: hOrds,
+                historyLedger: hLed,
+                historyCharges: hChg,
+                historyRealisedPnl: hReal,
+                reportsSummary: { realised: null, charges: null, ledger: null, byFy: {} },
+                historyMeta: {
+                    loadedOnce: true,
+                    reportsLoadedOnce: true,
+                    loading: false,
+                    reportsLoading: false,
+                    syncManifest: rec.syncManifest || {},
+                    error: ''
+                },
+                holdings: [],
+                holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
+                funds: rec.funds || null,
+                profile: rec.profile || null,
+                balance: Number(sum.balance || 0),
+                equity: Number(sum.equity != null ? sum.equity : (sum.balance || 0)),
+                unrealizedPnl: 0,
+                realizedPnl: Number(sum.netPnl || 0),
+                margin: 0,
+                freeMargin: Number(sum.balance || 0),
+                collaterals: 0,
+                marginPct: 100,
+                currencySym: curSym
+            };
+        }
+
+        renderArchivedAccountsSection(brokerKey, theme, thStyle) {
+            const db = window.TVAccountArchiveDB;
+            let list = db && typeof db.getCachedArchivedSync === 'function' ? db.getCachedArchivedSync(brokerKey) : [];
+            if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getArchivedAccounts === 'function') {
+                const seen = new Set(list.map((a) => String(a.accountId || a.canonId || '').toUpperCase()));
+                for (const pa of window.PaperTrading.getArchivedAccounts()) {
+                    const pid = String(pa.id || '').toUpperCase();
+                    if (!pid || seen.has(pid)) continue;
+                    seen.add(pid);
+                    list = list.concat([{
+                        archiveKey: `paper::${pid}`,
+                        brokerKey: 'paper',
+                        accountId: pa.id,
+                        canonId: pa.id,
+                        label: pa.name || pa.id,
+                        server: pa.brokerServer || 'Paper',
+                        currencySym: (String(pa.currency || '').toUpperCase() === 'INR') ? '₹' : '$',
+                        archivedAt: pa.archivedAt || 0,
+                        summary: pa.summary || {},
+                        _paperMetaOnly: true
+                    }]);
+                }
+            }
+            if (!list.length) return '';
+            const activeArchKey = this.archivedInspect && this.archivedInspect[brokerKey] && this.archivedInspect[brokerKey].account
+                ? this.archivedInspect[brokerKey].account.archiveKey
+                : '';
+            return `
+                <div style="margin:12px 14px 10px;border:1px solid ${theme.border};border-radius:7px;overflow:hidden;background:${theme.bg};">
+                    <div style="padding:7px 12px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <strong style="font-size:11.5px;color:${theme.text};">Saved / Deleted Accounts in IndexedDB (${list.length})</strong>
+                        <span style="font-size:10.5px;color:${theme.muted};">P&amp;L, Ledger &amp; History remain preserved after account deletion</span>
+                    </div>
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
+                        <thead><tr>
+                            <th style="${thStyle}">Account</th>
+                            <th style="${thStyle}">Archived</th>
+                            <th style="${thStyle}">Records</th>
+                            <th style="${thStyle}">Balance / Net P&amp;L</th>
+                            <th style="${thStyle};text-align:right;">Actions</th>
+                        </tr></thead>
+                        <tbody>
+                            ${list.map((a) => {
+                                const sum = a.summary || {};
+                                const cur = a.currencySym || (brokerKey === 'fyers' ? '₹' : '$');
+                                const net = Number(sum.netPnl || 0);
+                                const netCol = net >= 0 ? '#089981' : '#f23645';
+                                const isInsp = activeArchKey && activeArchKey === a.archiveKey;
+                                const purgeKey = `purge_arch:${brokerKey}:${a.archiveKey}`;
+                                const isConfPurge = this.confirmActionKey === purgeKey;
+                                const recParts = [
+                                    sum.totalTrades ? `${sum.totalTrades} trades` : '',
+                                    sum.totalOrders ? `${sum.totalOrders} orders` : '',
+                                    sum.totalLedger ? `${sum.totalLedger} ledger` : ''
+                                ].filter(Boolean).join(' · ') || 'Saved in IndexedDB';
+                                return `
+                                    <tr style="background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.10)' : 'rgba(41,98,255,0.05)') : 'transparent'};">
+                                        <td data-col="acct" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.label || a.canonId)}</strong>${a.server ? ` <span style="color:${theme.muted};font-size:10.5px;">· ${escHtml(a.server)}</span>` : ''}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${a.archivedAt ? escHtml(fmtTimeCell(a.archivedAt)) : 'Archived'}</td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};font-size:11px;color:${theme.muted};">${escHtml(recParts)}</td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span>${cur}${fmtNum(sum.balance || 0)}</span> · <strong style="color:${netCol};">${fmtSignedMoney(net, cur)}</strong></td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                            <button type="button" class="tv-bp-btn tv-bp-inspect-archived" data-arch-key="${escHtml(a.archiveKey)}" data-arch-id="${escHtml(a.accountId || a.canonId || '')}" style="background:${isInsp ? theme.accent : theme.pillBg};color:${isInsp ? '#fff' : theme.text};border-color:${theme.border};">${isInsp ? 'Inspecting' : 'Inspect P&amp;L / History'}</button>
+                                            ${brokerKey === 'paper' ? `<button type="button" class="tv-bp-btn tv-bp-restore-archived" data-arch-id="${escHtml(a.accountId || a.canonId || '')}" style="background:rgba(8,153,129,0.12);color:#089981;border-color:rgba(8,153,129,0.35);">Restore</button>` : ''}
+                                            ${isConfPurge
+                                                ? `<button type="button" class="tv-bp-btn tv-bp-purge-archived-confirm" data-arch-key="${escHtml(a.archiveKey)}" data-arch-id="${escHtml(a.accountId || a.canonId || '')}" style="background:#f23645;color:#fff;">Confirm Delete</button>
+                                                   <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Cancel</button>`
+                                                : `<button type="button" class="tv-bp-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(purgeKey)}" style="background:transparent;color:${theme.muted};border-color:${theme.border};" title="Permanently delete saved archive from IndexedDB">Purge</button>`}
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+
         getBrokerSnapshot(brokerKey) {
+            if (this.archivedInspect && this.archivedInspect[brokerKey]) {
+                return this.buildArchivedSnapshot(brokerKey, this.archivedInspect[brokerKey]);
+            }
             if (brokerKey === 'mt5') {
                 const api = window.MT5API;
                 const accs = this.getMt5Accounts();
@@ -3231,14 +3384,20 @@
             const isMobOrdersNow = isMobNow
                 && (activeSub === 'orders' || (brokerKey === 'fyers' && activeSub === 'history' && this.fyersHistoryMode === 'orders'));
             const forceUncollapsed = Boolean(this.inlineDraft || this.reverseDockDraft || this.confirmActionKey);
+            const isMobHistoryNow = isMobNow && activeSub === 'history';
             if (forceUncollapsed) {
                 slot._tvHdrCollapsed = false;
                 slot._tvMobCompactIcons = false;
             }
             const isDockFsNow = Boolean(window.TVBottomDock && window.TVBottomDock.isFullscreen);
-            if (!isMobNow || isDockFsNow || activeSub === 'history') slot._tvMobCompactIcons = false;
+            if (!isMobNow || (isDockFsNow && !isMobHistoryNow)) slot._tvMobCompactIcons = false;
+            if (!forceUncollapsed && isMobHistoryNow) slot._tvMobCompactIcons = true;
             const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop >= (isMobOrdersNow ? 1 : 16));
-            const keepCompactIcons = !forceUncollapsed && !this.mobileSubtabsOpen && isMobNow && !isDockFsNow && activeSub !== 'history' && Boolean(slot._tvMobCompactIcons && prevScrollTop >= 1);
+            const keepCompactIcons = !forceUncollapsed && !this.mobileSubtabsOpen && isMobNow && (
+                isMobHistoryNow || (!isDockFsNow && Boolean(slot._tvMobCompactIcons && prevScrollTop >= 1))
+            );
+            slot._tvHdrCollapsed = keepCollapsed;
+            slot._tvMobCompactIcons = keepCompactIcons;
             slot.innerHTML = `
                 <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}" style="background:${theme.bg};color:${theme.text};">
                     <div class="tv-bp-chrome-collapse">
@@ -3329,17 +3488,20 @@
                     if (wrapEl) wrapEl.classList.toggle('tv-bp-hdr-collapsed', next);
                     slot._tvLastScrollTop = newBody.scrollTop || 0;
                 };
+                const isMobHistoryAlwaysCompact = () => (window.innerWidth || 1200) <= 720
+                    && (this.subTabs[brokerKey] || 'positions') === 'history';
                 const isMobCompactAllowed = () => (window.innerWidth || 1200) <= 720
-                    && !(window.TVBottomDock && window.TVBottomDock.isFullscreen)
-                    && (this.subTabs[brokerKey] || 'positions') !== 'history';
+                    && (!(window.TVBottomDock && window.TVBottomDock.isFullscreen) || isMobHistoryAlwaysCompact());
                 const setMobCompactIcons = (compact) => {
-                    const next = Boolean(compact) && isMobCompactAllowed() && !this.mobileSubtabsOpen && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
+                    const effectiveCompact = isMobHistoryAlwaysCompact() ? true : Boolean(compact);
+                    const next = effectiveCompact && isMobCompactAllowed() && !this.mobileSubtabsOpen && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
                     if (Boolean(slot._tvMobCompactIcons) === next) return;
                     slot._tvMobCompactIcons = next;
-                    if (next) slot._tvCompactCollapseLockUntil = Date.now() + 340;
+                    if (next && !isMobHistoryAlwaysCompact()) slot._tvCompactCollapseLockUntil = Date.now() + 340;
                     if (wrapEl) wrapEl.classList.toggle('tv-bp-mob-compact-icons', next);
                     slot._tvLastCompactTop = newBody.scrollTop || 0;
                 };
+                if (isMobHistoryAlwaysCompact()) setMobCompactIcons(true);
                 const isMobOrdersActive = () => {
                     if ((window.innerWidth || 1200) > 720) return false;
                     const curSub = this.subTabs[brokerKey] || 'positions';
@@ -3381,6 +3543,8 @@
                     if (isMobCompactAllowed()) {
                         if (now < (slot._tvCompactCollapseLockUntil || 0)) {
                             // Ignore passive scrollTop clamping caused by header/subbar shrink right after collapsing
+                        } else if (isMobHistoryAlwaysCompact()) {
+                            setMobCompactIcons(true);
                         } else {
                             const compactOverflow = (newBody.scrollHeight - newBody.clientHeight) > (mobOrd ? 1 : 12);
                             if (!slot._tvMobCompactIcons && compactOverflow && (mobOrd ? (curTop >= 1 || deltaCompactY >= 1) : (deltaCompactY >= 3 && curTop >= 4))) {
@@ -3415,7 +3579,7 @@
                     }
                 }, { passive: true });
                 newBody.addEventListener('wheel', (e) => {
-                    if (isMobCompactAllowed()) {
+                    if (isMobCompactAllowed() && !isMobHistoryAlwaysCompact()) {
                         const mobOrdW = isMobOrdersActive();
                         if (!slot._tvMobCompactIcons && e.deltaY >= (mobOrdW ? 1 : 6) && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdW ? 1 : 12)) {
                             setMobCompactIcons(true);
@@ -3435,7 +3599,7 @@
                     if (!e.touches || !e.touches[0]) return;
                     const dyFinger = e.touches[0].clientY - touchY0;
                     const mobOrdT = isMobOrdersActive();
-                    if (isMobCompactAllowed() && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdT ? 1 : 12)) {
+                    if (isMobCompactAllowed() && !isMobHistoryAlwaysCompact() && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdT ? 1 : 12)) {
                         if (!slot._tvMobCompactIcons && (mobOrdT ? dyFinger <= -1 : dyFinger <= -10)) {
                             setMobCompactIcons(true);
                         } else if (slot._tvMobCompactIcons && dyFinger >= 12) {
@@ -3728,7 +3892,12 @@
                 : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};"><div class="tv-bp-exit-bar-inner"></div></div>`;
 
             let controlsRight = '';
-            if (brokerKey === 'mt5') {
+            if (snap.isArchivedReadOnly) {
+                controlsRight = `
+                    <span class="tv-bp-pill" style="background:rgba(245,158,11,0.16);color:#d97706;font-weight:700;">Archived (IndexedDB Read-Only)</span>
+                    <button type="button" class="tv-bp-btn tv-bp-exit-archived" style="background:${theme.accent};color:#fff;">← Back to Live</button>
+                `;
+            } else if (brokerKey === 'mt5') {
                 const isAlgoOn = Boolean(tAcc && tAcc.trade_allowed);
                 const canToggleAlgo = Boolean(tAcc && tAcc.connected !== false && tAcc.is_connected !== false);
                 const algoBtnHtml = canToggleAlgo
@@ -4720,9 +4889,9 @@
                         { id: 'activity', label: 'Activity' }
                     ]
                     : [
-                        { id: 'positions', label: `Positions (${snap.positions.length})` },
-                        { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})` },
-                        { id: 'trades', label: `Trades (${(snap.trades || []).length})` },
+                        { id: 'positions', label: `Positions (${snap.positions.length})`, tip: "Today's open & squared-off net positions (/positions)" },
+                        { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})`, tip: "Today's placed orders (/orders) — 1 row per placed order" },
+                        { id: 'trades', label: `Trades (${(snap.trades || []).length})`, tip: "Today's individual execution fills (/tradebook) — a single order may split into multiple fills" },
                         { id: 'holdings', label: `Holdings (${(snap.holdings || []).length})` },
                         { id: 'history', label: `History (${snap.history ? snap.history.length : (snap.historyTrades || []).length}${(snap.historyOrders && snap.historyOrders.length) ? `/${snap.historyOrders.length}` : ''})` },
                         { id: 'pnl', label: 'P&L' },
@@ -4736,7 +4905,7 @@
                 const alertStyle = (!isAct && t.hasAlert)
                     ? 'background:rgba(245,158,11,0.16);color:#d97706;border:1px solid rgba(245,158,11,0.45);'
                     : `background:${isAct ? (theme.isDark ? theme.accent : '#131722') : theme.pillBg};color:${isAct ? '#ffffff' : theme.text};`;
-                return `<button type="button" class="tv-bp-subtab" data-subtab="${t.id}" style="${alertStyle}">${this.getSubTabIconSvg(t.id)}<span>${escHtml(t.label)}</span></button>`;
+                return `<button type="button" class="tv-bp-subtab" data-subtab="${t.id}"${t.tip ? ` title="${escHtml(t.tip)}"` : ''} style="${alertStyle}">${this.getSubTabIconSvg(t.id)}<span>${escHtml(t.label)}</span></button>`;
             }).join('');
             const activeTabObj = tabs.find((t) => t.id === activeSub) || tabs[0];
             const mobQuickTabs = tabs
@@ -4787,7 +4956,7 @@
                     <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
                     <button type="button" class="tv-bp-btn tv-bp-load-history" style="${defBtnStyle}" title="Sync latest deals from MT5">${BP_SVG.sync}<span>Sync</span></button>
                 `;
-            } else if ((activeSub === 'history' || activeSub === 'ledger') && brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
+            } else if ((activeSub === 'history' || activeSub === 'ledger') && brokerKey === 'paper' && !snap.isArchivedReadOnly && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
                 const pScope = snap.paperScope || 'main';
                 const isLed = activeSub === 'ledger';
@@ -4871,7 +5040,7 @@
                     ${clearHlBtnHtml}
                     <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
                     ${(syncRawText && !hasVerboseSync) ? `<span style="font-size:10.5px;color:${theme.accent};font-weight:600;">${escHtml(syncRawText)}</span>` : ''}
-                    ${!hm.fullHistoryComplete && !hm.priorFyLoaded ? `<button type="button" class="tv-bp-btn tv-bp-fyers-prior-fy" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Backfill all prior Financial Years &amp; cache locally">+ Prior FY</button>` : ''}
+                    ${!hm.fullHistoryComplete && !hm.priorFyLoaded ? `<button type="button" class="tv-bp-btn tv-bp-fyers-prior-fy" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Backfill all prior Financial Years &amp; cache locally">${BP_SVG.cal}<span>+ Prior FY</span></button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-fyers-hist-load" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Sync latest FYERS trade/order history">${BP_SVG.sync}<span>${hm.loading ? 'Syncing…' : 'Sync'}</span></button>
                 `;
             } else if (activeSub === 'pnl') {
@@ -5107,10 +5276,10 @@
                             </tbody>
                         </table>
                     `;
-                return `${profileCard}${rlBar}${accRows}`;
+                return `${profileCard}${rlBar}${accRows}${this.renderArchivedAccountsSection('fyers', theme, thStyle)}`;
             }
 
-            if (!snap.accounts.length) {
+            if (!snap.accounts.length && !snap.isArchivedReadOnly) {
                 return `
                     <div style="padding:32px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:10px;">
                         <span>No FYERS account linked yet. Link your FYERS v3 session to view real-time funds, positions, orders &amp; holdings (Read-Only).</span>
@@ -5119,7 +5288,7 @@
                 `;
             }
 
-            if (!snap.hasApiToken) {
+            if (!snap.hasApiToken && !snap.isArchivedReadOnly) {
                 return `
                     <div style="padding:28px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:8px;">
                         <span>FYERS account <strong>${escHtml(snap.fyId || 'Active')}</strong> has no valid API v3 Access Token (only WebUI session or expired token).</span>
@@ -6216,6 +6385,7 @@
                             }).join('')}
                         </tbody>
                     </table>
+                    ${this.renderArchivedAccountsSection('mt5', theme, thStyle)}
                 `;
             }
 
@@ -6295,11 +6465,13 @@
             if (activeSub === 'ledger' && brokerKey === 'paper') {
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
                 const pScope = snap.paperScope || 'main';
-                const pgData = (this.paperPagedLedger && this.paperPagedLedger.key === `${targetId}::${pScope}::${this.paperLedgerPage || 0}`)
-                    ? this.paperPagedLedger.items
-                    : [];
+                const pgData = (snap.isArchivedReadOnly && Array.isArray(snap.historyLedger))
+                    ? snap.historyLedger
+                    : ((this.paperPagedLedger && this.paperPagedLedger.key === `${targetId}::${pScope}::${this.paperLedgerPage || 0}`)
+                        ? this.paperPagedLedger.items
+                        : []);
                 if (!pgData || !pgData.length) {
-                    return `<div style="padding:28px;text-align:center;color:${theme.muted};">No ledger entries recorded for this scope yet.</div>`;
+                    return `<div style="padding:28px;text-align:center;color:${theme.muted};">No ledger entries recorded for this scope yet.</div>${this.renderArchivedAccountsSection('paper', theme, thStyle)}`;
                 }
                 return `
                     <table class="tv-bp-table">
@@ -6321,6 +6493,7 @@
                             }).join('')}
                         </tbody>
                     </table>
+                    ${this.renderArchivedAccountsSection('paper', theme, thStyle)}
                 `;
             }
 
@@ -7053,6 +7226,70 @@
                 };
             }
 
+            const exitArchBtn = slot.querySelector('.tv-bp-exit-archived');
+            if (exitArchBtn) {
+                exitArchBtn.onclick = () => {
+                    this.archivedInspect[brokerKey] = null;
+                    this.pnlInspectedTrade = null;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            }
+            slot.querySelectorAll('.tv-bp-inspect-archived').forEach((btn) => {
+                btn.onclick = async () => {
+                    const aKey = btn.getAttribute('data-arch-key');
+                    const aId = btn.getAttribute('data-arch-id');
+                    const db = window.TVAccountArchiveDB;
+                    let bundle = db && typeof db.getArchiveBundle === 'function' ? await db.getArchiveBundle(brokerKey, aKey || aId) : null;
+                    if (!bundle && brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function' && aId) {
+                        const [hp, lp] = await Promise.all([
+                            window.PaperTrading.queryHistoryPaged(0, 2000, aId, 'main').catch(() => ({ items: [] })),
+                            window.PaperTrading.queryLedgerPaged(0, 2000, aId, 'main').catch(() => ({ items: [] }))
+                        ]);
+                        const pa = (window.PaperTrading.getArchivedAccounts?.() || []).find(x => x.id === aId) || { id: aId, name: aId };
+                        bundle = {
+                            account: { archiveKey: aKey, accountId: aId, label: pa.name || aId, currencySym: (String(pa.currency || '').toUpperCase() === 'INR') ? '₹' : '$', summary: pa.summary || {}, archivedAt: pa.archivedAt || 0 },
+                            records: { history: hp.items || [], ledger: lp.items || [] }
+                        };
+                    }
+                    if (bundle) {
+                        this.archivedInspect[brokerKey] = bundle;
+                        if (this.subTabs[brokerKey] === 'all_accounts' || this.subTabs[brokerKey] === 'positions') {
+                            this.subTabs[brokerKey] = 'pnl';
+                            this.pnlGranularity = 'month';
+                            this.syncPnlAutoFullscreen(brokerKey, 'pnl');
+                        }
+                        this.renderOrPatch(brokerKey, true);
+                    }
+                };
+            });
+            slot.querySelectorAll('.tv-bp-restore-archived').forEach((btn) => {
+                btn.onclick = async () => {
+                    const aId = btn.getAttribute('data-arch-id');
+                    if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.restoreArchivedAccount === 'function') {
+                        await window.PaperTrading.restoreArchivedAccount(aId);
+                        this.archivedInspect.paper = null;
+                        this.renderOrPatch('paper', true);
+                        this.syncBadgesToDock();
+                    }
+                };
+            });
+            slot.querySelectorAll('.tv-bp-purge-archived-confirm').forEach((btn) => {
+                btn.onclick = async () => {
+                    const aKey = btn.getAttribute('data-arch-key');
+                    const aId = btn.getAttribute('data-arch-id');
+                    this.confirmActionKey = null;
+                    if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.purgeArchivedAccount === 'function') {
+                        await window.PaperTrading.purgeArchivedAccount(aId);
+                    } else if (window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.purgeArchive === 'function') {
+                        await window.TVAccountArchiveDB.purgeArchive(brokerKey, aKey || aId);
+                    }
+                    if (this.archivedInspect[brokerKey] && this.archivedInspect[brokerKey].account && this.archivedInspect[brokerKey].account.archiveKey === aKey) {
+                        this.archivedInspect[brokerKey] = null;
+                    }
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+
             const fyersSyncBtn = slot.querySelector('.tv-bp-fyers-sync');
             if (fyersSyncBtn && window.FyersAPI && typeof window.FyersAPI.refreshAccountSnapshot === 'function') {
                 fyersSyncBtn.onclick = async () => {
@@ -7486,8 +7723,11 @@
                         this._pnlInspectReturn = null;
                     }
                     slot._tvHdrCollapsed = false;
+                    slot._tvMobCompactIcons = false;
                     slot._tvLastScrollTop = 0;
+                    slot._tvLastCompactTop = 0;
                     slot._tvScrollCollapseLockUntil = Date.now() + 260;
+                    slot._tvCompactCollapseLockUntil = 0;
                     this.syncPnlAutoFullscreen(brokerKey, nextSub);
                     const snapNow = this.getBrokerSnapshot(brokerKey);
                     if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snapNow && snapNow.targetAccount && !this.historyCache.has(String(snapNow.targetAccount.id))) {
@@ -9944,6 +10184,15 @@
                     this.scheduleRefresh(evName.startsWith('fyers') ? 'fyers' : 'mt5');
                     this.syncBadgesToDock();
                 });
+            });
+            window.addEventListener('tv_account_archive_updated', (ev) => {
+                const bk = ev && ev.detail && ev.detail.brokerKey;
+                if (bk) this.scheduleRefresh(bk);
+                else {
+                    this.scheduleRefresh('mt5');
+                    this.scheduleRefresh('fyers');
+                    this.scheduleRefresh('paper');
+                }
             });
             window.addEventListener('fyers_history_progress', () => {
                 const dock = window.TVBottomDock;

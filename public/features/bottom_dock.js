@@ -1458,28 +1458,33 @@
                     if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
                     refs.liveDeltaEl.style.display = 'none';
                 }
-                // Keep balance & PnL tight together (zero internal gap) and lock trailing desktop tab min-width via subtle high-water floor
+                // Keep balance, PnL & badge tight together (zero large gap) while preventing tick-to-tick .00/digit jitter
                 const isMobile = (window.innerWidth || 1200) <= 640;
-                if (refs.liveMainEl.style.minWidth) refs.liveMainEl.style.minWidth = '';
-                if (refs.liveDeltaEl.style.minWidth) refs.liveDeltaEl.style.minWidth = '';
+                if (refs.btn.style.minWidth) refs.btn.style.minWidth = '';
                 if (refs.liveEl.style.minWidth) refs.liveEl.style.minWidth = '';
                 if (!isMobile) {
-                    const iconW = tab.icon ? 22 : 0;
-                    const titleW = Math.ceil(measureDockLiveSpanPx(tab.title || '') * 1.08);
-                    const mainW = Math.ceil(measureDockLiveSpanPx(mainPart));
-                    const deltaW = deltaPart ? (Math.ceil(measureDockLiveSpanPx(deltaPart)) + 4) : 0;
-                    const liveW = Math.min(this.isOpen ? 210 : 195, mainW + deltaW);
-                    const badgeW = tab.badge ? (Math.max(18, Math.ceil(measureDockLiveSpanPx(tab.badge)) + 10) + 6) : 0;
-                    const subW = tab.subBadge ? (Math.ceil(measureDockLiveSpanPx(tab.subBadge)) + 16) : 0;
-                    const hasTradeSlot = Boolean(tab.badge || deltaPart);
-                    const cushionPx = hasTradeSlot ? 14 : 6;
-                    const rawBtnNeed = 20 + iconW + titleW + (liveW > 0 ? (6 + liveW) : 0) + badgeW + subW + cushionPx;
-                    const bandBtnPx = Math.ceil(rawBtnNeed / 8) * 8;
-                    refs._btnHighPx = Math.max(refs._btnHighPx || 0, bandBtnPx);
-                    const btnWStr = `${refs._btnHighPx}px`;
-                    if (refs.btn.style.minWidth !== btnWStr) refs.btn.style.minWidth = btnWStr;
-                } else if (refs.btn.style.minWidth) {
-                    refs.btn.style.minWidth = '';
+                    const toShape = (str, withSign = false) => {
+                        const s = String(str || '');
+                        if (!s) return '';
+                        const hasParen = s.startsWith('(') && s.endsWith(')');
+                        const inner = hasParen ? s.slice(1, -1) : s;
+                        let masked = inner.replace(/\d/g, '8').replace(/[+−-]/g, '−');
+                        if (!masked.includes('.')) masked += '.88';
+                        else masked = masked.replace(/\.8$/, '.88');
+                        if (withSign && !masked.startsWith('−')) masked = '−' + masked;
+                        return hasParen ? `(${masked})` : masked;
+                    };
+                    const mShape = toShape(mainPart, hasDelta ? false : /^[+−-]/.test(mainPart));
+                    const mW = mShape ? Math.ceil(measureDockLiveSpanPx(mShape)) : 0;
+                    const dShape = deltaPart ? toShape(deltaPart, true) : '';
+                    const dW = dShape ? Math.ceil(measureDockLiveSpanPx(dShape)) : 0;
+                    const mWStr = mW > 0 ? `${mW}px` : '';
+                    const dWStr = dW > 0 ? `${dW}px` : '';
+                    if (refs.liveMainEl.style.minWidth !== mWStr) refs.liveMainEl.style.minWidth = mWStr;
+                    if (refs.liveDeltaEl.style.minWidth !== dWStr) refs.liveDeltaEl.style.minWidth = dWStr;
+                } else {
+                    if (refs.liveMainEl.style.minWidth) refs.liveMainEl.style.minWidth = '';
+                    if (refs.liveDeltaEl.style.minWidth) refs.liveDeltaEl.style.minWidth = '';
                 }
                 refs.liveEl.style.color = theme.text;
                 refs.liveEl.style.display = 'inline-flex';
@@ -1502,7 +1507,7 @@
                 const badgeAccent = (id === 'paper' && isTabPaper) ? '#7c3aed' : theme.accent;
                 refs.badgeEl.style.background = isActive ? badgeAccent : (theme.isDark ? '#2a2e39' : '#131722');
                 refs.badgeEl.style.color = '#ffffff';
-                refs.badgeEl.style.marginLeft = ((window.innerWidth || 1200) > 640 && activeLiveText) ? 'auto' : '';
+                if (refs.badgeEl.style.marginLeft) refs.badgeEl.style.marginLeft = '';
                 refs.badgeEl.classList.toggle('has-other-active', Number(tab.otherActiveCount || 0) > 0);
                 refs.badgeEl.style.display = 'inline-block';
             } else {

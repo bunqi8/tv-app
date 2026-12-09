@@ -1211,11 +1211,27 @@
                             td.price-axis-container {
                                 transition: opacity 0.14s ease !important;
                             }
-                            @media (max-width: 560px) {
-                                .chart-controls-bar [data-name="time-zone-menu"] {
-                                    display: none !important;
-                                }
+                        }
+                        @media (max-width: 560px) {
+                            .chart-controls-bar [data-name="time-zone-menu"] {
+                                display: none !important;
                             }
+                            .chart-controls-bar [class*="dateRangeWrapper-"],
+                            .chart-controls-bar [class*="dateRangeExpanded-"] {
+                                flex: 0 1 auto !important;
+                                min-width: 0 !important;
+                                width: auto !important;
+                                margin-right: 0 !important;
+                                padding-right: 0 !important;
+                            }
+                        }
+                        @media (max-width: 440px) {
+                            .chart-controls-bar [data-name="go-to-date"],
+                            .chart-controls-bar [class*="dateRangeExpanded-"] [class*="separator-"] {
+                                display: none !important;
+                            }
+                        }
+                        @media (max-width: 720px), (pointer: coarse) {
                             .tv-mob-pin-btn {
                                 position: fixed !important;
                                 top: 52% !important;
@@ -2195,6 +2211,7 @@
 
                 iframeDoc.addEventListener('pointerdown', (e) => {
                     if (!e || e.pointerType !== 'touch' || e.isPrimary === false) return;
+                    if (window.TVBarReplay && window.TVBarReplay.selectingBar) return;
                     if (isQuickDraftTarget(e.target) || isPinBtnTarget(e.target)) return;
                     const cw = (e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
                     if (isLeftToolbarTarget(e.target)) {
@@ -2426,6 +2443,7 @@
 
                 iframeDoc.addEventListener('pointerup', (e) => {
                     if (!e || e.pointerType !== 'touch') return;
+                    if (window.TVBarReplay && window.TVBarReplay.selectingBar) return;
                     if (rightScaleDrag && e.pointerId === rightScaleDrag.id) {
                         const wasActive = Boolean(rightScaleDrag.active);
                         if (wasActive && rightScaleDrag.useModelScale && rightScaleDrag.model && rightScaleDrag.paneState && typeof rightScaleDrag.model.endScalePrice === 'function') {

@@ -2039,6 +2039,10 @@
         return { success: true };
     };
 
+    engine.getArchivedAccounts = function () {
+        return Array.isArray(this._meta.archivedAccounts) ? this._meta.archivedAccounts.slice() : [];
+    };
+
     engine.deleteAccount = async function (accountId) {
         if (!accountId) return { success: false, error: 'Missing account ID' };
         if (this._meta.accounts.length <= 1) {
@@ -2046,6 +2050,31 @@
         }
         const idx = this._meta.accounts.findIndex(a => a.id === accountId);
         if (idx === -1) return { success: false, error: 'Account not found' };
+        const deletedAcc = { ...this._meta.accounts[idx] };
+        const mainHot = this._hotCache[`${accountId}::main`] || null;
+        const [histRows, ledRows, stMain] = await Promise.all([
+            dbStore.getAllForScope('history', accountId, 'main', 5000).catch(() => []),
+            dbStore.getAllForScope('ledger', accountId, 'main', 5000).catch(() => []),
+            dbStore.computeStats(accountId, 'main').catch(() => null)
+        ]);
+        const archivedEntry = {
+            ...deletedAcc,
+            archived: true,
+            archivedAt: Date.now(),
+            summary: {
+                balance: mainHot ? Number(mainHot.balance || 0) : Number(deletedAcc.initialBalance || 0),
+                equity: mainHot ? Number(mainHot.balance || 0) : Number(deletedAcc.initialBalance || 0),
+                netPnl: stMain ? Number(stMain.netProfit || 0) : 0,
+                totalTrades: Array.isArray(histRows) ? histRows.length : 0,
+                totalLedger: Array.isArray(ledRows) ? ledRows.length : 0
+            }
+        };
+        if (!Array.isArray(this._meta.archivedAccounts)) this._meta.archivedAccounts = [];
+        this._meta.archivedAccounts = [
+            archivedEntry,
+            ...this._meta.archivedAccounts.filter(a => a && a.id !== accountId)
+        ].slice(0, 50);
+
         this._meta.accounts.splice(idx, 1);
         if (this._meta.defaultAccountId === accountId) {
             this._meta.defaultAccountId = this._meta.accounts[0].id;
@@ -2058,7 +2087,23 @@
         this._statsCache.delete(`${accountId}::main`);
         this._statsCache.delete(`${accountId}::replay`);
         writeHotCache(this._hotCache);
-        await dbStore.deleteAccountAll(accountId);
+        // Preserve IndexedDB history, ledger & open_state for audit/scalability (do NOT wipe on delete)
+        if (window.TVAccountArchiveDB) {
+            await window.TVAccountArchiveDB.archiveAccount('paper', {
+                accountId: deletedAcc.id,
+                canonId: deletedAcc.id,
+                label: deletedAcc.name || deletedAcc.id,
+                server: deletedAcc.brokerServer || 'Paper',
+                currency: deletedAcc.currency || 'USD',
+                currencySym: currencySymbol(deletedAcc.currency || 'USD'),
+                accountMeta: deletedAcc,
+                summary: archivedEntry.summary
+            }, {
+                history: Array.isArray(histRows) ? histRows : [],
+                ledger: Array.isArray(ledRows) ? ledRows : [],
+                stats: stMain
+            }).catch(() => {});
+        }
 
         if (this.getTabAccountId() === accountId || sessionStorage.getItem(TAB_ACC_KEY) === accountId) {
             this.selectTabAccount(this._meta.accounts[0].id, this.isTabPaperMode());
@@ -2066,6 +2111,42 @@
             this.notifyListeners();
         }
         if (bc) try { bc.postMessage({ type: 'delete', accountId }); } catch (_) {}
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        return { success: true };
+    };
+
+    engine.restoreArchivedAccount = async function (accountId) {
+        if (!accountId || !Array.isArray(this._meta.archivedAccounts)) return { success: false, error: 'Archive not found' };
+        const aIdx = this._meta.archivedAccounts.findIndex(a => a && a.id === accountId);
+        if (aIdx === -1) return { success: false, error: 'Archived account not found' };
+        const acc = { ...this._meta.archivedAccounts[aIdx] };
+        delete acc.archived;
+        delete acc.archivedAt;
+        delete acc.summary;
+        this._meta.archivedAccounts.splice(aIdx, 1);
+        if (!this._meta.accounts.some(x => x.id === acc.id)) {
+            this._meta.accounts.push(acc);
+        }
+        writeMetaRegistry(this._meta);
+        await this.hydrateScope(acc.id, 'main');
+        if (window.TVAccountArchiveDB) {
+            await window.TVAccountArchiveDB.markActive('paper', acc.id).catch(() => {});
+        }
+        this.notifyListeners();
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        return { success: true, account: acc };
+    };
+
+    engine.purgeArchivedAccount = async function (accountId) {
+        if (!accountId) return { success: false };
+        if (Array.isArray(this._meta.archivedAccounts)) {
+            this._meta.archivedAccounts = this._meta.archivedAccounts.filter(a => a && a.id !== accountId);
+            writeMetaRegistry(this._meta);
+        }
+        await dbStore.deleteAccountAll(accountId);
+        if (window.TVAccountArchiveDB) {
+            await window.TVAccountArchiveDB.purgeArchive('paper', accountId).catch(() => {});
+        }
         if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
         return { success: true };
     };

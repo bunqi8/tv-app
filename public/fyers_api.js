@@ -1017,6 +1017,31 @@ class FyersEngine {
 
     deleteAccount(accountId) {
         let accounts = this.getAccounts();
+        const deletedAcc = accounts.find(a => a.id === accountId) || null;
+        if (deletedAcc && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.archiveAccount === 'function') {
+            const fyKey = String(deletedAcc.fyId || deletedAcc.fy_id || deletedAcc.id || '').trim().toUpperCase();
+            const fs = window.FyersAccountStream && window.FyersAccountStream.state;
+            const matchesLive = Boolean(fs && String(fs.fyId || fs.accountId || '').toUpperCase() === fyKey);
+            const recPayload = matchesLive ? {
+                history: fs.historyTrades || [],
+                historyOrders: fs.historyOrders || [],
+                ledger: fs.historyLedger || [],
+                realisedPnl: fs.historyRealisedPnl || [],
+                chargesBreakdown: fs.historyCharges || null,
+                syncManifest: (window.FyersAccountStream._historySyncMeta && window.FyersAccountStream._historySyncMeta.syncManifest) || {},
+                profile: fs.profile || null,
+                funds: fs.funds || null
+            } : null;
+            window.TVAccountArchiveDB.archiveAccount('fyers', {
+                accountId: deletedAcc.id || fyKey,
+                canonId: fyKey,
+                fyId: fyKey,
+                label: deletedAcc.displayName || deletedAcc.name || fyKey,
+                currency: 'INR',
+                currencySym: '₹',
+                summary: (matchesLive && fs.reportsSummary) ? { netPnl: Number(fs.reportsSummary.net || 0) } : {}
+            }, recPayload).catch(() => {});
+        }
         const remaining = accounts.filter(a => a.id !== accountId);
         this.saveAccounts(remaining);
         
