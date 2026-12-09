@@ -651,21 +651,50 @@
             shadowRgba = 'rgba(167,139,250,0.48)';
             glowRgba = 'rgba(124,58,237,0.16)';
             wmHeadline = 'PAPER';
-            wmSubline = acc ? acc.name : 'Paper Simulator';
+            wmSubline = acc ? `${acc.name} · ${acc.currency || 'USD'} 1:${acc.leverage || 100}` : 'Paper Simulator';
             wmColor = 'rgba(124, 58, 237, 0.13)';
-        } else if (activeBroker === 'mt5' && window.MT5API && window.MT5API.isConnected) {
-            const mt5Acc = typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
-            if (mt5Acc && mt5Acc.connected !== false && this._isMt5DemoAccount(mt5Acc)) {
-                mode = 'mt5_demo';
-                const accName = mt5Acc.nickname || mt5Acc.name || `MT5 #${mt5Acc.login || mt5Acc.id}`;
-                const srv = String(mt5Acc.server || 'Demo Server').trim();
-                label = `DEMO SANDBOX · ${accName}${srv ? ` · ${srv}` : ''}`;
-                borderCol = '#d97706';
-                shadowRgba = 'rgba(251,191,36,0.52)';
-                glowRgba = 'rgba(217,119,6,0.15)';
-                wmHeadline = 'DEMO';
-                wmSubline = srv || accName;
-                wmColor = 'rgba(217, 119, 6, 0.14)';
+        } else if (activeBroker === 'fyers') {
+            const fApi = window.FyersAPI || null;
+            const fAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
+            const fOnline = Boolean(fAcc && typeof fApi.isAccountExpired === 'function' && !fApi.isAccountExpired(fAcc));
+            const fyId = fAcc ? String(fAcc.fyId || fAcc.fy_id || '').trim() : '';
+            const fyName = fAcc ? String(fAcc.displayName || fAcc.name || '').trim() : '';
+            wmHeadline = fyId || fyName || 'FYERS';
+            wmSubline = fAcc
+                ? [fyName && fyName !== fyId ? fyName : '', fOnline ? 'FYERS · View-Only' : 'FYERS · Offline'].filter(Boolean).join(' · ')
+                : 'FYERS · Offline';
+            wmColor = 'rgba(120, 123, 134, 0.14)';
+        } else if (activeBroker === 'mt5') {
+            const mt5Acc = (window.MT5API && typeof window.MT5API.getActiveAccount === 'function') ? window.MT5API.getActiveAccount() : null;
+            if (mt5Acc) {
+                const nick = String(mt5Acc.nickname || mt5Acc.name || '').trim();
+                const login = mt5Acc.login || mt5Acc.id || '';
+                const srv = String(mt5Acc.server || '').trim();
+                const accName = nick || (login ? `MT5 #${login}` : 'MT5');
+                const isDemo = mt5Acc.connected !== false && this._isMt5DemoAccount(mt5Acc);
+                if (isDemo && window.MT5API && window.MT5API.isConnected) {
+                    mode = 'mt5_demo';
+                    label = `DEMO SANDBOX · ${accName}${srv ? ` · ${srv}` : ''}`;
+                    borderCol = '#d97706';
+                    shadowRgba = 'rgba(251,191,36,0.52)';
+                    glowRgba = 'rgba(217,119,6,0.15)';
+                    wmHeadline = accName ? `DEMO · ${accName}` : 'DEMO';
+                    wmSubline = [login ? `#${login}` : '', srv].filter(Boolean).join(' · ');
+                    wmColor = 'rgba(217, 119, 6, 0.14)';
+                } else {
+                    const isConn = Boolean(window.MT5API && window.MT5API.isConnected && mt5Acc.connected !== false);
+                    wmHeadline = accName;
+                    wmSubline = [
+                        login && !accName.includes(String(login)) ? `#${login}` : '',
+                        srv || '',
+                        isConn ? '' : 'Offline'
+                    ].filter(Boolean).join(' · ') || 'MT5 Live';
+                    wmColor = 'rgba(120, 123, 134, 0.14)';
+                }
+            } else {
+                wmHeadline = 'MT5';
+                wmSubline = 'MT5 Offline';
+                wmColor = 'rgba(120, 123, 134, 0.10)';
             }
         }
 
@@ -673,7 +702,7 @@
         if (!mode) {
             if (el) el.style.display = 'none';
             document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on');
-            this._applyChartSandboxWatermark(null);
+            this._applyChartSandboxWatermark(wmHeadline ? activeBroker : null, wmHeadline, wmSubline, wmColor);
             return;
         }
         if (!el) {
@@ -2999,6 +3028,11 @@
         }
         window.addEventListener('mt5_accounts_updated', () => engine._syncSandboxBorder());
         window.addEventListener('fyers_connection_status', () => engine._syncSandboxBorder());
+        window.addEventListener('fyers_accounts_updated', () => engine._syncSandboxBorder());
+        window.addEventListener('tv:chartReady', () => {
+            engine._lastWmSig = null;
+            engine._syncSandboxBorder();
+        });
         if (window.MT5API && typeof window.MT5API.onAccountUpdate === 'function' && !window._tvPaperAccHooked) {
             window._tvPaperAccHooked = true;
             window.MT5API.onAccountUpdate(() => engine._syncSandboxBorder());
