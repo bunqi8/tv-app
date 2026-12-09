@@ -2700,14 +2700,17 @@
 
             const paperHtml = this.renderPopoverSection(pop, { cleanSym, isDark, border, cardBg, fg, muted, bg });
             let brokerSectionHtml = '';
+            const fApi = isIndianMarket ? (window.FyersAPI || null) : null;
+            const fList = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];
             const buildFyersTabUrl = (fa) => {
                 const u = new URL(window.location.href);
-                u.searchParams.set('account_id', String(fa.id));
+                const key = (fApi && typeof fApi.getUrlAccountKey === 'function')
+                    ? fApi.getUrlAccountKey(fa)
+                    : (fa.fyId || fa.fy_id || fa.id);
+                u.searchParams.set('account_id', String(key));
                 if (rawSym) u.searchParams.set('symbol', rawSym);
                 return u.toString();
             };
-            const fApi = isIndianMarket ? (window.FyersAPI || null) : null;
-            const fList = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];
             if (isIndianMarket) {
                 const activeFyersAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
                 const activeFyersId = activeFyersAcc ? String(activeFyersAcc.id) : '';
@@ -2722,8 +2725,8 @@
                             const fIsActive = activeBrokerKey === 'fyers' && isCurFyers;
                             const fRowBorder = fIsActive ? '#2962ff' : border;
                             const fRowBg = fIsActive ? (isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : cardBg;
-                            const label = fa.displayName || fa.fyId || fa.fy_id || 'FYERS Account';
-                            const subId = fa.fyId || fa.fy_id || fa.id || '';
+                            const fyCode = fa.fyId || fa.fy_id || fa.displayName || 'FYERS';
+                            const subName = (fa.displayName && fa.displayName !== fyCode) ? `${fa.displayName} · ` : '';
                             const fBalTxt = (isCurFyers && fOnline)
                                 ? `₹${fBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : (fOnline ? 'Connected' : 'Expired');
@@ -2732,17 +2735,17 @@
                                     <div style="min-width:0;">
                                         <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:11.5px;">
                                             <span style="width:7px;height:7px;border-radius:50%;background:${fOnline ? '#10b981' : '#f59e0b'};flex-shrink:0;"></span>
-                                            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui._escHtml(label)}</span>
+                                            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui._escHtml(fyCode)}</span>
                                             ${fIsActive ? `<span style="padding:1px 5px;border-radius:3px;background:#2962ff;color:#fff;font-size:9px;font-weight:800;">ACTIVE</span>` : ''}
                                         </div>
-                                        <div style="font-size:10px;color:${muted};margin-top:2px;">${ui._escHtml(subId)} · Read-Only Feed</div>
+                                        <div style="font-size:10px;color:${muted};margin-top:2px;">${ui._escHtml(subName)}Read-Only Feed</div>
                                     </div>
                                     <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                                         <div style="text-align:right;">
                                             <div style="font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;">${fBalTxt}</div>
                                             <div style="font-size:9.5px;color:${fOnline ? '#10b981' : '#f59e0b'};margin-top:1px;">${fOnline ? 'View-Only' : 'Token Expired'}</div>
                                         </div>
-                                        <button type="button" class="tv-acc-sw-fyers-newtab" data-fy-id="${ui._escHtml(fa.id)}" title="Open ${ui._escHtml(label)} in a new browser tab" style="display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;">↗<span>Tab</span></button>
+                                        <button type="button" class="tv-acc-sw-fyers-newtab" data-fy-id="${ui._escHtml(fa.id)}" title="Open ${ui._escHtml(fyCode)} in a new browser tab" style="display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;">↗<span>Tab</span></button>
                                     </div>
                                 </div>
                             `;

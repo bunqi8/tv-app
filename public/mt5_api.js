@@ -41,7 +41,8 @@
                 if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
                     const urlAcc = new URLSearchParams(window.location.search || '').get('account_id');
                     const trimUrlAcc = urlAcc ? String(urlAcc).trim() : '';
-                    if (trimUrlAcc && !trimUrlAcc.startsWith('acc_')) {
+                    const isFyers = this._isFyersUrlAccount(trimUrlAcc);
+                    if (trimUrlAcc && !isFyers) {
                         sessionStorage.setItem('tv_tab_active_account_id', trimUrlAcc);
                     }
                 }
@@ -2913,16 +2914,34 @@
             }
         }
 
+        _isFyersUrlAccount(val) {
+            const s = String(val || '').trim();
+            if (!s) return false;
+            if (s.startsWith('acc_')) return true;
+            try {
+                if (typeof window !== 'undefined' && window.FyersAPI && typeof window.FyersAPI.getAccounts === 'function') {
+                    const accs = window.FyersAPI.getAccounts();
+                    if (accs.some(a => a && (String(a.id) === s || String(a.fyId || '').toUpperCase() === s.toUpperCase()))) return true;
+                }
+                const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('tv_broker_accounts') : null;
+                if (raw) {
+                    const arr = JSON.parse(raw);
+                    if (Array.isArray(arr) && arr.some(a => a && (String(a.id) === s || String(a.fyId || '').toUpperCase() === s.toUpperCase()))) return true;
+                }
+            } catch (_) {}
+            return false;
+        }
+
         _getTabPinnedAccountId() {
             try {
                 if (typeof window !== 'undefined') {
                     const urlAcc = new URLSearchParams(window.location.search || '').get('account_id');
                     const trimUrl = urlAcc ? String(urlAcc).trim() : '';
-                    if (trimUrl && !trimUrl.startsWith('acc_')) return trimUrl;
+                    if (trimUrl && !this._isFyersUrlAccount(trimUrl)) return trimUrl;
                 }
                 if (typeof sessionStorage !== 'undefined') {
                     const sessAcc = sessionStorage.getItem('tv_tab_active_account_id');
-                    if (sessAcc && String(sessAcc).trim() && !String(sessAcc).trim().startsWith('acc_')) return String(sessAcc).trim();
+                    if (sessAcc && String(sessAcc).trim() && !this._isFyersUrlAccount(sessAcc)) return String(sessAcc).trim();
                 }
             } catch (_) {}
             return null;

@@ -469,6 +469,16 @@ class FyersEngine {
         } catch (_) {}
     }
 
+    getUrlAccountKey(account = null) {
+        const acc = account || this.getActiveAccount();
+        if (!acc) return null;
+        const fy = String(acc.fyId || acc.fy_id || '').trim();
+        if (!fy) return String(acc.id || '');
+        const accs = this.getAccounts();
+        const sameFyCount = accs.filter(a => a && String(a.fyId || a.fy_id || '').trim().toUpperCase() === fy.toUpperCase()).length;
+        return sameFyCount > 1 ? String(acc.id || fy) : fy;
+    }
+
     getActiveAccountId() {
         const accounts = this.getAccounts();
         const pinnedId = this._getTabPinnedAccountId();

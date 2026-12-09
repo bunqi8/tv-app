@@ -2609,7 +2609,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return;
             }
             if (typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm6', { immediate: true })
+                window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm7', { immediate: true })
                     .then(() => {
                         if (window.PaperAccountsUI && typeof window.PaperAccountsUI.renderAccountSwitcherModal === 'function') {
                             window.PaperAccountsUI.renderAccountSwitcherModal(this, pillEl, iframeDoc);
@@ -4435,8 +4435,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         ? `Fleet ×${multiAccCount}`
                         : (activeMt5Acc ? (activeMt5Acc.nickname || activeMt5Acc.broker || activeMt5Acc.server || `MT5 #${activeMt5Acc.login || ''}`).slice(0, 14) : 'MT5 Offline'))
                     : (activeBrokerKey === 'fyers'
-                        ? (isBrokerConnected && activeFyersAcc
-                            ? `${String(activeFyersAcc.displayName || activeFyersAcc.fyId || activeFyersAcc.fy_id || 'FYERS').slice(0, 12)} · View`
+                        ? (activeFyersAcc
+                            ? `${String(activeFyersAcc.fyId || activeFyersAcc.fy_id || activeFyersAcc.displayName || 'FYERS').slice(0, 14)}${isBrokerConnected ? '' : ' · Offline'}`
                             : 'FYERS Offline')
                         : (isBrokerConnected ? activeBrokerKey.toUpperCase() : 'Offline')));
 
