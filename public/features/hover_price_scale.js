@@ -5418,6 +5418,86 @@
         return true;
     }
 
+    function _isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, estW, estH) {
+        try {
+            const pLeft = vw - rightPx - estW;
+            const pRight = vw - rightPx;
+            const pTop = topPx;
+            const pBottom = topPx + estH;
+            const rectsOverlap = (r) => r && r.width > 120 && r.height > 100
+                && r.right > pLeft && r.left < pRight && r.bottom > pTop && r.top < pBottom;
+            const isElemVisible = (el) => {
+                if (!el || !el.isConnected) return false;
+                const cs = getComputedStyle(el);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity || 1) < 0.05) return false;
+                const r = el.getBoundingClientRect();
+                return r && r.width > 40 && r.height > 40;
+            };
+            const fsDock = document.querySelector('#tv-bottom-dock.dock-fullscreen');
+            if (fsDock && isElemVisible(fsDock)) return true;
+            const parentModals = document.querySelectorAll('#tv-oc-overlay, #tv-am-modal, #tv-fr-modal, #tv-alerts-hub-modal, #tv-replay-rewind-modal, #tv-replay-date-modal, [role="dialog"]:not(#tv-target-confirm-bar):not(#tv-target-confirm-actions), [aria-modal="true"]');
+            for (let i = 0; i < parentModals.length; i++) {
+                const el = parentModals[i];
+                if (el && isElemVisible(el)) return true;
+            }
+            const ignoreIds = new Set(['tv_chart_container', 'tv-universal-orders-pill', 'tv-top-notice-hub', 'tv-back-notice-hub', 'tv-target-confirm-bar', 'tv-target-confirm-actions', 'tv-line-hover-projection', 'tv-mobile-order-hud', 'tv-cluster-order-picker', 'tv-replay-bar', 'tv-bottom-dock', 'tv-paper-sandbox-border']);
+            const kids = document.body ? document.body.children : [];
+            for (let i = 0; i < kids.length; i++) {
+                const el = kids[i];
+                if (!el || ignoreIds.has(el.id)) continue;
+                const cs = getComputedStyle(el);
+                if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none' || Number(cs.opacity || 1) < 0.05) continue;
+                const zi = parseInt(cs.zIndex || '0', 10);
+                if ((cs.position === 'fixed' || cs.position === 'absolute') && Number.isFinite(zi) && zi >= 25) {
+                    if (rectsOverlap(el.getBoundingClientRect())) return true;
+                }
+            }
+            if (docRef) {
+                const tvOverlays = docRef.querySelectorAll('[data-dialog-name], [role="dialog"], #overlap-manager-root [class*="backdrop"], #overlap-manager-root [class*="dialog"]');
+                for (let i = 0; i < tvOverlays.length; i++) {
+                    const el = tvOverlays[i];
+                    if (!el || !el.isConnected) continue;
+                    const ics = (docRef.defaultView || window).getComputedStyle(el);
+                    if (!ics || ics.display === 'none' || ics.visibility === 'hidden' || ics.pointerEvents === 'none' || Number(ics.opacity || 1) < 0.05) continue;
+                    const ir = el.getBoundingClientRect();
+                    if (ir && ir.width > 120 && ir.height > 100) return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function _bindUniversalPillOverlayWatchers(ui, docRef) {
+        try {
+            if (typeof MutationObserver !== 'function') return;
+            const scheduleSync = () => {
+                if (ui._uopOverlayRaf) return;
+                ui._uopOverlayRaf = requestAnimationFrame(() => {
+                    ui._uopOverlayRaf = 0;
+                    syncUniversalOrdersPill(ui, docRef);
+                });
+            };
+            if (document.body && !document.body._tvUopWatched) {
+                document.body._tvUopWatched = true;
+                new MutationObserver(scheduleSync).observe(document.body, {
+                    childList: true,
+                    subtree: false,
+                    attributes: true,
+                    attributeFilter: ['class', 'style']
+                });
+                const dock = document.getElementById('tv-bottom-dock');
+                if (dock) {
+                    new MutationObserver(scheduleSync).observe(dock, { attributes: true, attributeFilter: ['class', 'style'] });
+                }
+            }
+            if (docRef && docRef.body && !docRef.body._tvUopWatched) {
+                docRef.body._tvUopWatched = true;
+                const ovRoot = docRef.getElementById('overlap-manager-root') || docRef.body;
+                new MutationObserver(scheduleSync).observe(ovRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            }
+        } catch (_) {}
+    }
+
     function syncUniversalOrdersPill(ui, iframeDocOverride = null) {
         try {
             if (!ui) return;
@@ -5429,6 +5509,7 @@
                 return;
             }
             const docRef = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            _bindUniversalPillOverlayWatchers(ui, docRef);
             const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
                 ? ui._getMainChartPaneCanvas(docRef)
                 : (docRef ? docRef.querySelector('canvas') : null);
@@ -5482,6 +5563,10 @@
             })();
             const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + (m.isMobileLayout ? 6 : 8)));
             const hPx = bundle.isMixed ? (m.isMobileLayout ? 36 : 36) : (m.isMobileLayout ? 24 : 23);
+            if (_isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, m.isMobileLayout ? 190 : 210, hPx)) {
+                pill.style.display = 'none';
+                return;
+            }
             const maxMobW = m.isMobileLayout ? `max-width:${Math.max(120, Math.round(cvRect.width - 12))}px;` : '';
             const pillFadeOp = (ui._tvChartScrolling && ui._tvChartScrollMobile) ? '0.24' : '1';
             const pillFadePe = (ui._tvChartScrolling && ui._tvChartScrollMobile) ? 'none' : 'auto';
@@ -5490,7 +5575,7 @@
                 top: ${topPx}px;
                 right: ${rightPx}px;
                 ${maxMobW}
-                z-index: 10040;
+                z-index: 24;
                 min-height: ${hPx}px;
                 ${bundle.isMixed ? 'height:auto;' : `height:${hPx}px;`}
                 padding: 0;
@@ -5840,20 +5925,28 @@
             ensureConfirmCardCss();
             _bindMobileVisualViewport(ui);
             const prevStyle = document.getElementById('tv-confirm-mobile-styles');
-            const cssVersion = 'mobcard4';
+            const cssVersion = 'mobcard5';
             if ((!prevStyle || prevStyle.dataset.v !== cssVersion) && document.head) {
                 const st = prevStyle || document.createElement('style');
                 st.id = 'tv-confirm-mobile-styles';
                 st.dataset.v = cssVersion;
                 st.textContent = `
                     #tv-target-confirm-bar.tv-confirm-compact {
+                        --tv-mob-surf: #ffffff;
+                        --tv-mob-field: #f5f7fb;
+                        --tv-mob-seg: #edf0f6;
+                        --tv-mob-hair: rgba(15, 23, 42, 0.08);
+                        --tv-mob-fg: #0f172a;
+                        --tv-mob-muted: #64748b;
+                        background: var(--tv-mob-surf) !important;
+                        color: var(--tv-mob-fg) !important;
                         flex-wrap: wrap !important;
                         white-space: normal !important;
                         height: auto !important;
                         min-height: 44px !important;
                         max-height: calc(100vh - 130px) !important;
-                        padding: 10px 12px 10px !important;
-                        gap: 8px 6px !important;
+                        padding: 12px 14px 12px !important;
+                        gap: 8px 8px !important;
                         overflow-y: auto !important;
                         overflow-x: hidden !important;
                         align-content: flex-start !important;
@@ -5863,9 +5956,28 @@
                         -webkit-tap-highlight-color: transparent;
                         transition: opacity 0.14s ease !important;
                     }
+                    #tv-target-confirm-bar.tv-confirm-compact[data-theme="dark"],
+                    #tv-target-confirm-actions.tv-confirm-compact[data-theme="dark"] {
+                        --tv-mob-surf: #181c27;
+                        --tv-mob-field: rgba(255, 255, 255, 0.06);
+                        --tv-mob-seg: rgba(255, 255, 255, 0.08);
+                        --tv-mob-hair: rgba(255, 255, 255, 0.09);
+                        --tv-mob-fg: #f1f5f9;
+                        --tv-mob-muted: #94a3b8;
+                        background: var(--tv-mob-surf) !important;
+                        color: var(--tv-mob-fg) !important;
+                    }
+                    #tv-target-confirm-actions.tv-confirm-compact {
+                        --tv-mob-surf: #ffffff;
+                        --tv-mob-seg: #edf0f6;
+                        --tv-mob-hair: rgba(15, 23, 42, 0.08);
+                        --tv-mob-fg: #0f172a;
+                        background: var(--tv-mob-surf) !important;
+                        color: var(--tv-mob-fg) !important;
+                    }
                     #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed {
-                        padding: 8px 12px !important;
-                        min-height: 36px !important;
+                        padding: 10px 14px !important;
+                        min-height: 40px !important;
                         overflow: hidden !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed > :not(.tv-mob-sheet-tools) {
@@ -5880,13 +5992,13 @@
                         content: attr(data-mob-title);
                         flex: 1 1 100%;
                         display: block;
-                        font-size: 12px;
-                        font-weight: 800;
-                        letter-spacing: 0.2px;
-                        padding: 2px 74px 6px 0;
+                        font-size: 13px;
+                        font-weight: 700;
+                        letter-spacing: -0.1px;
+                        padding: 2px 84px 8px 2px;
                         margin-bottom: 2px;
-                        border-bottom: 1px solid rgba(128,134,148,0.18);
-                        opacity: 0.9;
+                        border-bottom: 1px solid var(--tv-mob-hair);
+                        color: var(--tv-mob-fg);
                     }
                     #tv-target-confirm-bar.tv-confirm-compact.tv-mob-collapsed[data-mob-title]::before {
                         padding-bottom: 0;
@@ -5895,24 +6007,25 @@
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools {
                         position: absolute !important;
-                        top: 6px !important;
-                        right: 8px !important;
+                        top: 9px !important;
+                        right: 12px !important;
                         display: inline-flex !important;
                         align-items: center !important;
-                        gap: 5px !important;
+                        gap: 6px !important;
                         z-index: 2 !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools button {
                         position: relative !important;
-                        height: 26px !important;
-                        min-height: 26px !important;
-                        min-width: 28px !important;
-                        padding: 0 8px !important;
-                        font-size: 11px !important;
-                        font-weight: 800 !important;
-                        border-radius: 7px !important;
-                        background: rgba(128,134,148,0.14) !important;
-                        color: inherit !important;
+                        height: 30px !important;
+                        min-height: 30px !important;
+                        min-width: 30px !important;
+                        padding: 0 9px !important;
+                        font-size: 12px !important;
+                        font-weight: 700 !important;
+                        border: none !important;
+                        border-radius: 9px !important;
+                        background: var(--tv-mob-seg) !important;
+                        color: var(--tv-mob-fg) !important;
                         display: inline-flex !important;
                         align-items: center !important;
                         justify-content: center !important;
@@ -5921,53 +6034,109 @@
                     #tv-target-confirm-bar.tv-confirm-compact .tv-mob-sheet-tools button::after {
                         content: "";
                         position: absolute;
-                        inset: -8px -4px;
+                        inset: -7px;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-slot-hide-tag {
                         display: none !important;
                     }
-                    #tv-target-confirm-bar.tv-confirm-compact input {
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-draft-mode-wrap {
+                        flex: 1 1 auto !important;
+                        height: 40px !important;
+                        padding: 3px !important;
+                        gap: 3px !important;
+                        border: none !important;
+                        border-radius: 12px !important;
+                        background: var(--tv-mob-seg) !important;
+                        display: inline-flex !important;
+                        align-items: center !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-draft-mode-wrap > button {
+                        flex: 1 1 0 !important;
+                        height: 34px !important;
+                        min-height: 34px !important;
+                        padding: 0 8px !important;
+                        border-radius: 9px !important;
+                        font-size: 12px !important;
+                        font-weight: 600 !important;
+                        justify-content: center !important;
+                        border: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-draft-exec-badge {
+                        height: 40px !important;
+                        min-height: 40px !important;
+                        padding: 0 11px !important;
+                        border-radius: 11px !important;
+                        font-size: 10.5px !important;
+                        font-weight: 700 !important;
+                        letter-spacing: 0.4px !important;
+                        border: 1px solid var(--tv-mob-hair) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-draft-flip,
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-dyn,
+                    #tv-target-confirm-bar.tv-confirm-compact #tv-prot-inline-dyn {
+                        flex: 1 1 110px !important;
                         height: 42px !important;
                         min-height: 42px !important;
+                        border-radius: 11px !important;
+                        font-size: 13px !important;
+                        font-weight: 700 !important;
+                        justify-content: center !important;
+                        border: none !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact input {
+                        height: 44px !important;
+                        min-height: 44px !important;
                         font-size: 16px !important;
                         font-weight: 700 !important;
+                        font-variant-numeric: tabular-nums !important;
                         min-width: 72px !important;
                         max-width: 100% !important;
-                        padding: 0 10px !important;
-                        border-radius: 10px !important;
+                        padding: 0 12px !important;
+                        border-radius: 12px !important;
+                        border: none !important;
+                        color: var(--tv-mob-fg) !important;
                         flex: 1 1 115px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact #tv-target-rr-input {
-                        flex: 0 1 78px !important;
-                        min-width: 64px !important;
+                        flex: 0 1 84px !important;
+                        min-width: 68px !important;
+                        background: var(--tv-mob-field) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact select {
-                        height: 42px !important;
-                        min-height: 42px !important;
+                        height: 44px !important;
+                        min-height: 44px !important;
                         font-size: 13.5px !important;
-                        font-weight: 700 !important;
+                        font-weight: 600 !important;
                         max-width: 100% !important;
-                        padding: 0 8px !important;
-                        border-radius: 10px !important;
+                        padding: 0 10px !important;
+                        border-radius: 12px !important;
+                        background: var(--tv-mob-field) !important;
+                        border: none !important;
+                        color: var(--tv-mob-fg) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact button {
-                        height: 40px !important;
-                        min-height: 40px !important;
+                        height: 42px !important;
+                        min-height: 42px !important;
                         font-size: 13px !important;
                         font-weight: 700 !important;
                         padding: 0 12px !important;
-                        border-radius: 10px !important;
+                        border-radius: 11px !important;
                         touch-action: manipulation;
                         transition: background 0.14s ease, transform 0.08s ease;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group {
-                        height: 44px !important;
-                        border-radius: 10px !important;
+                        height: 46px !important;
+                        border-radius: 12px !important;
+                        border: 1px solid var(--tv-mob-hair) !important;
+                        background: var(--tv-mob-field) !important;
+                        overflow: hidden !important;
                         flex: 1 1 100% !important;
                         width: 100% !important;
+                        display: inline-flex !important;
+                        align-items: stretch !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group > :not(:first-child) {
-                        border-left: 1px solid rgba(128,134,148,0.18) !important;
+                        border-left: 1px solid var(--tv-mob-hair) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group input {
                         height: 100% !important;
@@ -5975,7 +6144,8 @@
                         flex: 1 1 90px !important;
                         width: auto !important;
                         border-radius: 0 !important;
-                        padding: 0 10px !important;
+                        background: transparent !important;
+                        padding: 0 12px !important;
                         font-size: 16px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-group button,
@@ -5988,18 +6158,26 @@
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-sl > button:first-child,
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-sl > span:first-child,
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-px > span:first-child {
-                        min-width: 52px !important;
+                        min-width: 56px !important;
                         justify-content: center !important;
                         display: inline-flex !important;
                         align-items: center !important;
-                        font-size: 12.5px !important;
+                        font-size: 12px !important;
+                        font-weight: 700 !important;
+                        background: transparent !important;
                         padding: 0 10px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-stealth {
-                        min-width: 66px !important;
+                        min-width: 54px !important;
                         padding: 0 12px !important;
                         justify-content: center !important;
-                        font-size: 12.5px !important;
+                        font-size: 12px !important;
+                        background: transparent !important;
+                        color: var(--tv-mob-muted) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-compact .tv-seg-stealth.is-on {
+                        background: rgba(8, 153, 129, 0.14) !important;
+                        color: #089981 !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-leg button,
                     #tv-target-confirm-bar.tv-confirm-compact .tv-seg-dyn-cfg > select,
@@ -6011,23 +6189,29 @@
                         justify-content: center !important;
                         text-align: center !important;
                         font-size: 13px !important;
+                        background: transparent !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group {
                         flex: 1 1 100% !important;
-                        height: 44px !important;
+                        height: 46px !important;
                         gap: 8px !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group > span:last-child {
                         flex: 1 1 auto !important;
-                        height: 44px !important;
-                        border-radius: 10px !important;
+                        height: 46px !important;
+                        border-radius: 12px !important;
+                        border: 1px solid var(--tv-mob-hair) !important;
+                        background: var(--tv-mob-field) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-qty-group button {
-                        width: 44px !important;
+                        width: 46px !important;
                         height: 100% !important;
                         min-height: 0 !important;
                         border-radius: 0 !important;
-                        font-size: 16px !important;
+                        border-color: var(--tv-mob-hair) !important;
+                        color: var(--tv-mob-fg) !important;
+                        font-size: 17px !important;
+                        font-weight: 700 !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact #tv-pend-inline-lots {
                         flex: 1 1 auto !important;
@@ -6035,6 +6219,8 @@
                         height: 100% !important;
                         min-height: 0 !important;
                         font-size: 16px !important;
+                        font-weight: 700 !important;
+                        color: var(--tv-mob-fg) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-compact button:active,
                     #tv-target-confirm-actions.tv-confirm-compact button:active {
@@ -6042,10 +6228,10 @@
                         opacity: 0.92;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact {
-                        min-height: 56px !important;
+                        min-height: 60px !important;
                         height: auto !important;
-                        padding: 7px 10px 9px !important;
-                        gap: 8px !important;
+                        padding: 10px 14px 12px !important;
+                        gap: 10px !important;
                         justify-content: space-between !important;
                         align-items: center !important;
                         flex-wrap: wrap !important;
@@ -6056,27 +6242,28 @@
                         content: attr(data-mob-title);
                         flex: 1 1 100%;
                         display: block;
-                        font-size: 12px;
-                        font-weight: 800;
-                        padding: 2px 2px 6px;
-                        border-bottom: 1px solid rgba(128,134,148,0.18);
-                        opacity: 0.9;
+                        font-size: 13px;
+                        font-weight: 700;
+                        padding: 2px 2px 8px;
+                        border-bottom: 1px solid var(--tv-mob-hair);
+                        color: var(--tv-mob-fg);
                     }
                     #tv-target-confirm-actions.tv-confirm-compact button {
-                        height: 44px !important;
-                        min-height: 44px !important;
-                        border-radius: 10px !important;
+                        height: 46px !important;
+                        min-height: 46px !important;
+                        border-radius: 12px !important;
                         border: none !important;
-                        font-size: 13.5px !important;
-                        font-weight: 800 !important;
-                        padding: 0 14px !important;
+                        font-size: 14px !important;
+                        font-weight: 700 !important;
+                        padding: 0 16px !important;
                         gap: 6px !important;
                         touch-action: manipulation;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-apply {
-                        flex: 1.4 1 110px !important;
+                        flex: 1.4 1 120px !important;
                         background: var(--tv-apply-hover-bg, #2962ff) !important;
                         color: #ffffff !important;
+                        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14) !important;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact.tv-confirm-card-ui #tv-target-confirm-apply {
                         background: #f23645 !important;
@@ -6084,14 +6271,15 @@
                     }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-cancel,
                     #tv-target-confirm-actions.tv-confirm-compact .tv-mob-keep-btn {
-                        flex: 0.85 1 78px !important;
-                        background: rgba(128,134,148,0.14) !important;
+                        flex: 0.85 1 82px !important;
+                        background: var(--tv-mob-seg) !important;
+                        color: var(--tv-mob-fg) !important;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-edit,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-reject-unlink,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-remove-both-sl-btn,
                     #tv-target-confirm-actions.tv-confirm-compact #tv-target-confirm-close-last-close {
-                        flex: 1 1 92px !important;
+                        flex: 1 1 96px !important;
                     }
                     #tv-target-confirm-actions.tv-confirm-compact button[data-mob-lbl]:not([data-mob-lbl=""])::after {
                         content: attr(data-mob-lbl);
@@ -6210,6 +6398,7 @@
 
             if (hasActions) {
                 actionsEl.classList.add('tv-confirm-compact');
+                if (actionsEl.dataset) actionsEl.dataset.theme = isDarkPos ? 'dark' : 'light';
                 if (isDragGhost) actionsEl.classList.add('tv-mob-dragging');
                 if (!hasBar) {
                     actionsEl.setAttribute('data-mob-solo', '1');
@@ -6220,13 +6409,13 @@
                 actionsEl.style.left = '50%';
                 actionsEl.style.transform = 'translateX(-50%)';
                 actionsEl.style.flexDirection = 'row';
-                actionsEl.style.background = dockBg;
+                actionsEl.style.background = isDarkPos ? '#181c27' : '#ffffff';
                 actionsEl.style.boxShadow = sheetShadow;
-                actionsEl.style.borderRadius = hasBar ? '0px 0px 14px 14px' : '14px';
-                actionsEl.style.borderLeft = `1px solid ${actBorderC}`;
-                actionsEl.style.borderRight = `1px solid ${actBorderC}`;
-                actionsEl.style.borderBottom = `1px solid ${actBorderC}`;
-                actionsEl.style.borderTop = hasBar ? `1px solid ${hairC}` : `2.5px solid ${actBorderC}`;
+                actionsEl.style.borderRadius = hasBar ? '0px 0px 18px 18px' : '18px';
+                actionsEl.style.borderLeft = `1px solid ${hairC}`;
+                actionsEl.style.borderRight = `1px solid ${hairC}`;
+                actionsEl.style.borderBottom = `1px solid ${hairC}`;
+                actionsEl.style.borderTop = `1px solid ${hairC}`;
             }
 
             if (hasBar) {
@@ -6235,13 +6424,13 @@
                 bar.style.left = '50%';
                 bar.style.transform = 'translateX(-50%)';
                 bar.style.flexDirection = 'row';
-                bar.style.background = dockBg;
+                bar.style.background = isDarkPos ? '#181c27' : '#ffffff';
                 bar.style.boxShadow = sheetShadow;
-                bar.style.borderRadius = hasActions ? '14px 14px 0px 0px' : '14px';
-                bar.style.borderLeft = `1px solid ${borderC}`;
-                bar.style.borderRight = `1px solid ${borderC}`;
-                bar.style.borderTop = `2.5px solid ${borderC}`;
-                bar.style.borderBottom = hasActions ? 'none' : `1px solid ${borderC}`;
+                bar.style.borderRadius = hasActions ? '18px 18px 0px 0px' : '18px';
+                bar.style.borderLeft = `1px solid ${hairC}`;
+                bar.style.borderRight = `1px solid ${hairC}`;
+                bar.style.borderTop = `1px solid ${hairC}`;
+                bar.style.borderBottom = hasActions ? 'none' : `1px solid ${hairC}`;
             }
 
             const actH = hasActions ? Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().height : 0) || 56) : 0;

@@ -337,7 +337,7 @@
     function buildDraftModeBarHtml({ isDark, isDraftBuy, draftInfo, dividerColor, mutedColor }) {
         const v = getDraftModeVisuals({ isDark, isDraftBuy, draftInfo, dividerColor, mutedColor, isErr: false });
         const segBg = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(19,23,34,0.04)';
-        return `<span style="display:inline-flex;align-items:center;height:19px;padding:1px;gap:1px;border:1px solid ${dividerColor};border-radius:5px;background:${segBg};"><button id="tv-pend-draft-snap-mkt" type="button" title="Market Mode: follows live ${isDraftBuy ? 'Ask' : 'Bid'} until placed" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.mktNow ? '#f59e0b' : 'transparent'};color:${v.mktNow ? '#111827' : mutedColor};font-size:9.5px;font-weight:${v.mktNow ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_MKT_SVG}Mkt</button><button id="tv-pend-draft-last-close" type="button" title="Last Close Mode: tracks last closed candle close on active chart style until placed (discount instant if already favored)" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.isLastClose ? '#0284c7' : 'transparent'};color:${v.isLastClose ? '#ffffff' : mutedColor};font-size:9.5px;font-weight:${v.isLastClose ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_CANDLE_SVG}Last Close</button><button id="tv-pend-draft-to-pend" type="button" title="Fixed Price Mode: pinned to your clicked/typed price (Limit or Stop)" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.isFixed ? v.sideCol : 'transparent'};color:${v.isFixed ? '#ffffff' : mutedColor};font-size:9.5px;font-weight:${v.isFixed ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_PIN_SVG}${v.fixedLbl}</button></span><button id="tv-pend-draft-exec-badge" type="button" title="${v.badgeTitle}" style="display:inline-flex;align-items:center;height:19px;padding:0 5px;border-radius:5px;background:${v.badgeBg};border:1px solid ${v.badgeBdr};color:${v.badgeCol};font-size:9px;font-weight:800;letter-spacing:0.25px;cursor:pointer;white-space:nowrap;">${v.badgeTxt}</button>`;
+        return `<span class="tv-draft-mode-wrap" style="display:inline-flex;align-items:center;height:19px;padding:1px;gap:1px;border:1px solid ${dividerColor};border-radius:5px;background:${segBg};"><button id="tv-pend-draft-snap-mkt" type="button" title="Market Mode: follows live ${isDraftBuy ? 'Ask' : 'Bid'} until placed" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.mktNow ? '#f59e0b' : 'transparent'};color:${v.mktNow ? '#111827' : mutedColor};font-size:9.5px;font-weight:${v.mktNow ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_MKT_SVG}Mkt</button><button id="tv-pend-draft-last-close" type="button" title="Last Close Mode: tracks last closed candle close on active chart style until placed (discount instant if already favored)" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.isLastClose ? '#0284c7' : 'transparent'};color:${v.isLastClose ? '#ffffff' : mutedColor};font-size:9.5px;font-weight:${v.isLastClose ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_CANDLE_SVG}Last Close</button><button id="tv-pend-draft-to-pend" type="button" title="Fixed Price Mode: pinned to your clicked/typed price (Limit or Stop)" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;border:none;border-radius:4px;background:${v.isFixed ? v.sideCol : 'transparent'};color:${v.isFixed ? '#ffffff' : mutedColor};font-size:9.5px;font-weight:${v.isFixed ? '800' : '600'};cursor:pointer;white-space:nowrap;">${ICON_PIN_SVG}${v.fixedLbl}</button></span><button id="tv-pend-draft-exec-badge" type="button" title="${v.badgeTitle}" style="display:inline-flex;align-items:center;height:19px;padding:0 5px;border-radius:5px;background:${v.badgeBg};border:1px solid ${v.badgeBdr};color:${v.badgeCol};font-size:9px;font-weight:800;letter-spacing:0.25px;cursor:pointer;white-space:nowrap;">${v.badgeTxt}</button>`;
     }
 
     function updateDraftExecIndicator(ui, kindObj) {
@@ -789,6 +789,8 @@
                             height: 100% !important;
                         }
                         .tv-mob-qd-btn {
+                            position: relative !important;
+                            overflow: hidden !important;
                             height: 24px !important;
                             padding: 0 9px !important;
                             border-radius: 6px !important;
@@ -802,6 +804,29 @@
                             gap: 3px !important;
                             white-space: nowrap !important;
                             touch-action: manipulation !important;
+                            user-select: none !important;
+                            -webkit-user-select: none !important;
+                            transition: transform 0.08s ease, opacity 0.14s ease !important;
+                        }
+                        .tv-mob-qd-btn:active {
+                            transform: scale(0.96) !important;
+                        }
+                        .tv-mob-qd-hold-fill {
+                            position: absolute !important;
+                            left: 0 !important;
+                            top: 0 !important;
+                            bottom: 0 !important;
+                            width: 0% !important;
+                            background: currentColor !important;
+                            opacity: 0.24 !important;
+                            pointer-events: none !important;
+                            z-index: 0 !important;
+                            border-radius: inherit !important;
+                        }
+                        .tv-mob-qd-lbl {
+                            position: relative !important;
+                            z-index: 1 !important;
+                            pointer-events: none !important;
                         }
                         .tv-mob-qd-sell {
                             background: rgba(242, 54, 69, 0.12) !important;
@@ -1389,13 +1414,15 @@
 
                         let rightEdge = 0;
                         if (!hideRight) {
-                            const paxEls = Array.from(iframeDoc.querySelectorAll('.price-axis-container, .price-axis'));
+                            const paxEls = Array.from(iframeDoc.querySelectorAll('.price-axis-container, .price-axis, td.price-axis-container'));
                             for (let i = 0; i < paxEls.length; i++) {
                                 const r = paxEls[i].getBoundingClientRect();
-                                if (r.width > 8 && r.right >= vw - 16) {
-                                    rightEdge = Math.max(rightEdge, Math.max(0, Math.round(vw - r.left - 1)));
+                                if (r.width > 8 && r.height > 40 && r.left > vw * 0.35) {
+                                    // Anchor pin flush to chart side of price-axis divider (never overlapping tick text)
+                                    rightEdge = Math.max(rightEdge, Math.max(0, Math.round(vw - r.left)));
                                 }
                             }
+                            if (rightEdge < 12) rightEdge = 56;
                         }
                         iframeDoc.body.style.setProperty('--tv-mob-left-pin-x', `${leftEdge}px`);
                         iframeDoc.body.style.setProperty('--tv-mob-right-pin-x', `${rightEdge}px`);
@@ -1659,13 +1686,32 @@
                 ensurePinButtons();
                 syncPinLayoutMetrics(false);
 
+                const bindAxisObservers = () => {
+                    try {
+                        if (typeof ResizeObserver !== 'function') return;
+                        if (!iframeDoc._tvMobAxisRo) {
+                            iframeDoc._tvMobAxisRo = new ResizeObserver(() => syncPinLayoutMetrics(false));
+                        }
+                        const targets = iframeDoc.querySelectorAll('.layout__area--left, .price-axis-container, .price-axis, .layout__area--center, .chart-widget');
+                        for (let i = 0; i < targets.length; i++) {
+                            const el = targets[i];
+                            if (el && !el._tvMobAxisObserved) {
+                                el._tvMobAxisObserved = true;
+                                iframeDoc._tvMobAxisRo.observe(el);
+                            }
+                        }
+                    } catch (_) {}
+                };
+
                 let pinBootPollCount = 0;
                 const runPinBootPoll = () => {
                     pinBootPollCount++;
                     const ctx = hookRightAxisOptimalWidths();
+                    bindAxisObservers();
+                    syncPinLayoutMetrics(false);
                     if (ctx && ctx.cw && ctx.pws && ctx.pws.length > 0) {
-                        if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
-                            syncPinLayoutMetrics(true);
+                        if (isMobileOrTouchEnv()) {
+                            syncPinLayoutMetrics(!pinState.leftPinned || !pinState.rightPinned);
                         }
                         return;
                     }
@@ -1676,8 +1722,10 @@
                     const readyPromise = window.tvWidget && typeof window.tvWidget.chartReady === 'function' ? window.tvWidget.chartReady() : null;
                     if (readyPromise && typeof readyPromise.then === 'function') {
                         readyPromise.then(() => {
-                            if (isMobileOrTouchEnv() && (!pinState.leftPinned || !pinState.rightPinned)) {
-                                syncPinLayoutMetrics(true);
+                            bindAxisObservers();
+                            if (isMobileOrTouchEnv()) {
+                                syncPinLayoutMetrics(!pinState.leftPinned || !pinState.rightPinned);
+                                setTimeout(() => { bindAxisObservers(); syncPinLayoutMetrics(false); }, 180);
                             }
                         }).catch(() => {});
                     }
@@ -1791,8 +1839,8 @@
                             qdBar = iframeDoc.createElement('div');
                             qdBar.id = 'tv-mob-quick-draft-bar';
                             qdBar.innerHTML = `
-                                <button id="tv-mob-qd-sell" type="button" class="tv-mob-qd-btn tv-mob-qd-sell" title="Draft Market Sell Order">↘ SELL MKT</button>
-                                <button id="tv-mob-qd-buy" type="button" class="tv-mob-qd-btn tv-mob-qd-buy" title="Draft Market Buy Order">↗ BUY MKT</button>
+                                <button id="tv-mob-qd-sell" type="button" class="tv-mob-qd-btn tv-mob-qd-sell" title="Tap: Draft Sell Mkt · Hold: Instant Sell Mkt"><span class="tv-mob-qd-hold-fill"></span><span class="tv-mob-qd-lbl">↘ SELL MKT</span></button>
+                                <button id="tv-mob-qd-buy" type="button" class="tv-mob-qd-btn tv-mob-qd-buy" title="Tap: Draft Buy Mkt · Hold: Instant Buy Mkt"><span class="tv-mob-qd-hold-fill"></span><span class="tv-mob-qd-lbl">↗ BUY MKT</span></button>
                             `;
                             const triggerDraftMkt = (side) => {
                                 const ui = window.TradeUIInstance;
@@ -1803,8 +1851,79 @@
                                     : (Number(ui.currentAsk) || Number(ui.currentBid) || null);
                                 ui.openDraftOrderLine(side, px, { forceMarket: true });
                             };
-                            qdBar.querySelector('#tv-mob-qd-sell').onclick = (e) => { e.stopPropagation(); triggerDraftMkt('SELL'); };
-                            qdBar.querySelector('#tv-mob-qd-buy').onclick = (e) => { e.stopPropagation(); triggerDraftMkt('BUY'); };
+                            const triggerInstantMkt = (side) => {
+                                const ui = window.TradeUIInstance;
+                                if (!ui) return;
+                                if (typeof ui.executeInstantOrder === 'function') {
+                                    ui.executeInstantOrder(side);
+                                } else {
+                                    triggerDraftMkt(side);
+                                }
+                            };
+                            const bindQuickDraftHoldBtn = (btn, side) => {
+                                if (!btn || btn._tvHoldBound) return;
+                                btn._tvHoldBound = true;
+                                const HOLD_MS = 380;
+                                const fill = btn.querySelector('.tv-mob-qd-hold-fill');
+                                let hold = null;
+                                let suppressClickUntil = 0;
+                                const clearHold = () => {
+                                    if (!hold) return;
+                                    if (hold.timer) clearTimeout(hold.timer);
+                                    if (hold.raf) cancelAnimationFrame(hold.raf);
+                                    hold = null;
+                                    if (fill) fill.style.width = '0%';
+                                };
+                                btn.addEventListener('pointerdown', (e) => {
+                                    if (!e || e.button > 0) return;
+                                    e.stopPropagation();
+                                    clearHold();
+                                    const t0 = performance.now();
+                                    const cur = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false, moved: false, timer: null, raf: null };
+                                    hold = cur;
+                                    const tickFill = () => {
+                                        if (hold !== cur || cur.fired || cur.moved) return;
+                                        const pct = Math.min(100, Math.max(0, ((performance.now() - t0) / HOLD_MS) * 100));
+                                        if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+                                        if (pct < 100) cur.raf = requestAnimationFrame(tickFill);
+                                    };
+                                    cur.raf = requestAnimationFrame(tickFill);
+                                    cur.timer = setTimeout(() => {
+                                        if (hold !== cur || cur.moved) return;
+                                        cur.fired = true;
+                                        suppressClickUntil = Date.now() + 550;
+                                        if (fill) fill.style.width = '0%';
+                                        try { if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(18); } catch (_) {}
+                                        triggerInstantMkt(side);
+                                    }, HOLD_MS);
+                                }, true);
+                                btn.addEventListener('pointermove', (e) => {
+                                    if (!hold || !e || e.pointerId !== hold.id) return;
+                                    if (Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) {
+                                        hold.moved = true;
+                                        clearHold();
+                                    }
+                                }, true);
+                                btn.addEventListener('pointerup', (e) => {
+                                    if (!e) return;
+                                    e.stopPropagation();
+                                    const cur = hold;
+                                    const shouldTap = Boolean(cur && e.pointerId === cur.id && !cur.fired && !cur.moved);
+                                    clearHold();
+                                    if (shouldTap) {
+                                        suppressClickUntil = Date.now() + 450;
+                                        triggerDraftMkt(side);
+                                    }
+                                }, true);
+                                btn.addEventListener('pointercancel', () => clearHold(), true);
+                                btn.onclick = (e) => {
+                                    if (e) e.stopPropagation();
+                                    if (Date.now() < suppressClickUntil) return;
+                                    triggerDraftMkt(side);
+                                };
+                            };
+                            bindQuickDraftHoldBtn(qdBar.querySelector('#tv-mob-qd-sell'), 'SELL');
+                            bindQuickDraftHoldBtn(qdBar.querySelector('#tv-mob-qd-buy'), 'BUY');
                             cw.appendChild(qdBar);
                         }
                         syncQuickDraftBarAvailability();
@@ -1860,36 +1979,228 @@
                 }
 
                 const isQuickDraftTarget = (t) => Boolean(t && t.closest && t.closest('#tv-mob-quick-draft-bar'));
-                const isHudOrConfirmTarget = (t) => Boolean(t && t.closest && t.closest('#tv-native-onchart-trade-widget, .tv-dock-card, .tv-order-inline-hud, .tv-confirm-pill, [data-qa-id="legend-sources-wrapper"]'));
+                const isInteractiveHudTarget = (t) => Boolean(t && t.closest && t.closest('#tv-native-onchart-trade-widget, .tv-dock-card, .tv-order-inline-hud, .tv-confirm-pill'));
                 const isLeftToolbarTarget = (t) => Boolean(t && t.closest && t.closest('.layout__area--left'));
                 const isRightScaleTarget = (t) => Boolean(t && t.closest && t.closest('.price-axis-container, .price-axis'));
                 const isPinBtnTarget = (t) => Boolean(t && t.closest && t.closest('.tv-mob-pin-btn'));
                 let pinTapCandidate = null;
+                let rightScaleDrag = null;
+                let lastChartTap = { at: 0, x: 0, y: 0 };
+                let pendingHideTapTimer = null;
+                const clearPendingHideTap = () => {
+                    if (pendingHideTapTimer) {
+                        clearTimeout(pendingHideTapTimer);
+                        pendingHideTapTimer = null;
+                    }
+                };
+
+                const classifyMobileTapZone = (clientX, clientY, target, cw) => {
+                    try {
+                        const vw = iframeDoc.documentElement ? (iframeDoc.documentElement.clientWidth || 390) : 390;
+                        const cwRect = cw && typeof cw.getBoundingClientRect === 'function' ? cw.getBoundingClientRect() : null;
+                        if (isLeftToolbarTarget(target) || clientX <= Math.max(40, cwRect ? (cwRect.left + 38) : 40)) {
+                            return 'left';
+                        }
+                        if (isRightScaleTarget(target) || clientX >= Math.min(vw - 44, (cwRect ? cwRect.right : vw) - 44)) {
+                            return 'right';
+                        }
+                        const legHit = target && target.closest && target.closest('[data-qa-id="legend-series-item"], [data-qa-id="legend-sources-wrapper"]');
+                        if (legHit || (cwRect && clientY >= cwRect.top && clientY <= cwRect.top + 118)) {
+                            return 'top';
+                        }
+                    } catch (_) {}
+                    return 'center';
+                };
+
+                const stepHiddenRightPriceScale = (dragState, clientY) => {
+                    try {
+                        if (!dragState) return false;
+                        const psApi = dragState.psApi;
+                        if (psApi && typeof psApi.setVisiblePriceRange === 'function' && dragState.vr0) {
+                            const dyTotal = clientY - dragState.y0;
+                            const factor = Math.exp(Math.max(-1.6, Math.min(1.6, dyTotal * 0.0075)));
+                            const min0 = Number(dragState.vr0.from);
+                            const max0 = Number(dragState.vr0.to);
+                            if (Number.isFinite(min0) && Number.isFinite(max0) && max0 > min0) {
+                                const mid = (min0 + max0) * 0.5;
+                                const half = ((max0 - min0) * 0.5) * factor;
+                                if (half > 1e-9) {
+                                    if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false);
+                                    if (dragState.ps && typeof dragState.ps.setAutoScale === 'function') dragState.ps.setAutoScale(false);
+                                    psApi.setVisiblePriceRange({ from: mid - half, to: mid + half });
+                                    dragState.lastY = clientY;
+                                    return true;
+                                }
+                            }
+                        }
+                        if (!dragState.ps) return false;
+                        const dy = clientY - dragState.lastY;
+                        dragState.lastY = clientY;
+                        if (!Number.isFinite(dy) || Math.abs(dy) < 0.25) return false;
+                        const ps = dragState.ps;
+                        if (typeof ps.isAutoScale === 'function' && ps.isAutoScale() && typeof ps.setAutoScale === 'function') {
+                            ps.setAutoScale(false);
+                        }
+                        if (dragState.useModelScale && dragState.model && dragState.paneState && typeof dragState.model.scalePriceTo === 'function') {
+                            const rect = dragState.paneRect;
+                            const localY = rect ? (clientY - rect.top) : clientY;
+                            dragState.model.scalePriceTo(dragState.paneState, dragState.ps, localY);
+                            if (dragState.cw && typeof dragState.cw.update === 'function') dragState.cw.update();
+                            return true;
+                        }
+                        if (dragState.useNativeScale && typeof ps.scaleTo === 'function') {
+                            const rect = dragState.paneRect;
+                            const localY = rect ? (clientY - rect.top) : clientY;
+                            ps.scaleTo(localY);
+                            if (dragState.cw && typeof dragState.cw.update === 'function') dragState.cw.update();
+                            return true;
+                        }
+                        const pr = typeof ps.priceRange === 'function' ? ps.priceRange() : null;
+                        if (!pr) return false;
+                        const minV = typeof pr.minValue === 'function' ? Number(pr.minValue()) : Number(pr._minValue);
+                        const maxV = typeof pr.maxValue === 'function' ? Number(pr.maxValue()) : Number(pr._maxValue);
+                        if (!Number.isFinite(minV) || !Number.isFinite(maxV) || maxV <= minV) return false;
+                        const factor = Math.exp(Math.max(-0.35, Math.min(0.35, dy * 0.0075)));
+                        const mid = (minV + maxV) * 0.5;
+                        const half = ((maxV - minV) * 0.5) * factor;
+                        if (!(half > 1e-9)) return false;
+                        const nextMin = mid - half;
+                        const nextMax = mid + half;
+                        if (typeof pr.setMinValue === 'function' && typeof pr.setMaxValue === 'function') {
+                            pr.setMinValue(nextMin);
+                            pr.setMaxValue(nextMax);
+                        } else if (typeof pr.clone === 'function') {
+                            const cl = pr.clone();
+                            cl._minValue = nextMin;
+                            cl._maxValue = nextMax;
+                            if (typeof ps.setPriceRange === 'function') ps.setPriceRange(cl);
+                        } else {
+                            pr._minValue = nextMin;
+                            pr._maxValue = nextMax;
+                        }
+                        if (typeof ps.setPriceRange === 'function') ps.setPriceRange(pr);
+                        if (dragState.cw && typeof dragState.cw.update === 'function') dragState.cw.update();
+                        if (dragState.cw && dragState.cw._model && typeof dragState.cw._model.fullUpdate === 'function') dragState.cw._model.fullUpdate();
+                        return true;
+                    } catch (_) {
+                        return false;
+                    }
+                };
+
+                const revealAllThreeZones = (cw) => {
+                    clearPendingHideTap();
+                    revealUnpinnedSide('both');
+                    revealAll(cw);
+                };
 
                 iframeDoc.addEventListener('pointerdown', (e) => {
                     if (!e || e.pointerType !== 'touch' || e.isPrimary === false) return;
                     if (isQuickDraftTarget(e.target) || isPinBtnTarget(e.target)) return;
+                    const cw = (e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
                     if (isLeftToolbarTarget(e.target)) {
+                        clearPendingHideTap();
                         revealUnpinnedSide('left');
                         return;
                     }
                     if (isRightScaleTarget(e.target)) {
+                        clearPendingHideTap();
                         revealUnpinnedSide('right');
                         return;
                     }
-                    const cw = e.target && e.target.closest ? e.target.closest('.chart-widget') : null;
-                    if (isHudOrConfirmTarget(e.target) || (e.target && e.target.closest && e.target.closest('.control-bar-wrapper'))) {
+                    const hudCurrentlyVisible = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible'));
+                    if ((hudCurrentlyVisible && isInteractiveHudTarget(e.target)) || (e.target && e.target.closest && e.target.closest('.control-bar-wrapper'))) {
+                        clearPendingHideTap();
                         mobScrolling = false;
                         clearScrollStopTimer();
                         revealAll(cw);
                         return;
                     }
+                    const vw = iframeDoc.documentElement ? (iframeDoc.documentElement.clientWidth || 390) : 390;
+                    const rightHiddenNow = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hide-right'));
+                    if (isMobileOrTouchEnv() && rightHiddenNow && e.clientX >= vw - 44) {
+                        rightScaleDrag = {
+                            id: e.pointerId,
+                            x0: e.clientX,
+                            y0: e.clientY,
+                            lastY: e.clientY,
+                            decided: false,
+                            active: false,
+                            useNativeScale: false,
+                            ps: null,
+                            cw: null,
+                            paneRect: null,
+                        };
+                    } else {
+                        rightScaleDrag = null;
+                    }
                     touchDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, cw, moved: false };
-                    pinTapCandidate = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+                    pinTapCandidate = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, zone: classifyMobileTapZone(e.clientX, e.clientY, e.target, cw) };
                 }, true);
 
                 iframeDoc.addEventListener('pointermove', (e) => {
                     if (!e || e.pointerType !== 'touch') return;
+                    if (rightScaleDrag && e.pointerId === rightScaleDrag.id) {
+                        const dx = e.clientX - rightScaleDrag.x0;
+                        const dy = e.clientY - rightScaleDrag.y0;
+                        if (!rightScaleDrag.decided && Math.hypot(dx, dy) > 5) {
+                            rightScaleDrag.decided = true;
+                            if (Math.abs(dy) >= Math.abs(dx) * 1.15) {
+                                const wTv = window.tvWidget;
+                                const chTv = wTv && (typeof wTv.activeChart === 'function' ? wTv.activeChart() : (typeof wTv.chart === 'function' ? wTv.chart() : null));
+                                const panesTv = chTv && typeof chTv.getPanes === 'function' ? chTv.getPanes() : null;
+                                const pane0Tv = panesTv && panesTv[0] ? panesTv[0] : null;
+                                const psApi = pane0Tv
+                                    ? ((typeof pane0Tv.getMainSourcePriceScale === 'function' && pane0Tv.getMainSourcePriceScale())
+                                        || (typeof pane0Tv.getRightPriceScales === 'function' && pane0Tv.getRightPriceScales()[0])
+                                        || null)
+                                    : null;
+                                const vr0 = psApi && typeof psApi.getVisiblePriceRange === 'function' ? psApi.getVisiblePriceRange() : null;
+                                const ctx = hookRightAxisOptimalWidths();
+                                const pw0 = ctx && ctx.pws && ctx.pws[0];
+                                const cwTv = ctx ? ctx.cw : (chTv && chTv._chartWidget);
+                                const rhs0 = pw0 && (pw0._rhsPriceAxisesContainer || (typeof pw0.rightPriceAxisesContainer === 'function' ? pw0.rightPriceAxisesContainer() : null));
+                                const paw0 = rhs0 && Array.isArray(rhs0._priceAxisWidgets) ? rhs0._priceAxisWidgets[0] : null;
+                                const modelTv = cwTv && cwTv.model ? cwTv.model().model() : null;
+                                const msTv = modelTv && typeof modelTv.mainSeries === 'function' ? modelTv.mainSeries() : null;
+                                const ps = (paw0 && (paw0._priceScale || (typeof paw0.priceScale === 'function' ? paw0.priceScale() : null)))
+                                    || (msTv && typeof msTv.priceScale === 'function' ? msTv.priceScale() : null)
+                                    || (pw0 && pw0._state && typeof pw0._state.defaultPriceScale === 'function' ? pw0._state.defaultPriceScale() : null);
+                                if ((psApi && vr0 && Number.isFinite(vr0.from) && Number.isFinite(vr0.to)) || ps) {
+                                    rightScaleDrag.active = true;
+                                    rightScaleDrag.cw = ctx ? ctx.cw : cwTv;
+                                    rightScaleDrag.model = modelTv;
+                                    rightScaleDrag.paneState = (pw0 && (pw0._state || (typeof pw0.state === 'function' ? pw0.state() : null))) || null;
+                                    rightScaleDrag.psApi = psApi;
+                                    rightScaleDrag.vr0 = vr0;
+                                    rightScaleDrag.ps = ps;
+                                    const paneEl = iframeDoc.querySelector('.chart-gui-wrapper');
+                                    rightScaleDrag.paneRect = paneEl ? paneEl.getBoundingClientRect() : null;
+                                    if (!psApi && modelTv && typeof modelTv.startScalePrice === 'function' && typeof modelTv.scalePriceTo === 'function' && rightScaleDrag.paneState) {
+                                        try {
+                                            const yStart = rightScaleDrag.paneRect ? (rightScaleDrag.y0 - rightScaleDrag.paneRect.top) : rightScaleDrag.y0;
+                                            modelTv.startScalePrice(rightScaleDrag.paneState, ps, yStart);
+                                            rightScaleDrag.useModelScale = true;
+                                        } catch (_) {}
+                                    } else if (!psApi && ps && typeof ps.startScale === 'function' && typeof ps.scaleTo === 'function') {
+                                        try {
+                                            const yStart = rightScaleDrag.paneRect ? (rightScaleDrag.y0 - rightScaleDrag.paneRect.top) : rightScaleDrag.y0;
+                                            ps.startScale(yStart);
+                                            rightScaleDrag.useNativeScale = true;
+                                        } catch (_) {}
+                                    }
+                                    clearPendingHideTap();
+                                    if (pinTapCandidate && pinTapCandidate.id === e.pointerId) pinTapCandidate.moved = true;
+                                    if (touchDrag && touchDrag.id === e.pointerId) touchDrag.moved = true;
+                                }
+                            }
+                        }
+                        if (rightScaleDrag.active) {
+                            e.stopPropagation();
+                            if (e.cancelable) e.preventDefault();
+                            stepHiddenRightPriceScale(rightScaleDrag, e.clientY);
+                            return;
+                        }
+                    }
                     if (isQuickDraftTarget(e.target) || isPinBtnTarget(e.target)) return;
                     if (isLeftToolbarTarget(e.target)) {
                         if (!pinState.leftPinned) scheduleSideHide('left');
@@ -1902,6 +2213,7 @@
                     if (touchDrag && e.pointerId === touchDrag.id) {
                         if (Math.hypot(e.clientX - touchDrag.x, e.clientY - touchDrag.y) > 4) {
                             touchDrag.moved = true;
+                            clearPendingHideTap();
                             if (pinTapCandidate && pinTapCandidate.id === e.pointerId) pinTapCandidate.moved = true;
                             if (isMobileOrTouchEnv()) {
                                 mobScrolling = true;
@@ -1914,6 +2226,11 @@
                 }, true);
 
                 iframeDoc.addEventListener('touchmove', (e) => {
+                    if (rightScaleDrag && rightScaleDrag.active) {
+                        e.stopPropagation();
+                        if (e.cancelable) e.preventDefault();
+                        return;
+                    }
                     const t = e && e.target;
                     if (isQuickDraftTarget(t) || isPinBtnTarget(t)) return;
                     if (isLeftToolbarTarget(t)) {
@@ -1925,7 +2242,8 @@
                         return;
                     }
                     const cw = t && t.closest ? t.closest('.chart-widget') : null;
-                    if (cw && !isHudOrConfirmTarget(t)) {
+                    if (cw && !(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible') && isInteractiveHudTarget(t))) {
+                        clearPendingHideTap();
                         if (isMobileOrTouchEnv()) {
                             mobScrolling = true;
                             clearScrollStopTimer();
@@ -1933,7 +2251,7 @@
                         }
                         hideUnpinnedOnScroll();
                     }
-                }, { passive: true, capture: true });
+                }, { passive: false, capture: true });
 
                 iframeDoc.addEventListener('wheel', (e) => {
                     if (!isMobileOrTouchEnv()) return;
@@ -1948,6 +2266,7 @@
                     }
                     const cw = t && t.closest ? t.closest('.chart-widget') : null;
                     if (cw) {
+                        clearPendingHideTap();
                         mobScrolling = true;
                         hideMobHudImmediate();
                         hideUnpinnedOnScroll();
@@ -1968,37 +2287,77 @@
                     return hudOn || unpinnedLeftVis || unpinnedRightVis || landscapeVis;
                 };
 
-                const finishTouchInteraction = (cw, isTapAction) => {
+                const finishTouchInteraction = (cw, isTapAction, tapEvt = null, tapZone = 'center') => {
                     clearScrollStopTimer();
                     mobScrolling = false;
                     if (iframeDoc.body) iframeDoc.body.classList.remove('tv-mob-scrolling');
-                    if (!isTapAction || !cw) return;
+                    if (!isTapAction || !cw || isToolBlockingUi()) return;
+                    const cx = tapEvt ? Number(tapEvt.clientX || 0) : 0;
+                    const cy = tapEvt ? Number(tapEvt.clientY || 0) : 0;
+                    const now = Date.now();
+                    const isDoubleTap = lastChartTap.at > 0
+                        && (now - lastChartTap.at) <= 270
+                        && Math.hypot(cx - lastChartTap.x, cy - lastChartTap.y) <= 36;
+                    if (isDoubleTap) {
+                        lastChartTap = { at: 0, x: 0, y: 0 };
+                        revealAllThreeZones(cw);
+                        return;
+                    }
+                    lastChartTap = { at: now, x: cx, y: cy };
                     if (isAnyTapChromeVisible()) {
-                        hideMobHudImmediate();
-                        hideUnpinnedOnScroll();
-                        if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
-                    } else {
-                        revealUnpinnedSide('both');
+                        clearPendingHideTap();
+                        pendingHideTapTimer = setTimeout(() => {
+                            pendingHideTapTimer = null;
+                            hideMobHudImmediate();
+                            hideUnpinnedOnScroll();
+                            if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
+                        }, 235);
+                        return;
+                    }
+                    // When all unpinned zones are hidden: single tap only opens the specific zone tapped!
+                    if (tapZone === 'left' && !pinState.leftPinned) {
+                        revealUnpinnedSide('left');
+                    } else if (tapZone === 'right' && !pinState.rightPinned) {
+                        revealUnpinnedSide('right');
+                    } else if (tapZone === 'top') {
                         revealAll(cw);
                     }
                 };
 
                 iframeDoc.addEventListener('pointerup', (e) => {
                     if (!e || e.pointerType !== 'touch') return;
+                    if (rightScaleDrag && e.pointerId === rightScaleDrag.id) {
+                        const wasActive = Boolean(rightScaleDrag.active);
+                        if (wasActive && rightScaleDrag.useModelScale && rightScaleDrag.model && rightScaleDrag.paneState && typeof rightScaleDrag.model.endScalePrice === 'function') {
+                            try { rightScaleDrag.model.endScalePrice(rightScaleDrag.paneState, rightScaleDrag.ps); } catch (_) {}
+                        }
+                        if (wasActive && rightScaleDrag.useNativeScale && rightScaleDrag.ps && typeof rightScaleDrag.ps.endScale === 'function') {
+                            try { rightScaleDrag.ps.endScale(); } catch (_) {}
+                        }
+                        rightScaleDrag = null;
+                        if (wasActive) {
+                            if (touchDrag && e.pointerId === touchDrag.id) touchDrag = null;
+                            if (pinTapCandidate && e.pointerId === pinTapCandidate.id) pinTapCandidate = null;
+                            e.stopPropagation();
+                            return;
+                        }
+                    }
                     const wasTouchDrag = Boolean(touchDrag && e.pointerId === touchDrag.id && touchDrag.moved);
                     const dragCw = touchDrag && touchDrag.cw ? touchDrag.cw : null;
                     if (touchDrag && e.pointerId === touchDrag.id) touchDrag = null;
-                    const wasTap = Boolean(pinTapCandidate && pinTapCandidate.id === e.pointerId && !pinTapCandidate.moved);
-                    if (pinTapCandidate && pinTapCandidate.id === e.pointerId) pinTapCandidate = null;
+                    const tapInfo = (pinTapCandidate && pinTapCandidate.id === e.pointerId) ? pinTapCandidate : null;
+                    const wasTap = Boolean(tapInfo && !tapInfo.moved);
+                    if (tapInfo) pinTapCandidate = null;
                     if (isQuickDraftTarget(e.target) || isPinBtnTarget(e.target)) return;
                     const cw = dragCw || (e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
-                    if (isHudOrConfirmTarget(e.target)) {
+                    const hudCurrentlyVisible = Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible'));
+                    if (hudCurrentlyVisible && isInteractiveHudTarget(e.target)) {
                         mobScrolling = false;
                         revealAll(cw);
                         return;
                     }
                     if (wasScrollingTouchNeeded(wasTouchDrag) || wasTap) {
-                        finishTouchInteraction(cw, Boolean(wasTap && cw && !isLeftToolbarTarget(e.target) && !isRightScaleTarget(e.target)));
+                        finishTouchInteraction(cw, Boolean(wasTap && cw && !isLeftToolbarTarget(e.target) && !isRightScaleTarget(e.target)), e, tapInfo ? tapInfo.zone : 'center');
                     }
                 }, true);
 
@@ -2014,6 +2373,12 @@
                 }, { passive: true, capture: true });
 
                 iframeDoc.addEventListener('pointercancel', (e) => {
+                    if (rightScaleDrag && e && e.pointerId === rightScaleDrag.id) {
+                        if (rightScaleDrag.active && rightScaleDrag.useNativeScale && rightScaleDrag.ps && typeof rightScaleDrag.ps.endScale === 'function') {
+                            try { rightScaleDrag.ps.endScale(); } catch (_) {}
+                        }
+                        rightScaleDrag = null;
+                    }
                     if (touchDrag && e && e.pointerId === touchDrag.id) touchDrag = null;
                     if (pinTapCandidate && e && e.pointerId === pinTapCandidate.id) pinTapCandidate = null;
                     if (mobScrolling) {
@@ -2023,11 +2388,12 @@
                 }, true);
                 try {
                     const leftElObs = iframeDoc.querySelector('.layout__area--left');
+                    const axisObsTargets = Array.from(iframeDoc.querySelectorAll('.layout__area--left, .price-axis-container, .price-axis, .layout__area--center, .chart-widget'));
+                    if (typeof ResizeObserver === 'function' && axisObsTargets.length > 0) {
+                        const lro = new ResizeObserver(() => syncPinLayoutMetrics(false));
+                        axisObsTargets.forEach((el) => lro.observe(el));
+                    }
                     if (leftElObs) {
-                        if (typeof ResizeObserver === 'function') {
-                            const lro = new ResizeObserver(() => syncPinLayoutMetrics(false));
-                            lro.observe(leftElObs);
-                        }
                         if (typeof MutationObserver === 'function') {
                             const lmo = new MutationObserver(() => syncPinLayoutMetrics(false));
                             lmo.observe(leftElObs, { attributes: true, childList: true, subtree: true, attributeFilter: ['class', 'style'] });
