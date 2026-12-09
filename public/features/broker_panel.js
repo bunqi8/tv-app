@@ -123,6 +123,7 @@
                 fyers: 'positions',
                 paper: 'positions'
             };
+            this.fyersOrdersShowAll = false;
             this.inspectedMt5AccountId = null;
             this.inspectedPaperAccountId = null;
             this.inspectedPaperScope = 'auto'; // 'auto' | 'main' | 'replay'
@@ -951,6 +952,14 @@
             if (!slotEl) return;
             this.activeBroker = brokerKey;
             this.slots.set(brokerKey, slotEl);
+            if (brokerKey === 'fyers' && window.FyersAPI) {
+                if (typeof window.FyersAPI.connectOrderWebSocket === 'function') {
+                    window.FyersAPI.connectOrderWebSocket();
+                }
+                if (typeof window.FyersAPI.refreshAccountSnapshot === 'function') {
+                    window.FyersAPI.refreshAccountSnapshot({ force: false, reason: 'panel_mount' }).catch(() => {});
+                }
+            }
             this.renderOrPatch(brokerKey, true);
             this.syncBadgesToDock();
             this._syncInspectQuoteLoop();
@@ -1311,15 +1320,48 @@
                 const accs = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];
                 const active = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
                 const expired = Boolean(!active || (fApi && typeof fApi.isAccountExpired === 'function' && fApi.isAccountExpired(active)));
+                const rs = (fApi && typeof fApi.getReadOnlySnapshot === 'function') ? fApi.getReadOnlySnapshot() : null;
+                const positions = rs && Array.isArray(rs.positions) ? sortByLatestUpdate(rs.positions) : [];
+                const workingOrders = rs && Array.isArray(rs.orders) ? sortByLatestUpdate(rs.orders) : [];
+                const allOrders = rs && Array.isArray(rs.allOrders) ? sortByLatestUpdate(rs.allOrders) : workingOrders;
+                const trades = rs && Array.isArray(rs.trades) ? sortByLatestUpdate(rs.trades) : [];
+                const holdings = rs && Array.isArray(rs.holdings) ? rs.holdings : [];
                 return {
                     brokerKey: 'fyers',
+                    readOnly: true,
                     connected: Boolean(active && !expired),
+                    hasApiToken: rs ? Boolean(rs.hasApiToken) : Boolean(active && active.apiAccessToken && !expired),
                     accounts: accs,
                     targetAccount: active,
-                    activeAccountId: active ? String(active.id || active.fy_id) : '',
+                    activeAccountId: active ? String(active.id || active.fyId || active.fy_id) : '',
                     isInspectingOther: false,
-                    positions: [], orders: [], history: [],
-                    balance: 0, equity: 0, unrealizedPnl: 0, margin: 0, freeMargin: 0, marginPct: 100, currencySym: '₹'
+                    positions,
+                    positionsOverall: rs ? rs.positionsOverall : { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
+                    orders: workingOrders,
+                    allOrders,
+                    trades,
+                    history: trades,
+                    holdings,
+                    holdingsOverall: rs ? rs.holdingsOverall : { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
+                    funds: rs ? rs.funds : null,
+                    profile: rs ? rs.profile : null,
+                    balance: rs ? Number(rs.balance || 0) : 0,
+                    equity: rs ? Number(rs.equity || 0) : 0,
+                    unrealizedPnl: rs ? Number(rs.unrealizedPnl || 0) : 0,
+                    realizedPnl: rs ? Number(rs.realizedPnl || 0) : 0,
+                    margin: rs ? Number(rs.margin || 0) : 0,
+                    freeMargin: rs ? Number(rs.freeMargin || 0) : 0,
+                    collaterals: rs ? Number(rs.collaterals || 0) : 0,
+                    marginPct: rs ? Number(rs.marginPct || 100) : 100,
+                    currencySym: '₹',
+                    orderWsConnected: Boolean(rs && rs.orderWsConnected),
+                    orderWsConnecting: Boolean(rs && rs.orderWsConnecting),
+                    dataSource: (rs && rs.dataSource) || 'none',
+                    lastUpdatedMs: (rs && rs.lastUpdatedMs) || 0,
+                    lastRestSyncMs: (rs && rs.lastRestSyncMs) || 0,
+                    lastWsMessageMs: (rs && rs.lastWsMessageMs) || 0,
+                    lastError: (rs && rs.lastError) || '',
+                    rateLimitStats: rs ? rs.rateLimitStats : null
                 };
             }
 
@@ -1726,25 +1768,41 @@
             }
 
             const fyersSnap = this.getBrokerSnapshot('fyers');
-            const fyersHasData = Boolean(fyersSnap.positions.length > 0 || fyersSnap.orders.length > 0 || fyersSnap.history.length > 0);
+            const fPosCnt = fyersSnap.positions.filter((p) => Number(p.netQty || 0) !== 0).length;
+            const fOrdCnt = fyersSnap.orders.length;
+            const fHoldCnt = Array.isArray(fyersSnap.holdings) ? fyersSnap.holdings.length : 0;
+            const fTradeCnt = Array.isArray(fyersSnap.trades) ? fyersSnap.trades.length : 0;
+            const fyersHasData = Boolean(fPosCnt > 0 || fOrdCnt > 0 || fTradeCnt > 0 || fHoldCnt > 0);
             const fyersVisible = Boolean((fyersSnap.connected && fyersSnap.targetAccount) || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
             if (fyersSnap.connected && fyersSnap.targetAccount) {
-                const fName = String(fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
-                const fCnt = fyersSnap.positions.length + fyersSnap.orders.length;
+                const fName = String(fyersSnap.targetAccount.fyId || fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.displayName || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
+                const fPnl = Number(fyersSnap.unrealizedPnl || 0);
+                const fEq = Number(fyersSnap.equity || fyersSnap.balance || 0);
+                const hasFunds = Boolean(fyersSnap.funds);
+                const fEqStr = hasFunds ? `₹${fmtNum(fEq)}`.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1') : fName;
+                const fPnlTxt = (hasFunds && Math.abs(fPnl) >= 0.005) ? ` (${fmtSignedMoney(fPnl, '₹')})` : '';
+                const fLiveCol = (hasFunds && Math.abs(fPnl) >= 0.005)
+                    ? (fPnl >= 0 ? '#089981' : '#f23645')
+                    : (fyersSnap.orderWsConnected ? '#089981' : theme.text);
+                const fBadge = (fPosCnt > 0 && fOrdCnt > 0)
+                    ? `${fPosCnt}P·${fOrdCnt}O`
+                    : (fPosCnt > 0 ? String(fPosCnt) : (fOrdCnt > 0 ? `${fOrdCnt}O` : ''));
                 const fQuickJumps = [
                     { id: 'positions', label: 'Positions', count: fyersSnap.positions.length, showWhenNonZero: true },
-                    { id: 'orders', label: 'Orders', count: fyersSnap.orders.length, showWhenNonZero: true },
-                    { id: 'all_accounts', label: 'All Accounts', count: fyersSnap.accounts.length },
-                    { id: 'history', label: 'History', count: fyersSnap.history.length },
+                    { id: 'orders', label: 'Orders', count: fOrdCnt, showWhenNonZero: true },
+                    { id: 'trades', label: 'Trades', count: fTradeCnt },
+                    { id: 'holdings', label: 'Holdings', count: fHoldCnt },
+                    { id: 'all_accounts', label: 'Accounts', count: fyersSnap.accounts.length },
                     { id: 'activity', label: 'Activity', count: null }
                 ];
                 dock.updateTabLiveText('fyers', {
-                    liveText: fName,
-                    openLiveText: fName,
-                    closedLiveText: fName,
-                    liveColor: '#089981',
-                    liveTitle: `Fyers Online · ${fName}`,
-                    badge: fCnt > 0 ? String(fCnt) : '',
+                    liveText: `${fEqStr}${fPnlTxt}`,
+                    openLiveText: `${fEqStr}${fPnlTxt}`,
+                    closedLiveText: `${fEqStr}${fPnlTxt}`,
+                    liveColor: fLiveCol,
+                    liveTitle: `Fyers Read-Only (${fName}) · ${fyersSnap.orderWsConnected ? 'Order WS Live' : 'REST Fallback'}`,
+                    badge: fBadge,
+                    subBadge: fyersSnap.orderWsConnected ? 'WS' : '',
                     otherActiveCount: 0,
                     connected: true,
                     visible: fyersVisible,
@@ -1758,6 +1816,7 @@
                     liveColor: theme.muted,
                     liveTitle: fyersSnap.accounts.length > 0 ? 'Fyers Offline / Token Expired — click to refresh' : 'No Fyers account added — click to connect',
                     badge: '',
+                    subBadge: '',
                     otherActiveCount: 0,
                     connected: false,
                     visible: fyersVisible,
@@ -2088,10 +2147,13 @@
             const rowLim = (activeSub === 'positions' || activeSub === 'orders')
                 ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
                 : 0;
+            const fyersSig = brokerKey === 'fyers'
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${this.fyersOrdersShowAll ? 1 : 0}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
                 activeSub, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
-                algoStateVal, this.confirmActionKey || '', revSig, exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, this.getTheme().isDark
+                algoStateVal, this.confirmActionKey || '', revSig, exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, fyersSig, this.getTheme().isDark
             ].join('|');
         }
 
@@ -2288,20 +2350,36 @@
             setText('margin', `${snap.currencySym}${fmtNum(snap.margin)}`);
             setText('freemargin', `${snap.currencySym}${fmtNum(snap.freeMargin)}`);
             setText('marginpct', snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞');
+            if (brokerKey === 'fyers') {
+                const rPnl = Number(snap.realizedPnl || 0);
+                setText('fyers-rpnl', fmtSignedMoney(rPnl, snap.currencySym), rPnl > 0.004 ? '#089981' : (rPnl < -0.004 ? '#f23645' : theme.text));
+                const hPnl = Number((snap.holdingsOverall && snap.holdingsOverall.total_pl) || 0);
+                setText('fyers-hpnl', fmtSignedMoney(hPnl, snap.currencySym), hPnl > 0.004 ? '#089981' : (hPnl < -0.004 ? '#f23645' : theme.text));
+                if (activeSub === 'holdings' && Array.isArray(snap.holdings)) {
+                    for (const h of snap.holdings) {
+                        setText(`fyers-hold-ltp-${h.id}`, h.ltp ? fmtNum(h.ltp, 2) : '—');
+                        setText(`fyers-hold-val-${h.id}`, `${snap.currencySym}${fmtNum(h.marketVal)}`);
+                        setText(`fyers-hold-pnl-${h.id}`, fmtSignedMoney(h.pl, snap.currencySym), Number(h.pl) >= 0 ? '#089981' : '#f23645');
+                    }
+                }
+            }
 
             const selEl = slot.querySelector('.tv-bp-select');
             const isSelectBusy = Date.now() < (this._selectInteractingUntil || 0);
             if (selEl && snap.targetAccount && document.activeElement !== selEl && !isSelectBusy) {
                 const tAcc = snap.targetAccount;
-                const tAid = String(tAcc.id || tAcc.fy_id || '');
+                const tAid = String(tAcc.id || tAcc.fyId || tAcc.fy_id || '');
                 const opt = Array.from(selEl.options || []).find((o) => String(o.value) === tAid);
                 if (opt) {
-                    const label = tAcc.nickname || tAcc.broker || tAcc.fy_id || `MT5 #${tAcc.login || tAid}`;
+                    const label = brokerKey === 'fyers'
+                        ? `${tAcc.displayName || tAcc.name || tAcc.fyId || tAcc.fy_id || 'Fyers'}${tAcc.fyId || tAcc.fy_id ? ` (${tAcc.fyId || tAcc.fy_id})` : ''}`
+                        : (tAcc.nickname || tAcc.broker || tAcc.fy_id || `MT5 #${tAcc.login || tAid}`);
                     const isChartActive = tAid === String(snap.activeAccountId);
                     const posCnt = snap.positions.length;
                     const ordCnt = snap.orders.length;
+                    const eqSuffix = (brokerKey === 'fyers' && !snap.funds) ? '' : ` · ${snap.currencySym}${fmtNum(snap.equity)}`;
                     const tagStr = [isChartActive ? 'Active' : '', posCnt ? `${posCnt} pos` : '', ordCnt ? `${ordCnt} ord` : ''].filter(Boolean).join(', ');
-                    const nextOptTxt = `${label} · ${snap.currencySym}${fmtNum(snap.equity)}${tagStr ? ` (${tagStr})` : ''}`;
+                    const nextOptTxt = `${label}${eqSuffix}${tagStr ? ` (${tagStr})` : ''}`;
                     if (opt.textContent !== nextOptTxt) opt.textContent = nextOptTxt;
                 }
             }
@@ -2349,8 +2427,12 @@
                         }
                         this._prevLivePxByKey.set(pxKey, nextPx);
                     }
-                    setText(pxKeyLive, nextPx ? fmtNum(nextPx, 3) : '—', pxCol);
+                    setText(pxKeyLive, nextPx ? fmtNum(nextPx, brokerKey === 'fyers' ? 2 : 3) : '—', pxCol);
                     setText(pnlKeyLive, fmtSignedMoney(est.pnl, snap.currencySym), est.pnl >= 0 ? '#089981' : '#f23645');
+                    if (brokerKey === 'fyers') {
+                        const unReal = Number(p.unrealized_profit || 0);
+                        setText(`fyers-pos-unr-${p.ticket}`, fmtSignedMoney(unReal, snap.currencySym), unReal >= 0 ? '#089981' : '#f23645');
+                    }
                 }
                 if (this._flashExpiryMap.size > 0 && !this._flashSweepTimer) {
                     this._flashSweepTimer = setTimeout(() => {
@@ -2418,12 +2500,16 @@
             const tAcc = snap.targetAccount;
             const targetId = tAcc ? String(tAcc.id || tAcc.fy_id || '') : '';
             const accOptions = snap.accounts.map((a) => {
-                const aid = String(a.id || a.fy_id || '');
+                const aid = String(a.id || a.fyId || a.fy_id || '');
                 const isChartActive = aid === String(snap.activeAccountId);
-                const label = a.nickname || a.broker || a.fy_id || `MT5 #${a.login || aid}`;
-                const posCnt = Array.isArray(a.positions) ? a.positions.length : 0;
-                const ordCnt = Array.isArray(a.orders) ? a.orders.length : 0;
-                const accEqVal = (brokerKey === 'mt5') ? this.getMt5AccountMetrics(a).equity : Number(a.equity != null ? a.equity : a.balance);
+                const label = brokerKey === 'fyers'
+                    ? `${a.displayName || a.name || a.fyId || a.fy_id || 'Fyers'}${a.fyId || a.fy_id ? ` (${a.fyId || a.fy_id})` : ''}`
+                    : (a.nickname || a.broker || a.fy_id || `MT5 #${a.login || aid}`);
+                const posCnt = Array.isArray(a.positions) ? a.positions.length : (brokerKey === 'fyers' && isChartActive ? snap.positions.length : 0);
+                const ordCnt = Array.isArray(a.orders) ? a.orders.length : (brokerKey === 'fyers' && isChartActive ? snap.orders.length : 0);
+                const accEqVal = (brokerKey === 'mt5')
+                    ? this.getMt5AccountMetrics(a).equity
+                    : (brokerKey === 'fyers' ? (isChartActive && snap.funds ? snap.equity : NaN) : Number(a.equity != null ? a.equity : a.balance));
                 const eqStr = Number.isFinite(accEqVal)
                     ? ` · ${snap.currencySym}${fmtNum(accEqVal)}`
                     : '';
@@ -2527,11 +2613,43 @@
                     ${exitBtnHtml}
                 `;
             } else if (brokerKey === 'fyers') {
-                controlsRight = `<button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;">Manage Fyers Session</button>`;
+                const rl = snap.rateLimitStats;
+                const wsLive = Boolean(snap.orderWsConnected);
+                const wsConn = Boolean(snap.orderWsConnecting);
+                const wsLbl = !snap.connected
+                    ? 'Expired'
+                    : (!snap.hasApiToken ? 'WebUI Only' : (wsLive ? 'WS Live · Read-Only' : (wsConn ? 'WS Connecting…' : 'REST Fallback · Read-Only')));
+                const wsCol = wsLive ? '#089981' : (snap.connected && snap.hasApiToken ? '#d97706' : '#f23645');
+                const wsBg = wsLive ? 'rgba(8,153,129,0.12)' : (snap.connected && snap.hasApiToken ? 'rgba(245,158,11,0.12)' : 'rgba(242,54,69,0.12)');
+                const rlTip = rl
+                    ? `Plan: ${String(rl.plan || 'standard').toUpperCase()} | Tx API: ${rl.tx.used1m}/${rl.tx.official1m}/min (${rl.tx.used1d}/${rl.tx.official1d}/day) | Data API: ${rl.data.used1m}/${rl.data.official1m}/min (${rl.data.used1d}/${rl.data.official1d}/day)`
+                    : 'FYERS API Rate Limiter Active';
+                controlsRight = `
+                    <span class="tv-bp-pill" title="${escHtml(rlTip)}" style="background:${wsBg};color:${wsCol};font-weight:700;border:1px solid ${wsCol}33;">● ${escHtml(wsLbl)}</span>
+                    ${snap.hasApiToken ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync" style="background:transparent;color:${theme.text};border-color:${theme.border};" title="Sync account funds, positions, orders, trades & holdings (rate-limit guarded)">${svgSync}<span>Sync</span></button>` : ''}
+                    <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;">Manage Session</button>
+                `;
             }
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
-            const kpisStripHtml = brokerKey !== 'fyers' ? (() => {
+            const kpisStripHtml = brokerKey === 'fyers' ? (() => {
+                const rpnl = Number(snap.realizedPnl || 0);
+                const hpnl = Number((snap.holdingsOverall && snap.holdingsOverall.total_pl) || 0);
+                const rCol = rpnl > 0.004 ? '#089981' : (rpnl < -0.004 ? '#f23645' : theme.text);
+                const hCol = hpnl > 0.004 ? '#089981' : (hpnl < -0.004 ? '#f23645' : theme.text);
+                return `
+                    <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-left:1px solid ${theme.border};">
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Realized</span><span class="tv-bp-kpi-val" data-live="fyers-rpnl" style="color:${rCol};">${fmtSignedMoney(rpnl, snap.currencySym)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Utilized</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Available</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Collateral</span><span class="tv-bp-kpi-val">${snap.currencySym}${fmtNum(snap.collaterals)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Holdings PnL</span><span class="tv-bp-kpi-val" data-live="fyers-hpnl" style="color:${hCol};">${fmtSignedMoney(hpnl, snap.currencySym)}</span></div>
+                    </div>
+                `;
+            })() : (() => {
                 const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
                     ? window.TVPropAudit.computeAccountHistoryTotals(snap.history)
                     : null;
@@ -2556,8 +2674,7 @@
                         ` : ''}
                     </div>
                 `;
-            })() : '';
-
+            })();
             return `
                 <div class="tv-bp-header" style="background:${theme.bg};border-bottom:1px solid ${theme.border};">
                     <div class="tv-bp-hdr-bar">
@@ -2572,19 +2689,17 @@
                                 <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};">Inspecting</span>
                                 <button type="button" class="tv-bp-btn tv-bp-back-active" style="background:transparent;color:${theme.text};border-color:${theme.border};">Back<span class="tv-bp-mob-hide"> to Active</span></button>
                                 <button type="button" class="tv-bp-btn tv-bp-set-active" style="background:${theme.accent};color:#fff;">Set<span class="tv-bp-mob-hide"> Active</span></button>
-                            ` : (tAcc && brokerKey === 'mt5' ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
+                            ` : (tAcc && (brokerKey === 'mt5' || brokerKey === 'fyers') ? `<span class="tv-bp-pill tv-bp-mob-hide" style="background:rgba(8,153,129,0.10);color:#089981;font-weight:600;">Active</span>` : '')}
                         </div>
 
                         ${kpisStripHtml}
 
                         <div class="tv-bp-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Account Actions">
-                            ${brokerKey !== 'fyers' ? `
-                                <button type="button" aria-expanded="${this.mobileDetailsOpen ? 'true' : 'false'}" class="tv-bp-btn tv-bp-mob-kpis-btn" title="Show / Hide full account details" style="background:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.12)' : 'transparent'};color:${this.mobileDetailsOpen ? theme.accent : theme.text};border-color:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.4)' : theme.border};">
-                                    <span>Eq <strong data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</strong></span>
-                                    <span data-live="upnl" style="color:${pnlColor};font-weight:700;">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span>
-                                    <span>${this.mobileDetailsOpen ? '▴' : '▾'}</span>
-                                </button>
-                            ` : ''}
+                            <button type="button" aria-expanded="${this.mobileDetailsOpen ? 'true' : 'false'}" class="tv-bp-btn tv-bp-mob-kpis-btn" title="Show / Hide full account details" style="background:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.12)' : 'transparent'};color:${this.mobileDetailsOpen ? theme.accent : theme.text};border-color:${this.mobileDetailsOpen ? 'rgba(41,98,255,0.4)' : theme.border};">
+                                <span>Eq <strong data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</strong></span>
+                                <span data-live="upnl" style="color:${pnlColor};font-weight:700;">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span>
+                                <span>${this.mobileDetailsOpen ? '▴' : '▾'}</span>
+                            </button>
                             ${controlsRight}
                         </div>
                     </div>
@@ -2690,6 +2805,8 @@
             const icons = {
                 positions: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5.5L8 2.5l6 3-6 3-6-3z"/><path d="M2 8.5l6 3 6-3"/><path d="M2 11.5l6 3 6-3"/></svg>',
                 orders: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.5l2.4 1.4"/></svg>',
+                trades: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h10M10.5 2.5L13 5l-2.5 2.5M13 11H3M5.5 8.5L3 11l2.5 2.5"/></svg>',
+                holdings: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="4" width="11" height="9" rx="1.5"/><path d="M5.5 4V2.8a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V4"/></svg>',
                 fleet: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="3.5" cy="8" r="1.7"/><circle cx="12.5" cy="4" r="1.7"/><circle cx="12.5" cy="12" r="1.7"/><path d="M5 7.2l5.9-2.5M5 8.8l5.9 2.5"/></svg>',
                 all_accounts: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="M2 6.5h12M10.5 9.5h2"/></svg>',
                 prop_rules: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
@@ -2887,7 +3004,14 @@
                         { id: 'ledger', label: 'Ledger' },
                         { id: 'activity', label: 'Activity' }
                     ]
-                    : [{ id: 'positions', label: 'Session & Accounts' }]);
+                    : [
+                        { id: 'positions', label: `Positions (${snap.positions.length})` },
+                        { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})` },
+                        { id: 'trades', label: `Trades (${(snap.trades || []).length})` },
+                        { id: 'holdings', label: `Holdings (${(snap.holdings || []).length})` },
+                        { id: 'all_accounts', label: `Accounts (${snap.accounts.length})` },
+                        { id: 'activity', label: 'Activity' }
+                    ]);
 
             const tabsHtml = tabs.map((t) => {
                 const isAct = t.id === activeSub;
@@ -2958,24 +3082,29 @@
                     symChipsHtml = shown.map((s) => `<button type="button" class="tv-bp-sym-chip" data-sym="${escHtml(s)}" title="Remove ${escHtml(s)} filter">${escHtml(s)} ×</button>`).join('')
                         + (rest > 0 ? `<span class="tv-bp-sym-chip tv-bp-sym-chip-more" title="${escHtml(selSyms.slice(2).join(', '))}">+${rest}</span>` : '');
                 }
+            } else if (brokerKey === 'fyers' && activeSub === 'orders') {
+                const actCnt = snap.orders.length;
+                const allCnt = (snap.allOrders || []).length;
+                historyControlsHtml = `
+                    <button type="button" class="tv-bp-btn tv-bp-fyers-ord-scope" data-show-all="0" style="${!this.fyersOrdersShowAll ? `background:${theme.isDark ? theme.accent : '#131722'};color:#fff;border-color:transparent;` : `background:${theme.bg};color:${theme.text};border-color:${theme.border};`}">Working (${actCnt})</button>
+                    <button type="button" class="tv-bp-btn tv-bp-fyers-ord-scope" data-show-all="1" style="${this.fyersOrdersShowAll ? `background:${theme.isDark ? theme.accent : '#131722'};color:#fff;border-color:transparent;` : `background:${theme.bg};color:${theme.text};border-color:${theme.border};`}">All Day (${allCnt})</button>
+                `;
             }
             const hasFilterActive = selSyms.length > 0 || Boolean(this.symbolFilter);
-            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history';
+            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'trades' || activeSub === 'holdings';
 
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
                     <div class="tv-bp-subtabs">${tabsHtml}</div>
-                    ${brokerKey !== 'fyers' ? `
-                        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-                            ${historyControlsHtml}
-                            ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
-                                ${symChipsHtml}
-                                <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...'}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
-                                ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};font-size:12px;line-height:1;padding:0 2px;cursor:pointer;">×</button>` : ''}
-                            </div>` : ''}
-                            <button type="button" class="tv-bp-btn tv-bp-export-csv" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
-                        </div>
-                    ` : ''}
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        ${historyControlsHtml}
+                        ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
+                            ${symChipsHtml}
+                            <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...'}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
+                            ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};font-size:12px;line-height:1;padding:0 2px;cursor:pointer;">×</button>` : ''}
+                        </div>` : ''}
+                        <button type="button" class="tv-bp-btn tv-bp-export-csv" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
+                    </div>
                 </div>
             `;
         }
@@ -3041,35 +3170,271 @@
             `;
         }
 
-        renderBodyHtml(brokerKey, snap, activeSub, positions, orders, theme) {
-            const thStyle = `background:${theme.subBg};color:${theme.muted};box-shadow:inset 0 -1px 0 ${theme.border};`;
+        renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle) {
+            if (activeSub === 'activity') {
+                return this.renderBodyHtml('paper', snap, 'activity', positions, orders, theme);
+            }
 
-            if (brokerKey === 'fyers') {
-                const accs = snap.accounts;
-                if (!accs.length) {
-                    return `<div style="padding:28px;text-align:center;color:${theme.muted};">No Fyers accounts linked yet. Click <strong>Manage Fyers Session</strong> above to log in.</div>`;
-                }
+            if (activeSub === 'all_accounts') {
+                const accs = snap.accounts || [];
+                const prof = snap.profile;
+                const rl = snap.rateLimitStats;
+                const planVal = (rl && rl.plan) || 'standard';
+                const profileCard = prof ? `
+                    <div style="margin:10px 14px 4px;padding:10px 12px;border-radius:7px;border:1px solid ${theme.border};background:${theme.subBg};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11.5px;">
+                        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                            <span><strong style="color:${theme.text};">${escHtml(prof.name || prof.fy_id)}</strong> <span style="color:${theme.muted};">(${escHtml(prof.fy_id)})</span></span>
+                            ${prof.email_id ? `<span style="color:${theme.muted};">${escHtml(prof.email_id)}</span>` : ''}
+                            ${prof.mobile_number ? `<span style="color:${theme.muted};">${escHtml(prof.mobile_number)}</span>` : ''}
+                            ${prof.pan ? `<span style="color:${theme.muted};">PAN ${escHtml(prof.pan)}</span>` : ''}
+                            <span class="tv-bp-pill" style="background:${prof.ddpi_enabled ? 'rgba(8,153,129,0.12)' : theme.pillBg};color:${prof.ddpi_enabled ? '#089981' : theme.muted};">DDPI: ${prof.ddpi_enabled ? 'ON' : 'OFF'}</span>
+                            <span class="tv-bp-pill" style="background:${prof.mtf_enabled ? 'rgba(8,153,129,0.12)' : theme.pillBg};color:${prof.mtf_enabled ? '#089981' : theme.muted};">MTF: ${prof.mtf_enabled ? 'ON' : 'OFF'}</span>
+                        </div>
+                        <span class="tv-bp-pill" style="background:rgba(41,98,255,0.10);color:${theme.accent};font-weight:700;">Read-Only Mode (Bridge Pending)</span>
+                    </div>
+                ` : '';
+
+                const rlBar = rl ? `
+                    <div style="margin:6px 14px 10px;padding:8px 12px;border-radius:7px;border:1px solid ${theme.border};background:${theme.bg};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;color:${theme.muted};">
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                            <strong style="color:${theme.text};">FYERS v3 Rate Limits</strong>
+                            <span>Tx+User: <strong>${rl.tx.used1m}/${rl.tx.official1m}</strong>/min · <strong>${rl.tx.used1d}/${rl.tx.official1d}</strong>/day</span>
+                            <span>Data: <strong>${rl.data.used1m}/${rl.data.official1m}</strong>/min · <strong>${rl.data.used1d}/${rl.data.official1d}</strong>/day</span>
+                            <span>WS Symbols: <strong>${(window.FyersAPI && window.FyersAPI.subscribedHsmSymbols ? window.FyersAPI.subscribedHsmSymbols.size : 0)}/${rl.wsMaxSymbols}</strong></span>
+                            <span>Order WS: <strong style="color:${snap.orderWsConnected ? '#089981' : '#d97706'};">${snap.orderWsConnected ? 'Connected' : 'Disconnected (REST Fallback)'}</strong></span>
+                        </div>
+                        <label style="display:inline-flex;align-items:center;gap:6px;">
+                            <span>Plan:</span>
+                            <select class="tv-bp-fyers-plan" style="height:22px;padding:0 6px;border-radius:4px;border:1px solid ${theme.border};background:${theme.subBg};color:${theme.text};font-size:11px;font-weight:600;">
+                                <option value="standard" ${planVal === 'standard' ? 'selected' : ''}>Standard (5/50 Data · 10/200 Tx)</option>
+                                <option value="prime" ${planVal === 'prime' ? 'selected' : ''}>Prime (10/500 API · 5k WS)</option>
+                            </select>
+                        </label>
+                    </div>
+                ` : '';
+
+                const accRows = !accs.length
+                    ? `<div style="padding:28px;text-align:center;color:${theme.muted};">No Fyers accounts linked yet. Click <strong>Manage Session</strong> above to log in.</div>`
+                    : `
+                        <table class="tv-bp-table">
+                            <thead><tr>
+                                <th style="${thStyle}">Account / User ID</th><th style="${thStyle}">App ID</th><th style="${thStyle}">API Token</th><th style="${thStyle}">Status</th><th style="${thStyle}text-align:right;">Manage</th>
+                            </tr></thead>
+                            <tbody>
+                                ${accs.map((a) => {
+                                    const aid = String(a.id || a.fyId || a.fy_id || '');
+                                    const fyId = a.fyId || a.fy_id || '';
+                                    const appId = a.appId || a.app_id || '';
+                                    const expired = window.FyersAPI && typeof window.FyersAPI.isAccountExpired === 'function' ? window.FyersAPI.isAccountExpired(a) : false;
+                                    const isAct = snap.targetAccount && String(snap.targetAccount.id || snap.targetAccount.fyId || snap.targetAccount.fy_id) === aid;
+                                    const hasApiTok = Boolean(a.apiAccessToken && String(a.apiAccessToken).trim());
+                                    return `
+                                        <tr>
+                                            <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.displayName || a.name || fyId || 'Fyers')}</strong> <span style="color:${theme.muted};font-size:11px;">(${escHtml(fyId)})</span></td>
+                                            <td style="border-bottom:1px solid ${theme.border};">${escHtml(appId || '—')}</td>
+                                            <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${hasApiTok ? 'rgba(8,153,129,0.12)' : 'rgba(245,158,11,0.12)'};color:${hasApiTok ? '#089981' : '#d97706'};">${hasApiTok ? 'API v3 + WS Ready' : 'WebUI Only'}</span></td>
+                                            <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${expired ? 'rgba(242,54,69,0.12)' : 'rgba(8,153,129,0.12)'};color:${expired ? '#f23645' : '#089981'};">${expired ? 'Expired' : (isAct ? 'Active' : 'Ready')}</span></td>
+                                            <td style="border-bottom:1px solid ${theme.border};text-align:right;">
+                                                ${!isAct ? `<button type="button" class="tv-bp-btn tv-bp-fyers-set-active" data-account="${escHtml(aid)}" style="background:${theme.accent};color:#fff;">Set Active</button>` : ''}
+                                                <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Manage Session</button>
+                                            </td>
+                                        </tr>
+                                    `;
+                                }).join('')}
+                            </tbody>
+                        </table>
+                    `;
+                return `${profileCard}${rlBar}${accRows}`;
+            }
+
+            if (!snap.accounts.length) {
                 return `
+                    <div style="padding:32px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:10px;">
+                        <span>No FYERS account linked yet. Link your FYERS v3 session to view real-time funds, positions, orders &amp; holdings (Read-Only).</span>
+                        <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;height:28px;padding:0 14px;">Connect Fyers Session</button>
+                    </div>
+                `;
+            }
+
+            if (!snap.hasApiToken) {
+                return `
+                    <div style="padding:28px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:8px;">
+                        <span>FYERS account <strong>${escHtml(snap.fyId || 'Active')}</strong> has no valid API v3 Access Token (only WebUI session or expired token).</span>
+                        <span style="font-size:11px;">Open <strong>Manage Session</strong> to authenticate an API v3 token for real-time General WebSocket &amp; account read-only endpoints.</span>
+                        <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.accent};color:#fff;height:28px;padding:0 14px;">Manage Fyers Session</button>
+                    </div>
+                `;
+            }
+
+            const errBanner = snap.lastError
+                ? `<div style="padding:6px 14px;background:rgba(245,158,11,0.12);border-bottom:1px solid rgba(245,158,11,0.35);color:#d97706;font-size:11px;font-weight:600;">${escHtml(snap.lastError)}</div>`
+                : '';
+
+            if (activeSub === 'positions') {
+                if (!positions.length) {
+                    const msg = snap.positions.length > 0 ? 'No FYERS positions match your symbol filter.' : 'No positions reported for this session today.';
+                    return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">${escHtml(msg)}</div>`;
+                }
+                const symFmtCol = (val, cur = '₹') => fmtSignedMoney(val, cur);
+                return `
+                    ${errBanner}
                     <table class="tv-bp-table">
                         <thead><tr>
-                            <th style="${thStyle}">Account / ID</th><th style="${thStyle}">App ID</th><th style="${thStyle}">Session Status</th><th style="${thStyle}text-align:right;">Actions</th>
+                            <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th>
                         </tr></thead>
                         <tbody>
-                            ${accs.map((a) => {
-                                const expired = window.FyersAPI && typeof window.FyersAPI.isAccountExpired === 'function' ? window.FyersAPI.isAccountExpired(a) : false;
-                                const isAct = snap.targetAccount && String(snap.targetAccount.id || snap.targetAccount.fy_id) === String(a.id || a.fy_id);
+                            ${positions.map((p) => {
+                                const isFlat = Number(p.netQty || 0) === 0;
+                                const isBuy = Number(p.side || 0) > 0;
+                                const sideBg = isFlat ? theme.pillBg : (isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)');
+                                const sideCol = isFlat ? theme.muted : (isBuy ? '#089981' : '#f23645');
+                                const sideLbl = isFlat ? 'Closed' : (isBuy ? 'Long' : 'Short');
+                                const rCol = Number(p.realized_profit || 0) >= 0 ? '#089981' : '#f23645';
+                                const uCol = Number(p.unrealized_profit || 0) >= 0 ? '#089981' : '#f23645';
+                                const tCol = Number(p.pl || 0) >= 0 ? '#089981' : '#f23645';
                                 return `
-                                    <tr>
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.name || a.fy_id || 'Fyers')}</strong> <span style="color:${theme.muted};font-size:11px;">(${escHtml(a.fy_id || '')})</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};">${escHtml(a.app_id || '—')}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${expired ? 'rgba(242,54,69,0.12)' : 'rgba(8,153,129,0.12)'};color:${expired ? '#f23645' : '#089981'};">${expired ? 'Expired' : (isAct ? 'Active' : 'Ready')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Open Fyers</button></td>
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(p.symbol)}" style="opacity:${isFlat ? '0.68' : '1'};">
+                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(p.symbol)}</strong>${p.exchangeName ? ` <span style="color:${theme.muted};font-size:10.5px;">${escHtml(p.exchangeName)}</span>` : ''}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || '—')}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${sideBg};color:${sideCol};">${sideLbl}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(p.netQty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(p.buyQty)}B/${escHtml(p.sellQty)}S)</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${p.netAvg > 0 ? fmtNum(p.netAvg, 2) : '—'}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="pos-px-${escHtml(p.ticket)}">${p.ltp > 0 ? fmtNum(p.ltp, 2) : '—'}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${rCol};">${symFmtCol(p.realized_profit)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${uCol};" data-live="fyers-pos-unr-${escHtml(p.ticket)}">${isFlat ? '—' : symFmtCol(p.unrealized_profit)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${tCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${symFmtCol(p.pl)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
                                     </tr>
                                 `;
                             }).join('')}
                         </tbody>
                     </table>
                 `;
+            }
+
+            if (activeSub === 'orders') {
+                const rawList = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
+                const shownOrders = rawList.filter((o) => this.matchesSymbolFilter(o.symbol));
+                if (!shownOrders.length) {
+                    const hasAllDay = !this.fyersOrdersShowAll && (snap.allOrders || []).length > 0;
+                    return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">${hasAllDay ? 'No pending/transit orders right now. Switch to <strong>All Day</strong> to view filled/canceled/rejected orders.' : 'No orders found for this session.'}</div>`;
+                }
+                const stBadge = (code, label) => {
+                    if (code === 2) return 'background:rgba(8,153,129,0.14);color:#089981;';
+                    if (code === 5) return 'background:rgba(242,54,69,0.14);color:#f23645;';
+                    if (code === 1 || code === 7) return `background:${theme.pillBg};color:${theme.muted};`;
+                    return `background:rgba(41,98,255,0.12);color:${theme.accent};`;
+                };
+                return `
+                    ${errBanner}
+                    <table class="tv-bp-table">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Remarks / Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
+                        </tr></thead>
+                        <tbody>
+                            ${shownOrders.slice(0, 150).map((o) => {
+                                const isBuy = Number(o.side) === 1;
+                                const pxStr = o.limitPrice > 0 && o.stopPrice > 0
+                                    ? `${fmtNum(o.limitPrice, 2)} / Tr ${fmtNum(o.stopPrice, 2)}`
+                                    : (o.limitPrice > 0 ? fmtNum(o.limitPrice, 2) : (o.stopPrice > 0 ? `Tr ${fmtNum(o.stopPrice, 2)}` : 'Market'));
+                                return `
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}">
+                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode, o.status)}">${escHtml(o.status)}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};max-width:220px;overflow:hidden;text-overflow:ellipsis;color:${theme.muted};font-size:11px;" title="${escHtml(o.message || '')}">${o.orderTag ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};margin-right:4px;">${escHtml(o.orderTag)}</span>` : ''}${escHtml(o.message || '—')}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            if (activeSub === 'trades') {
+                const shownTrades = (snap.trades || []).filter((t) => this.matchesSymbolFilter(t.symbol));
+                if (!shownTrades.length) {
+                    return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">No executed trades in tradebook today.</div>`;
+                }
+                return `
+                    ${errBanner}
+                    <table class="tv-bp-table">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th>
+                        </tr></thead>
+                        <tbody>
+                            ${shownTrades.slice(0, 150).map((t) => {
+                                const isBuy = Number(t.side) === 1;
+                                return `
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(t.symbol)}">
+                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(t.tradeNumber)}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">#${escHtml(t.orderNumber)}${t.exchangeOrderNo ? ` · ${escHtml(t.exchangeOrderNo)}` : ''}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(t.type)}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType || '—')}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(t.tradedQty)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(t.tradeValue, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            if (activeSub === 'holdings') {
+                const shownHold = (snap.holdings || []).filter((h) => this.matchesSymbolFilter(h.symbol));
+                if (!shownHold.length) {
+                    return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">No holdings found on this account.</div>`;
+                }
+                const ov = snap.holdingsOverall || {};
+                const ovPlCol = Number(ov.total_pl || 0) >= 0 ? '#089981' : '#f23645';
+                return `
+                    ${errBanner}
+                    <div style="padding:6px 14px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;gap:16px;font-size:11.5px;flex-wrap:wrap;">
+                        <span>Invested: <strong>₹${fmtNum(ov.total_investment || 0)}</strong></span>
+                        <span>Current Value: <strong>₹${fmtNum(ov.total_current_value || 0)}</strong></span>
+                        <span>Holdings P&amp;L: <strong style="color:${ovPlCol};">${fmtSignedMoney(ov.total_pl || 0, '₹')}</strong></span>
+                    </div>
+                    <table class="tv-bp-table">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol / ISIN</th><th style="${thStyle}">Type</th><th style="${thStyle}">Qty (Rem / T1)</th><th style="${thStyle}">Avg Cost</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Market Value</th><th style="${thStyle}">P&amp;L</th><th style="${thStyle}">P&amp;L %</th>
+                        </tr></thead>
+                        <tbody>
+                            ${shownHold.map((h) => {
+                                const pCol = Number(h.pl || 0) >= 0 ? '#089981' : '#f23645';
+                                return `
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(h.symbol)}">
+                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">${escHtml(h.isin || '')}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.holdingType || 'CNC')}</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(h.quantity)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(h.remainingQuantity)}/${escHtml(h.t1Quantity)} T1)</span></td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(h.costPrice, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-ltp-${escHtml(h.id)}">₹${fmtNum(h.ltp, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-val-${escHtml(h.id)}">₹${fmtNum(h.marketVal, 2)}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};" data-live="fyers-hold-pnl-${escHtml(h.id)}">${fmtSignedMoney(h.pl, '₹')}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};">${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            return this.renderFyersBodyHtml(snap, 'positions', positions, orders, theme, thStyle);
+        }
+
+        renderBodyHtml(brokerKey, snap, activeSub, positions, orders, theme) {
+            const thStyle = `background:${theme.subBg};color:${theme.muted};box-shadow:inset 0 -1px 0 ${theme.border};`;
+
+            if (brokerKey === 'fyers') {
+                return this.renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle);
             }
 
             if (activeSub === 'positions') {
@@ -4325,6 +4690,54 @@
                 };
             }
 
+            const fyersSyncBtn = slot.querySelector('.tv-bp-fyers-sync');
+            if (fyersSyncBtn && window.FyersAPI && typeof window.FyersAPI.refreshAccountSnapshot === 'function') {
+                fyersSyncBtn.onclick = async () => {
+                    fyersSyncBtn.disabled = true;
+                    fyersSyncBtn.textContent = 'Syncing…';
+                    try {
+                        if (typeof window.FyersAPI.connectOrderWebSocket === 'function') {
+                            window.FyersAPI.connectOrderWebSocket();
+                        }
+                        const res = await window.FyersAPI.refreshAccountSnapshot({ force: true, includeProfile: true, reason: 'manual_sync' });
+                        if (res && res.rateLimited && window.FyersAPI.showToast) {
+                            window.FyersAPI.showToast(res.error || 'FYERS rate limit protection active', 'warning');
+                        }
+                    } finally {
+                        this.renderOrPatch('fyers', true);
+                        this.syncBadgesToDock();
+                    }
+                };
+            }
+
+            slot.querySelectorAll('.tv-bp-fyers-ord-scope').forEach((b) => {
+                b.onclick = (e) => {
+                    e.stopPropagation();
+                    this.fyersOrdersShowAll = b.getAttribute('data-show-all') === '1';
+                    this.renderOrPatch('fyers', true);
+                };
+            });
+
+            slot.querySelectorAll('.tv-bp-fyers-set-active').forEach((b) => {
+                b.onclick = async (e) => {
+                    e.stopPropagation();
+                    const aid = b.getAttribute('data-account');
+                    if (aid && window.FyersAPI && typeof window.FyersAPI.setActiveAccount === 'function') {
+                        await window.FyersAPI.setActiveAccount(aid);
+                        this.renderOrPatch('fyers', true);
+                        this.syncBadgesToDock();
+                    }
+                };
+            });
+
+            const fPlanSel = slot.querySelector('.tv-bp-fyers-plan');
+            if (fPlanSel && window.FyersAPI && typeof window.FyersAPI.setRatePlan === 'function') {
+                fPlanSel.onchange = (e) => {
+                    window.FyersAPI.setRatePlan(e.target.value);
+                    this.renderOrPatch('fyers', true);
+                };
+            }
+
             const refreshBtn = slot.querySelector('.tv-bp-refresh');
             if (refreshBtn && window.MT5API && snap.targetAccount) {
                 refreshBtn.onclick = async () => {
@@ -5568,10 +5981,26 @@
 
         exportCsv(brokerKey, snap) {
             const rows = [];
-            if (this.subTabs[brokerKey] === 'orders') {
+            const sub = this.subTabs[brokerKey];
+            if (brokerKey === 'fyers') {
+                if (sub === 'orders') {
+                    const list = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
+                    rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,FilledQty,RemainingQty,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
+                    list.forEach((o) => rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.filledQty},${o.remainingQuantity},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`));
+                } else if (sub === 'trades') {
+                    rows.push('TradeNo,OrderNo,ExchOrderNo,Symbol,Type,Product,Qty,Price,Value,OrderDateTime');
+                    (snap.trades || []).forEach((t) => rows.push(`"${t.tradeNumber}","${t.orderNumber}","${t.exchangeOrderNo}","${t.symbol}","${t.type}","${t.productType}",${t.tradedQty},${t.tradePrice},${t.tradeValue},"${t.orderDateTime}"`));
+                } else if (sub === 'holdings') {
+                    rows.push('Symbol,ISIN,Type,Qty,RemainingQty,T1Qty,CostPrice,LTP,MarketValue,PnL,PnLPct');
+                    (snap.holdings || []).forEach((h) => rows.push(`"${h.symbol}","${h.isin}","${h.holdingType}",${h.quantity},${h.remainingQuantity},${h.t1Quantity},${h.costPrice},${h.ltp},${h.marketVal},${h.pl},${Number(h.pnlPercent || 0).toFixed(2)}`));
+                } else {
+                    rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
+                    snap.positions.forEach((p) => rows.push(`"${p.id}","${p.symbol}","${p.productType}","${p.type}",${p.netQty},${p.buyAvg},${p.sellAvg},${p.netAvg},${p.ltp},${p.realized_profit},${p.unrealized_profit},${p.pl}`));
+                }
+            } else if (sub === 'orders') {
                 rows.push('Ticket,Symbol,Type,Lots,Price,TP,SL,Status');
                 snap.orders.forEach((o) => rows.push(`${o.ticket || o.id},${o.symbol},${o.type},${o.lots},${o.price || o.open_price},${o.tp || ''},${o.sl || ''},${o.status || 'Working'}`));
-            } else if (this.subTabs[brokerKey] === 'history') {
+            } else if (sub === 'history') {
                 const pa = window.TVPropAudit;
                 if (brokerKey === 'mt5' && pa && typeof pa.buildPairedTradeHistory === 'function' && this.historyViewMode !== 'raw') {
                     const paired = pa.buildPairedTradeHistory(snap.history || [], snap.positions || []);
@@ -5916,12 +6345,26 @@
         }
 
         bindLiveListeners() {
-            ['mt5_accounts_updated', 'mt5_positions_updated', 'mt5_orders_updated', 'fyers_accounts_updated', 'fyers_connection_status', 'fyers_accounts_migrated', 'fyers_token_refreshed'].forEach((evName) => {
+            [
+                'mt5_accounts_updated', 'mt5_positions_updated', 'mt5_orders_updated',
+                'fyers_accounts_updated', 'fyers_connection_status', 'fyers_accounts_migrated', 'fyers_token_refreshed',
+                'fyers_positions_updated', 'fyers_orders_updated', 'fyers_trades_updated',
+                'fyers_funds_updated', 'fyers_holdings_updated', 'fyers_profile_updated',
+                'fyers_order_ws_status', 'fyers_account_snapshot_updated'
+            ].forEach((evName) => {
                 window.addEventListener(evName, () => {
                     if (evName === 'mt5_accounts_updated') this._triggerEagerAccountHydration();
                     this.scheduleRefresh(evName.startsWith('fyers') ? 'fyers' : 'mt5');
                     this.syncBadgesToDock();
                 });
+            });
+            window.addEventListener('fyers_quote_m2m_updated', () => {
+                this.syncBadgesToDock();
+                if (this._resolveVisibleBrokerKey() === 'fyers') {
+                    const slot = this.slots.get('fyers');
+                    const snap = this.getBrokerSnapshot('fyers');
+                    if (slot && snap) this.patchLiveNumbers('fyers', slot, snap, this.subTabs.fyers || 'positions');
+                }
             });
             if (window.MT5API && typeof window.MT5API.onPositionUpdate === 'function') {
                 window.MT5API.onPositionUpdate((posList) => {

@@ -1,0 +1,1554 @@
+/**
+ * Fyers Read-Only Account & Order/General WebSocket Stream
+ * ---------------------------------------------------------------------------
+ * Official FYERS API v3 integration (Read-Only):
+ *  - Order/General WebSocket: wss://socket.fyers.in/trade/v3
+ *    Browser auth subprotocol per official fyers-web-sdk-v3:
+ *      [encodeURIComponent(btoa(`${appId}:${accessToken}`))]
+ *    Subscribe payload:
+ *      { T: "SUB_ORD", SLIST: ["orders", "trades", "positions", "edis", "pricealerts"], SUB_T: 1 }
+ *  - Read-Only REST Snapshot & Fallback:
+ *    GET /api/v3/profile, /api/v3/funds, /api/v3/holdings,
+ *        /api/v3/positions, /api/v3/orders, /api/v3/tradebook
+ *  - Rate-Limit Protection (FYERS Plans & Limits, updated Oct 2026):
+ *    Standard Plan:
+ *      Data APIs               : 5 req/sec,  50 req/min,   5,000 req/day
+ *      Transaction + User Info : 10 req/sec, 200 req/min, 1,00,000 req/day
+ *      Data WebSocket          : max 100 symbols across connections
+ *    Prime Plan (optional):
+ *      Data / Tx APIs          : 10 req/sec, 500 req/min, 5,00,000 req/day
+ *      Data WebSocket          : max 5,000 symbols
+ *  - STRICTLY READ-ONLY: No order placement, modify, cancel, exit, or convert APIs.
+ */
+(function (global) {
+    'use strict';
+
+    const BASE_API_URL = 'https://api-t1.fyers.in/api/v3';
+    const ORDER_WS_URL = 'wss://socket.fyers.in/trade/v3';
+    const SUB_LIST = ['orders', 'trades', 'positions', 'edis', 'pricealerts'];
+    const RATE_STORAGE_KEY = 'tv_fyers_rate_usage_v1';
+    const PLAN_STORAGE_KEY = 'tv_fyers_plan';
+
+    // Official fyers-web-sdk-v3 key mappers (We, Ke, Je) & status remap ($e)
+    const ORDER_KEY_MAP = {
+        client_id: 'clientId',
+        id: 'id',
+        id_parent: 'parentId',
+        id_exchange: 'exchOrdId',
+        qty: 'qty',
+        qty_remaining: 'remainingQuantity',
+        qty_filled: 'filledQty',
+        price_limit: 'limitPrice',
+        price_stop: 'stopPrice',
+        tradedPrice: 'price_traded',
+        price_traded: 'price_traded',
+        ord_type: 'type',
+        fy_token: 'fyToken',
+        exchange: 'exchange',
+        segment: 'segment',
+        symbol: 'symbol',
+        instrument: 'instrument',
+        oms_msg: 'message',
+        offline_flag: 'offlineOrder',
+        time_oms: 'orderDateTime',
+        validity: 'orderValidity',
+        product_type: 'productType',
+        tran_side: 'side',
+        ord_status: 'status',
+        ord_source: 'source',
+        symbol_exch: 'ex_sym',
+        symbol_desc: 'description',
+        ordertag: 'orderTag'
+    };
+
+    const POSITION_KEY_MAP = {
+        symbol: 'symbol',
+        id: 'id',
+        buy_avg: 'buyAvg',
+        buy_qty: 'buyQty',
+        buy_val: 'buyVal',
+        sell_avg: 'sellAvg',
+        sell_qty: 'sellQty',
+        sell_val: 'sellVal',
+        net_avg: 'netAvg',
+        net_qty: 'netQty',
+        tran_side: 'side',
+        qty: 'qty',
+        product_type: 'productType',
+        pl_realized: 'realized_profit',
+        rbirefrate: 'rbiRefRate',
+        fy_token: 'fyToken',
+        exchange: 'exchange',
+        segment: 'segment',
+        day_buy_qty: 'dayBuyQty',
+        day_sell_qty: 'daySellQty',
+        cf_buy_qty: 'cfBuyQty',
+        cf_sell_qty: 'cfSellQty',
+        qty_multiplier: 'qtyMulti_com',
+        pl_total: 'pl',
+        cross_curr_flag: 'crossCurrency',
+        pl_unrealized: 'unrealized_profit'
+    };
+
+    const TRADE_KEY_MAP = {
+        id_fill: 'tradeNumber',
+        id: 'orderNumber',
+        qty_traded: 'tradedQty',
+        price_traded: 'tradePrice',
+        traded_val: 'tradeValue',
+        product_type: 'productType',
+        client_id: 'clientId',
+        id_exchange: 'exchangeOrderNo',
+        ord_type: 'orderType',
+        tran_side: 'side',
+        symbol: 'symbol',
+        fill_time: 'orderDateTime',
+        fy_token: 'fyToken',
+        exchange: 'exchange',
+        segment: 'segment',
+        ordertag: 'orderTag'
+    };
+
+    const RAW_STATUS_REMAP = {
+        11: 4, 12: 4, 20: 4, 21: 4,
+        22: 6, 23: 6, 24: 6, 25: 6, 26: 6,
+        90: 2, 91: 1, 92: 5, 93: 5, 94: 5,
+        51: 6, 52: 6, 53: 6, 54: 6, 55: 6,
+        61: 6, 62: 6, 63: 6, 64: 6,
+        71: 6, 72: 6, 73: 1
+    };
+
+    const STATUS_LABELS = {
+        1: 'Canceled',
+        2: 'Filled',
+        3: 'Unused',
+        4: 'Transit',
+        5: 'Rejected',
+        6: 'Pending',
+        7: 'Expired'
+    };
+
+    const ORDER_TYPE_LABELS = {
+        1: 'LIMIT',
+        2: 'MARKET',
+        3: 'SL-M',
+        4: 'SL-L'
+    };
+
+    const EXCHANGE_LABELS = {
+        10: 'NSE',
+        11: 'MCX',
+        12: 'BSE'
+    };
+
+    const PLAN_CAPS = {
+        standard: {
+            // Headroom beneath official 5/s, 50/m, 5,000/d Data and 10/s, 200/m, 100,000/d Tx+User
+            data: { perSec: 4, perMin: 42, perDay: 4500, officialSec: 5, officialMin: 50, officialDay: 5000, quotesMaxSyms: 50 },
+            tx: { perSec: 8, perMin: 160, perDay: 95000, officialSec: 10, officialMin: 200, officialDay: 100000 },
+            wsMaxSymbols: 100
+        },
+        prime: {
+            data: { perSec: 9, perMin: 450, perDay: 490000, officialSec: 10, officialMin: 500, officialDay: 500000, quotesMaxSyms: 1000 },
+            tx: { perSec: 9, perMin: 450, perDay: 490000, officialSec: 10, officialMin: 500, officialDay: 500000 },
+            wsMaxSymbols: 5000
+        }
+    };
+
+    function mapSdkKeys(raw, keyMap) {
+        if (!raw || typeof raw !== 'object') return {};
+        const out = { ...raw };
+        for (const [rawKey, mappedKey] of Object.entries(keyMap)) {
+            if (Object.prototype.hasOwnProperty.call(raw, rawKey) && out[mappedKey] === undefined) {
+                out[mappedKey] = raw[rawKey];
+            }
+        }
+        return out;
+    }
+
+    function todayKeyUtc() {
+        try {
+            return new Date().toISOString().slice(0, 10);
+        } catch (_) {
+            return 'today';
+        }
+    }
+
+    function cleanSymKey(sym) {
+        if (!sym) return '';
+        let s = String(sym).trim().toUpperCase();
+        if (s.includes(':')) s = s.split(':').pop();
+        return s;
+    }
+
+    function parseOmsTimestampMs(str) {
+        if (str === null || str === undefined || str === '') return 0;
+        if (typeof str === 'number' && Number.isFinite(str)) {
+            return str > 1e12 ? str : str * 1000;
+        }
+        const s = String(str).trim();
+        if (/^\d+$/.test(s)) {
+            const n = Number(s);
+            return n > 1e12 ? n : n * 1000;
+        }
+        // FYERS OMS timestamp often "28-Jul-2023 11:36:14" (IST)
+        const parsed = Date.parse(s.replace(/-/g, ' ') + ' GMT+0530');
+        if (Number.isFinite(parsed)) return parsed;
+        const iso = Date.parse(s);
+        return Number.isFinite(iso) ? iso : 0;
+    }
+
+    class FyersRateLimiter {
+        constructor() {
+            this.windows = {
+                data: { sec: [], min: [] },
+                tx: { sec: [], min: [] }
+            };
+            this.backoffUntil = { data: 0, tx: 0 };
+            this.consecutive429 = { data: 0, tx: 0 };
+            this.daily = this._loadDaily();
+        }
+
+        getPlan() {
+            try {
+                const raw = String(localStorage.getItem(PLAN_STORAGE_KEY) || 'standard').toLowerCase();
+                return raw === 'prime' ? 'prime' : 'standard';
+            } catch (_) {
+                return 'standard';
+            }
+        }
+
+        setPlan(plan) {
+            const next = String(plan || '').toLowerCase() === 'prime' ? 'prime' : 'standard';
+            try { localStorage.setItem(PLAN_STORAGE_KEY, next); } catch (_) {}
+            return next;
+        }
+
+        getCaps() {
+            return PLAN_CAPS[this.getPlan()] || PLAN_CAPS.standard;
+        }
+
+        _loadDaily() {
+            const day = todayKeyUtc();
+            try {
+                const raw = localStorage.getItem(RATE_STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.day === day) {
+                        return {
+                            day,
+                            data: Number(parsed.data || 0),
+                            tx: Number(parsed.tx || 0)
+                        };
+                    }
+                }
+            } catch (_) {}
+            return { day, data: 0, tx: 0 };
+        }
+
+        _saveDaily() {
+            try {
+                localStorage.setItem(RATE_STORAGE_KEY, JSON.stringify(this.daily));
+            } catch (_) {}
+        }
+
+        _prune(cat, now) {
+            if (this.daily.day !== todayKeyUtc()) {
+                this.daily = { day: todayKeyUtc(), data: 0, tx: 0 };
+                this._saveDaily();
+            }
+            const w = this.windows[cat] || this.windows.tx;
+            const secCutoff = now - 1000;
+            const minCutoff = now - 60000;
+            w.sec = w.sec.filter((t) => t > secCutoff);
+            w.min = w.min.filter((t) => t > minCutoff);
+            return w;
+        }
+
+        canAcquire(category = 'tx') {
+            const cat = category === 'data' ? 'data' : 'tx';
+            const now = Date.now();
+            const cap = this.getCaps()[cat];
+            if (now < (this.backoffUntil[cat] || 0)) {
+                return {
+                    allowed: false,
+                    reason: 'backoff',
+                    retryAfterMs: this.backoffUntil[cat] - now
+                };
+            }
+            const w = this._prune(cat, now);
+            if ((this.daily[cat] || 0) >= cap.perDay) {
+                return { allowed: false, reason: 'daily_cap', retryAfterMs: 60000 };
+            }
+            if (w.min.length >= cap.perMin) {
+                const oldest = w.min[0] || now;
+                return { allowed: false, reason: 'minute_cap', retryAfterMs: Math.max(250, oldest + 60050 - now) };
+            }
+            if (w.sec.length >= cap.perSec) {
+                const oldest = w.sec[0] || now;
+                return { allowed: false, reason: 'second_cap', retryAfterMs: Math.max(120, oldest + 1020 - now) };
+            }
+            return { allowed: true, retryAfterMs: 0 };
+        }
+
+        recordRequest(category = 'tx') {
+            const cat = category === 'data' ? 'data' : 'tx';
+            const now = Date.now();
+            const w = this._prune(cat, now);
+            w.sec.push(now);
+            w.min.push(now);
+            this.daily[cat] = Number(this.daily[cat] || 0) + 1;
+            this._saveDaily();
+        }
+
+        triggerBackoff(category = 'tx', headerRetryMs = 0) {
+            const cat = category === 'data' ? 'data' : 'tx';
+            const n = (this.consecutive429[cat] || 0) + 1;
+            this.consecutive429[cat] = n;
+            const expMs = Math.min(120000, 15000 * Math.pow(2, Math.min(3, n - 1)));
+            const waitMs = Math.max(expMs, Number(headerRetryMs || 0));
+            this.backoffUntil[cat] = Date.now() + waitMs;
+            return waitMs;
+        }
+
+        clear429(category = 'tx') {
+            const cat = category === 'data' ? 'data' : 'tx';
+            this.consecutive429[cat] = 0;
+        }
+
+        getStats() {
+            const now = Date.now();
+            const caps = this.getCaps();
+            const wTx = this._prune('tx', now);
+            const wData = this._prune('data', now);
+            return {
+                plan: this.getPlan(),
+                wsMaxSymbols: caps.wsMaxSymbols,
+                tx: {
+                    used1s: wTx.sec.length,
+                    max1s: caps.tx.perSec,
+                    official1s: caps.tx.officialSec,
+                    used1m: wTx.min.length,
+                    max1m: caps.tx.perMin,
+                    official1m: caps.tx.officialMin,
+                    used1d: this.daily.tx,
+                    max1d: caps.tx.perDay,
+                    official1d: caps.tx.officialDay,
+                    backoffRemainingMs: Math.max(0, (this.backoffUntil.tx || 0) - now)
+                },
+                data: {
+                    used1s: wData.sec.length,
+                    max1s: caps.data.perSec,
+                    official1s: caps.data.officialSec,
+                    used1m: wData.min.length,
+                    max1m: caps.data.perMin,
+                    official1m: caps.data.officialMin,
+                    used1d: this.daily.data,
+                    max1d: caps.data.perDay,
+                    official1d: caps.data.officialDay,
+                    backoffRemainingMs: Math.max(0, (this.backoffUntil.data || 0) - now)
+                }
+            };
+        }
+    }
+
+    class FyersAccountStreamEngine {
+        constructor(fyersApi) {
+            this.api = fyersApi;
+            this.rateLimiter = fyersApi._rateLimiter || new FyersRateLimiter();
+            fyersApi._rateLimiter = this.rateLimiter;
+
+            this.state = {
+                accountId: '',
+                fyId: '',
+                profile: null,
+                funds: null,
+                positions: [],
+                orders: [],
+                allOrders: [],
+                trades: [],
+                holdings: [],
+                holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
+                positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
+                lastUpdatedMs: 0,
+                lastRestSyncMs: 0,
+                lastWsMessageMs: 0,
+                dataSource: 'none', // 'ws' | 'rest' | 'none'
+                lastError: ''
+            };
+
+            this.orderWs = null;
+            this.orderWsConnected = false;
+            this.orderWsConnecting = false;
+            this.orderWsToken = '';
+            this.orderWsAccountId = '';
+            this._wsPingTimer = null;
+            this._wsReconnectTimer = null;
+            this._wsReconnectAttempt = 0;
+            this._wsManualClose = false;
+            this._wsFatalAuthError = false;
+
+            this._restFallbackTimer = null;
+            this._fundsDebounceTimer = null;
+            this._snapshotPromise = null;
+            this._inFlightByEndpoint = new Map();
+            this._quoteTickTimer = null;
+            this._lastActiveKey = '';
+
+            this._listeners = new Set();
+        }
+
+        // ------------------ Read-Only Normalizers ------------------
+
+        normalizeProfile(raw) {
+            const d = (raw && raw.data && typeof raw.data === 'object') ? raw.data : raw;
+            if (!d || typeof d !== 'object') return null;
+            return {
+                name: d.name || d.display_name || '',
+                display_name: d.display_name || '',
+                fy_id: d.fy_id || '',
+                email_id: d.email_id || '',
+                mobile_number: d.mobile_number || '',
+                pan: d.pan || '',
+                ddpi_enabled: Boolean(d.ddpi_enabled),
+                mtf_enabled: Boolean(d.mtf_enabled),
+                totp: Boolean(d.totp),
+                pin_change_date: d.pin_change_date || '',
+                pwd_change_date: d.pwd_change_date || ''
+            };
+        }
+
+        normalizeFunds(raw) {
+            const list = Array.isArray(raw && raw.fund_limit) ? raw.fund_limit : (Array.isArray(raw) ? raw : []);
+            const byId = new Map();
+            const items = list.map((row) => {
+                const id = Number(row.id);
+                const equityAmount = Number(row.equityAmount || 0);
+                const commodityAmount = Number(row.commodityAmount || 0);
+                const rec = {
+                    id,
+                    title: String(row.title || `Limit #${id}`),
+                    equityAmount,
+                    commodityAmount,
+                    totalAmount: equityAmount + commodityAmount
+                };
+                if (Number.isFinite(id)) byId.set(id, rec);
+                return rec;
+            });
+            const pick = (id, fallbackTitle) => {
+                const hit = byId.get(id) || items.find((i) => fallbackTitle && i.title.toLowerCase().includes(fallbackTitle));
+                return hit || { id, title: fallbackTitle || '', equityAmount: 0, commodityAmount: 0, totalAmount: 0 };
+            };
+            const totalBalance = pick(1, 'total balance');
+            const utilized = pick(2, 'utilized');
+            const clearBalance = pick(3, 'clear balance');
+            const realizedPnl = pick(4, 'realized');
+            const collaterals = pick(5, 'collateral');
+            const receivables = pick(7, 'receivable');
+            const startOfDay = pick(9, 'start of the day');
+            const available = pick(10, 'available balance');
+
+            return {
+                items,
+                totalBalance: totalBalance.totalAmount,
+                equityTotalBalance: totalBalance.equityAmount,
+                commodityTotalBalance: totalBalance.commodityAmount,
+                utilizedAmount: utilized.totalAmount,
+                equityUtilized: utilized.equityAmount,
+                clearBalance: clearBalance.totalAmount,
+                realizedPnl: realizedPnl.totalAmount,
+                collaterals: collaterals.totalAmount,
+                receivables: receivables.totalAmount,
+                startOfDayLimit: startOfDay.totalAmount,
+                availableBalance: available.totalAmount,
+                equityAvailable: available.equityAmount
+            };
+        }
+
+        normalizePosition(raw, idx = 0) {
+            const p = mapSdkKeys(raw, POSITION_KEY_MAP);
+            const netQty = Number(p.netQty !== undefined ? p.netQty : (p.qty !== undefined ? p.qty : 0));
+            const rawSide = Number(p.side !== undefined ? p.side : (netQty > 0 ? 1 : (netQty < 0 ? -1 : 0)));
+            const side = netQty !== 0 ? (netQty > 0 ? 1 : -1) : rawSide;
+            const buyAvg = Number(p.buyAvg || 0);
+            const sellAvg = Number(p.sellAvg || 0);
+            const netAvg = Number(p.netAvg || p.avgPrice || (side > 0 ? buyAvg : sellAvg) || buyAvg || sellAvg || 0);
+            const quote = this._lookupCachedLtp(p.symbol);
+            const ltp = Number(quote || p.ltp || netAvg || 0);
+            const realized = Number(p.realized_profit || 0);
+            const qtyMult = Number(p.qtyMulti_com || 1) || 1;
+            const rbiRate = Number(p.rbiRefRate || 1) || 1;
+            let unrealized = Number(p.unrealized_profit);
+            if (!Number.isFinite(unrealized)) {
+                unrealized = netQty !== 0 && ltp > 0 && netAvg > 0
+                    ? (ltp - netAvg) * netQty * qtyMult * rbiRate
+                    : (Number(p.pl || 0) - realized);
+            } else if (quote && netQty !== 0 && netAvg > 0) {
+                unrealized = (ltp - netAvg) * netQty * qtyMult * rbiRate;
+            }
+            const plTotal = netQty === 0
+                ? Number(p.pl !== undefined ? p.pl : realized)
+                : (realized + unrealized);
+            const idStr = String(p.id || `${p.symbol || 'POS'}-${p.productType || 'GEN'}-${idx}`);
+
+            return {
+                id: idStr,
+                ticket: idStr,
+                symbol: String(p.symbol || ''),
+                fyToken: String(p.fyToken || ''),
+                exchange: Number(p.exchange || 0),
+                exchangeName: EXCHANGE_LABELS[Number(p.exchange)] || '',
+                segment: Number(p.segment || 0),
+                productType: String(p.productType || ''),
+                side,
+                type: side > 0 ? 'BUY' : (side < 0 ? 'SELL' : 'FLAT'),
+                netQty,
+                qty: Number(p.qty !== undefined ? p.qty : netQty),
+                lots: Math.abs(netQty),
+                buyQty: Number(p.buyQty || 0),
+                buyAvg,
+                buyVal: Number(p.buyVal || 0),
+                sellQty: Number(p.sellQty || 0),
+                sellAvg,
+                sellVal: Number(p.sellVal || 0),
+                netAvg,
+                avgPrice: netAvg,
+                open_price: netAvg,
+                ltp,
+                current_price: ltp,
+                realized_profit: realized,
+                unrealized_profit: netQty === 0 ? 0 : unrealized,
+                profit: plTotal,
+                pl: plTotal,
+                dayBuyQty: Number(p.dayBuyQty || 0),
+                daySellQty: Number(p.daySellQty || 0),
+                cfBuyQty: Number(p.cfBuyQty || 0),
+                cfSellQty: Number(p.cfSellQty || 0),
+                qtyMulti_com: qtyMult,
+                rbiRefRate: rbiRate,
+                crossCurrency: String(p.crossCurrency || ''),
+                updatedAtMs: Date.now(),
+                updatedTimeMs: Date.now(),
+                readOnly: true
+            };
+        }
+
+        normalizeOrder(raw) {
+            const o = mapSdkKeys(raw, ORDER_KEY_MAP);
+            const rawStatus = Number(o.status || 0);
+            const statusCode = RAW_STATUS_REMAP[rawStatus] || rawStatus;
+            const statusLabel = STATUS_LABELS[statusCode] || (rawStatus ? `Status ${rawStatus}` : 'Unknown');
+            const sideNum = Number(o.side || 0);
+            const typeNum = Number(o.type || 0);
+            const typeLabel = ORDER_TYPE_LABELS[typeNum] || String(o.type || 'ORD').toUpperCase();
+            const sideLabel = sideNum === 1 ? 'BUY' : (sideNum === -1 ? 'SELL' : '');
+            const limitPrice = Number(o.limitPrice || 0);
+            const stopPrice = Number(o.stopPrice || 0);
+            const tradedPrice = Number(o.tradedPrice || o.price_traded || 0);
+            const qty = Number(o.qty || 0);
+            const filledQty = Number(o.filledQty || 0);
+            const remainingQuantity = Number(o.remainingQuantity !== undefined ? o.remainingQuantity : Math.max(0, qty - filledQty));
+            const idStr = String(o.id || '');
+            const orderDateTime = String(o.orderDateTime || '');
+            const updatedAtMs = parseOmsTimestampMs(orderDateTime) || Date.now();
+            const isWorking = statusCode === 4 || statusCode === 6; // Transit or Pending
+
+            return {
+                id: idStr,
+                ticket: idStr,
+                id_fyers: o.id_fyers || '',
+                parentId: o.parentId || '',
+                exchOrdId: String(o.exchOrdId || ''),
+                symbol: String(o.symbol || ''),
+                ex_sym: String(o.ex_sym || ''),
+                description: String(o.description || ''),
+                fyToken: String(o.fyToken || ''),
+                exchange: Number(o.exchange || 0),
+                segment: Number(o.segment || 0),
+                productType: String(o.productType || ''),
+                side: sideNum,
+                typeCode: typeNum,
+                orderType: sideLabel ? `${sideLabel} ${typeLabel}` : typeLabel,
+                type: sideLabel ? `${sideLabel} ${typeLabel}` : typeLabel,
+                typeShort: typeLabel,
+                qty,
+                lots: qty,
+                filledQty,
+                remainingQuantity,
+                limitPrice,
+                stopPrice,
+                tradedPrice,
+                price: limitPrice || stopPrice || tradedPrice || 0,
+                open_price: limitPrice || stopPrice || tradedPrice || 0,
+                statusCode,
+                status: statusLabel,
+                isWorking,
+                offlineOrder: Boolean(o.offlineOrder),
+                orderValidity: String(o.orderValidity || 'DAY'),
+                orderDateTime,
+                orderTag: String(o.orderTag || ''),
+                message: String(o.message || ''),
+                source: String(o.source || ''),
+                pan: String(o.pan || ''),
+                updatedAtMs,
+                updatedTimeMs: updatedAtMs,
+                readOnly: true
+            };
+        }
+
+        normalizeTrade(raw) {
+            const t = mapSdkKeys(raw, TRADE_KEY_MAP);
+            const sideNum = Number(t.side || 0);
+            const typeNum = Number(t.orderType || 0);
+            const orderDateTime = String(t.orderDateTime || '');
+            const updatedAtMs = parseOmsTimestampMs(orderDateTime) || Date.now();
+            return {
+                id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
+                tradeNumber: String(t.tradeNumber || ''),
+                orderNumber: String(t.orderNumber || ''),
+                exchangeOrderNo: String(t.exchangeOrderNo || ''),
+                symbol: String(t.symbol || ''),
+                fyToken: String(t.fyToken || ''),
+                exchange: Number(t.exchange || 0),
+                segment: Number(t.segment || 0),
+                productType: String(t.productType || ''),
+                side: sideNum,
+                type: sideNum === 1 ? 'BUY' : (sideNum === -1 ? 'SELL' : 'TRADE'),
+                orderTypeCode: typeNum,
+                orderType: ORDER_TYPE_LABELS[typeNum] || String(t.orderType || ''),
+                tradedQty: Number(t.tradedQty || 0),
+                lots: Number(t.tradedQty || 0),
+                tradePrice: Number(t.tradePrice || 0),
+                tradeValue: Number(t.tradeValue || (Number(t.tradedQty || 0) * Number(t.tradePrice || 0))),
+                orderDateTime,
+                orderTag: String(t.orderTag || ''),
+                updatedAtMs,
+                updatedTimeMs: updatedAtMs,
+                readOnly: true
+            };
+        }
+
+        normalizeHolding(raw) {
+            const h = raw || {};
+            const qty = Number(h.quantity || 0);
+            const costPrice = Number(h.costPrice || 0);
+            const quote = this._lookupCachedLtp(h.symbol);
+            const ltp = Number(quote || h.ltp || costPrice || 0);
+            const marketVal = qty > 0 && ltp > 0 ? qty * ltp : Number(h.marketVal || 0);
+            const pl = (quote && qty > 0 && costPrice > 0)
+                ? (ltp - costPrice) * qty
+                : Number(h.pl !== undefined ? h.pl : (marketVal - qty * costPrice));
+            const costTotal = qty * costPrice;
+            const pnlPercent = costTotal > 0 ? (pl / costTotal) * 100 : 0;
+
+            return {
+                id: String(h.id !== undefined ? h.id : (h.symbol || '')),
+                symbol: String(h.symbol || ''),
+                holdingType: String(h.holdingType || ''),
+                quantity: qty,
+                remainingQuantity: Number(h.remainingQuantity !== undefined ? h.remainingQuantity : qty),
+                t1Quantity: Number(h.remainingPledgeQuantity || h.t1Quantity || 0),
+                collateralQuantity: Number(h.collateralQuantity || 0),
+                costPrice,
+                ltp,
+                marketVal,
+                pl,
+                pnlPercent,
+                isin: String(h.isin || ''),
+                fyToken: String(h.fyToken || ''),
+                exchange: Number(h.exchange || 0),
+                segment: Number(h.segment || 0),
+                readOnly: true
+            };
+        }
+
+        _lookupCachedLtp(symbol) {
+            if (!symbol || !this.api || !this.api._quotesCache) return 0;
+            const hit = this.api._quotesCache.get(symbol) || this.api._quotesCache.get(cleanSymKey(symbol));
+            const val = hit && hit.data && Number(hit.data.lp || hit.data.ltp || hit.data.price || hit.data.last || hit.data.close || 0);
+            return Number.isFinite(val) && val > 0 ? val : 0;
+        }
+
+        // ------------------ Read-Only REST Client ------------------
+
+        hasApiAccessToken(acc = null) {
+            const target = acc || (this.api && typeof this.api.getActiveAccount === 'function' ? this.api.getActiveAccount() : null);
+            if (!target) return Boolean(this.api && this.api.token && this.api.token.includes(':'));
+            const raw = String(target.apiAccessToken || '');
+            const hasToken = Boolean(raw.trim()) || Boolean(this.api && this.api.token && this.api.token.includes(':'));
+            if (!hasToken) return false;
+            if (typeof this.api.isAccountExpired === 'function' && this.api.isAccountExpired(target)) return false;
+            return true;
+        }
+
+        async _apiGet(endpoint, opts = {}) {
+            const category = opts.category || 'tx';
+            if (!this.api || !this.api.token || !this.api.token.includes(':')) {
+                return { s: 'error', code: -15, message: 'FYERS API access token required (WebUI token alone cannot call v3 REST/WS)' };
+            }
+
+            if (this._inFlightByEndpoint.has(endpoint) && !opts.bypassDedup) {
+                return await this._inFlightByEndpoint.get(endpoint);
+            }
+
+            const gate = this.rateLimiter.canAcquire(category);
+            if (!gate.allowed) {
+                return {
+                    s: 'error',
+                    code: -429,
+                    rateLimited: true,
+                    retryAfterMs: gate.retryAfterMs,
+                    message: `Rate limit protection (${gate.reason}) — retry in ${Math.ceil(gate.retryAfterMs / 1000)}s`
+                };
+            }
+
+            const execOnce = async () => {
+                this.rateLimiter.recordRequest(category);
+                const res = await fetch(`${BASE_API_URL}${endpoint}`, {
+                    method: 'GET',
+                    headers: { 'Authorization': this.api.token }
+                });
+                let data = null;
+                try { data = await res.json(); } catch (_) {}
+
+                const isRateLimit = (res && res.status === 429) || (data && (Number(data.code) === -429 || String(data.message || '').toLowerCase().includes('rate limit')));
+                if (isRateLimit) {
+                    const hRetryMs = Number(res.headers.get('X-Retry-After-Ms') || 0) || (Number(res.headers.get('Retry-After') || 0) * 1000);
+                    const waitMs = this.rateLimiter.triggerBackoff(category, hRetryMs);
+                    this.state.lastError = `Rate limit hit (429). Paused ${Math.ceil(waitMs / 1000)}s.`;
+                    return { s: 'error', code: -429, rateLimited: true, retryAfterMs: waitMs, message: this.state.lastError };
+                }
+
+                this.rateLimiter.clear429(category);
+                return { res, data };
+            };
+
+            const promise = (async () => {
+                try {
+                    let outcome = await execOnce();
+                    if (outcome.rateLimited) return outcome;
+
+                    const { res, data } = outcome;
+                    const msgLower = String((data && data.message) || '').toLowerCase();
+                    const isAuthErr = (res && res.status === 401) || (data && data.s === 'error' && (Number(data.code) === -15 || Number(data.code) === -16 || msgLower.includes('token') || msgLower.includes('authenticate')));
+                    if (isAuthErr) {
+                        const active = this.api.getActiveAccount();
+                        if (active && active.webuiRefreshToken && typeof this.api.isRefreshExpired === 'function' && !this.api.isRefreshExpired(active)) {
+                            const refreshed = await this.api.refreshAccountToken(active.id, false);
+                            if (refreshed && refreshed.success && this.api.token) {
+                                outcome = await execOnce();
+                                if (outcome.rateLimited) return outcome;
+                                return outcome.data || { s: 'error', message: 'Empty response after refresh' };
+                            }
+                        }
+                        if (typeof this.api.markActiveAccountExpired === 'function') {
+                            this.api.markActiveAccountExpired('Token Expired');
+                        }
+                        return data || { s: 'error', code: -15, message: 'Session token expired' };
+                    }
+
+                    return data || { s: 'error', code: res ? res.status : -1, message: 'Invalid JSON response' };
+                } catch (err) {
+                    return { s: 'error', code: -1, message: err && err.message ? err.message : 'Network error' };
+                } finally {
+                    this._inFlightByEndpoint.delete(endpoint);
+                }
+            })();
+
+            this._inFlightByEndpoint.set(endpoint, promise);
+            return await promise;
+        }
+
+        async fetchProfile() {
+            const data = await this._apiGet('/profile');
+            if (data && data.s === 'ok' && data.data) {
+                this.state.profile = this.normalizeProfile(data.data);
+                this._emit('fyers_profile_updated', { profile: this.state.profile });
+            }
+            return data;
+        }
+
+        async fetchFunds() {
+            const data = await this._apiGet('/funds');
+            if (data && data.s === 'ok' && Array.isArray(data.fund_limit)) {
+                this.state.funds = this.normalizeFunds(data);
+                this.state.lastUpdatedMs = Date.now();
+                this._emit('fyers_funds_updated', { funds: this.state.funds });
+            }
+            return data;
+        }
+
+        async fetchPositions() {
+            const data = await this._apiGet('/positions');
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.netPositions) ? data.netPositions : [];
+                this.state.positions = rawList.map((p, i) => this.normalizePosition(p, i));
+                this.state.positionsOverall = data.overall || {
+                    count_total: this.state.positions.length,
+                    count_open: this.state.positions.filter((p) => p.netQty !== 0).length,
+                    pl_total: this.state.positions.reduce((s, p) => s + p.pl, 0),
+                    pl_realized: this.state.positions.reduce((s, p) => s + p.realized_profit, 0),
+                    pl_unrealized: this.state.positions.reduce((s, p) => s + p.unrealized_profit, 0)
+                };
+                this.state.lastUpdatedMs = Date.now();
+                this._syncDataWsSubscriptions();
+                this._emit('fyers_positions_updated', { positions: this.state.positions, overall: this.state.positionsOverall });
+            }
+            return data;
+        }
+
+        async fetchOrders() {
+            const data = await this._apiGet('/orders');
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.orderBook) ? data.orderBook : [];
+                const norm = rawList.map((o) => this.normalizeOrder(o));
+                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                this.state.allOrders = norm;
+                this.state.orders = norm.filter((o) => o.isWorking);
+                this.state.lastUpdatedMs = Date.now();
+                this._syncDataWsSubscriptions();
+                this._emit('fyers_orders_updated', { orders: this.state.orders, allOrders: this.state.allOrders });
+            }
+            return data;
+        }
+
+        async fetchTradebook() {
+            const data = await this._apiGet('/tradebook');
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.tradeBook) ? data.tradeBook : [];
+                const norm = rawList.map((t) => this.normalizeTrade(t));
+                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                this.state.trades = norm;
+                this.state.lastUpdatedMs = Date.now();
+                this._emit('fyers_trades_updated', { trades: this.state.trades });
+            }
+            return data;
+        }
+
+        async fetchHoldings() {
+            const data = await this._apiGet('/holdings');
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.holdings) ? data.holdings : [];
+                this.state.holdings = rawList.map((h) => this.normalizeHolding(h));
+                this.state.holdingsOverall = data.overall || {
+                    count_total: this.state.holdings.length,
+                    total_investment: this.state.holdings.reduce((s, h) => s + (h.quantity * h.costPrice), 0),
+                    total_current_value: this.state.holdings.reduce((s, h) => s + h.marketVal, 0),
+                    total_pl: this.state.holdings.reduce((s, h) => s + h.pl, 0),
+                    pnl_perc: 0
+                };
+                this.state.lastUpdatedMs = Date.now();
+                this._syncDataWsSubscriptions();
+                this._emit('fyers_holdings_updated', { holdings: this.state.holdings, overall: this.state.holdingsOverall });
+            }
+            return data;
+        }
+
+        async refreshAccountSnapshot(opts = {}) {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active)) {
+                this.state.lastError = active ? 'API token missing/expired — connect API v3 token for live account view' : '';
+                return { success: false, error: this.state.lastError };
+            }
+
+            const now = Date.now();
+            const minCooldown = opts.force ? 1200 : 12000;
+            if (!opts.force && this.state.lastRestSyncMs && (now - this.state.lastRestSyncMs) < minCooldown) {
+                return { success: true, cached: true };
+            }
+            if (this._snapshotPromise) return await this._snapshotPromise;
+
+            this._snapshotPromise = (async () => {
+                try {
+                    const calls = [
+                        this.fetchFunds(),
+                        this.fetchPositions(),
+                        this.fetchOrders(),
+                        this.fetchTradebook(),
+                        this.fetchHoldings()
+                    ];
+                    if (opts.includeProfile || !this.state.profile) {
+                        calls.push(this.fetchProfile());
+                    }
+                    const results = await Promise.all(calls);
+                    const rateLimited = results.find((r) => r && r.rateLimited);
+                    if (rateLimited) {
+                        this.state.lastError = rateLimited.message;
+                        return { success: false, rateLimited: true, error: rateLimited.message };
+                    }
+                    const firstOk = results.some((r) => r && r.s === 'ok');
+                    if (firstOk) {
+                        this.state.lastError = '';
+                        this.state.lastRestSyncMs = Date.now();
+                        this.state.lastUpdatedMs = Date.now();
+                        if (!this.orderWsConnected) this.state.dataSource = 'rest';
+                        this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
+                    } else {
+                        const firstErr = results.find((r) => r && r.message);
+                        this.state.lastError = (firstErr && firstErr.message) || 'Failed to load FYERS account data';
+                    }
+                    return { success: firstOk, error: this.state.lastError };
+                } finally {
+                    this._snapshotPromise = null;
+                }
+            })();
+
+            return await this._snapshotPromise;
+        }
+
+        // ------------------ Order/General WebSocket ------------------
+
+        connectOrderWebSocket(force = false) {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active) || !this.api.token || !this.api.token.includes(':')) {
+                this.disconnectOrderWebSocket({ silent: true });
+                return false;
+            }
+            if (this._wsFatalAuthError && !force && this.orderWsToken === this.api.token) {
+                return false;
+            }
+
+            const sameToken = this.orderWsToken === this.api.token && this.orderWsAccountId === String(active.id || active.fyId || '');
+            if (!force && sameToken && this.orderWs && (this.orderWs.readyState === WebSocket.OPEN || this.orderWs.readyState === WebSocket.CONNECTING)) {
+                return true;
+            }
+
+            this.disconnectOrderWebSocket({ manual: false, silent: true });
+            this._wsManualClose = false;
+            this._wsFatalAuthError = false;
+            this.orderWsToken = this.api.token;
+            this.orderWsAccountId = String(active.id || active.fyId || '');
+            this.orderWsConnecting = true;
+
+            let subprotocol = '';
+            try {
+                subprotocol = encodeURIComponent(btoa(this.api.token));
+            } catch (err) {
+                this.state.lastError = 'Invalid authorization header encoding for FYERS WebSocket';
+                this.orderWsConnecting = false;
+                return false;
+            }
+
+            try {
+                const ws = new WebSocket(ORDER_WS_URL, [subprotocol]);
+                this.orderWs = ws;
+                ws.binaryType = 'arraybuffer';
+
+                ws.addEventListener('open', () => {
+                    if (this.orderWs !== ws) return;
+                    this.orderWsConnecting = false;
+                    this.orderWsConnected = true;
+                    this._wsReconnectAttempt = 0;
+                    this.state.dataSource = 'ws';
+                    this.state.lastError = '';
+                    this._stopRestFallback();
+
+                    try {
+                        ws.send(JSON.stringify({ T: 'SUB_ORD', SLIST: SUB_LIST, SUB_T: 1 }));
+                    } catch (_) {}
+
+                    this._startWsPing(ws);
+                    this._emit('fyers_order_ws_status', { connected: true, dataSource: 'ws' });
+                });
+
+                ws.addEventListener('message', (ev) => {
+                    if (this.orderWs !== ws) return;
+                    this._handleWsMessage(ev.data);
+                });
+
+                ws.addEventListener('error', () => {
+                    if (this.orderWs !== ws) return;
+                    this.orderWsConnecting = false;
+                });
+
+                ws.addEventListener('close', () => {
+                    if (this.orderWs !== ws) return;
+                    this._stopWsPing();
+                    const wasConnected = this.orderWsConnected;
+                    this.orderWsConnected = false;
+                    this.orderWsConnecting = false;
+                    if (wasConnected || this.state.dataSource === 'ws') {
+                        this.state.dataSource = this.state.lastRestSyncMs ? 'rest' : 'none';
+                    }
+                    this._emit('fyers_order_ws_status', { connected: false, dataSource: this.state.dataSource });
+                    if (!this._wsManualClose && !this._wsFatalAuthError && this.hasApiAccessToken()) {
+                        this._scheduleWsReconnect();
+                        this._syncRestFallbackState();
+                    }
+                });
+
+                return true;
+            } catch (err) {
+                this.orderWsConnecting = false;
+                this.orderWsConnected = false;
+                this.state.lastError = err && err.message ? err.message : 'WebSocket open failed';
+                this._syncRestFallbackState();
+                return false;
+            }
+        }
+
+        disconnectOrderWebSocket(opts = {}) {
+            this._wsManualClose = opts.manual !== false;
+            if (this._wsReconnectTimer) {
+                clearTimeout(this._wsReconnectTimer);
+                this._wsReconnectTimer = null;
+            }
+            this._stopWsPing();
+            const ws = this.orderWs;
+            this.orderWs = null;
+            this.orderWsConnected = false;
+            this.orderWsConnecting = false;
+            if (ws) {
+                try { ws.close(); } catch (_) {}
+            }
+            if (!opts.silent) {
+                this._emit('fyers_order_ws_status', { connected: false, dataSource: this.state.dataSource });
+            }
+        }
+
+        _startWsPing(ws) {
+            this._stopWsPing();
+            this._wsPingTimer = setInterval(() => {
+                if (this.orderWs === ws && ws.readyState === WebSocket.OPEN) {
+                    try { ws.send('ping'); } catch (_) {}
+                }
+            }, 10000);
+        }
+
+        _stopWsPing() {
+            if (this._wsPingTimer) {
+                clearInterval(this._wsPingTimer);
+                this._wsPingTimer = null;
+            }
+        }
+
+        _scheduleWsReconnect() {
+            if (this._wsReconnectTimer || this._wsManualClose || this._wsFatalAuthError) return;
+            const delays = [3000, 6000, 12000, 25000, 45000];
+            const idx = Math.min(delays.length - 1, this._wsReconnectAttempt);
+            this._wsReconnectAttempt++;
+            this._wsReconnectTimer = setTimeout(() => {
+                this._wsReconnectTimer = null;
+                if (!this._wsManualClose && this.hasApiAccessToken()) {
+                    this.connectOrderWebSocket(true);
+                }
+            }, delays[idx]);
+        }
+
+        _handleWsMessage(rawData) {
+            if (rawData === 'pong') return;
+            let text = rawData;
+            if (rawData instanceof ArrayBuffer) {
+                try {
+                    text = new TextDecoder().decode(new Uint8Array(rawData));
+                } catch (_) {
+                    return;
+                }
+            }
+            if (text === 'pong' || typeof text !== 'string') return;
+
+            let msg = null;
+            try {
+                msg = JSON.parse(text);
+            } catch (_) {
+                return;
+            }
+            if (!msg || typeof msg !== 'object') return;
+
+            const now = Date.now();
+            this.state.lastWsMessageMs = now;
+            this.state.lastUpdatedMs = now;
+            this.state.dataSource = 'ws';
+
+            if (msg.s === 'error' && (Number(msg.code) === -16 || Number(msg.code) === -15 || /authenticate|token/i.test(String(msg.message || '')))) {
+                this.state.lastError = String(msg.message || 'WebSocket auth error');
+                this._wsFatalAuthError = true;
+                this.disconnectOrderWebSocket({ manual: false });
+                return;
+            }
+
+            if (msg.orders && typeof msg.orders === 'object') {
+                const ord = this.normalizeOrder(msg.orders);
+                if (ord.id) {
+                    const idx = this.state.allOrders.findIndex((x) => x.id === ord.id);
+                    if (idx >= 0) this.state.allOrders[idx] = { ...this.state.allOrders[idx], ...ord };
+                    else this.state.allOrders.unshift(ord);
+                    this.state.allOrders.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                    this.state.orders = this.state.allOrders.filter((o) => o.isWorking);
+                    this._syncDataWsSubscriptions();
+                    this._emit('fyers_orders_updated', { orders: this.state.orders, allOrders: this.state.allOrders, delta: ord });
+                    if (ord.statusCode === 2) this._scheduleDebouncedFundsRefresh();
+                }
+            }
+
+            if (msg.positions && typeof msg.positions === 'object') {
+                const pos = this.normalizePosition(msg.positions);
+                const matchFn = (x) => (pos.id && x.id === pos.id) || (x.symbol === pos.symbol && x.productType === pos.productType);
+                const idx = this.state.positions.findIndex(matchFn);
+                if (idx >= 0) this.state.positions[idx] = { ...this.state.positions[idx], ...pos };
+                else this.state.positions.unshift(pos);
+                this._recomputePositionsOverall();
+                this._syncDataWsSubscriptions();
+                this._emit('fyers_positions_updated', { positions: this.state.positions, overall: this.state.positionsOverall, delta: pos });
+            }
+
+            if (msg.trades && typeof msg.trades === 'object') {
+                const trd = this.normalizeTrade(msg.trades);
+                if (trd.id) {
+                    const idx = this.state.trades.findIndex((x) => x.id === trd.id);
+                    if (idx >= 0) this.state.trades[idx] = { ...this.state.trades[idx], ...trd };
+                    else this.state.trades.unshift(trd);
+                    this.state.trades.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                    this._emit('fyers_trades_updated', { trades: this.state.trades, delta: trd });
+                    this._scheduleDebouncedFundsRefresh();
+                }
+            }
+
+            if (msg.edis || msg.pricealerts) {
+                this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
+            }
+        }
+
+        _recomputePositionsOverall() {
+            this.state.positionsOverall = {
+                count_total: this.state.positions.length,
+                count_open: this.state.positions.filter((p) => Number(p.netQty || 0) !== 0).length,
+                pl_total: this.state.positions.reduce((s, p) => s + Number(p.pl || 0), 0),
+                pl_realized: this.state.positions.reduce((s, p) => s + Number(p.realized_profit || 0), 0),
+                pl_unrealized: this.state.positions.reduce((s, p) => s + Number(p.unrealized_profit || 0), 0)
+            };
+        }
+
+        _scheduleDebouncedFundsRefresh() {
+            if (this._fundsDebounceTimer) return;
+            this._fundsDebounceTimer = setTimeout(() => {
+                this._fundsDebounceTimer = null;
+                if (this.hasApiAccessToken()) {
+                    this.fetchFunds().catch(() => {});
+                }
+            }, 3000);
+        }
+
+        _syncDataWsSubscriptions() {
+            if (!this.api || typeof this.api.subscribeWsSymbol !== 'function') return;
+            const caps = this.rateLimiter.getCaps();
+            const subSet = this.api.subscribedHsmSymbols || this.api.wsSubscribedSymbols;
+            const currentCount = subSet ? subSet.size : 0;
+            let budget = Math.max(0, caps.wsMaxSymbols - currentCount);
+            if (budget <= 0) return;
+
+            const wanted = new Set();
+            for (const p of this.state.positions) {
+                if (p.symbol && p.netQty !== 0) wanted.add(p.symbol);
+            }
+            for (const o of this.state.orders) {
+                if (o.symbol) wanted.add(o.symbol);
+            }
+            for (const h of this.state.holdings) {
+                if (h.symbol && h.quantity > 0) wanted.add(h.symbol);
+            }
+
+            for (const sym of wanted) {
+                if (subSet && (subSet.has(sym) || subSet.has(sym.replace('NSE:', '')))) continue;
+                if (budget <= 0) break;
+                try {
+                    this.api.subscribeWsSymbol(sym);
+                    budget--;
+                } catch (_) {}
+            }
+        }
+
+        _onLiveMarketTick(tick) {
+            if (!tick || !tick.symbol) return;
+            const lp = Number(tick.ltp || tick.close || 0);
+            if (!(lp > 0)) return;
+            const tickKey = cleanSymKey(tick.symbol);
+            let changed = false;
+
+            for (const p of this.state.positions) {
+                if (cleanSymKey(p.symbol) !== tickKey && p.symbol !== tick.symbol) continue;
+                p.ltp = lp;
+                p.current_price = lp;
+                if (p.netQty !== 0 && p.netAvg > 0) {
+                    const mult = Number(p.qtyMulti_com || 1) || 1;
+                    const rbi = Number(p.rbiRefRate || 1) || 1;
+                    p.unrealized_profit = (lp - p.netAvg) * p.netQty * mult * rbi;
+                    p.pl = Number(p.realized_profit || 0) + p.unrealized_profit;
+                    p.profit = p.pl;
+                }
+                changed = true;
+            }
+            for (const h of this.state.holdings) {
+                if (cleanSymKey(h.symbol) !== tickKey && h.symbol !== tick.symbol) continue;
+                h.ltp = lp;
+                if (h.quantity > 0) {
+                    h.marketVal = h.quantity * lp;
+                    const costTot = h.quantity * h.costPrice;
+                    if (h.costPrice > 0) {
+                        h.pl = (lp - h.costPrice) * h.quantity;
+                        h.pnlPercent = costTot > 0 ? (h.pl / costTot) * 100 : 0;
+                    }
+                }
+                changed = true;
+            }
+
+            if (changed) {
+                this._recomputePositionsOverall();
+                this.state.holdingsOverall = {
+                    count_total: this.state.holdings.length,
+                    total_investment: this.state.holdings.reduce((s, h) => s + (h.quantity * h.costPrice), 0),
+                    total_current_value: this.state.holdings.reduce((s, h) => s + h.marketVal, 0),
+                    total_pl: this.state.holdings.reduce((s, h) => s + h.pl, 0),
+                    pnl_perc: 0
+                };
+                if (!this._quoteTickTimer) {
+                    this._quoteTickTimer = setTimeout(() => {
+                        this._quoteTickTimer = null;
+                        this._emit('fyers_quote_m2m_updated', this.getReadOnlySnapshot());
+                    }, 220);
+                }
+            }
+        }
+
+        // ------------------ Rate-Limited Fallback Poll ------------------
+
+        _syncRestFallbackState() {
+            const dock = global.TVBottomDock;
+            const panelVisible = Boolean(dock && dock.isOpen && dock.activeTabId === 'fyers');
+            const shouldPoll = Boolean(
+                this.hasApiAccessToken() &&
+                !this.orderWsConnected &&
+                !this.orderWsConnecting &&
+                panelVisible
+            );
+            if (!shouldPoll) {
+                this._stopRestFallback();
+                return;
+            }
+            if (this._restFallbackTimer) return;
+            this._restFallbackTimer = setInterval(() => {
+                if (this.orderWsConnected || !this.hasApiAccessToken()) {
+                    this._stopRestFallback();
+                    return;
+                }
+                const d = global.TVBottomDock;
+                if (!d || !d.isOpen || d.activeTabId !== 'fyers') {
+                    this._stopRestFallback();
+                    return;
+                }
+                this.refreshAccountSnapshot({ force: false, reason: 'ws_down_fallback' }).catch(() => {});
+            }, 22000);
+        }
+
+        _stopRestFallback() {
+            if (this._restFallbackTimer) {
+                clearInterval(this._restFallbackTimer);
+                this._restFallbackTimer = null;
+            }
+        }
+
+        // ------------------ Account Lifecycle ------------------
+
+        onActiveAccountChanged(opts = {}) {
+            const active = this.api.getActiveAccount();
+            const nextKey = active ? `${active.id || active.fyId || ''}|${this.api.token || ''}` : '';
+            const changed = nextKey !== this._lastActiveKey;
+            this._lastActiveKey = nextKey;
+
+            if (changed) {
+                this._wsFatalAuthError = false;
+                this.state = {
+                    accountId: active ? String(active.id || active.fyId || '') : '',
+                    fyId: active ? String(active.fyId || active.fy_id || '') : '',
+                    profile: null,
+                    funds: null,
+                    positions: [],
+                    orders: [],
+                    allOrders: [],
+                    trades: [],
+                    holdings: [],
+                    holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
+                    positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
+                    lastUpdatedMs: 0,
+                    lastRestSyncMs: 0,
+                    lastWsMessageMs: 0,
+                    dataSource: 'none',
+                    lastError: ''
+                };
+            }
+
+            if (active && this.hasApiAccessToken(active)) {
+                if (!this.orderWsConnected && !this.orderWsConnecting) {
+                    this.connectOrderWebSocket(true);
+                }
+                if (changed || !this.state.lastRestSyncMs || opts.force) {
+                    this.refreshAccountSnapshot({ force: Boolean(opts.force), includeProfile: true, reason: 'account_init' }).catch(() => {});
+                }
+                this._syncRestFallbackState();
+            } else {
+                this.disconnectOrderWebSocket({ manual: true });
+                this._stopRestFallback();
+                this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
+            }
+        }
+
+        getReadOnlySnapshot() {
+            const active = this.api.getActiveAccount();
+            const funds = this.state.funds || {};
+            const balance = Number(funds.totalBalance || funds.clearBalance || 0);
+            const unrealizedPnl = Number(this.state.positionsOverall.pl_unrealized || 0);
+            const realizedPnl = Number(funds.realizedPnl || this.state.positionsOverall.pl_realized || 0);
+            const margin = Number(funds.utilizedAmount || 0);
+            const freeMargin = Number(funds.availableBalance || 0);
+            const collaterals = Number(funds.collaterals || 0);
+            const equity = balance + unrealizedPnl;
+            return {
+                readOnly: true,
+                connected: Boolean(active && !this.api.isAccountExpired(active)),
+                hasApiToken: this.hasApiAccessToken(active),
+                accountId: this.state.accountId || (active ? String(active.id || active.fyId || '') : ''),
+                fyId: this.state.fyId || (active ? String(active.fyId || active.fy_id || '') : ''),
+                profile: this.state.profile,
+                funds: this.state.funds,
+                positions: this.state.positions,
+                positionsOverall: this.state.positionsOverall,
+                orders: this.state.orders,
+                allOrders: this.state.allOrders,
+                trades: this.state.trades,
+                holdings: this.state.holdings,
+                holdingsOverall: this.state.holdingsOverall,
+                balance,
+                equity,
+                unrealizedPnl,
+                realizedPnl,
+                margin,
+                freeMargin,
+                collaterals,
+                marginPct: margin > 0 ? (equity / margin) * 100 : 100,
+                currency: 'INR',
+                currencySym: '₹',
+                orderWsConnected: this.orderWsConnected,
+                orderWsConnecting: this.orderWsConnecting,
+                dataSource: this.state.dataSource,
+                lastUpdatedMs: this.state.lastUpdatedMs,
+                lastRestSyncMs: this.state.lastRestSyncMs,
+                lastWsMessageMs: this.state.lastWsMessageMs,
+                lastError: this.state.lastError,
+                rateLimitStats: this.rateLimiter.getStats()
+            };
+        }
+
+        getReadOnlyAccountSummary() {
+            const s = this.getReadOnlySnapshot();
+            const active = this.api.getActiveAccount();
+            if (!active) return null;
+            return {
+                connected: s.connected,
+                readOnly: true,
+                brokerName: 'Fyers',
+                accountLogin: s.fyId,
+                appId: active.appId || active.app_id || '',
+                balance: s.balance,
+                equity: s.equity,
+                floatingPnl: s.unrealizedPnl,
+                realizedPnl: s.realizedPnl,
+                usedMargin: s.margin,
+                freeMargin: s.freeMargin,
+                collaterals: s.collaterals,
+                currency: 'INR',
+                orderWsConnected: s.orderWsConnected,
+                dataSource: s.dataSource
+            };
+        }
+
+        _emit(name, detail) {
+            if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+                global.dispatchEvent(new global.CustomEvent(name, { detail }));
+            }
+            this._listeners.forEach((cb) => {
+                try { cb(detail, name); } catch (_) {}
+            });
+        }
+
+        bind() {
+            // Enforce FYERS 100-symbol Data WS cap & 5/s + 50/min Data REST quota without bloating fyers_api.js (<head>)
+            if (typeof this.api.subscribeWsSymbol === 'function' && !this.api._fyersWsCapPatched) {
+                this.api._fyersWsCapPatched = true;
+                const origSub = this.api.subscribeWsSymbol.bind(this.api);
+                this.api.subscribeWsSymbol = async (symbol) => {
+                    const maxSyms = this.rateLimiter.getCaps().wsMaxSymbols || 100;
+                    const subSet = this.api.subscribedHsmSymbols;
+                    if (subSet && subSet.size >= maxSyms) {
+                        const clean = cleanSymKey(symbol);
+                        const hsmGuess = this.api.symbolToHsm ? this.api.symbolToHsm.get(symbol) : '';
+                        if (!subSet.has(symbol) && (!hsmGuess || !subSet.has(hsmGuess)) && !subSet.has(clean)) {
+                            console.warn(`[FyersWS] Symbol cap (${maxSyms}) reached on ${this.rateLimiter.getPlan()} plan; skipped ${symbol}`);
+                            return;
+                        }
+                    }
+                    return await origSub(symbol);
+                };
+            }
+            if (typeof this.api.fetchQuotes === 'function' && !this.api._fyersQuotesRlPatched) {
+                this.api._fyersQuotesRlPatched = true;
+                const origFetchQuotes = this.api.fetchQuotes.bind(this.api);
+                this.api.fetchQuotes = async (symbols) => {
+                    const gate = this.rateLimiter.canAcquire('data');
+                    if (!gate.allowed) {
+                        const resMap = {};
+                        const symList = Array.isArray(symbols) ? symbols : [symbols];
+                        for (const s of symList) {
+                            const hit = this.api._quotesCache && (this.api._quotesCache.get(s) || this.api._quotesCache.get(cleanSymKey(s)));
+                            if (hit && hit.data) resMap[s] = hit.data;
+                        }
+                        return resMap;
+                    }
+                    const prevReqAt = Number(this.api._lastQuotesRequestTime || 0);
+                    const prevBackoff = Number(this.api._rateLimitBackoffUntil || 0);
+                    const res = await origFetchQuotes(symbols);
+                    if (Number(this.api._lastQuotesRequestTime || 0) > prevReqAt) {
+                        this.rateLimiter.recordRequest('data');
+                    }
+                    if (Number(this.api._rateLimitBackoffUntil || 0) > prevBackoff) {
+                        const rem = Number(this.api._rateLimitBackoffUntil) - Date.now();
+                        this.rateLimiter.triggerBackoff('data', rem);
+                    }
+                    return res;
+                };
+            }
+
+            // Mirror live HSM Data WebSocket ticks for instant holdings/position M2M between WS packets
+            if (typeof this.api._dispatchLiveTick === 'function' && !this.api._fyersStreamPatched) {
+                this.api._fyersStreamPatched = true;
+                const origDispatch = this.api._dispatchLiveTick.bind(this.api);
+                this.api._dispatchLiveTick = (tick) => {
+                    origDispatch(tick);
+                    try { this._onLiveMarketTick(tick); } catch (_) {}
+                };
+            }
+
+            ['fyers_connection_status', 'fyers_accounts_updated', 'fyers_token_refreshed'].forEach((ev) => {
+                global.addEventListener(ev, () => this.onActiveAccountChanged({ force: ev === 'fyers_token_refreshed' }));
+            });
+
+            global.addEventListener('tv_dock_tab_changed', () => this._syncRestFallbackState());
+            global.addEventListener('tv_dock_toggled', () => this._syncRestFallbackState());
+
+            // Expose Read-Only helpers on window.FyersAPI (NO execution methods!)
+            Object.assign(this.api, {
+                accountStream: this,
+                connectOrderWebSocket: (force) => this.connectOrderWebSocket(force),
+                disconnectOrderWebSocket: (opts) => this.disconnectOrderWebSocket(opts),
+                isOrderWsConnected: () => Boolean(this.orderWsConnected),
+                refreshAccountSnapshot: (opts) => this.refreshAccountSnapshot(opts),
+                fetchProfile: () => this.fetchProfile(),
+                fetchFunds: () => this.fetchFunds(),
+                fetchPositions: () => this.fetchPositions(),
+                fetchOrders: () => this.fetchOrders(),
+                fetchTradebook: () => this.fetchTradebook(),
+                fetchHoldings: () => this.fetchHoldings(),
+                getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
+                getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
+                getRateLimitStats: () => this.rateLimiter.getStats(),
+                getRatePlan: () => this.rateLimiter.getPlan(),
+                setRatePlan: (plan) => {
+                    const p = this.rateLimiter.setPlan(plan);
+                    this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
+                    return p;
+                },
+                onAccountStreamUpdate: (cb) => {
+                    if (typeof cb === 'function') this._listeners.add(cb);
+                }
+            });
+
+            // Upgrade TradingEngine 'fyers' adapter (strictly Read-Only) with 0 <head> bloat
+            if (global.TradingEngine && typeof global.TradingEngine.registerBroker === 'function') {
+                const roErr = {
+                    success: false,
+                    readOnly: true,
+                    error: 'FYERS is in Read-Only mode (order execution disabled until static IP bridge is active).'
+                };
+                global.TradingEngine.registerBroker('fyers', {
+                    name: 'Fyers',
+                    readOnly: true,
+                    isReady: () => Boolean(this.api && this.api.getActiveAccount()),
+                    isConnected: () => {
+                        if (!this.api) return false;
+                        const acc = this.api.getActiveAccount();
+                        return Boolean(acc && !this.api.isAccountExpired(acc));
+                    },
+                    getActiveAccount: () => (this.api ? this.api.getActiveAccount() : null),
+                    getAccountSummary: () => this.getReadOnlyAccountSummary(),
+                    getPositions: async () => (this.getReadOnlySnapshot().positions || []),
+                    getOrders: async () => (this.getReadOnlySnapshot().orders || []),
+                    getHistory: async () => (this.getReadOnlySnapshot().trades || []),
+                    cancelOrder: async () => ({ ...roErr }),
+                    placeOrder: async () => ({ ...roErr }),
+                    modifyPosition: async () => ({ ...roErr }),
+                    closePosition: async () => ({ ...roErr }),
+                    moveBreakEven: async () => ({ ...roErr }),
+                    closePartial: async () => ({ ...roErr }),
+                    subscribeQuotes: (sym) => {
+                        if (this.api && typeof this.api.subscribeWsSymbol === 'function' && sym) {
+                            this.api.subscribeWsSymbol(sym);
+                        }
+                    },
+                    onPositionUpdate: (cb) => {
+                        if (typeof cb !== 'function') return;
+                        this._listeners.add((_d, evName) => {
+                            if (evName === 'fyers_positions_updated' || evName === 'fyers_account_snapshot_updated' || evName === 'fyers_quote_m2m_updated') {
+                                if (global.TradingEngine.getActiveBrokerKey() === 'fyers') {
+                                    cb(this.getReadOnlySnapshot().positions || []);
+                                }
+                            }
+                        });
+                    }
+                });
+
+                ['fyers_positions_updated', 'fyers_orders_updated', 'fyers_account_snapshot_updated'].forEach((ev) => {
+                    global.addEventListener(ev, () => {
+                        if (global.TradingEngine && global.TradingEngine.getActiveBrokerKey() === 'fyers') {
+                            global.TradingEngine.notifyPositionListeners(this.getReadOnlySnapshot().positions || []);
+                        }
+                    });
+                });
+            }
+
+            // Enforce Read-Only block on TradeUI interaction flows for FYERS without bloating <head>
+            const patchUiReadOnly = () => {
+                const ui = global.TradeUIInstance;
+                if (ui && typeof ui._getTradeAvailability === 'function' && !ui._fyersReadOnlyPatched) {
+                    ui._fyersReadOnlyPatched = true;
+                    const origAvail = ui._getTradeAvailability.bind(ui);
+                    ui._getTradeAvailability = (symbol) => {
+                        const res = origAvail(symbol);
+                        const activeKey = global.TradingEngine ? global.TradingEngine.getActiveBrokerKey(symbol) : '';
+                        if (activeKey === 'fyers' && res && res.enabled) {
+                            return {
+                                enabled: false,
+                                reasonCode: 'read_only',
+                                reason: 'FYERS is in Read-Only mode — view-only live account, positions, orders & trades (execution disabled until static IP bridge).'
+                            };
+                        }
+                        return res;
+                    };
+                }
+            };
+            patchUiReadOnly();
+            setTimeout(patchUiReadOnly, 500);
+
+            this.onActiveAccountChanged();
+        }
+    }
+
+    function initWhenReady() {
+        if (!global.FyersAPI) return;
+        if (global.FyersAPI.accountStream) return;
+        const engine = new FyersAccountStreamEngine(global.FyersAPI);
+        engine.bind();
+        global.FyersRateLimiterClass = FyersRateLimiter;
+        global.FyersAccountStreamEngine = FyersAccountStreamEngine;
+    }
+
+    initWhenReady();
+})(window);
