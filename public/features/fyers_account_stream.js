@@ -833,8 +833,12 @@
             const typeNum = Number(t.orderType || 0);
             const orderDateTime = String(t.orderDateTime || '');
             const updatedAtMs = parseOmsTimestampMs(orderDateTime) || Date.now();
+            const qty = Number(t.tradedQty || 0);
+            const price = Number(t.tradePrice || 0);
             return {
                 id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
+                ticket: String(t.tradeNumber || t.orderNumber || ''),
+                order: String(t.orderNumber || ''),
                 tradeNumber: String(t.tradeNumber || ''),
                 orderNumber: String(t.orderNumber || ''),
                 exchangeOrderNo: String(t.exchangeOrderNo || ''),
@@ -847,14 +851,21 @@
                 type: sideNum === 1 ? 'BUY' : (sideNum === -1 ? 'SELL' : 'TRADE'),
                 orderTypeCode: typeNum,
                 orderType: ORDER_TYPE_LABELS[typeNum] || String(t.orderType || ''),
-                tradedQty: Number(t.tradedQty || 0),
-                lots: Number(t.tradedQty || 0),
-                tradePrice: Number(t.tradePrice || 0),
-                tradeValue: Number(t.tradeValue || (Number(t.tradedQty || 0) * Number(t.tradePrice || 0))),
+                tradedQty: qty,
+                lots: qty,
+                volume: qty,
+                tradePrice: price,
+                price,
+                open_price: 0,
+                close_price: price,
+                tradeValue: Number(t.tradeValue || (qty * price)),
                 orderDateTime,
                 orderTag: String(t.orderTag || ''),
+                time: updatedAtMs,
+                closeTime: updatedAtMs,
                 updatedAtMs,
                 updatedTimeMs: updatedAtMs,
+                isExecutionFill: true,
                 readOnly: true
             };
         }
@@ -905,6 +916,7 @@
             return {
                 id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
                 ticket: String(t.tradeNumber || t.orderNumber || ''),
+                order: String(t.orderNumber || ''),
                 tradeNumber: String(t.tradeNumber || ''),
                 orderNumber: String(t.orderNumber || ''),
                 exchangeOrderNo: String(t.exchangeOrderNo || ''),
@@ -916,9 +928,11 @@
                 side: sideNum,
                 type: sideLabel,
                 lots: qty,
+                volume: qty,
                 tradedQty: qty,
                 tradePrice: price,
-                open_price: price,
+                price,
+                open_price: 0,
                 close_price: price,
                 tradeValue: value,
                 orderDateTime: typeof rawDt === 'number' ? new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : String(rawDt || ''),
@@ -926,6 +940,7 @@
                 closeTime: ms,
                 updatedAtMs: ms,
                 updatedTimeMs: ms,
+                isExecutionFill: true,
                 is_symbol_active: t.is_symbol_active !== false,
                 readOnly: true
             };
@@ -1213,7 +1228,7 @@
                     historyOrders: this.state.historyOrders,
                     historyMeta: { ...this.state.historyMeta }
                 });
-            } else if (data && data.message) {
+            } else if (data && data.message && !(opts.merge && data.rateLimited)) {
                 this.state.historyMeta.error = String(data.message);
             }
             return data;
@@ -1247,7 +1262,7 @@
                     historyOrders: this.state.historyOrders,
                     historyMeta: { ...this.state.historyMeta }
                 });
-            } else if (data && data.message) {
+            } else if (data && data.message && !(opts.merge && data.rateLimited)) {
                 this.state.historyMeta.error = String(data.message);
             }
             return data;
@@ -1323,12 +1338,18 @@
                         let complete = true;
                         while (page <= (alreadyComplete ? 3 : maxPages)) {
                             if (this._getCacheKey() !== accountKey) { complete = false; break; }
-                            const res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
+                            let res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
+                            if (res && res.rateLimited) {
+                                const waitMs = Math.min(2500, Math.max(1050, Number(res.retryAfterMs || 1100)));
+                                await new Promise((r) => setTimeout(r, waitMs));
+                                if (this._getCacheKey() !== accountKey) { complete = false; break; }
+                                res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
+                            }
                             if (!res || res.s !== 'ok') { complete = false; break; }
                             const len = Array.isArray(res.data) ? res.data.length : 0;
                             if (len < pageSize) break;
                             page++;
-                            await new Promise((r) => setTimeout(r, 220));
+                            await new Promise((r) => setTimeout(r, 320));
                         }
                         return complete;
                     };
@@ -1819,7 +1840,7 @@
                     this._eagerHistoryTimer = setTimeout(() => {
                         this._eagerHistoryTimer = null;
                         this.syncAllHistoricalReports().catch(() => {});
-                    }, 350);
+                    }, 1100);
                 }
             } else {
                 this.disconnectOrderWebSocket({ manual: true });

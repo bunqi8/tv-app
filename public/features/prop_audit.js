@@ -183,12 +183,13 @@
      * Pairs MT5 raw IN/OUT/INOUT deals (including partial entries & partial exits) by position_id,
      * with FIFO symbol fallback for legacy cached deals lacking position_id.
      */
-    function buildPairedTradeHistory(deals, openPositions = []) {
+    function buildPairedTradeHistory(deals, openPositions = [], opts = {}) {
         if (!Array.isArray(deals) || !deals.length) return [];
 
         const ledgerRows = [];
         const prePairedRows = [];
         const rawTradeDeals = [];
+        const includeOpenLots = Boolean(opts && opts.includeOpenLots);
 
         for (const d of deals) {
             if (!d) continue;
@@ -216,8 +217,10 @@
                 });
                 continue;
             }
-            // Already paired (e.g. PaperTrading records)
-            if (Number(d.open_price) > 0 && (Number(d.close_price) > 0 || Number(d.price) > 0) && !d.entry) {
+            // Already paired (e.g. PaperTrading records) — never match single-price execution fills
+            const hasDistinctPairedPrices = Number(d.open_price) > 0 && Number(d.close_price || d.price) > 0 && Number(d.open_price) !== Number(d.close_price || d.price);
+            const hasDistinctPairedTimes = Number(d.openTime) > 0 && Number(d.closeTime) > 0 && Number(d.openTime) !== Number(d.closeTime);
+            if (!d.entry && !d.isExecutionFill && (d.isPrePaired || hasDistinctPairedPrices || hasDistinctPairedTimes)) {
                 const openT = Number(d.openTime || d.time || 0);
                 const closeT = Number(d.closeTime || d.time || 0);
                 prePairedRows.push({
@@ -270,8 +273,10 @@
                 posGroups.get(k).push(d);
             } else {
                 const sym = String(d.symbol || 'UNKNOWN').toUpperCase();
-                if (!legacyBySymbol.has(sym)) legacyBySymbol.set(sym, []);
-                legacyBySymbol.get(sym).push(d);
+                const prod = String(d.productType || d.product_type || '').trim().toUpperCase();
+                const gKey = prod ? `${sym}::${prod}` : sym;
+                if (!legacyBySymbol.has(gKey)) legacyBySymbol.set(gKey, []);
+                legacyBySymbol.get(gKey).push(d);
             }
         }
 
@@ -467,29 +472,39 @@
             processGroupDeals(grpDeals, pid);
         }
 
-        // Legacy FIFO fallback when deals lack position_id
+        // Legacy FIFO fallback when deals lack position_id (supports MT5 legacy deals & exchange fills like FYERS)
         for (const [, symDeals] of legacyBySymbol.entries()) {
             const openBuyLots = [];
             const openSellLots = [];
             for (const d of symDeals) {
                 const en = String(d.entry || '').toUpperCase();
                 const side = String(d.type || 'BUY').toUpperCase();
-                const vol = Number(d.volume || d.lots || 0);
-                const px = Number(d.price || 0);
+                const vol = Number(d.volume ?? d.lots ?? d.tradedQty ?? 0);
+                const px = Number(d.price ?? d.tradePrice ?? d.close_price ?? 0);
                 const prof = Number(d.profit || 0);
                 const swp = Number(d.swap || 0);
                 const comFee = Number(d.commission || 0) + Number(d.fee || 0);
-                const tMs = Number(d.time || 0);
-                const looksLikeExit = en === 'OUT' || en === 'OUT_BY' || (en !== 'IN' && (Math.abs(prof) > 1e-6 || Math.abs(swp) > 1e-6));
+                const tMs = Number(d.time || d.closeTime || d.updatedAtMs || 0);
+                const prodType = String(d.productType || d.product_type || '');
 
-                if (!looksLikeExit && (en === 'IN' || side === 'BUY' || side === 'SELL')) {
+                if (en === 'IN') {
                     const q = side === 'BUY' ? openBuyLots : openSellLots;
-                    q.push({ deal: d, rem: vol, origVol: vol, price: px, commLeft: comFee, swapLeft: swp, time: tMs });
+                    q.push({ deal: d, side, rem: vol, origVol: vol, price: px, commLeft: comFee, swapLeft: swp, time: tMs, productType: prodType });
                     continue;
                 }
 
-                // Exit deal opposes stored entry direction
-                const queue = side === 'SELL' ? openBuyLots : openSellLots;
+                // Determine opposing FIFO queue if closing an existing position, OR opening new side when queue is empty
+                const oppQueue = side === 'SELL' ? openBuyLots : (side === 'BUY' ? openSellLots : []);
+                const hasExplicitExitTag = en === 'OUT' || en === 'OUT_BY' || en === 'INOUT';
+                const hasExplicitPnl = Math.abs(prof) > 1e-6 || Math.abs(swp) > 1e-6;
+                const shouldCloseOpposite = hasExplicitExitTag || hasExplicitPnl || (!en && oppQueue.length > 0);
+
+                if (!shouldCloseOpposite) {
+                    const q = side === 'SELL' ? openSellLots : openBuyLots;
+                    q.push({ deal: d, side, rem: vol, origVol: vol, price: px, commLeft: comFee, swapLeft: swp, time: tMs, productType: prodType });
+                    continue;
+                }
+
                 let remExit = vol;
                 let weightedOpenSum = 0;
                 let matchedTotal = 0;
@@ -499,11 +514,12 @@
                 let scaledCount = 0;
                 let anyPartialEntry = false;
                 const usedIns = [];
+                const openedSide = side === 'SELL' ? 'BUY' : 'SELL';
 
-                while (remExit > 1e-8 && queue.length > 0) {
-                    const head = queue[0];
+                while (remExit > 1e-8 && oppQueue.length > 0) {
+                    const head = oppQueue[0];
                     const take = Math.min(remExit, head.rem);
-                    const headRatio = take / head.rem;
+                    const headRatio = head.rem > 0 ? (take / head.rem) : 0;
                     weightedOpenSum += take * head.price;
                     matchedTotal += take;
                     allocCf += head.commLeft * headRatio;
@@ -516,46 +532,102 @@
                     head.rem = roundLots(head.rem - take);
                     remExit = roundLots(remExit - take);
                     if (head.rem > 1e-6) anyPartialEntry = true;
-                    if (head.rem <= 1e-8) queue.shift();
+                    if (head.rem <= 1e-8) oppQueue.shift();
                 }
 
-                const avgOpen = matchedTotal > 1e-8 ? (weightedOpenSum / matchedTotal) : 0;
-                const net = prof + swp + comFee + allocCf + allocSwp;
-                let fTp = 0;
-                let fSl = 0;
-                for (const lg of [...usedIns, d]) {
-                    const lt = extractDealTpSl(lg);
-                    if (lt.tp > 0) fTp = lt.tp;
-                    if (lt.sl > 0) fSl = lt.sl;
+                if (matchedTotal > 1e-8 || hasExplicitExitTag || hasExplicitPnl) {
+                    const closedLots = matchedTotal > 1e-8 ? matchedTotal : vol;
+                    const avgOpen = matchedTotal > 1e-8 ? (weightedOpenSum / matchedTotal) : 0;
+                    const calcGross = (hasExplicitPnl || avgOpen <= 0 || px <= 0)
+                        ? prof
+                        : (openedSide === 'BUY' ? (px - avgOpen) * closedLots : (avgOpen - px) * closedLots);
+                    const net = calcGross + swp + comFee + allocCf + allocSwp;
+                    let fTp = 0;
+                    let fSl = 0;
+                    for (const lg of [...usedIns, d]) {
+                        const lt = extractDealTpSl(lg);
+                        if (lt.tp > 0) fTp = lt.tp;
+                        if (lt.sl > 0) fSl = lt.sl;
+                    }
+                    pairedTrades.push({
+                        kind: 'trade',
+                        ticket: d.ticket || d.tradeNumber || d.id || '',
+                        order: d.order || d.orderNumber || '',
+                        positionId: Number(d.position_id || d.order || d.ticket || 0) || String(d.ticket || d.tradeNumber || d.orderNumber || ''),
+                        symbol: String(d.symbol || '—'),
+                        productType: prodType,
+                        type: openedSide,
+                        lots: closedLots,
+                        totalPosLots: usedIns.length === 1 ? Number(usedIns[0].volume ?? usedIns[0].lots ?? closedLots) : closedLots,
+                        isPartialExit: anyPartialEntry || (usedIns.length === 1 && roundLots(closedLots) < roundLots(Number(usedIns[0].volume ?? usedIns[0].lots ?? closedLots) - 1e-6)),
+                        isScaledIn: scaledCount > 1,
+                        inCount: scaledCount,
+                        orphanOut: matchedTotal <= 1e-8,
+                        open_price: avgOpen,
+                        close_price: px,
+                        tp: fTp,
+                        sl: fSl,
+                        hitTarget: extractDealHitTarget(d),
+                        reason: Number(d.reason || 0),
+                        gross_profit: Math.round(calcGross * 100) / 100,
+                        swap: Math.round((swp + allocSwp) * 100) / 100,
+                        commission: Math.round((comFee + allocCf) * 100) / 100,
+                        profit: Math.round(net * 100) / 100,
+                        openTime: firstOpen || 0,
+                        closeTime: tMs,
+                        time: tMs,
+                        durationMs: firstOpen && tMs >= firstOpen ? (tMs - firstOpen) : 0,
+                        comment: d.comment || '',
+                        legs: [...usedIns, d],
+                    });
                 }
-                pairedTrades.push({
-                    kind: 'trade',
-                    ticket: d.ticket,
-                    order: d.order,
-                    positionId: Number(d.position_id || d.order || d.ticket || 0),
-                    symbol: String(d.symbol || '—'),
-                    type: side === 'BUY' ? 'SELL' : 'BUY',
-                    lots: vol,
-                    totalPosLots: usedIns.length === 1 ? usedIns[0].volume : vol,
-                    isPartialExit: anyPartialEntry || (usedIns.length === 1 && roundLots(vol) < roundLots(Number(usedIns[0].volume || vol) - 1e-6)),
-                    isScaledIn: scaledCount > 1,
-                    open_price: avgOpen,
-                    close_price: px,
-                    tp: fTp,
-                    sl: fSl,
-                    hitTarget: extractDealHitTarget(d),
-                    reason: Number(d.reason || 0),
-                    gross_profit: Math.round(prof * 100) / 100,
-                    swap: Math.round((swp + allocSwp) * 100) / 100,
-                    commission: Math.round((comFee + allocCf) * 100) / 100,
-                    profit: Math.round(net * 100) / 100,
-                    openTime: firstOpen || 0,
-                    closeTime: tMs,
-                    time: tMs,
-                    durationMs: firstOpen && tMs >= firstOpen ? (tMs - firstOpen) : 0,
-                    comment: d.comment || '',
-                    legs: [...usedIns, d],
-                });
+
+                // If reversed / excess size remained (e.g. net short after flat long in FYERS), open remaining on opposite queue
+                if (!en && remExit > 1e-8) {
+                    const q = side === 'SELL' ? openSellLots : openBuyLots;
+                    q.push({ deal: d, side, rem: remExit, origVol: remExit, price: px, commLeft: 0, swapLeft: 0, time: tMs, productType: prodType });
+                }
+            }
+
+            if (includeOpenLots) {
+                const pushLeftover = (queue) => {
+                    for (const h of queue) {
+                        if (!(h.rem > 1e-8)) continue;
+                        const ld = h.deal || {};
+                        pairedTrades.push({
+                            kind: 'trade',
+                            isOpenInventory: true,
+                            ticket: ld.ticket || ld.tradeNumber || ld.id || '',
+                            order: ld.order || ld.orderNumber || '',
+                            positionId: String(ld.ticket || ld.tradeNumber || ld.orderNumber || ''),
+                            symbol: String(ld.symbol || '—'),
+                            productType: h.productType || '',
+                            type: h.side,
+                            lots: h.rem,
+                            totalPosLots: h.origVol,
+                            isPartialExit: h.rem < h.origVol - 1e-6,
+                            isScaledIn: false,
+                            open_price: h.price,
+                            close_price: 0,
+                            tp: 0,
+                            sl: 0,
+                            hitTarget: '',
+                            reason: 0,
+                            gross_profit: 0,
+                            swap: Math.round((h.swapLeft || 0) * 100) / 100,
+                            commission: Math.round((h.commLeft || 0) * 100) / 100,
+                            profit: 0,
+                            openTime: h.time || 0,
+                            closeTime: 0,
+                            time: h.time || 0,
+                            durationMs: 0,
+                            comment: ld.comment || '',
+                            legs: [ld],
+                        });
+                    }
+                };
+                pushLeftover(openBuyLots);
+                pushLeftover(openSellLots);
             }
         }
 
