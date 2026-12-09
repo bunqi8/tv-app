@@ -208,24 +208,24 @@
         };
     }
 
-    function renderBarSvg(periodsAsc, selectedKey, sym, theme) {
+    function renderBarSvg(periodsAsc, selectedKey, sym, theme, chartH = 152) {
         if (!periodsAsc.length) {
-            return `<div style="height:150px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">No closed trades in this range</div>`;
+            return `<div style="height:${chartH}px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">No closed trades in this range</div>`;
         }
         const W = 540;
-        const H = 152;
+        const H = chartH;
         const padL = 8;
         const padR = 8;
         const padT = 16;
         const padB = 24;
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
-        const shown = periodsAsc.slice(-36);
+        const shown = periodsAsc.slice(-48);
         const maxAbs = Math.max(1, ...shown.map((b) => Math.abs(b.net)));
         const zeroY = padT + (plotH / 2);
         const slotW = plotW / shown.length;
         const barW = Math.max(4, Math.min(28, slotW * 0.68));
-        const labelStep = Math.max(1, Math.ceil(shown.length / 7));
+        const labelStep = Math.max(1, Math.ceil(shown.length / 8));
 
         const barsSvg = shown.map((b, i) => {
             const x = padL + (i * slotW) + ((slotW - barW) / 2);
@@ -241,8 +241,7 @@
                 ? `<text x="${x + barW / 2}" y="${H - 6}" text-anchor="middle" fill="${theme.muted}" font-size="9">${escHtml(b.shortLabel)}</text>`
                 : '';
             return `
-                <g class="tv-bp-pnl-bar" data-period-key="${escHtml(b.key)}" style="cursor:pointer;">
-                    <title>${escHtml(tip)}</title>
+                <g class="tv-bp-pnl-bar" data-period-key="${escHtml(b.key)}" data-tv-tooltip="${escHtml(tip)}" style="cursor:pointer;">
                     <rect x="${(padL + i * slotW).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH}" fill="transparent"></rect>
                     <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${hPx}" rx="2" fill="${col}" opacity="${op}" ${stroke}></rect>
                     ${lbl}
@@ -251,19 +250,19 @@
         }).join('');
 
         return `
-            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:152px;display:block;overflow:visible;">
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${chartH}px;display:block;overflow:visible;">
                 <line x1="${padL}" y1="${zeroY}" x2="${W - padR}" y2="${zeroY}" stroke="${theme.border}" stroke-dasharray="3,3" stroke-width="1"></line>
                 ${barsSvg}
             </svg>
         `;
     }
 
-    function renderEquitySvg(equityPoints, sym, theme) {
+    function renderEquitySvg(equityPoints, sym, theme, chartH = 152) {
         if (!equityPoints.length) {
-            return `<div style="height:152px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">Equity curve appears after closed trades</div>`;
+            return `<div style="height:${chartH}px;display:flex;align-items:center;justify-content:center;color:${theme.muted};font-size:11.5px;">Equity curve appears after closed trades</div>`;
         }
         const W = 420;
-        const H = 152;
+        const H = chartH;
         const padX = 10;
         const padT = 18;
         const padB = 20;
@@ -284,7 +283,7 @@
         const areaCol = endEq >= 0 ? 'rgba(8,153,129,0.16)' : 'rgba(242,54,69,0.16)';
 
         return `
-            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:152px;display:block;">
+            <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${chartH}px;display:block;">
                 <line x1="${padX}" y1="${zeroY.toFixed(1)}" x2="${W - padX}" y2="${zeroY.toFixed(1)}" stroke="${theme.border}" stroke-dasharray="3,3" stroke-width="1"></line>
                 <polygon points="${areaCoords}" fill="${areaCol}"></polygon>
                 <polyline points="${coords.join(' ')}" fill="none" stroke="${lineCol}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></polyline>
@@ -549,7 +548,7 @@
         `;
     }
 
-    function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle }) {
+    function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle, isFullscreen = false }) {
         const sym = snap ? (snap.currencySym || '₹') : '₹';
         const isFyers = brokerKey === 'fyers';
         const pxDec = isFyers ? 2 : 3;
@@ -559,6 +558,18 @@
         const serverOffSec = (state && state.serverOffSec) || 0;
         const selPeriodKey = (state && state.selectedPeriodKey) || '';
         const inspectTrade = (state && state.inspectedTrade) || null;
+        const chartH = isFullscreen ? 210 : 152;
+        const tblMaxH = isFullscreen ? 340 : 250;
+
+        let skippedOpen = 0;
+        let skippedPrior = 0;
+        let skippedExpFut = 0;
+        for (const r of (rows || [])) {
+            if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
+            if (r.isOpenInventory) skippedOpen++;
+            else if (r.isPriorWindowExit) skippedPrior++;
+            else if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) skippedExpFut++;
+        }
 
         const cleanItems = normalizeRowsForAnalytics(brokerKey, rows);
         const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
@@ -567,48 +578,145 @@
             ? selPeriod.trades
             : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
 
+        // Symbol-wise aggregation (across currently selected period or all filtered)
+        const symMap = new Map();
+        for (const t of shownTrades) {
+            const sName = String(t.symbol || 'UNKNOWN');
+            let b = symMap.get(sName);
+            if (!b) {
+                b = { symbol: sName, count: 0, wins: 0, gross: 0, charges: 0, net: 0 };
+                symMap.set(sName, b);
+            }
+            const net = Number(t.profit || 0);
+            const gross = Number(t.gross_profit != null ? t.gross_profit : net);
+            const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
+            b.count += 1;
+            if (net > 0) b.wins += 1;
+            else if (net === 0 && gross > 0) b.wins += 1;
+            b.gross += gross;
+            b.charges += chg;
+            b.net += net;
+        }
+        const symbolRows = Array.from(symMap.values()).sort((a, b) => b.net - a.net);
+
+        // FYERS Official Statement Reconciliation (from /realised-pnl-history, /charges-history, /ledger-history)
+        let fyersOfficialHtml = '';
+        if (isFyers) {
+            const rs = snap && snap.reportsSummary ? snap.reportsSummary : {};
+            const hm = (snap && snap.historyMeta) || {};
+            const hasOffReal = Boolean(rs.realised);
+            const hasOffChg = Boolean(rs.charges);
+            const hasOffLed = Boolean(rs.ledger);
+            const unreconCount = skippedOpen + skippedPrior + skippedExpFut;
+            const unreconHints = [
+                skippedPrior > 0 ? `${skippedPrior} carry-forward/prior-window` : '',
+                skippedExpFut > 0 ? `${skippedExpFut} expired futures MTM` : '',
+                skippedOpen > 0 ? `${skippedOpen} open inventory` : ''
+            ].filter(Boolean).join(', ');
+
+            if (hasOffReal || hasOffChg || hasOffLed || unreconCount > 0) {
+                const offGross = hasOffReal ? Number(rs.realised.gross_realised_pnl || 0) : null;
+                const offChg = hasOffChg ? Number(rs.charges.grand_total || 0) : (hasOffReal ? Number(rs.realised.total_charges || 0) : null);
+                const offNet = hasOffReal
+                    ? (hasOffChg && offGross !== null ? (offGross - offChg) : Number(rs.realised.net_realised_pnl || 0))
+                    : null;
+                fyersOfficialHtml = `
+                    <div style="border:1px solid ${theme.border};border-radius:8px;padding:9px 12px;background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;">
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                            <strong style="color:${theme.accent};">FYERS Official Statement vs Campaign Tradebook:</strong>
+                            ${offGross !== null ? `<span>Official Gross: <strong style="color:${offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(offGross, sym)}</strong></span>` : ''}
+                            ${offChg !== null ? `<span>Exact Billed Charges: <strong style="color:#f23645;">-${sym}${fmtNum(offChg, 2)}</strong>${hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(rs.charges.total_brokerage, 2)} · Taxes ${sym}${fmtNum(rs.charges.total_taxes_and_charges, 2)})</span>` : ''}</span>` : ''}
+                            ${offNet !== null ? `<span>Official Net P&amp;L: <strong style="color:${offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(offNet, sym)}</strong></span>` : ''}
+                            ${hasOffLed ? `<span>Ledger Closing: <strong>${sym}${fmtNum(rs.ledger.closing_balance, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(rs.ledger.funds_added, 0)} / Out ${sym}${fmtNum(rs.ledger.funds_withdrawn, 0)})</span></span>` : ''}
+                            ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
+                        </div>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            ${(!hasOffReal && !hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
+                            <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
         const pfStr = agg.profitFactor === Infinity ? '∞' : (agg.profitFactor > 0 ? fmtNum(agg.profitFactor, 2) : '0.00');
         const kpiCard = (lbl, val, sub = '', col = theme.text) => `
-            <div style="padding:8px 10px;border-radius:7px;border:1px solid ${theme.border};background:${theme.subBg};min-width:118px;flex:1 1 118px;">
+            <div style="padding:8px 10px;border-radius:7px;border:1px solid ${theme.border};background:${theme.subBg};min-width:124px;flex:1 1 124px;">
                 <div style="font-size:10px;color:${theme.muted};margin-bottom:2px;">${escHtml(lbl)}</div>
-                <div style="font-size:13.5px;font-weight:800;color:${col};font-variant-numeric:tabular-nums;">${escHtml(val)}</div>
+                <div style="font-size:14px;font-weight:800;color:${col};font-variant-numeric:tabular-nums;">${escHtml(val)}</div>
                 ${sub ? `<div style="font-size:10px;color:${theme.muted};margin-top:1px;">${escHtml(sub)}</div>` : ''}
             </div>
         `;
 
+        const symPanelHtml = isFullscreen ? `
+            <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
+                <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;">
+                    <strong style="font-size:11.5px;">Symbol Breakdown (${symbolRows.length})</strong>
+                    <span style="font-size:10px;color:${theme.muted};">Sorted by Net P&amp;L</span>
+                </div>
+                <div style="max-height:${tblMaxH}px;overflow-y:auto;">
+                    <table class="tv-bp-table" style="font-size:11px;">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol</th>
+                            <th style="${thStyle}">Trades</th>
+                            <th style="${thStyle}">Win%</th>
+                            <th style="${thStyle}">Charges</th>
+                            <th style="${thStyle}">Net P&amp;L</th>
+                        </tr></thead>
+                        <tbody>
+                            ${symbolRows.map((sb) => {
+                                const wr = sb.count > 0 ? (sb.wins / sb.count) * 100 : 0;
+                                return `
+                                    <tr class="tv-bp-pnl-sym-row" data-sym="${escHtml(sb.symbol)}" style="cursor:pointer;" data-tv-tooltip="Click to filter History/P&amp;L by ${escHtml(sb.symbol)}">
+                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};"><strong>${escHtml(sb.symbol)}</strong></td>
+                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${sb.count}</td>
+                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};">${fmtNum(wr, 0)}%</td>
+                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(sb.charges, 2)}</td>
+                                        <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${sb.net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(sb.net, sym)}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        ` : '';
+
         return {
             shownTrades,
             html: `
-                <div class="tv-bp-pnl-wrap" style="padding:10px 14px 16px;display:flex;flex-direction:column;gap:12px;">
+                <div class="tv-bp-pnl-wrap" style="padding:10px 14px 18px;display:flex;flex-direction:column;gap:12px;">
+                    ${fyersOfficialHtml}
                     <div style="display:flex;flex-wrap:wrap;gap:8px;">
                         ${kpiCard('Net P&L', fmtSigned(agg.totalNet, sym), `Gross: ${fmtSigned(agg.totalGross, sym)}`, agg.totalNet >= 0 ? '#089981' : '#f23645')}
                         ${kpiCard('Total Charges', `-${sym}${fmtNum(agg.totalCharges, 2)}`, `${agg.totalTrades} closed trades`, '#f23645')}
                         ${kpiCard('Win Rate', `${fmtNum(agg.winRate, 1)}%`, `${agg.winCount}W / ${agg.lossCount}L`, agg.winRate >= 50 ? '#089981' : '#f23645')}
                         ${kpiCard('Profit Factor', pfStr, `Avg ${fmtSigned(agg.avgWin, sym, 0)} / ${fmtSigned(agg.avgLoss, sym, 0)}`, agg.profitFactor >= 1 ? '#089981' : '#f23645')}
                         ${kpiCard('Max Drawdown', agg.maxDd > 0 ? `-${sym}${fmtNum(agg.maxDd, 2)}` : `${sym}0.00`, agg.bestPeriod ? `Best ${agg.bestPeriod.shortLabel}: ${fmtSigned(agg.bestPeriod.net, sym, 0)}` : '', '#f23645')}
+                        ${isFullscreen && symbolRows.length ? kpiCard('Top Winner', symbolRows[0].symbol, fmtSigned(symbolRows[0].net, sym), symbolRows[0].net >= 0 ? '#089981' : '#f23645') : ''}
                     </div>
 
-                    <div style="display:grid;grid-template-columns:minmax(280px,1.35fr) minmax(240px,1fr);gap:10px;">
+                    <div style="display:grid;grid-template-columns:minmax(300px,1.35fr) minmax(260px,1fr);gap:10px;">
                         <div style="border:1px solid ${theme.border};border-radius:8px;padding:10px 12px;background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))}-wise Net P&amp;L (click bar to filter)</strong>
                                 ${selPeriod ? `<button type="button" class="tv-bp-btn tv-bp-pnl-clear-period" style="height:20px;padding:0 7px;font-size:10px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);">Showing: ${escHtml(selPeriod.label)} ✕</button>` : `<span style="font-size:10.5px;color:${theme.muted};">${agg.periodsAsc.length} periods</span>`}
                             </div>
-                            ${renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme)}
+                            ${renderBarSvg(agg.periodsAsc, selPeriodKey, sym, theme, chartH)}
                         </div>
                         <div style="border:1px solid ${theme.border};border-radius:8px;padding:10px 12px;background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
                                 <strong style="font-size:11.5px;">Cumulative Equity Curve (Net)</strong>
                                 <span style="font-size:11px;font-weight:700;color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</span>
                             </div>
-                            ${renderEquitySvg(agg.equityPoints, sym, theme)}
+                            ${renderEquitySvg(agg.equityPoints, sym, theme, chartH)}
                         </div>
                     </div>
 
-                    <div style="display:grid;grid-template-columns:minmax(300px,1fr) minmax(360px,1.55fr);gap:10px;align-items:start;">
+                    <div style="display:grid;grid-template-columns:${isFullscreen ? 'minmax(290px,1fr) minmax(280px,1fr) minmax(380px,1.55fr)' : 'minmax(300px,1fr) minmax(360px,1.55fr)'};gap:10px;align-items:start;">
                         <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;font-weight:700;">${escHtml(gran.charAt(0).toUpperCase() + gran.slice(1))} Summary (${agg.periodsDesc.length})</div>
-                            <div style="max-height:260px;overflow-y:auto;">
+                            <div style="max-height:${tblMaxH}px;overflow-y:auto;">
                                 <table class="tv-bp-table" style="font-size:11px;">
                                     <thead><tr>
                                         <th style="${thStyle}">Period</th>
@@ -638,12 +746,14 @@
                             </div>
                         </div>
 
+                        ${symPanelHtml}
+
                         <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;">
                                 <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
                                 <span style="font-size:10.5px;color:${theme.muted};">Click any trade for full Order &amp; Fee Breakdown</span>
                             </div>
-                            <div style="max-height:260px;overflow-y:auto;">
+                            <div style="max-height:${tblMaxH}px;overflow-y:auto;">
                                 <table class="tv-bp-table" style="font-size:11px;">
                                     <thead><tr>
                                         <th style="${thStyle}">Symbol</th>

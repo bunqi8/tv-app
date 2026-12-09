@@ -2940,6 +2940,7 @@
         };
 
         let activeHost = null;
+        let suppressedHosts = [];
         let hoverTimer = null;
         let touchHoldTimer = null;
         let touchAutoHide = null;
@@ -2954,7 +2955,33 @@
             if (!el || !el.hasAttribute || !el.hasAttribute('data-tv-orig-title')) return;
             const orig = el.getAttribute('data-tv-orig-title');
             el.removeAttribute('data-tv-orig-title');
-            if (orig) el.setAttribute('title', orig);
+            if (orig && !el.hasAttribute('title')) el.setAttribute('title', orig);
+        };
+
+        const suppressTitlesAlongPath = (node) => {
+            let cur = node && node.nodeType === 1 ? node : (node && node.parentElement ? node.parentElement : null);
+            while (cur && cur !== doc.documentElement) {
+                if (cur.hasAttribute && cur.hasAttribute('title')) {
+                    const orig = cur.getAttribute('title');
+                    if (orig) cur.setAttribute('data-tv-orig-title', orig);
+                    cur.removeAttribute('title');
+                    if (!suppressedHosts.includes(cur)) suppressedHosts.push(cur);
+                }
+                cur = cur.parentElement;
+            }
+        };
+
+        const restoreSuppressedTitles = (keepInsideEl = null) => {
+            if (!suppressedHosts.length) return;
+            const remaining = [];
+            for (const el of suppressedHosts) {
+                if (keepInsideEl && el && (el === keepInsideEl || (el.contains && el.contains(keepInsideEl)))) {
+                    remaining.push(el);
+                    continue;
+                }
+                restoreTitle(el);
+            }
+            suppressedHosts = remaining;
         };
 
         const hideTip = () => {
@@ -2964,6 +2991,7 @@
                 restoreTitle(activeHost);
                 activeHost = null;
             }
+            restoreSuppressedTitles(null);
             const tip = doc.getElementById('tv-global-ui-tooltip');
             if (tip) tip.style.display = 'none';
         };
@@ -2986,14 +3014,10 @@
             const msg = String(text || '').trim();
             if (!msg || !targetEl || !targetEl.getBoundingClientRect || !targetEl.isConnected) return;
             const tr = targetEl.getBoundingClientRect();
-            if (!tr || tr.width <= 0 || tr.height <= 0 || tr.width > 360 || tr.height > 90) return;
+            if (!tr || tr.width <= 0 || tr.height <= 0 || tr.width > 760 || tr.height > 140) return;
             if (activeHost && activeHost !== targetEl) restoreTitle(activeHost);
             activeHost = targetEl;
-            if (targetEl.hasAttribute('title')) {
-                const orig = targetEl.getAttribute('title');
-                if (orig) targetEl.setAttribute('data-tv-orig-title', orig);
-                targetEl.removeAttribute('title');
-            }
+            suppressTitlesAlongPath(targetEl);
             const tip = ensureTipEl();
             tip.textContent = msg;
             tip.style.visibility = 'hidden';
@@ -3008,14 +3032,18 @@
 
         const isAllowedTipControl = (el) => {
             if (!el || el.nodeType !== 1) return false;
-            const tag = el.tagName;
-            if (tag === 'IFRAME' || tag === 'CANVAS' || tag === 'BODY' || tag === 'HTML') return false;
+            const tag = String(el.tagName || '').toUpperCase();
+            if (tag === 'IFRAME' || tag === 'CANVAS' || tag === 'BODY' || tag === 'HTML' || tag === 'TABLE' || tag === 'TBODY' || tag === 'SVG') return false;
             if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return true;
             const role = el.getAttribute && el.getAttribute('role');
             if (role === 'button' || role === 'tab' || role === 'switch' || role === 'menuitem') return true;
             if (el.hasAttribute && (el.hasAttribute('data-tooltip') || el.hasAttribute('data-tv-tooltip'))) return true;
+            if (el.closest && el.closest('#tv-bottom-dock, .tv-bp-wrap, .tv-bp-pnl-wrap, #tv-order-confirm-wrap, .tv-confirm-card-ui, #tv-unified-order-pill, #tv-hist-clear-overlay')) {
+                const tr = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                if (tr && tr.width > 0 && tr.height > 0 && tr.width <= 760 && tr.height <= 140) return true;
+            }
             const cls = typeof el.className === 'string' ? el.className : '';
-            if (/status-dot|tv-bp-btn|tv-dock-qjump|tv-dock-tab|tv-legend-|badge|pill/i.test(cls)) return true;
+            if (/status-dot|tv-bp-btn|tv-bp-kpi|tv-dock-qjump|tv-dock-tab|tv-dock-win-btn|tv-legend-|badge|pill/i.test(cls)) return true;
             return false;
         };
 
@@ -3044,31 +3072,38 @@
 
         doc.addEventListener('pointerover', (e) => {
             if (!e || e.pointerType === 'touch') return;
+            // Suppress ALL ancestor native OS title attributes immediately so double tooltips can never appear
+            suppressTitlesAlongPath(e.target);
             const el = findTipOwner(e.target);
-            if (!el) return;
+            if (!el) {
+                clearHoverTimer();
+                if (activeHost && !activeHost.contains(e.target)) {
+                    activeHost = null;
+                    const tip = doc.getElementById('tv-global-ui-tooltip');
+                    if (tip) tip.style.display = 'none';
+                }
+                return;
+            }
             // Let TradingView's own toolbar buttons use their native common-tooltip (CSS wraps & observer clamps it)
             if (doc !== document && el.hasAttribute('data-tooltip') && !el.hasAttribute('title') && !el.hasAttribute('data-tv-orig-title')) {
                 return;
             }
             const txt = readTipText(el);
             if (!txt) return;
-            // Temporarily suppress native OS tooltip on controlled buttons while hover timer waits
-            if (el.hasAttribute('title')) {
-                const orig = el.getAttribute('title');
-                if (orig) el.setAttribute('data-tv-orig-title', orig);
-                el.removeAttribute('title');
-            }
+            if (activeHost === el) return;
             clearHoverTimer();
             activeHost = el;
             hoverTimer = setTimeout(() => {
                 hoverTimer = null;
                 if (activeHost === el) showTipFor(el, txt);
-            }, 380);
+            }, 340);
         }, true);
 
         doc.addEventListener('pointerout', (e) => {
+            const rel = e && e.relatedTarget;
+            if (suppressedHosts.length) restoreSuppressedTitles(rel);
             if (!activeHost) return;
-            if (!e || (e.relatedTarget && activeHost.contains(e.relatedTarget))) return;
+            if (rel && (rel === activeHost || activeHost.contains(rel))) return;
             if (e.target === activeHost || activeHost.contains(e.target)) hideTip();
         }, true);
 

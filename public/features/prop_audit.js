@@ -249,8 +249,8 @@
                 let gross = 0;
                 if (statusKind === 'closed') {
                     gross = c.sellVal - c.buyVal;
-                } else if (isExpiredContract && isOption && c.netQty > 1e-8) {
-                    // Long option expired worthless (0 settlement): loss = net cash outflow (buyVal - sellVal)
+                } else if (isExpiredContract && isOption && Math.abs(c.netQty) > 1e-8) {
+                    // Expired option (0 settlement): long loses net buyVal, short keeps net sellVal
                     gross = c.sellVal - c.buyVal;
                 }
 
@@ -286,7 +286,7 @@
                     }
                 }
 
-                const hasProfit = statusKind === 'closed' || (isExpiredContract && isOption && c.netQty > 1e-8);
+                const hasProfit = statusKind === 'closed' || (isExpiredContract && isOption && Math.abs(c.netQty) > 1e-8);
                 const netProfit = hasProfit ? Math.round((gross - totalFee) * 100) / 100 : 0;
                 const openT = Number(firstLeg.time || firstLeg.updatedAtMs || 0);
                 const lastT = Number(lastLeg.time || lastLeg.updatedAtMs || 0);
@@ -323,7 +323,7 @@
                     hasReversalFlip: c.hasFlippedSide,
                     hasSplitReversal: Boolean(c.hasSplitReversal),
                     open_price: avgOpen,
-                    close_price: statusKind === 'closed' ? avgClose : (isExpiredContract && isOption && c.netQty > 1e-8 ? 0 : (exitQty > 1e-8 ? avgClose : 0)),
+                    close_price: statusKind === 'closed' ? avgClose : (isExpiredContract && isOption && Math.abs(c.netQty) > 1e-8 ? 0 : (exitQty > 1e-8 ? avgClose : 0)),
                     tp: 0,
                     sl: 0,
                     hitTarget: '',

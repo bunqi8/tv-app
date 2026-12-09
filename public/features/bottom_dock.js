@@ -1070,6 +1070,9 @@
                 canDetach: true,
                 icon: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>`,
                 mount: (slot) => {
+                    if (window.TVBrokerPanel && typeof window.TVBrokerPanel.restorePnlAutoFullscreenIfNeeded === 'function') {
+                        window.TVBrokerPanel.restorePnlAutoFullscreenIfNeeded('strategy');
+                    }
                     const st = window.StrategyTesterUI;
                     if (!st || !st.container) return;
                     if (st.isDetached) {
@@ -1597,6 +1600,9 @@
             this.activeTabId = targetId;
             this.isOpen = true;
             if (!wasSame) {
+                if (typeof tab.beforeOpen === 'function') {
+                    try { tab.beforeOpen(this); } catch (_) {}
+                }
                 this.applyTheme();
                 this.renderTabs(false);
                 this.mountTab(targetId);
@@ -1641,15 +1647,25 @@
             }
         }
 
-        toggleFullscreen() {
-            if (!this.isOpen) this.isOpen = true;
-            this.isFullscreen = !this.isFullscreen;
+        setFullscreen(flag, opts = {}) {
+            const next = Boolean(flag);
+            if (!this.isOpen && next) this.isOpen = true;
+            if (this.isFullscreen === next) return false;
+            this.isFullscreen = next;
             if (this.root) {
                 this.root.classList.toggle('dock-fullscreen', this.isFullscreen);
             }
-            this.mountTab(this.activeTabId);
+            if (!opts.skipMount) this.mountTab(this.activeTabId);
             this.updateWindowButtons();
             this.syncLayout();
+            return true;
+        }
+
+        toggleFullscreen() {
+            if (window.TVBrokerPanel && '_pnlPreFullscreen' in window.TVBrokerPanel) {
+                window.TVBrokerPanel._pnlPreFullscreen = null;
+            }
+            return this.setFullscreen(!this.isFullscreen);
         }
 
         detachActiveTab() {

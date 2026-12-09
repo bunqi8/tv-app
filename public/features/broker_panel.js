@@ -153,6 +153,8 @@
             this.pnlSelectedPeriodKey = '';
             this.pnlInspectedTrade = null;
             this._pnlShownTrades = [];
+            this._pnlPreFullscreen = null;
+            this.fyersLedgerTxFilter = 'all';
             this.historyTzMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_hist_tz')) || 'ist';
             this._autoHistRequested = new Set();
             this._histChartHighlightIds = [];
@@ -959,6 +961,40 @@
             document.head.appendChild(style);
         }
 
+        syncPnlAutoFullscreen(brokerKey, activeSub) {
+            const dock = window.TVBottomDock;
+            if (!dock || typeof dock.setFullscreen !== 'function') return;
+            if (!dock.isOpen) {
+                this._pnlPreFullscreen = null;
+                return;
+            }
+            if (activeSub === 'pnl') {
+                if (this._pnlPreFullscreen === null) {
+                    this._pnlPreFullscreen = Boolean(dock.isFullscreen);
+                }
+                if (!dock.isFullscreen) {
+                    dock.setFullscreen(true, { skipMount: true });
+                }
+            } else if (this._pnlPreFullscreen !== null) {
+                const prev = Boolean(this._pnlPreFullscreen);
+                this._pnlPreFullscreen = null;
+                dock.setFullscreen(prev, { skipMount: true });
+            }
+        }
+
+        restorePnlAutoFullscreenIfNeeded(nextDockTabId = '') {
+            const dock = window.TVBottomDock;
+            if (!dock || typeof dock.setFullscreen !== 'function') return;
+            if (nextDockTabId && this.slots.has(nextDockTabId) && this.subTabs[nextDockTabId] === 'pnl') {
+                return;
+            }
+            if (this._pnlPreFullscreen !== null) {
+                const prev = Boolean(this._pnlPreFullscreen);
+                this._pnlPreFullscreen = null;
+                if (dock.isOpen) dock.setFullscreen(prev, { skipMount: true });
+            }
+        }
+
         mount(brokerKey, slotEl) {
             if (!slotEl) return;
             this.activeBroker = brokerKey;
@@ -971,6 +1007,7 @@
                     window.FyersAPI.refreshAccountSnapshot({ force: false, reason: 'panel_mount' }).catch(() => {});
                 }
             }
+            this.syncPnlAutoFullscreen(brokerKey, this.subTabs[brokerKey] || 'positions');
             this.renderOrPatch(brokerKey, true);
             this.syncBadgesToDock();
             this._syncInspectQuoteLoop();
@@ -1339,6 +1376,10 @@
                 const holdings = rs && Array.isArray(rs.holdings) ? rs.holdings : [];
                 const historyTrades = rs && Array.isArray(rs.historyTrades) ? rs.historyTrades : [];
                 const historyOrders = rs && Array.isArray(rs.historyOrders) ? rs.historyOrders : [];
+                const historyLedger = rs && Array.isArray(rs.historyLedger) ? rs.historyLedger : [];
+                const historyCharges = rs && Array.isArray(rs.historyCharges) ? rs.historyCharges : [];
+                const historyRealisedPnl = rs && Array.isArray(rs.historyRealisedPnl) ? rs.historyRealisedPnl : [];
+                const reportsSummary = (rs && rs.reportsSummary) || { realised: null, charges: null, ledger: null, byFy: {} };
                 // Merge today's /tradebook fills + historical /trade-history into one chronological execution ledger
                 // so FIFO round-trip pairing works seamlessly across historical and intraday legs.
                 const histMap = new Map();
@@ -1377,6 +1418,10 @@
                     history: unifiedHistory,
                     historyTrades,
                     historyOrders,
+                    historyLedger,
+                    historyCharges,
+                    historyRealisedPnl,
+                    reportsSummary,
                     historyMeta,
                     holdings,
                     holdingsOverall: rs ? rs.holdingsOverall : { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
@@ -1833,6 +1878,7 @@
                     { id: 'holdings', label: 'Holdings', count: fHoldCnt },
                     { id: 'history', label: 'History', count: (fyersSnap.historyTrades || []).length },
                     { id: 'pnl', label: 'P&L', count: null },
+                    { id: 'ledger', label: 'Ledger', count: (fyersSnap.historyLedger || []).length || null },
                     { id: 'all_accounts', label: 'Accounts', count: fyersSnap.accounts.length },
                     { id: 'activity', label: 'Activity', count: null }
                 ];
@@ -2154,8 +2200,9 @@
                 const algoBit = a.trade_allowed ? 1 : 0;
                 return `${aid}:${a.connected !== false}:${hasEq}:${algoBit}:${pc ? pc.updatedAt : 0}`;
             }).join(',');
-            const histSig = (activeSub === 'history' || activeSub === 'pnl')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}`
+            const dockFsBit = (window.TVBottomDock && window.TVBottomDock.isFullscreen) ? 1 : 0;
+            const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -2190,7 +2237,7 @@
                 ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
                 : 0;
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.syncProgress || ''}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.syncProgress || ''}:${snap.historyMeta.error || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -2854,6 +2901,7 @@
                 prop_rules: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1.8l5 2v4c0 3.3-2.1 5.6-5 6.5-2.9-.9-5-3.2-5-6.5v-4l5-2z"/><path d="M5.7 8l1.6 1.6 3-3.2"/></svg>',
                 history: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
                 pnl: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.5" y="7.5" width="2" height="4" rx=".4"/><rect x="7" y="4" width="2" height="7.5" rx=".4"/><rect x="10.5" y="5.5" width="2" height="6" rx=".4"/></svg>',
+                ledger: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1.4"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>',
                 activity: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
             };
             return icons[id] || '';
@@ -3121,6 +3169,7 @@
                         { id: 'holdings', label: `Holdings (${(snap.holdings || []).length})` },
                         { id: 'history', label: `History (${snap.history ? snap.history.length : (snap.historyTrades || []).length}${(snap.historyOrders && snap.historyOrders.length) ? `/${snap.historyOrders.length}` : ''})` },
                         { id: 'pnl', label: 'P&L' },
+                        { id: 'ledger', label: `Ledger${(snap.historyLedger && snap.historyLedger.length) ? ` (${snap.historyLedger.length})` : ''}` },
                         { id: 'all_accounts', label: `Accounts (${snap.accounts.length})` },
                         { id: 'activity', label: 'Activity' }
                     ]);
@@ -3265,6 +3314,22 @@
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
                 `;
+            } else if (brokerKey === 'fyers' && activeSub === 'ledger') {
+                const hm = snap.historyMeta || {};
+                const txBtns = [
+                    { id: 'all', label: 'All' },
+                    { id: 'credit', label: 'Credits' },
+                    { id: 'debit', label: 'Debits' },
+                    { id: 'funds', label: 'Funds In/Out' }
+                ].map((f) => {
+                    const on = (this.fyersLedgerTxFilter || 'all') === f.id;
+                    return `<button type="button" class="tv-bp-btn tv-bp-fyers-ledger-type" data-tx-filter="${f.id}" style="height:22px;padding:0 6px;font-size:10.5px;${on ? actBtnStyle : defBtnStyle}">${f.label}</button>`;
+                }).join('');
+                historyControlsHtml = `
+                    <span style="display:inline-flex;align-items:center;gap:3px;">${txBtns}</span>
+                    ${buildDateFilterHtml()}
+                    <button type="button" class="tv-bp-btn tv-bp-fyers-ledger-sync" ${hm.reportsLoading ? 'disabled' : ''} style="${defBtnStyle}" title="Sync FYERS official Ledger, Charges &amp; Realised P&amp;L statements">${hm.reportsLoading ? 'Syncing…' : '↻ Sync Ledger'}</button>
+                `;
             } else if (clearHlBtnHtml) {
                 historyControlsHtml = clearHlBtnHtml;
             }
@@ -3283,7 +3348,7 @@
                 }
             }
             const hasFilterActive = selSyms.length > 0 || Boolean(this.symbolFilter);
-            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings';
+            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings' || (activeSub === 'ledger' && brokerKey === 'fyers');
 
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
@@ -3292,7 +3357,7 @@
                         ${historyControlsHtml}
                         ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
                             ${symChipsHtml}
-                            <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...'}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
+                            <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${activeSub === 'ledger' ? 'Search ledger...' : (selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...')}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
                             ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};font-size:12px;line-height:1;padding:0 2px;cursor:pointer;">×</button>` : ''}
                         </div>` : ''}
                         <button type="button" class="tv-bp-btn tv-bp-export-csv" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
@@ -3621,6 +3686,10 @@
                         </tbody>
                     </table>
                 `;
+            }
+
+            if (activeSub === 'ledger') {
+                return `${errBanner}${this.renderFyersLedgerView(snap, theme, thStyle)}`;
             }
 
             if (activeSub === 'pnl') {
@@ -3997,11 +4066,82 @@
                 },
                 formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
                 fmtDur: (ms) => (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function' ? window.TVPropAudit.fmtDuration(ms) : ''),
-                thStyle
+                thStyle,
+                isFullscreen: Boolean(window.TVBottomDock && window.TVBottomDock.isFullscreen)
             });
             this._pnlShownTrades = out.shownTrades || [];
             this._pnlIsPaired = Boolean(pairedAll);
             return out.html;
+        }
+
+        renderFyersLedgerView(snap, theme, thStyle) {
+            const hm = snap.historyMeta || {};
+            const allEntries = Array.isArray(snap.historyLedger) ? snap.historyLedger : [];
+            if (hm.reportsLoading && !allEntries.length) {
+                return `<div style="padding:32px;text-align:center;color:${theme.muted};">Loading FYERS Official Ledger statement (/ledger-history)…</div>`;
+            }
+            if (!allEntries.length && !hm.reportsLoadedOnce) {
+                return `
+                    <div style="padding:32px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:10px;">
+                        <span>Load your FYERS Official Ledger statement (Funds Added, Withdrawn, Trade Settlements, DP/Margin Charges &amp; Running Balance).</span>
+                        <button type="button" class="tv-bp-btn tv-bp-fyers-ledger-sync" style="background:${theme.accent};color:#fff;height:28px;padding:0 14px;">↻ Load Official Ledger Statement</button>
+                    </div>
+                `;
+            }
+            const q = String(this.symbolFilter || '').trim().toLowerCase();
+            const txMode = this.fyersLedgerTxFilter || 'all';
+            const filtered = allEntries.filter((le) => {
+                if ((this.historyFromDate || this.historyToDate) && !this.matchesHistoryDateFilter(le)) return false;
+                if (txMode === 'credit' && !(Number(le.credit) > 0)) return false;
+                if (txMode === 'debit' && !(Number(le.debit) > 0)) return false;
+                if (txMode === 'funds') {
+                    const txU = String(le.transactionType || '').toUpperCase();
+                    const dU = String(le.description || '').toUpperCase();
+                    if (!(txU === 'BR' || txU === 'BP' || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('PAYOUT') || dU.includes('WITHDRAW'))) return false;
+                }
+                if (q) {
+                    const hay = `${le.dateStr || ''} ${le.voucherNumber || ''} ${le.transactionType || ''} ${le.description || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            const ledSum = (snap.reportsSummary && snap.reportsSummary.ledger) || {};
+            const totalCreditFilt = filtered.reduce((s, l) => s + Number(l.credit || 0), 0);
+            const totalDebitFilt = filtered.reduce((s, l) => s + Number(l.debit || 0), 0);
+            const closeBal = filtered.length ? Number(filtered[0].runningBalance || ledSum.closing_balance || 0) : Number(ledSum.closing_balance || 0);
+            const openBal = ledSum.opening_balance != null ? Number(ledSum.opening_balance) : (filtered.length ? Number(filtered[filtered.length - 1].runningBalance || 0) : 0);
+
+            return `
+                <div style="padding:10px 14px 6px;display:flex;flex-wrap:wrap;gap:8px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;">
+                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Closing Balance: <strong style="color:${theme.accent};">₹${fmtNum(closeBal, 2)}</strong></span>
+                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Opening Balance: <strong>₹${fmtNum(openBal, 2)}</strong></span>
+                    ${ledSum.funds_added > 0 ? `<span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Funds Added: <strong style="color:#089981;">+₹${fmtNum(ledSum.funds_added, 2)}</strong></span>` : ''}
+                    ${ledSum.funds_withdrawn > 0 ? `<span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Withdrawn: <strong style="color:#f23645;">-₹${fmtNum(ledSum.funds_withdrawn, 2)}</strong></span>` : ''}
+                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Filtered Credits: <strong style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</strong></span>
+                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Filtered Debits: <strong style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</strong></span>
+                </div>
+                ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">No ledger entries match the active date / search filter.</div>` : `
+                    <table class="tv-bp-table">
+                        <thead><tr>
+                            <th style="${thStyle}">Date</th><th style="${thStyle}">Voucher #</th><th style="${thStyle}">Type</th><th style="${thStyle}">Narration / Description</th><th style="${thStyle};text-align:right;">Credit</th><th style="${thStyle};text-align:right;">Debit</th><th style="${thStyle};text-align:right;">Running Balance</th>
+                        </tr></thead>
+                        <tbody>
+                            ${filtered.slice(0, 250).map((l) => `
+                                <tr>
+                                    <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;white-space:nowrap;">${escHtml(l.dateStr || '—')}</td>
+                                    <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(l.voucherNumber || '—')}</td>
+                                    <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(l.transactionType || 'ENTRY')}</span></td>
+                                    <td style="border-bottom:1px solid ${theme.border};max-width:460px;">${escHtml(l.description || '—')}</td>
+                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;color:${l.credit > 0 ? '#089981' : theme.muted};font-variant-numeric:tabular-nums;">${l.credit > 0 ? `+₹${fmtNum(l.credit, 2)}` : '—'}</td>
+                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;color:${l.debit > 0 ? '#f23645' : theme.muted};font-variant-numeric:tabular-nums;">${l.debit > 0 ? `-₹${fmtNum(l.debit, 2)}` : '—'}</td>
+                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;font-variant-numeric:tabular-nums;">₹${fmtNum(l.runningBalance || 0, 2)}</td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `}
+            `;
         }
 
         renderBodyHtml(brokerKey, snap, activeSub, positions, orders, theme) {
@@ -4366,6 +4506,10 @@
                         </div>
                     </div>
                 `;
+            }
+
+            if (activeSub === 'ledger') {
+                return `${errBanner}${this.renderFyersLedgerView(snap, theme, thStyle)}`;
             }
 
             if (activeSub === 'pnl') {
@@ -5490,11 +5634,14 @@
                     this.subTabs[brokerKey] = nextSub;
                     this.confirmActionKey = null;
                     this.reverseDockDraft = null;
+                    this.syncPnlAutoFullscreen(brokerKey, nextSub);
                     const snapNow = this.getBrokerSnapshot(brokerKey);
                     if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snapNow && snapNow.targetAccount && !this.historyCache.has(String(snapNow.targetAccount.id))) {
                         this.loadMt5History(String(snapNow.targetAccount.id));
-                    } else if (nextSub === 'history' && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
+                    } else if ((nextSub === 'history' || nextSub === 'pnl') && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
                         window.FyersAPI.fetchFyersHistory({ pageNo: 1 }).catch(() => {});
+                    } else if (nextSub === 'ledger' && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.reportsLoadedOnce && !snapNow.historyMeta.reportsLoading))) {
+                        window.FyersAPI.syncOfficialReports({}).catch(() => {});
                     }
                     this.renderOrPatch(brokerKey, true);
                 };
@@ -6200,6 +6347,7 @@
                     if (item) {
                         this.pnlInspectedTrade = item;
                         this.subTabs[brokerKey] = 'pnl';
+                        this.syncPnlAutoFullscreen(brokerKey, 'pnl');
                         this.renderOrPatch(brokerKey, true);
                     }
                 };
@@ -6317,6 +6465,39 @@
                     if (t) this.jumpChartToTrade(t, Boolean(this._pnlIsPaired), snap, leg);
                 };
             });
+            slot.querySelectorAll('.tv-bp-pnl-sym-row').forEach((row) => {
+                row.onclick = () => {
+                    const sym = row.getAttribute('data-sym') || '';
+                    if (!sym) return;
+                    this.symbolFilter = (this.symbolFilter === sym) ? '' : sym;
+                    this.pnlSelectedPeriodKey = '';
+                    this.pnlInspectedTrade = null;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-ledger-type').forEach((btn) => {
+                btn.onclick = () => {
+                    this.fyersLedgerTxFilter = btn.getAttribute('data-tx-filter') || 'all';
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-ledger-sync, .tv-bp-fyers-sync-reports').forEach((btn) => {
+                btn.onclick = () => {
+                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
+                        window.FyersAPI.syncOfficialReports({ force: true }).catch(() => {});
+                    }
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-open-ledger').forEach((btn) => {
+                btn.onclick = () => {
+                    this.subTabs.fyers = 'ledger';
+                    this.syncPnlAutoFullscreen('fyers', 'ledger');
+                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
+                        window.FyersAPI.syncOfficialReports({}).catch(() => {});
+                    }
+                    this.renderOrPatch('fyers', true);
+                };
+            });
             slot.querySelectorAll('.tv-bp-detail-leg-row').forEach((row) => {
                 row.onclick = (e) => {
                     if (e && e.target && e.target.closest && e.target.closest('button, input, a')) return;
@@ -6324,6 +6505,39 @@
                     const t = this.pnlInspectedTrade;
                     const leg = (t && Array.isArray(t.legs) && Number.isInteger(lIdx)) ? (t.legs[lIdx] || null) : null;
                     if (t) this.jumpChartToTrade(t, Boolean(this._pnlIsPaired), snap, leg);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-pnl-sym-row').forEach((row) => {
+                row.onclick = () => {
+                    const sym = row.getAttribute('data-sym') || '';
+                    if (!sym) return;
+                    this.symbolFilter = (this.symbolFilter === sym) ? '' : sym;
+                    this.pnlSelectedPeriodKey = '';
+                    this.pnlInspectedTrade = null;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-ledger-type').forEach((btn) => {
+                btn.onclick = () => {
+                    this.fyersLedgerTxFilter = btn.getAttribute('data-tx-filter') || 'all';
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-ledger-sync, .tv-bp-fyers-sync-reports').forEach((btn) => {
+                btn.onclick = () => {
+                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
+                        window.FyersAPI.syncOfficialReports({ force: true }).catch(() => {});
+                    }
+                };
+            });
+            slot.querySelectorAll('.tv-bp-fyers-open-ledger').forEach((btn) => {
+                btn.onclick = () => {
+                    this.subTabs.fyers = 'ledger';
+                    this.syncPnlAutoFullscreen('fyers', 'ledger');
+                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
+                        window.FyersAPI.syncOfficialReports({}).catch(() => {});
+                    }
+                    this.renderOrPatch('fyers', true);
                 };
             });
 
@@ -6669,6 +6883,9 @@
                 } else if (sub === 'holdings') {
                     rows.push('Symbol,ISIN,Type,Qty,RemainingQty,T1Qty,CostPrice,LTP,MarketValue,PnL,PnLPct');
                     (snap.holdings || []).forEach((h) => rows.push(`"${h.symbol}","${h.isin}","${h.holdingType}",${h.quantity},${h.remainingQuantity},${h.t1Quantity},${h.costPrice},${h.ltp},${h.marketVal},${h.pl},${Number(h.pnlPercent || 0).toFixed(2)}`));
+                } else if (sub === 'ledger') {
+                    rows.push('Date,VoucherNo,Type,Description,Credit,Debit,RunningBalance');
+                    (snap.historyLedger || []).forEach((l) => rows.push(`"${l.dateStr}","${l.voucherNumber || ''}","${l.transactionType || ''}","${String(l.description || '').replace(/"/g, '""')}",${l.credit || 0},${l.debit || 0},${l.runningBalance || 0}`));
                 } else {
                     rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
                     snap.positions.forEach((p) => rows.push(`"${p.id}","${p.symbol}","${p.productType}","${p.type}",${p.netQty},${p.buyAvg},${p.sellAvg},${p.netAvg},${p.ltp},${p.realized_profit},${p.unrealized_profit},${p.pl}`));

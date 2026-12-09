@@ -501,6 +501,10 @@
                 holdings: [],
                 historyTrades: [],
                 historyOrders: [],
+                historyLedger: [],
+                historyCharges: [],
+                historyRealisedPnl: [],
+                reportsSummary: { realised: null, charges: null, ledger: null, byFy: {} },
                 historyMeta: {
                     fromDate: '',
                     toDate: '',
@@ -510,6 +514,9 @@
                     loadedOnce: false,
                     priorFyLoaded: false,
                     fullHistoryComplete: false,
+                    reportsLoading: false,
+                    reportsLoadedOnce: false,
+                    reportsError: '',
                     syncProgress: '',
                     hasMoreTrades: false,
                     hasMoreOrders: false,
@@ -555,7 +562,9 @@
                 historySyncedAt: 0,
                 completedFys: [],
                 fyCounts: {},
-                fullHistoryComplete: false
+                fullHistoryComplete: false,
+                reportsSyncedAt: 0,
+                reportsCompletedFys: []
             };
         }
 
@@ -694,6 +703,29 @@
                     this.state.historyOrders = this._mergeById(histRec.historyOrders, this.state.historyOrders, 'id_fyers');
                     restored = true;
                 }
+                if (Array.isArray(histRec.historyLedger) && histRec.historyLedger.length) {
+                    this.state.historyLedger = this._mergeById(histRec.historyLedger, this.state.historyLedger, 'id');
+                    restored = true;
+                }
+                if (Array.isArray(histRec.historyCharges) && histRec.historyCharges.length) {
+                    this.state.historyCharges = this._mergeById(histRec.historyCharges, this.state.historyCharges, 'id');
+                    restored = true;
+                }
+                if (Array.isArray(histRec.historyRealisedPnl) && histRec.historyRealisedPnl.length) {
+                    this.state.historyRealisedPnl = this._mergeById(histRec.historyRealisedPnl, this.state.historyRealisedPnl, 'id');
+                    restored = true;
+                }
+                if (histRec.reportsSummary && typeof histRec.reportsSummary === 'object') {
+                    this.state.reportsSummary = {
+                        realised: histRec.reportsSummary.realised || null,
+                        charges: histRec.reportsSummary.charges || null,
+                        ledger: histRec.reportsSummary.ledger || null,
+                        byFy: (histRec.reportsSummary.byFy && typeof histRec.reportsSummary.byFy === 'object') ? { ...histRec.reportsSummary.byFy } : {}
+                    };
+                }
+                if (histRec.reportsSyncedAt || this.state.historyLedger.length || this.state.historyCharges.length || this.state.historyRealisedPnl.length) {
+                    this.state.historyMeta.reportsLoadedOnce = true;
+                }
                 if (this.state.historyTrades.length || this.state.historyOrders.length || histRec.fullFySyncedAt) {
                     this.state.historyMeta.loadedOnce = true;
                 }
@@ -706,7 +738,9 @@
                     historySyncedAt: Number(histRec.historySyncedAt || 0),
                     completedFys: compFys,
                     fyCounts: (histRec.fyCounts && typeof histRec.fyCounts === 'object') ? { ...histRec.fyCounts } : {},
-                    fullHistoryComplete: fullDone
+                    fullHistoryComplete: fullDone,
+                    reportsSyncedAt: Number(histRec.reportsSyncedAt || 0),
+                    reportsCompletedFys: Array.isArray(histRec.reportsCompletedFys) ? histRec.reportsCompletedFys : []
                 };
                 if (fullDone || compFys.length > 1) {
                     this.state.historyMeta.priorFyLoaded = true;
@@ -751,13 +785,19 @@
                 accountKey,
                 historyTrades: this.state.historyTrades,
                 historyOrders: this.state.historyOrders,
+                historyLedger: this.state.historyLedger,
+                historyCharges: this.state.historyCharges,
+                historyRealisedPnl: this.state.historyRealisedPnl,
+                reportsSummary: this.state.reportsSummary,
                 fyKey: this._historySyncMeta.fyKey || currentFyKeyIst(),
                 fullFySyncedAt: this._historySyncMeta.fullFySyncedAt || 0,
                 lastIncrementalDate: this._historySyncMeta.lastIncrementalDate || '',
                 historySyncedAt: this._historySyncMeta.historySyncedAt || Date.now(),
                 completedFys: Array.isArray(this._historySyncMeta.completedFys) ? this._historySyncMeta.completedFys : [],
                 fyCounts: this._historySyncMeta.fyCounts || {},
-                fullHistoryComplete: Boolean(this._historySyncMeta.fullHistoryComplete)
+                fullHistoryComplete: Boolean(this._historySyncMeta.fullHistoryComplete),
+                reportsSyncedAt: Number(this._historySyncMeta.reportsSyncedAt || 0),
+                reportsCompletedFys: Array.isArray(this._historySyncMeta.reportsCompletedFys) ? this._historySyncMeta.reportsCompletedFys : []
             }).catch(() => {});
         }
 
@@ -1120,6 +1160,109 @@
             };
         }
 
+        _parseReportTimestamp(rawDate) {
+            if (typeof rawDate === 'number' && Number.isFinite(rawDate) && rawDate > 0) {
+                const ms = rawDate > 1e11 ? rawDate : rawDate * 1000;
+                return { ms, dateStr: new Date(ms + 19800000).toISOString().slice(0, 10) };
+            }
+            const s = String(rawDate || '').trim();
+            if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+                const ms = Date.parse(`${s}T09:00:00+05:30`);
+                return { ms: Number.isFinite(ms) ? ms : 0, dateStr: s };
+            }
+            if (/^\d+$/.test(s) && Number(s) > 0) {
+                const n = Number(s);
+                const ms = n > 1e11 ? n : n * 1000;
+                return { ms, dateStr: new Date(ms + 19800000).toISOString().slice(0, 10) };
+            }
+            const ms = parseOmsTimestampMs(s);
+            const dateStr = ms > 0 ? new Date(ms + 19800000).toISOString().slice(0, 10) : s;
+            return { ms, dateStr };
+        }
+
+        normalizeLedgerEntry(raw, idx = 0) {
+            const e = raw || {};
+            const dt = this._parseReportTimestamp(e.date || e.posting_date || e.trade_date || '');
+            const voucher = String(e.voucher_number || e.voucherNumber || e.voucher_no || '').trim();
+            const txType = String(e.transaction_type || e.transactionType || e.type || '').trim();
+            const desc = String(e.description || e.narration || e.particulars || '').trim();
+            const credit = Number(e.amount_credited ?? e.credit_amount ?? e.credit ?? 0) || 0;
+            const debit = Number(e.amount_debited ?? e.debit_amount ?? e.debit ?? 0) || 0;
+            const runBal = Number(e.running_balance ?? e.runningBalance ?? e.balance ?? 0) || 0;
+            const id = `${dt.dateStr || 'nd'}_${voucher || idx}_${txType}_${credit}_${debit}_${runBal}_${desc.slice(0, 24)}`;
+            return {
+                id,
+                dateStr: dt.dateStr || '—',
+                time: dt.ms || 0,
+                updatedAtMs: dt.ms || 0,
+                voucherNumber: voucher,
+                transactionType: txType,
+                description: desc,
+                credit,
+                debit,
+                netAmount: Math.round((credit - debit) * 100) / 100,
+                runningBalance: runBal,
+                readOnly: true
+            };
+        }
+
+        normalizeChargeRow(raw) {
+            const c = raw || {};
+            const dt = this._parseReportTimestamp(c.trade_date || c.date || '');
+            const turnover = Number(c.turnover || 0) || 0;
+            const brokerage = Number(c.brokerage || 0) || 0;
+            const stt = Number(c.stt ?? c.ctt ?? 0) || 0;
+            const transactionCharges = Number(c.exchange_transaction_charges ?? c.transaction_charges ?? 0) || 0;
+            const sebi = Number(c.sebi_toc ?? c.sebi ?? 0) || 0;
+            const gst = Number(c.gst || 0) || 0;
+            const stamp = Number(c.stamp_duty ?? c.stamp ?? 0) || 0;
+            const ipft = Number(c.ipft || 0) || 0;
+            const total = Number(c.total || 0) || 0;
+            return {
+                id: `${dt.dateStr || 'nd'}_${turnover}_${total}_${brokerage}`,
+                dateStr: dt.dateStr || '—',
+                time: dt.ms || 0,
+                updatedAtMs: dt.ms || 0,
+                turnover,
+                brokerage,
+                stt,
+                transactionCharges,
+                sebi,
+                gst,
+                stamp,
+                ipft,
+                total,
+                readOnly: true
+            };
+        }
+
+        normalizeRealisedRow(raw, fyKey = '') {
+            const r = raw || {};
+            const symbol = String(r.symbol_name || r.symbol || '').trim();
+            const exchId = Number(r.exch_id || 0);
+            const segId = Number(r.seg_id || 0);
+            const buyQty = Number(r.buy_qty || 0);
+            const sellQty = Number(r.sell_qty || 0);
+            const realizedPnl = Number(r.realized_pnl ?? r.realised_pnl ?? 0);
+            return {
+                id: `${fyKey || 'cur'}::${exchId}_${segId}_${symbol}_${buyQty}_${sellQty}_${realizedPnl}`,
+                fyKey: fyKey || currentFyKeyIst(),
+                symbol,
+                exchangeName: String(r.exchange_name || ''),
+                segmentName: String(r.segment_name || ''),
+                exchId,
+                segId,
+                realizedPnl,
+                buyQty,
+                buyRate: Number(r.buy_rate || 0),
+                sellQty,
+                sellRate: Number(r.sell_rate || 0),
+                isSymbolActive: r.is_symbol_active !== false,
+                updatedAtMs: Date.now(),
+                readOnly: true
+            };
+        }
+
         _lookupCachedLtp(symbol) {
             if (!symbol || !this.api || !this.api._quotesCache) return 0;
             const hit = this.api._quotesCache.get(symbol) || this.api._quotesCache.get(cleanSymKey(symbol));
@@ -1400,6 +1543,258 @@
             return data;
         }
 
+        async fetchLedgerHistory(opts = {}) {
+            const p = new URLSearchParams();
+            const pageNo = Math.max(1, Number(opts.pageNo || 1));
+            const pageSize = Math.min(500, Math.max(1, Number(opts.pageSize || 100)));
+            p.set('page_no', String(pageNo));
+            p.set('page_size', String(pageSize));
+            if (opts.fromDate) p.set('from_date', String(opts.fromDate));
+            if (opts.toDate) p.set('to_date', String(opts.toDate));
+            p.set('segment_type', String(opts.segmentType !== undefined ? opts.segmentType : 0));
+            const data = await this._apiGet(`/ledger-history?${p.toString()}`);
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.data) ? data.data : [];
+                const norm = rawList.map((r, i) => this.normalizeLedgerEntry(r, (pageNo - 1) * pageSize + i));
+                this.state.historyLedger = opts.replace
+                    ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
+                    : this._mergeById(this.state.historyLedger, norm, 'id');
+                if (data.summary_data && typeof data.summary_data === 'object') {
+                    const fyK = opts.fyKey || currentFyKeyIst();
+                    this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
+                    this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), ledgerSummary: data.summary_data };
+                    this._recomputeReportsAggregateSummary();
+                }
+                this.state.historyMeta.reportsLoadedOnce = true;
+                this.state.historyMeta.reportsError = '';
+            }
+            return data;
+        }
+
+        async fetchChargesHistory(opts = {}) {
+            const { qs } = this._buildReportQuery(opts, false);
+            const data = await this._apiGet(`/charges-history?${qs}`);
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.data) ? data.data : [];
+                const norm = rawList.map((r) => this.normalizeChargeRow(r));
+                this.state.historyCharges = opts.replace
+                    ? norm.sort((a, b) => (b.time || 0) - (a.time || 0))
+                    : this._mergeById(this.state.historyCharges, norm, 'id');
+                if (data.summary_data && typeof data.summary_data === 'object') {
+                    const fyK = opts.fyKey || currentFyKeyIst();
+                    this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
+                    this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), chargesSummary: data.summary_data };
+                    this._recomputeReportsAggregateSummary();
+                }
+                this.state.historyMeta.reportsLoadedOnce = true;
+                this.state.historyMeta.reportsError = '';
+            }
+            return data;
+        }
+
+        async fetchRealisedPnlHistory(opts = {}) {
+            const { qs } = this._buildReportQuery(opts, false);
+            const fyK = opts.fyKey || currentFyKeyIst();
+            const data = await this._apiGet(`/realised-pnl-history?${qs}`);
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.data) ? data.data : [];
+                const norm = rawList.map((r) => this.normalizeRealisedRow(r, fyK));
+                this.state.historyRealisedPnl = opts.replace
+                    ? norm
+                    : this._mergeById(this.state.historyRealisedPnl, norm, 'id');
+                if (data.summary_data && typeof data.summary_data === 'object') {
+                    this.state.reportsSummary.byFy = this.state.reportsSummary.byFy || {};
+                    this.state.reportsSummary.byFy[fyK] = { ...(this.state.reportsSummary.byFy[fyK] || {}), realisedSummary: data.summary_data };
+                    this._recomputeReportsAggregateSummary();
+                }
+                this.state.historyMeta.reportsLoadedOnce = true;
+                this.state.historyMeta.reportsError = '';
+            }
+            return data;
+        }
+
+        _recomputeReportsAggregateSummary() {
+            const byFy = (this.state.reportsSummary && this.state.reportsSummary.byFy) || {};
+            const fyKeys = Object.keys(byFy).sort();
+            let grossPnl = 0;
+            let chargesInRealised = 0;
+            let netRealised = 0;
+            let hasRealised = false;
+            for (const fk of fyKeys) {
+                const rs = byFy[fk] && byFy[fk].realisedSummary;
+                if (!rs) continue;
+                hasRealised = true;
+                grossPnl += Number(rs.gross_realised_pnl ?? rs.gross_realized_pnl ?? 0);
+                chargesInRealised += Number(rs.total_charges || 0);
+                netRealised += Number(rs.net_realised_pnl ?? rs.net_realized_pnl ?? 0);
+            }
+            if (!hasRealised && this.state.historyRealisedPnl.length > 0) {
+                hasRealised = true;
+                grossPnl = this.state.historyRealisedPnl.reduce((s, r) => s + Number(r.realizedPnl || 0), 0);
+            }
+
+            let totBrok = 0;
+            let totTaxes = 0;
+            let grandChg = 0;
+            let hasCharges = false;
+            if (this.state.historyCharges.length > 0) {
+                hasCharges = true;
+                for (const c of this.state.historyCharges) {
+                    totBrok += Number(c.brokerage || 0);
+                    grandChg += Number(c.total || 0);
+                }
+                totTaxes = Math.max(0, grandChg - totBrok);
+            } else {
+                for (const fk of fyKeys) {
+                    const cs = byFy[fk] && byFy[fk].chargesSummary;
+                    if (!cs) continue;
+                    hasCharges = true;
+                    totBrok += Number(cs.total_brokerage || 0);
+                    totTaxes += Number(cs.total_taxes_and_charges || 0);
+                    grandChg += Number(cs.grand_total || 0);
+                }
+            }
+            if (hasRealised && chargesInRealised === 0 && hasCharges) {
+                chargesInRealised = grandChg;
+                netRealised = grossPnl - grandChg;
+            }
+
+            let openBal = 0;
+            let closeBal = 0;
+            let fundsAdded = 0;
+            let fundsWithdrawn = 0;
+            let totalCredits = 0;
+            let totalDebits = 0;
+            let hasLedger = false;
+            for (let i = 0; i < fyKeys.length; i++) {
+                const ls = byFy[fyKeys[i]] && byFy[fyKeys[i]].ledgerSummary;
+                if (!ls) continue;
+                if (!hasLedger) openBal = Number(ls.opening_balance || 0);
+                hasLedger = true;
+                closeBal = Number(ls.closing_balance || closeBal);
+                fundsAdded += Number(ls.funds_added || 0);
+                fundsWithdrawn += Number(ls.funds_withdrawn || 0);
+                totalCredits += Number(ls.total_credits || 0);
+                totalDebits += Number(ls.total_debits || 0);
+            }
+            if (!hasLedger && this.state.historyLedger.length > 0) {
+                hasLedger = true;
+                closeBal = Number(this.state.historyLedger[0].runningBalance || 0);
+                openBal = Number(this.state.historyLedger[this.state.historyLedger.length - 1].runningBalance || 0);
+                for (const le of this.state.historyLedger) {
+                    totalCredits += Number(le.credit || 0);
+                    totalDebits += Number(le.debit || 0);
+                    const txU = String(le.transactionType || '').toUpperCase();
+                    const dU = String(le.description || '').toUpperCase();
+                    if (le.credit > 0 && (txU === 'BR' || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN'))) fundsAdded += le.credit;
+                    if (le.debit > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) fundsWithdrawn += le.debit;
+                }
+            }
+
+            const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+            this.state.reportsSummary.realised = hasRealised ? { gross_realised_pnl: r2(grossPnl), total_charges: r2(chargesInRealised), net_realised_pnl: r2(netRealised) } : null;
+            this.state.reportsSummary.charges = hasCharges ? { total_brokerage: r2(totBrok), total_taxes_and_charges: r2(totTaxes), grand_total: r2(grandChg) } : null;
+            this.state.reportsSummary.ledger = hasLedger ? { opening_balance: r2(openBal), closing_balance: r2(closeBal), funds_added: r2(fundsAdded), funds_withdrawn: r2(fundsWithdrawn), total_credits: r2(totalCredits), total_debits: r2(totalDebits) } : null;
+        }
+
+        async syncOfficialReports(opts = {}) {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active)) {
+                return { success: false, error: 'FYERS API access token required' };
+            }
+            if (this._officialReportsPromise) return await this._officialReportsPromise;
+
+            const accountKey = this._getCacheKey(active);
+            const sm = this._historySyncMeta || {};
+            const now = Date.now();
+            if (!opts.force && sm.reportsSyncedAt && (now - sm.reportsSyncedAt) < HISTORY_INC_COOLDOWN_MS && (this.state.historyLedger.length || this.state.historyRealisedPnl.length || this.state.historyCharges.length)) {
+                return { success: true, cached: true };
+            }
+
+            this._officialReportsPromise = (async () => {
+                this.state.historyMeta.reportsLoading = true;
+                this.state.historyMeta.reportsError = '';
+                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+                try {
+                    const curFyStart = currentFyStartYearIst();
+                    const fyNow = currentFyKeyIst();
+                    const todayIst = todayIstKey();
+                    const repDone = new Set(Array.isArray(sm.reportsCompletedFys) ? sm.reportsCompletedFys : []);
+                    const windows = [{ fyKey: fyNow, fromDate: `${curFyStart}-04-01`, toDate: todayIst, always: true }];
+                    if (opts.includeBackfill !== false) {
+                        const completedTradeFys = Array.isArray(sm.completedFys) ? sm.completedFys : [];
+                        const fyCounts = sm.fyCounts || {};
+                        for (let yr = curFyStart - 1; yr >= Math.max(2016, curFyStart - 10); yr--) {
+                            const b = fyBoundsForStartYear(yr);
+                            if (completedTradeFys.length > 0 && completedTradeFys.includes(b.fyKey) && Number(fyCounts[b.fyKey] || 0) === 0) continue;
+                            if (completedTradeFys.length === 0 && (curFyStart - yr) > 3) break;
+                            windows.push({ ...b, always: false });
+                        }
+                    }
+
+                    const paginateReport = async (fn, win) => {
+                        let page = 1;
+                        while (page <= 30) {
+                            const res = await this._callHistoryWithRetry(fn, {
+                                fromDate: win.fromDate,
+                                toDate: win.toDate,
+                                fyKey: win.fyKey,
+                                pageNo: page,
+                                pageSize: 100
+                            }, accountKey, 3);
+                            if (!res || res.s !== 'ok') return res;
+                            const len = Array.isArray(res.data) ? res.data.length : 0;
+                            if (len < 100) return res;
+                            page++;
+                            await new Promise((r) => setTimeout(r, 220));
+                        }
+                        return { s: 'ok' };
+                    };
+
+                    let anyOk = false;
+                    for (const win of windows) {
+                        if (!opts.force && !win.always && repDone.has(win.fyKey)) continue;
+                        const [rRes, cRes, lRes] = await Promise.all([
+                            paginateReport((o) => this.fetchRealisedPnlHistory(o), win),
+                            paginateReport((o) => this.fetchChargesHistory(o), win),
+                            paginateReport((o) => this.fetchLedgerHistory(o), win)
+                        ]);
+                        const okOne = [rRes, cRes, lRes].some((r) => r && r.s === 'ok');
+                        if (okOne) {
+                            anyOk = true;
+                            if (!win.always) repDone.add(win.fyKey);
+                        }
+                        const any404 = [rRes, cRes, lRes].every((r) => r && (Number(r.code) === 404 || Number(r.code) === 405));
+                        if (any404) break;
+                    }
+                    if (anyOk) {
+                        this._historySyncMeta.reportsSyncedAt = Date.now();
+                        this._historySyncMeta.reportsCompletedFys = Array.from(repDone);
+                        this.state.historyMeta.reportsLoadedOnce = true;
+                        this._recomputeReportsAggregateSummary();
+                        this._saveHistoryCache();
+                    }
+                    return { success: anyOk };
+                } catch (err) {
+                    this.state.historyMeta.reportsError = String(err && err.message ? err.message : err || '');
+                    return { success: false, error: this.state.historyMeta.reportsError };
+                } finally {
+                    this.state.historyMeta.reportsLoading = false;
+                    this._officialReportsPromise = null;
+                    this._emit('fyers_history_updated', {
+                        historyTrades: this.state.historyTrades,
+                        historyOrders: this.state.historyOrders,
+                        historyLedger: this.state.historyLedger,
+                        historyCharges: this.state.historyCharges,
+                        historyRealisedPnl: this.state.historyRealisedPnl,
+                        reportsSummary: this.state.reportsSummary,
+                        historyMeta: { ...this.state.historyMeta }
+                    });
+                }
+            })();
+            return await this._officialReportsPromise;
+        }
+
         async fetchFyersHistory(opts = {}) {
             const active = this.api.getActiveAccount();
             if (!active || !this.hasApiAccessToken(active)) {
@@ -1661,6 +2056,9 @@
                         this.state.historyMeta.priorFyLoaded = true;
                         this.state.historyMeta.fullHistoryComplete = true;
                         this._saveHistoryCache();
+                    }
+                    if (curOk && opts.includeReports !== false) {
+                        await this.syncOfficialReports({ force: Boolean(opts.forceFull), includeBackfill: opts.includeBackfill !== false }).catch(() => {});
                     }
                     return { success: curOk, fullHistoryComplete: Boolean(allBackfillOk), trades: this.state.historyTrades, orders: this.state.historyOrders };
                 } finally {
@@ -2108,7 +2506,9 @@
                     historySyncedAt: 0,
                     completedFys: [],
                     fyCounts: {},
-                    fullHistoryComplete: false
+                    fullHistoryComplete: false,
+                    reportsSyncedAt: 0,
+                    reportsCompletedFys: []
                 };
                 if (this._eagerHistoryTimer) {
                     clearTimeout(this._eagerHistoryTimer);
@@ -2126,7 +2526,11 @@
                     holdings: [],
                     historyTrades: [],
                     historyOrders: [],
-                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, priorFyLoaded: false, fullHistoryComplete: false, syncProgress: '', hasMoreTrades: false, hasMoreOrders: false, error: '' },
+                    historyLedger: [],
+                    historyCharges: [],
+                    historyRealisedPnl: [],
+                    reportsSummary: { realised: null, charges: null, ledger: null, byFy: {} },
+                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, priorFyLoaded: false, fullHistoryComplete: false, reportsLoading: false, reportsLoadedOnce: false, reportsError: '', syncProgress: '', hasMoreTrades: false, hasMoreOrders: false, error: '' },
                     holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                     positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
                     lastUpdatedMs: 0,
@@ -2187,6 +2591,10 @@
                 holdings: this.state.holdings,
                 historyTrades: this.state.historyTrades,
                 historyOrders: this.state.historyOrders,
+                historyLedger: this.state.historyLedger,
+                historyCharges: this.state.historyCharges,
+                historyRealisedPnl: this.state.historyRealisedPnl,
+                reportsSummary: this.state.reportsSummary,
                 historyMeta: { ...this.state.historyMeta },
                 holdingsOverall: this.state.holdingsOverall,
                 balance,
@@ -2335,6 +2743,10 @@
                 fetchHoldings: () => this.fetchHoldings(),
                 fetchTradeHistory: (opts) => this.fetchTradeHistory(opts),
                 fetchOrderHistory: (opts) => this.fetchOrderHistory(opts),
+                fetchLedgerHistory: (opts) => this.fetchLedgerHistory(opts),
+                fetchChargesHistory: (opts) => this.fetchChargesHistory(opts),
+                fetchRealisedPnlHistory: (opts) => this.fetchRealisedPnlHistory(opts),
+                syncOfficialReports: (opts) => this.syncOfficialReports(opts),
                 fetchFyersHistory: (opts) => this.fetchFyersHistory(opts),
                 loadPriorFyHistory: () => this.loadPriorFyHistory(),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
