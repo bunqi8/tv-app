@@ -191,6 +191,13 @@
             const n = Number(s);
             return n > 1e12 ? n : n * 1000;
         }
+        // FYERS Reports format: "DD-MM-YYYY hh:mm:ss" (IST)
+        const ddmmyyyy = s.match(/^(\d{2})-(\d{2})-(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+        if (ddmmyyyy) {
+            const isoIst = `${ddmmyyyy[3]}-${ddmmyyyy[2]}-${ddmmyyyy[1]}T${ddmmyyyy[4]}:${ddmmyyyy[5]}:${ddmmyyyy[6]}+05:30`;
+            const ms = Date.parse(isoIst);
+            if (Number.isFinite(ms)) return ms;
+        }
         // FYERS OMS timestamp often "28-Jul-2023 11:36:14" (IST)
         const parsed = Date.parse(s.replace(/-/g, ' ') + ' GMT+0530');
         if (Number.isFinite(parsed)) return parsed;
@@ -368,6 +375,19 @@
                 allOrders: [],
                 trades: [],
                 holdings: [],
+                historyTrades: [],
+                historyOrders: [],
+                historyMeta: {
+                    fromDate: '',
+                    toDate: '',
+                    pageNo: 1,
+                    pageSize: 100,
+                    loading: false,
+                    loadedOnce: false,
+                    hasMoreTrades: false,
+                    hasMoreOrders: false,
+                    error: ''
+                },
                 holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                 positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
                 lastUpdatedMs: 0,
@@ -662,6 +682,86 @@
             };
         }
 
+        normalizeHistoryTrade(raw) {
+            const t = raw || {};
+            const sideNum = Number(t.side || 0);
+            const sideLabel = sideNum === 1 ? 'BUY' : (sideNum === -1 ? 'SELL' : String(t.side || 'TRADE').toUpperCase());
+            const qty = Number(t.traded_qty !== undefined ? t.traded_qty : (t.tradedQty || 0));
+            const price = Number(t.trade_price !== undefined ? t.trade_price : (t.tradePrice || 0));
+            const value = Number(t.trade_value !== undefined ? t.trade_value : (t.tradeValue !== undefined ? t.tradeValue : qty * price));
+            const rawDt = t.orderDateTime || t.trade_date_time || '';
+            const ms = parseOmsTimestampMs(rawDt);
+            return {
+                id: String(t.tradeNumber || `${t.orderNumber || ''}_${t.exchangeOrderNo || ''}`),
+                ticket: String(t.tradeNumber || t.orderNumber || ''),
+                tradeNumber: String(t.tradeNumber || ''),
+                orderNumber: String(t.orderNumber || ''),
+                exchangeOrderNo: String(t.exchangeOrderNo || ''),
+                symbol: String(t.symbol || ''),
+                description: String(t.description || ''),
+                exchange: Number(t.exchange || 0),
+                segment: Number(t.segment || 0),
+                productType: String(t.product_type || t.productType || ''),
+                side: sideNum,
+                type: sideLabel,
+                lots: qty,
+                tradedQty: qty,
+                tradePrice: price,
+                open_price: price,
+                close_price: price,
+                tradeValue: value,
+                orderDateTime: typeof rawDt === 'number' ? new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : String(rawDt || ''),
+                time: ms,
+                closeTime: ms,
+                updatedAtMs: ms,
+                updatedTimeMs: ms,
+                is_symbol_active: t.is_symbol_active !== false,
+                readOnly: true
+            };
+        }
+
+        normalizeHistoryOrder(raw) {
+            const o = raw || {};
+            const rawDateStr = String(o.trade_date || o['trade_date '] || '');
+            const ms = parseOmsTimestampMs(o.trade_date_time || rawDateStr);
+            const sideUpper = String(o.transaction_type || '').toUpperCase();
+            const statusStr = String(o.status || 'Executed');
+            const ordTypeStr = String(o.ordertype || o.orderType || 'Limit');
+            const qty = Number(o.qty || 0);
+            const tradedQty = Number(o.tradedqty !== undefined ? o.tradedqty : (o.tradedQty || 0));
+            const tradedPrice = Number(o.traded_price || 0);
+            const limitPrice = Number(o.limit_price || 0);
+            return {
+                id: String(o.id_fyers || o.id || ''),
+                ticket: String(o.id_fyers || o.id || ''),
+                id_fyers: String(o.id_fyers || o.id || ''),
+                exchOrdId: String(o.exchOrdId || ''),
+                symbol: String(o.symbol || ''),
+                description: String(o.description || ''),
+                exchange: Number(o.exchange || 0),
+                segment: Number(o.segment || 0),
+                productType: String(o.product_type || o.productType || ''),
+                side: sideUpper === 'SELL' ? -1 : (sideUpper === 'BUY' ? 1 : 0),
+                type: sideUpper || 'ORDER',
+                orderType: sideUpper ? `${sideUpper} ${ordTypeStr.toUpperCase()}` : ordTypeStr.toUpperCase(),
+                status: statusStr,
+                qty,
+                lots: qty,
+                tradedQty,
+                tradedPrice,
+                limitPrice,
+                price: tradedPrice || limitPrice || 0,
+                ordSource: String(o.ord_source || ''),
+                rejectionReason: String(o.rejection_reason || ''),
+                orderDateTime: rawDateStr || (ms > 0 ? new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : ''),
+                time: ms,
+                updatedAtMs: ms,
+                updatedTimeMs: ms,
+                is_symbol_active: o.is_symbol_active !== false,
+                readOnly: true
+            };
+        }
+
         _lookupCachedLtp(symbol) {
             if (!symbol || !this.api || !this.api._quotesCache) return 0;
             const hit = this.api._quotesCache.get(symbol) || this.api._quotesCache.get(cleanSymKey(symbol));
@@ -842,6 +942,108 @@
                 this._emit('fyers_holdings_updated', { holdings: this.state.holdings, overall: this.state.holdingsOverall });
             }
             return data;
+        }
+
+        _buildReportQuery(opts = {}, includeStatus = false) {
+            const p = new URLSearchParams();
+            const pageNo = Math.max(1, Number(opts.pageNo || this.state.historyMeta.pageNo || 1));
+            const pageSize = Math.min(500, Math.max(1, Number(opts.pageSize || this.state.historyMeta.pageSize || 100)));
+            p.set('page_no', String(pageNo));
+            p.set('page_size', String(pageSize));
+            const fromDate = opts.fromDate !== undefined ? String(opts.fromDate || '').trim() : String(this.state.historyMeta.fromDate || '').trim();
+            const toDate = opts.toDate !== undefined ? String(opts.toDate || '').trim() : String(this.state.historyMeta.toDate || '').trim();
+            if (fromDate) p.set('from_date', fromDate);
+            if (toDate) p.set('to_date', toDate);
+            p.set('segment_type', String(opts.segmentType !== undefined ? opts.segmentType : 0));
+            p.set('exchange_type', String(opts.exchangeType !== undefined ? opts.exchangeType : 0));
+            if (includeStatus) p.set('status', String(opts.status !== undefined ? opts.status : 0));
+            if (opts.symbol && String(opts.symbol).trim()) p.set('symbol', String(opts.symbol).trim());
+            return { qs: p.toString(), pageNo, pageSize, fromDate, toDate };
+        }
+
+        async fetchTradeHistory(opts = {}) {
+            const { qs, pageNo, pageSize, fromDate, toDate } = this._buildReportQuery(opts, false);
+            const data = await this._apiGet(`/trade-history?${qs}`);
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.data) ? data.data : [];
+                const norm = rawList.map((r) => this.normalizeHistoryTrade(r));
+                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                this.state.historyTrades = norm;
+                Object.assign(this.state.historyMeta, {
+                    fromDate,
+                    toDate,
+                    pageNo,
+                    pageSize,
+                    loadedOnce: true,
+                    hasMoreTrades: rawList.length >= pageSize,
+                    error: ''
+                });
+                this._emit('fyers_history_updated', {
+                    historyTrades: this.state.historyTrades,
+                    historyOrders: this.state.historyOrders,
+                    historyMeta: { ...this.state.historyMeta }
+                });
+            } else if (data && data.message) {
+                this.state.historyMeta.error = String(data.message);
+            }
+            return data;
+        }
+
+        async fetchOrderHistory(opts = {}) {
+            const { qs, pageNo, pageSize, fromDate, toDate } = this._buildReportQuery(opts, true);
+            const data = await this._apiGet(`/order-history?${qs}`);
+            if (data && data.s === 'ok') {
+                const rawList = Array.isArray(data.data) ? data.data : [];
+                const norm = rawList.map((r) => this.normalizeHistoryOrder(r));
+                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+                this.state.historyOrders = norm;
+                Object.assign(this.state.historyMeta, {
+                    fromDate,
+                    toDate,
+                    pageNo,
+                    pageSize,
+                    loadedOnce: true,
+                    hasMoreOrders: rawList.length >= pageSize,
+                    error: ''
+                });
+                this._emit('fyers_history_updated', {
+                    historyTrades: this.state.historyTrades,
+                    historyOrders: this.state.historyOrders,
+                    historyMeta: { ...this.state.historyMeta }
+                });
+            } else if (data && data.message) {
+                this.state.historyMeta.error = String(data.message);
+            }
+            return data;
+        }
+
+        async fetchFyersHistory(opts = {}) {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active)) {
+                return { success: false, error: 'FYERS API access token required to fetch historical reports' };
+            }
+            this.state.historyMeta.loading = true;
+            this.state.historyMeta.error = '';
+            this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+            try {
+                const [tRes, oRes] = await Promise.all([
+                    this.fetchTradeHistory(opts),
+                    this.fetchOrderHistory(opts)
+                ]);
+                const ok = Boolean((tRes && tRes.s === 'ok') || (oRes && oRes.s === 'ok'));
+                if (!ok) {
+                    const errMsg = (tRes && tRes.message) || (oRes && oRes.message) || 'Failed to load historical reports';
+                    this.state.historyMeta.error = String(errMsg);
+                }
+                return { success: ok, error: this.state.historyMeta.error, trades: this.state.historyTrades, orders: this.state.historyOrders };
+            } finally {
+                this.state.historyMeta.loading = false;
+                this._emit('fyers_history_updated', {
+                    historyTrades: this.state.historyTrades,
+                    historyOrders: this.state.historyOrders,
+                    historyMeta: { ...this.state.historyMeta }
+                });
+            }
         }
 
         async refreshAccountSnapshot(opts = {}) {
@@ -1267,6 +1469,9 @@
                     allOrders: [],
                     trades: [],
                     holdings: [],
+                    historyTrades: [],
+                    historyOrders: [],
+                    historyMeta: { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, hasMoreTrades: false, hasMoreOrders: false, error: '' },
                     holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                     positionsOverall: { count_total: 0, count_open: 0, pl_total: 0, pl_realized: 0, pl_unrealized: 0 },
                     lastUpdatedMs: 0,
@@ -1316,6 +1521,9 @@
                 allOrders: this.state.allOrders,
                 trades: this.state.trades,
                 holdings: this.state.holdings,
+                historyTrades: this.state.historyTrades,
+                historyOrders: this.state.historyOrders,
+                historyMeta: { ...this.state.historyMeta },
                 holdingsOverall: this.state.holdingsOverall,
                 balance,
                 equity,
@@ -1447,6 +1655,9 @@
                 fetchOrders: () => this.fetchOrders(),
                 fetchTradebook: () => this.fetchTradebook(),
                 fetchHoldings: () => this.fetchHoldings(),
+                fetchTradeHistory: (opts) => this.fetchTradeHistory(opts),
+                fetchOrderHistory: (opts) => this.fetchOrderHistory(opts),
+                fetchFyersHistory: (opts) => this.fetchFyersHistory(opts),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
                 getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
                 getRateLimitStats: () => this.rateLimiter.getStats(),
@@ -1481,7 +1692,10 @@
                     getAccountSummary: () => this.getReadOnlyAccountSummary(),
                     getPositions: async () => (this.getReadOnlySnapshot().positions || []),
                     getOrders: async () => (this.getReadOnlySnapshot().orders || []),
-                    getHistory: async () => (this.getReadOnlySnapshot().trades || []),
+                    getHistory: async () => {
+                        const s = this.getReadOnlySnapshot();
+                        return (s.historyTrades && s.historyTrades.length) ? s.historyTrades : (s.trades || []);
+                    },
                     cancelOrder: async () => ({ ...roErr }),
                     placeOrder: async () => ({ ...roErr }),
                     modifyPosition: async () => ({ ...roErr }),
