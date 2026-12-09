@@ -41,7 +41,8 @@
         rev: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5"/></svg>',
         eye: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8s2.4-4.2 6.2-4.2S14.2 8 14.2 8s-2.4 4.2-6.2 4.2S1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>',
         bolt: '<svg viewBox="0 0 14 14" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M8.1 1.3 2.8 8h4l-.9 4.7L11.2 6h-4l.9-4.7Z"/></svg>',
-        link: '<svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5.8 8.2 8.2 5.8M4.5 6.8 3.4 7.9a2.1 2.1 0 0 0 3 3l1.1-1.1M9.5 7.2l1.1-1.1a2.1 2.1 0 0 0-3-3L6.5 4.2"/></svg>'
+        link: '<svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5.8 8.2 8.2 5.8M4.5 6.8 3.4 7.9a2.1 2.1 0 0 0 3 3l1.1-1.1M9.5 7.2l1.1-1.1a2.1 2.1 0 0 0-3-3L6.5 4.2"/></svg>',
+        replay: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2v9.6L12.5 8 4.5 3.2Z"/></svg>'
     };
 
     function fmtNum(v, dec = 2) {
@@ -2420,6 +2421,22 @@
             const history = (this.paperPagedHistory && this.paperPagedHistory.key === `${targetId}::${effectiveScope}::${this.paperHistoryPage}`)
                 ? this.paperPagedHistory.items
                 : ((pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : []);
+            if (pt && typeof pt.hydrateScope === 'function') {
+                const hydKey = `${targetId}::${effectiveScope}`;
+                const alreadyHyd = pt._hydratedScopes && pt._hydratedScopes.has && pt._hydratedScopes.has(hydKey);
+                if (!alreadyHyd && (!this._paperHydrateReq || !this._paperHydrateReq.has(hydKey))) {
+                    if (!this._paperHydrateReq) this._paperHydrateReq = new Set();
+                    this._paperHydrateReq.add(hydKey);
+                    pt.hydrateScope(targetId, effectiveScope).catch(() => {});
+                }
+            }
+            const paperOrdersLog = (pt && typeof pt.getOrderLog === 'function') ? sortByLatestUpdate(pt.getOrderLog(targetId, effectiveScope)) : orders;
+            const paperFillLog = (pt && typeof pt.getFillLog === 'function') ? pt.getFillLog(targetId, effectiveScope) : [];
+            const execMode = (pt && typeof pt.getExecutionMode === 'function')
+                ? pt.getExecutionMode(targetId)
+                : ((targetMeta && targetMeta.executionMode === 'fyers') ? 'fyers' : 'mt5');
+            const openRealized = positions.reduce((s, p) => s + Number(p.realized_profit || 0), 0);
+            const closedRealized = history.reduce((s, h) => s + Number(h.profit || 0), 0);
             const mappedAccounts = accountsRaw.map(a => {
                 const s = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(a.id) : { balance: a.initialBalance || 100000, equity: a.initialBalance || 100000 };
                 return {
@@ -2442,13 +2459,22 @@
             const currencySym = curCode === 'INR' ? '₹' : (curCode === 'EUR' ? '€' : (curCode === 'GBP' ? '£' : (curCode === 'JPY' ? '¥' : '$')));
             return {
                 brokerKey: 'paper',
+                paperUiStyle: execMode,
+                executionMode: execMode,
                 connected: true,
                 accounts: mappedAccounts,
                 targetAccount,
                 activeAccountId: tabActiveId,
                 isInspectingOther: targetId !== tabActiveId,
                 paperScope: effectiveScope,
-                positions, orders, history,
+                positions, orders,
+                allOrders: paperOrdersLog,
+                trades: paperFillLog,
+                history,
+                historyOrders: paperOrdersLog,
+                realizedPnl: Math.round((openRealized + closedRealized) * 100) / 100,
+                collaterals: 0,
+                holdingsOverall: { count_total: 0, total_investment: 0, total_current_value: 0, total_pl: 0, pnl_perc: 0 },
                 totalHistoryCount: Number(summary.closedTradesCount || history.length || 0),
                 balance, equity, unrealizedPnl, margin, freeMargin,
                 marginPct: margin > 0 ? (equity / margin) * 100 : 100,
@@ -2911,15 +2937,27 @@
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
                 dock.setBrokerTabOrderForPaper(isTabPaper, chartBrokerId);
             }
-            const paperQuickJumps = [
-                { id: 'positions', label: 'Positions', count: paperSnap.positions.length, showWhenNonZero: true },
-                { id: 'orders', label: 'Orders', count: paperSnap.orders.length, showWhenNonZero: true },
-                { id: 'all_accounts', label: 'All Accounts', count: paperSnap.accounts.length },
-                { id: 'history', label: 'History', count: paperSnap.history.length },
-                { id: 'pnl', label: 'P&L', count: null },
-                { id: 'ledger', label: 'Ledger', count: null },
-                { id: 'activity', label: 'Activity', count: null }
-            ];
+            const paperStyle = paperSnap.paperUiStyle || paperSnap.executionMode || 'mt5';
+            const paperQuickJumps = paperStyle === 'fyers'
+                ? [
+                    { id: 'positions', label: 'Positions', count: paperSnap.positions.length, showWhenNonZero: true },
+                    { id: 'orders', label: 'Orders', count: paperSnap.orders.length, showWhenNonZero: true },
+                    { id: 'trades', label: 'Trades', count: (paperSnap.trades || []).length },
+                    { id: 'all_accounts', label: 'All Accounts', count: paperSnap.accounts.length },
+                    { id: 'history', label: 'History', count: paperSnap.totalHistoryCount || paperSnap.history.length },
+                    { id: 'pnl', label: 'P&L', count: null },
+                    { id: 'ledger', label: 'Ledger', count: null },
+                    { id: 'activity', label: 'Activity', count: null }
+                ]
+                : [
+                    { id: 'positions', label: 'Positions', count: paperSnap.positions.length, showWhenNonZero: true },
+                    { id: 'orders', label: 'Orders', count: paperSnap.orders.length, showWhenNonZero: true },
+                    { id: 'all_accounts', label: 'All Accounts', count: paperSnap.accounts.length },
+                    { id: 'history', label: 'History', count: paperSnap.totalHistoryCount || paperSnap.history.length },
+                    { id: 'pnl', label: 'P&L', count: null },
+                    { id: 'ledger', label: 'Ledger', count: null },
+                    { id: 'activity', label: 'Activity', count: null }
+                ];
             const paperRawName = String((paperSnap.targetAccount && paperSnap.targetAccount.name) || '').trim();
             const paperRawId = String((paperSnap.targetAccount && paperSnap.targetAccount.id) || '').trim();
             const paperTabId = (paperRawName && !/^paper(\s+account)?$/i.test(paperRawName))
@@ -3241,8 +3279,8 @@
             const shSig = shMeta ? `${shMeta.verifiedCount}:${shMeta.failedCount}:${shMeta.partialCount}:${shMeta.pendingCount}:${shMeta.allVerified ? 1 : 0}` : '';
             const histOrdStSig = this.fyersHistOrderStatuses instanceof Set ? Array.from(this.fyersHistOrderStatuses).sort().join(',') : 'ALL';
             const liveOrdStSig = this.fyersLiveOrderStatuses instanceof Set ? Array.from(this.fyersLiveOrderStatuses).sort().join(',') : 'ALL';
-            const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+            const fyersSig = (brokerKey === 'fyers' || brokerKey === 'paper')
+                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -3659,7 +3697,8 @@
             setText('margin', `${snap.currencySym}${fmtNum(snap.margin)}`);
             setText('freemargin', `${snap.currencySym}${fmtNum(snap.freeMargin)}`);
             setText('marginpct', snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞');
-            if (brokerKey === 'fyers') {
+            const isFyersLive = brokerKey === 'fyers' || (brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers'));
+            if (isFyersLive) {
                 const rPnl = Number(snap.realizedPnl || 0);
                 setText('fyers-rpnl', fmtSignedMoney(rPnl, snap.currencySym), rPnl > 0.004 ? '#089981' : (rPnl < -0.004 ? '#f23645' : theme.text));
                 const hPnl = Number((snap.holdingsOverall && snap.holdingsOverall.total_pl) || 0);
@@ -3736,10 +3775,10 @@
                         }
                         this._prevLivePxByKey.set(pxKey, nextPx);
                     }
-                    setText(pxKeyLive, nextPx ? fmtNum(nextPx, brokerKey === 'fyers' ? 2 : 3) : '—', pxCol);
+                    setText(pxKeyLive, nextPx ? fmtNum(nextPx, isFyersLive ? 2 : 3) : '—', pxCol);
                     setText(pnlKeyLive, fmtSignedMoney(est.pnl, snap.currencySym), est.pnl >= 0 ? '#089981' : '#f23645');
-                    if (brokerKey === 'fyers') {
-                        const unReal = Number(p.unrealized_profit || 0);
+                    if (isFyersLive) {
+                        const unReal = Number(p.unrealized_profit != null ? p.unrealized_profit : est.pnl);
                         setText(`fyers-pos-unr-${p.ticket}`, fmtSignedMoney(unReal, snap.currencySym), unReal >= 0 ? '#089981' : '#f23645');
                     }
                 }
@@ -3911,10 +3950,13 @@
                 `;
             } else if (brokerKey === 'paper') {
                 const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode() && targetId === snap.activeAccountId);
+                const paperMode = snap.executionMode || 'mt5';
                 const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
                     ? `<button type="button" class="tv-bp-btn tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger" style="background:${snap.paperScope === 'replay' ? 'rgba(139,92,246,0.18)' : 'transparent'};color:${snap.paperScope === 'replay' ? '#a78bfa' : theme.text};border-color:${snap.paperScope === 'replay' ? '#7c3aed' : theme.border};">${snap.paperScope === 'replay' ? 'Replay Sub-Ledger' : 'Live Ledger'}</button>`
                     : '';
                 controlsRight = `
+                    <span class="tv-bp-pill" style="background:rgba(124,58,237,0.14);color:#8b5cf6;border:1px solid rgba(124,58,237,0.38);font-weight:800;">PAPER</span>
+                    <button type="button" class="tv-bp-btn tv-bp-paper-execmode" data-next-mode="${paperMode === 'fyers' ? 'mt5' : 'fyers'}" title="${paperMode === 'fyers' ? 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to MT5 Hedging' : 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting'}" style="background:${paperMode === 'fyers' ? 'rgba(41,98,255,0.12)' : 'transparent'};color:${paperMode === 'fyers' ? theme.accent : theme.text};border-color:${paperMode === 'fyers' ? 'rgba(41,98,255,0.35)' : theme.border};font-weight:700;">${paperMode === 'fyers' ? 'FYERS Net' : 'MT5 Hedge'}</button>
                     <button type="button" class="tv-bp-btn tv-bp-paper-tablock" style="background:${isTabPaper ? '#7c3aed' : 'rgba(124,58,237,0.12)'};color:${isTabPaper ? '#fff' : '#a78bfa'};border-color:#7c3aed;" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? '✓ Tab Paper ON' : 'Use Tab Here'}</button>
                     ${scopeBtnHtml}
                     <button type="button" class="tv-bp-btn tv-bp-paper-new" style="background:transparent;color:${theme.text};border-color:${theme.border};">+ New</button>
@@ -3946,7 +3988,8 @@
             }
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
-            const kpisInnerHtml = brokerKey === 'fyers' ? (() => {
+            const showFyersKpis = brokerKey === 'fyers' || (brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers'));
+            const kpisInnerHtml = showFyersKpis ? (() => {
                 const rpnl = Number(snap.realizedPnl || 0);
                 const hpnl = Number((snap.holdingsOverall && snap.holdingsOverall.total_pl) || 0);
                 const rCol = rpnl > 0.004 ? '#089981' : (rpnl < -0.004 ? '#f23645' : theme.text);
@@ -3958,17 +4001,19 @@
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Realized</span><span class="tv-bp-kpi-val" data-live="fyers-rpnl" style="color:${rCol};">${fmtSignedMoney(rpnl, snap.currencySym)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Utilized</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Available</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Collateral</span><span class="tv-bp-kpi-val">${snap.currencySym}${fmtNum(snap.collaterals)}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Holdings PnL</span><span class="tv-bp-kpi-val" data-live="fyers-hpnl" style="color:${hCol};">${fmtSignedMoney(hpnl, snap.currencySym)}</span></div>
+                        ${brokerKey === 'fyers' ? `
+                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Collateral</span><span class="tv-bp-kpi-val">${snap.currencySym}${fmtNum(snap.collaterals)}</span></div>
+                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Holdings PnL</span><span class="tv-bp-kpi-val" data-live="fyers-hpnl" style="color:${hCol};">${fmtSignedMoney(hpnl, snap.currencySym)}</span></div>
+                        ` : ''}
                 `;
             })() : (() => {
-                const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
+                const ht = ((brokerKey === 'mt5' || brokerKey === 'paper') && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
                     ? window.TVPropAudit.computeAccountHistoryTotals(snap.history)
                     : null;
                 const htProfCol = ht && ht.hasHistory ? (ht.netProfit >= 0 ? '#089981' : '#f23645') : theme.muted;
                 const htSwpCol = ht && ht.hasHistory ? (ht.swap >= 0 ? (ht.swap > 0 ? '#089981' : theme.text) : '#f23645') : theme.muted;
                 const htComCol = ht && ht.hasHistory ? (ht.commission < 0 ? '#f23645' : theme.text) : theme.muted;
-                const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'Sync history to populate';
+                const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'No closed trades yet';
                 return `
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
@@ -3976,13 +4021,11 @@
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free Margin</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin Lvl</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
-                        ${brokerKey === 'mt5' ? `
-                            <span class="tv-bp-sep" style="background:${theme.border};height:18px;"></span>
-                            <div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>
-                            <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
-                            <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
-                        ` : ''}
+                        <span class="tv-bp-sep" style="background:${theme.border};height:18px;"></span>
+                        ${brokerKey === 'mt5' ? `<div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>` : ''}
+                        <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
                 `;
             })();
             const kpisStripHtml = `<div class="tv-bp-kpis" style="border-left:1px solid ${theme.border};">${kpisInnerHtml}</div>`;
@@ -4604,8 +4647,9 @@
                 return list;
             }
             const posArr = snap.positions || [];
+            const firstRef = snap.history[0] || null;
             const mc = this._mt5PairedCache;
-            if (mc && mc.broker === brokerKey && mc.hRef === snap.history && mc.hLen === snap.history.length && mc.pRef === posArr && mc.pLen === posArr.length) {
+            if (mc && mc.broker === brokerKey && mc.hRef === snap.history && mc.firstRef === firstRef && mc.hLen === snap.history.length && mc.pRef === posArr && mc.pLen === posArr.length) {
                 return mc.rows;
             }
             const mt5Rows = paMod.buildPairedTradeHistory(snap.history, posArr, {
@@ -4615,6 +4659,7 @@
             this._mt5PairedCache = {
                 broker: brokerKey,
                 hRef: snap.history,
+                firstRef,
                 hLen: snap.history.length,
                 pRef: posArr,
                 pLen: posArr.length,
@@ -4868,6 +4913,7 @@
                 ? `Fleet (⚠ ${fltDiff})`
                 : `Fleet (${fltPending})`;
             const propEval = this.getPropEvaluation(brokerKey, snap);
+            const paperIsFyers = brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers');
             const tabs = brokerKey === 'mt5'
                 ? [
                     { id: 'positions', label: `Positions (${snap.positions.length})` },
@@ -4880,14 +4926,26 @@
                     { id: 'activity', label: 'Activity' }
                 ]
                 : (brokerKey === 'paper'
-                    ? [
-                        { id: 'positions', label: `Positions (${snap.positions.length})` },
-                        { id: 'orders', label: `Orders (${snap.orders.length})` },
-                        { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
-                        { id: 'pnl', label: 'P&L' },
-                        { id: 'ledger', label: 'Ledger' },
-                        { id: 'activity', label: 'Activity' }
-                    ]
+                    ? (paperIsFyers
+                        ? [
+                            { id: 'positions', label: `Positions (${snap.positions.length})` },
+                            { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})` },
+                            { id: 'trades', label: `Trades (${(snap.trades || []).length})` },
+                            { id: 'all_accounts', label: `Accounts (${snap.accounts.length})` },
+                            { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length}${(snap.historyOrders && snap.historyOrders.length) ? `/${snap.historyOrders.length}` : ''})` },
+                            { id: 'pnl', label: 'P&L' },
+                            { id: 'ledger', label: 'Ledger' },
+                            { id: 'activity', label: 'Activity' }
+                        ]
+                        : [
+                            { id: 'positions', label: `Positions (${snap.positions.length})` },
+                            { id: 'orders', label: `Orders (${snap.orders.length})` },
+                            { id: 'all_accounts', label: `All Accounts (${snap.accounts.length})` },
+                            { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
+                            { id: 'pnl', label: 'P&L' },
+                            { id: 'ledger', label: 'Ledger' },
+                            { id: 'activity', label: 'Activity' }
+                        ])
                     : [
                         { id: 'positions', label: `Positions (${snap.positions.length})`, tip: "Today's open & squared-off net positions (/positions)" },
                         { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})`, tip: "Today's placed orders (/orders) — 1 row per placed order" },
@@ -4956,11 +5014,13 @@
                     <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
                     <button type="button" class="tv-bp-btn tv-bp-load-history" style="${defBtnStyle}" title="Sync latest deals from MT5">${BP_SVG.sync}<span>Sync</span></button>
                 `;
-            } else if ((activeSub === 'history' || activeSub === 'ledger') && brokerKey === 'paper' && !snap.isArchivedReadOnly && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
+            } else if ((activeSub === 'history' || activeSub === 'ledger' || activeSub === 'pnl') && brokerKey === 'paper' && !snap.isArchivedReadOnly && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
                 const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
                 const pScope = snap.paperScope || 'main';
                 const isLed = activeSub === 'ledger';
-                const pageIdx = isLed ? (this.paperLedgerPage || 0) : (this.paperHistoryPage || 0);
+                const isPnl = activeSub === 'pnl';
+                const pageIdx = isLed ? (this.paperLedgerPage || 0) : (isPnl ? 0 : (this.paperHistoryPage || 0));
+                const pageSz = isPnl ? 400 : 100;
                 const cacheObj = isLed ? this.paperPagedLedger : this.paperPagedHistory;
                 const wantKey = `${targetId}::${pScope}::${pageIdx}`;
                 if (!cacheObj || cacheObj.key !== wantKey) {
@@ -4968,7 +5028,7 @@
                     if (this._paperPageLoadingKey !== loadKey) {
                         this._paperPageLoadingKey = loadKey;
                         const fn = isLed ? window.PaperTrading.queryLedgerPaged : window.PaperTrading.queryHistoryPaged;
-                        fn.call(window.PaperTrading, pageIdx, 100, targetId, pScope).then((res) => {
+                        fn.call(window.PaperTrading, pageIdx, pageSz, targetId, pScope).then((res) => {
                             if (this._paperPageLoadingKey === loadKey) this._paperPageLoadingKey = null;
                             if (isLed) this.paperPagedLedger = { key: wantKey, ...res };
                             else this.paperPagedHistory = { key: wantKey, ...res };
@@ -4980,16 +5040,56 @@
                         });
                     }
                 }
-                const tot = cacheObj ? Number(cacheObj.totalCount || 0) : Number(snap.totalHistoryCount || 0);
-                const maxPg = Math.max(0, Math.ceil(tot / 100) - 1);
-                historyControlsHtml = `
-                    ${activeSub === 'history' ? buildDateFilterHtml() : ''}
-                    ${clearHlBtnHtml}
-                    <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="${defBtnStyle}">${BP_SVG.chevLeft}<span>Prev</span></button>
-                    <span style="font-size:11px;color:${theme.muted};font-variant-numeric:tabular-nums;">Page ${pageIdx + 1}/${maxPg + 1} (${tot})</span>
-                    <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="${defBtnStyle}"><span>Next</span>${BP_SVG.chevRight}</button>
-                `;
-            } else if (brokerKey === 'fyers' && activeSub === 'orders') {
+                if (isPnl) {
+                    const grans = [
+                        { id: 'day', label: 'Day' },
+                        { id: 'week', label: 'Week' },
+                        { id: 'month', label: 'Month' },
+                        { id: 'year', label: 'Year' }
+                    ];
+                    const granBtns = grans.map((g) => {
+                        const on = this.pnlGranularity === g.id;
+                        return `<button type="button" class="tv-bp-btn tv-bp-pnl-gran" data-gran="${g.id}" style="${on ? actBtnStyle : defBtnStyle}">${g.label}</button>`;
+                    }).join('');
+                    historyControlsHtml = `
+                        <span class="tv-bp-seg" style="${segBorder}">${granBtns}</span>
+                        ${buildDateFilterHtml()}
+                        ${clearHlBtnHtml}
+                        <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch P&L Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
+                    `;
+                } else {
+                    const tot = cacheObj ? Number(cacheObj.totalCount || 0) : Number(snap.totalHistoryCount || 0);
+                    const maxPg = Math.max(0, Math.ceil(tot / 100) - 1);
+                    const pairedAll = !isLed ? this.getPairedHistoryRows('paper', snap) : null;
+                    const pairedCnt = pairedAll ? pairedAll.filter((r) => r.kind === 'trade').length : snap.history.length;
+                    const isOrdersMode = !isLed && paperIsFyers && this.fyersHistoryMode === 'orders';
+                    const usePaired = !isLed && !isOrdersMode && Boolean(pairedAll) && this.historyViewMode !== 'raw';
+                    const useRaw = !isLed && !isOrdersMode && !usePaired;
+                    const histOrdStatusHtml = (isOrdersMode && paperIsFyers)
+                        ? this.renderFyersOrderStatusFilterHtml((snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o)), this.fyersHistOrderStatuses, 'hist', theme, actBtnStyle, defBtnStyle, segBorder)
+                        : '';
+                    const viewToggleHtml = (!isLed && (pairedAll || paperIsFyers))
+                        ? `<span class="tv-bp-seg" style="${segBorder}">
+                               ${pairedAll ? `<button type="button" class="tv-bp-btn ${paperIsFyers ? 'tv-bp-fyers-hist-mode' : 'tv-bp-hist-mode'}" data-mode="paired" style="${usePaired ? actBtnStyle : defBtnStyle}">Paired (${pairedCnt})</button>` : ''}
+                               <button type="button" class="tv-bp-btn ${paperIsFyers ? 'tv-bp-fyers-hist-mode' : 'tv-bp-hist-mode'}" data-mode="raw" style="${useRaw ? actBtnStyle : defBtnStyle}">Raw (${snap.history.length})</button>
+                               ${paperIsFyers ? `<button type="button" class="tv-bp-btn tv-bp-fyers-hist-mode" data-mode="orders" style="${isOrdersMode ? actBtnStyle : defBtnStyle}">Orders (${(snap.historyOrders || []).length})</button>` : ''}
+                           </span>`
+                        : '';
+                    const pagerHtml = maxPg > 0
+                        ? `<button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="-1" ${pageIdx <= 0 ? 'disabled' : ''} style="${defBtnStyle}">${BP_SVG.chevLeft}<span>Prev</span></button>
+                           <span style="font-size:11px;color:${theme.muted};font-variant-numeric:tabular-nums;">Page ${pageIdx + 1}/${maxPg + 1} (${tot})</span>
+                           <button type="button" class="tv-bp-btn tv-bp-paper-page" data-kind="${activeSub}" data-dir="1" ${pageIdx >= maxPg ? 'disabled' : ''} style="${defBtnStyle}"><span>Next</span>${BP_SVG.chevRight}</button>`
+                        : '';
+                    historyControlsHtml = `
+                        ${viewToggleHtml}
+                        ${histOrdStatusHtml}
+                        ${!isLed ? buildDateFilterHtml() : ''}
+                        ${clearHlBtnHtml}
+                        ${!isLed ? `<button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>` : ''}
+                        ${pagerHtml}
+                    `;
+                }
+            } else if ((brokerKey === 'fyers' || paperIsFyers) && activeSub === 'orders') {
                 const actCnt = snap.orders.length;
                 const allCnt = (snap.allOrders || []).length;
                 const liveStatusHtml = this.fyersOrdersShowAll
@@ -5279,7 +5379,7 @@
                 return `${profileCard}${rlBar}${accRows}${this.renderArchivedAccountsSection('fyers', theme, thStyle)}`;
             }
 
-            if (!snap.accounts.length && !snap.isArchivedReadOnly) {
+            if (snap.brokerKey !== 'paper' && !snap.accounts.length && !snap.isArchivedReadOnly) {
                 return `
                     <div style="padding:32px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:10px;">
                         <span>No FYERS account linked yet. Link your FYERS v3 session to view real-time funds, positions, orders &amp; holdings (Read-Only).</span>
@@ -5288,7 +5388,7 @@
                 `;
             }
 
-            if (!snap.hasApiToken && !snap.isArchivedReadOnly) {
+            if (snap.brokerKey !== 'paper' && !snap.hasApiToken && !snap.isArchivedReadOnly) {
                 return `
                     <div style="padding:28px;text-align:center;color:${theme.muted};display:flex;flex-direction:column;align-items:center;gap:8px;">
                         <span>FYERS account <strong>${escHtml(snap.fyId || 'Active')}</strong> has no valid API v3 Access Token (only WebUI session or expired token).</span>
@@ -5420,7 +5520,7 @@
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType || '—')}</span></td>
                                         <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(t.tradedQty)}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
-                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(t.tradeValue, 2)}</td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(t.tradeValue, 2)}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
                                     </tr>
                                 `;
@@ -5539,9 +5639,10 @@
                                 const stStyle = stLower.includes('exec')
                                     ? 'background:rgba(8,153,129,0.14);color:#089981;'
                                     : (stLower.includes('rej') ? 'background:rgba(242,54,69,0.14);color:#f23645;' : `background:${theme.pillBg};color:${theme.muted};`);
+                                const curSym = snap.currencySym || '₹';
                                 const pxStr = o.tradedPrice > 0
-                                    ? `₹${fmtNum(o.tradedPrice, 2)}${o.limitPrice > 0 && o.limitPrice !== o.tradedPrice ? ` (Lmt ₹${fmtNum(o.limitPrice, 2)})` : ''}`
-                                    : (o.limitPrice > 0 ? `Lmt ₹${fmtNum(o.limitPrice, 2)}` : '—');
+                                    ? `${curSym}${fmtNum(o.tradedPrice, 2)}${o.limitPrice > 0 && o.limitPrice !== o.tradedPrice ? ` (Lmt ${curSym}${fmtNum(o.limitPrice, 2)})` : ''}`
+                                    : (o.limitPrice > 0 ? `Lmt ${curSym}${fmtNum(o.limitPrice, 2)}` : '—');
                                 const timeStr = o.time > 0 ? this.formatHistoryTime(o.time, snap, o) : (o.orderDateTime || '—');
                                 return `
                                     <tr class="tv-bp-hist-row tv-bp-fyers-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(o.symbol)}">
@@ -5553,7 +5654,12 @@
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stStyle}">${escHtml(o.status)}</span></td>
                                         <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || '')}">${escHtml(o.ordSource || '—')}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeStr)}</td>
-                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">${BP_SVG.chart}<span>Chart</span></button></td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                            <span style="display:inline-flex;align-items:center;gap:4px;">
+                                                <button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">${BP_SVG.chart}<span>Chart</span></button>
+                                                <button type="button" class="tv-bp-btn tv-bp-hist-replay-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);font-weight:700;" title="Replay &amp; trade this setup live on chart">${BP_SVG.replay}<span>Replay</span></button>
+                                            </span>
+                                        </td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -5567,7 +5673,7 @@
 
         renderUnifiedHistoryTable(brokerKey, snap, theme, thStyle) {
             const paMod = window.TVPropAudit;
-            const pairedAll = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+            const pairedAll = this.getPairedHistoryRows(brokerKey, snap);
             const usePaired = Boolean(pairedAll && this.historyViewMode !== 'raw');
             const hasSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
             const hasDateFilter = Boolean(this.historyFromDate || this.historyToDate);
@@ -5579,11 +5685,11 @@
                 return `<div style="padding:30px;text-align:center;color:${theme.muted};">${(hasSymFilter || hasDateFilter) ? 'No trade history matches the active symbol/date filter.' : 'No trade history found yet.'}</div>`;
             }
 
-            const isFyers = brokerKey === 'fyers';
+            const isFyers = brokerKey === 'fyers' || (brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers'));
             const pxDec = isFyers ? 2 : 3;
             const qtyLbl = isFyers ? 'Qty' : 'Lots';
             const qtyDec = isFyers ? 0 : 2;
-            const showSlTp = !isFyers;
+            const showSlTp = !isFyers || brokerKey === 'paper';
             const showSwap = !isFyers;
             const showComm = true;
             const showProd = isFyers;
@@ -5739,6 +5845,7 @@
                                         <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                             <span style="display:inline-flex;align-items:center;gap:4px;">
                                                 <button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Plot trade flow on chart">${BP_SVG.chart}<span>Chart</span></button>
+                                                <button type="button" class="tv-bp-btn tv-bp-hist-replay-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);font-weight:700;" title="Replay &amp; trade this trade setup live">${BP_SVG.replay}<span>Replay</span></button>
                                                 <button type="button" class="tv-bp-btn tv-bp-hist-inspect-btn" data-hist-idx="${rIdx}" style="width:26px;height:24px;min-block-size:24px;padding:0;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Open in P&amp;L Deep Order &amp; Fee Breakdown">${BP_SVG.inspect}</button>
                                             </span>
                                         </td>
@@ -5809,9 +5916,9 @@
                                     <td data-col="side" style="border-bottom:1px solid ${theme.border};">${sideBadge}</td>
                                     <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(qtyVal || '—')}</td>
                                     ${isFyers ? `
-                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(pxVal, 2)}</td>
-                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(valAmt, 2)}</td>
-                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : '₹0'}</td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(pxVal, 2)}</td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(valAmt, 2)}</td>
+                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym || '₹') : `${escHtml(snap.currencySym || '₹')}0`}</td>
                                     ` : `
                                         <td data-col="open" style="border-bottom:1px solid ${theme.border};">${h.open_price ? fmtNum(h.open_price, 3) : '—'}</td>
                                         <td data-col="close" style="border-bottom:1px solid ${theme.border};">${pxVal ? fmtNum(pxVal, 3) : '—'}</td>
@@ -5821,7 +5928,12 @@
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(prof, snap.currencySym)}</td>
                                     `}
                                     <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeDisp)}</td>
-                                    <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on chart">${BP_SVG.chart}<span>Chart</span></button></td>
+                                    <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                        <span style="display:inline-flex;align-items:center;gap:4px;">
+                                            <button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on chart">${BP_SVG.chart}<span>Chart</span></button>
+                                            <button type="button" class="tv-bp-btn tv-bp-hist-replay-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:rgba(41,98,255,0.12);color:${theme.accent};border-color:rgba(41,98,255,0.35);font-weight:700;" title="Replay &amp; trade this setup live">${BP_SVG.replay}<span>Replay</span></button>
+                                        </span>
+                                    </td>
                                 </tr>
                             `;
                         }).join('')}
@@ -5834,7 +5946,7 @@
             if (!window.TVPnlAnalytics || typeof window.TVPnlAnalytics.renderPanelHtml !== 'function') {
                 return `<div style="padding:28px;text-align:center;color:${theme.muted};">Loading P&amp;L Analytics module…</div>`;
             }
-            const pairedAll = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+            const pairedAll = this.getPairedHistoryRows(brokerKey, snap);
             const hasSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
             const hasDateFilter = Boolean(this.historyFromDate || this.historyToDate);
             const rowMatchesAll = (r) => (!hasSymFilter || this.matchesSymbolFilter(r.symbol)) && (!hasDateFilter || this.matchesHistoryDateFilter(r));
@@ -6075,13 +6187,198 @@
 
         renderBodyHtml(brokerKey, snap, activeSub, positions, orders, theme) {
             const thStyle = `background:${theme.subBg};color:${theme.muted};box-shadow:inset 0 -1px 0 ${theme.border};`;
+            const paperIsFyers = brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers');
 
             if (activeSub === 'activity') {
                 return this.renderActivityBodyHtml(brokerKey, snap, theme, thStyle);
             }
 
-            if (brokerKey === 'fyers') {
+            if (brokerKey === 'fyers' || (paperIsFyers && (activeSub === 'trades' || (activeSub === 'history' && this.fyersHistoryMode === 'orders')))) {
                 return this.renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle);
+            }
+
+            if (activeSub === 'all_accounts' && brokerKey === 'paper') {
+                const targetId = snap.targetAccount ? String(snap.targetAccount.id) : 'paper_default';
+                const activeId = String(snap.activeAccountId || 'paper_default');
+                const pt = window.PaperTrading;
+                return `
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
+                        <thead><tr>
+                            <th style="${thStyle}">Account</th><th style="${thStyle}">Accounting Mode</th><th style="${thStyle}">Currency</th><th style="${thStyle}">Status</th><th style="${thStyle}">Balance</th><th style="${thStyle}">Equity</th><th style="${thStyle}">Floating PnL</th><th style="${thStyle}">Open / Ord</th><th style="${thStyle}text-align:right;">Manage</th>
+                        </tr></thead>
+                        <tbody>
+                            ${(snap.accounts || []).map((a) => {
+                                const aid = String(a.id);
+                                const mode = (pt && typeof pt.getExecutionMode === 'function') ? pt.getExecutionMode(aid) : ((a.executionMode === 'fyers') ? 'fyers' : 'mt5');
+                                const isFMode = mode === 'fyers';
+                                const isTabAct = aid === activeId;
+                                const isInsp = aid === targetId;
+                                const pSum = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(aid) : null;
+                                const cur = String(a.currency || 'USD').toUpperCase();
+                                const curSym = cur === 'INR' ? '₹' : (cur === 'EUR' ? '€' : (cur === 'GBP' ? '£' : (cur === 'JPY' ? '¥' : '$')));
+                                const bal = Number(pSum ? pSum.balance : (a.balance || 0));
+                                const eq = Number(pSum ? pSum.equity : (a.equity || bal));
+                                const fPnl = Number(pSum ? pSum.floatingPnl : 0);
+                                const pnlCol = fPnl >= 0 ? '#089981' : '#f23645';
+                                const pCnt = Array.isArray(a.positions) ? a.positions.length : 0;
+                                const oCnt = Array.isArray(a.orders) ? a.orders.length : 0;
+                                return `
+                                    <tr style="background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)') : 'transparent'};">
+                                        <td data-col="acct" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.name || a.nickname || aid)}</strong> ${isTabAct ? `<span class="tv-bp-pill" style="background:rgba(124,58,237,0.14);color:#7c3aed;">Tab Active</span>` : ''}</td>
+                                        <td data-col="mode" style="border-bottom:1px solid ${theme.border};"><button type="button" class="tv-bp-btn tv-bp-paper-acc-mode" data-account="${escHtml(aid)}" style="height:22px;min-block-size:22px;padding:0 8px;background:${isFMode ? 'rgba(41,98,255,0.12)' : theme.pillBg};color:${isFMode ? theme.accent : theme.text};border-color:${isFMode ? 'rgba(41,98,255,0.35)' : theme.border};font-weight:700;" title="Toggle MT5 Hedging vs FYERS Netting">${isFMode ? 'FYERS Net' : 'MT5 Hedge'}</button></td>
+                                        <td data-col="curr" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(cur)} · 1:${escHtml(a.leverage || 100)}</td>
+                                        <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:rgba(124,58,237,0.12);color:#7c3aed;">PAPER</span></td>
+                                        <td data-col="bal" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${curSym}${fmtNum(bal)}</td>
+                                        <td data-col="eq" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${curSym}${fmtNum(eq)}</strong></td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${pnlCol};font-variant-numeric:tabular-nums;">${fmtSignedMoney(fPnl, curSym)}</td>
+                                        <td data-col="cnt" style="border-bottom:1px solid ${theme.border};">${pCnt} pos / ${oCnt} ord</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                            <button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Inspect</button>
+                                            ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(aid)}" style="background:#7c3aed;color:#fff;">Use on Tab</button>` : ''}
+                                            <button type="button" class="tv-bp-btn tv-bp-paper-edit-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Rules</button>
+                                        </td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                    ${this.renderArchivedAccountsSection('paper', theme, thStyle)}
+                `;
+            }
+
+            if (activeSub === 'positions' && paperIsFyers) {
+                if (!positions.length) {
+                    if (snap.positions.length > 0 && ((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim())) {
+                        return `
+                            <div style="padding:28px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;color:${theme.muted};">
+                                <span>No open paper positions matching the active symbol filter.</span>
+                                <button type="button" class="tv-bp-btn tv-bp-filter-clear" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:26px;padding:0 12px;">Clear Filter</button>
+                            </div>
+                        `;
+                    }
+                    return `
+                        <div style="padding:32px 16px;display:flex;flex-direction:column;align-items:center;gap:10px;color:${theme.muted};">
+                            <span>No open netted positions on <strong>${escHtml((snap.targetAccount && (snap.targetAccount.nickname || snap.targetAccount.id)) || 'PAPER')}</strong></span>
+                            <button type="button" class="tv-bp-btn tv-bp-new-order" style="background:${theme.accent};color:#fff;height:28px;padding:0 14px;">+ New Order</button>
+                        </div>
+                    `;
+                }
+                const targetId = snap.targetAccount ? String(snap.targetAccount.id || '') : '';
+                const densePos = this.isMobDenseRows(brokerKey, positions.length);
+                const posLimit = this.tableRowLimits.get(`${brokerKey}:positions`) || 60;
+                const shownPositions = positions.length > posLimit ? positions.slice(0, posLimit) : positions;
+                return `
+                    <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-pos${densePos ? ' tv-bp-mob-dense' : ''}">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol / Net Pos</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
+                        </tr></thead>
+                        <tbody>
+                            ${shownPositions.map((p) => {
+                                const isBuy = String(p.type || 'BUY').toUpperCase() === 'BUY';
+                                const accId = p.account_id ? String(p.account_id) : targetId;
+                                const unReal = Number(p.profit || 0);
+                                const realPnl = Number(p.realized_profit || 0);
+                                const livePx = Number(p.current_price || p.open_price || 0);
+                                const rCol = realPnl >= 0 ? '#089981' : '#f23645';
+                                const uCol = unReal >= 0 ? '#089981' : '#f23645';
+                                const netQtySigned = isBuy ? Number(p.lots || 0) : -Number(p.lots || 0);
+                                const buyQ = Number(p.buyQty || (isBuy ? p.lots : 0) || 0);
+                                const sellQ = Number(p.sellQty || (!isBuy ? p.lots : 0) || 0);
+                                const tpEff = this.getEffectiveTarget(p, 'tp', accId);
+                                const slEff = this.getEffectiveTarget(p, 'sl', accId);
+                                const tpCellHtml = tpEff.price > 0 ? `${fmtNum(tpEff.price, 2)}${tpEff.stealth ? ' <span title="Stealth Hidden TP" style="font-size:10px;">🥷</span>' : ''}` : '—';
+                                const slCellHtml = slEff.price > 0 ? `${fmtNum(slEff.price, 2)}${slEff.stealth ? ' <span title="Stealth Hidden SL" style="font-size:10px;">🥷</span>' : ''}` : '—';
+                                const dynRule = this.getDynRule(p, accId);
+                                const dynTag = (dynRule && Number(dynRule.trigger_price) > 0)
+                                    ? ` <span class="tv-bp-pill tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="dynTrigger" title="Double-click to edit Dynamic SL Trigger" style="background:rgba(139,92,246,0.14);color:#8b5cf6;">⚡ ${fmtNum(dynRule.trigger_price, 2)}</span>`
+                                    : '';
+                                const rowEditKey = `pos:${p.ticket}`;
+                                const revRowKey = `rev:${rowEditKey}`;
+                                const isEditing = Boolean(this.inlineDraft && this.inlineDraft.key === rowEditKey);
+                                const isReversing = Boolean(this.reverseDockDraft && this.reverseDockDraft.key === revRowKey);
+                                const isConfirmDel = this.confirmActionKey === rowEditKey;
+                                const dErr = isEditing && this.inlineDraft.err
+                                    ? `<div style="color:#f23645;font-size:10px;font-weight:700;">! ${escHtml(this.inlineDraft.err)}</div>`
+                                    : (isReversing && this.reverseDockDraft.err ? `<div style="color:#f23645;font-size:10px;font-weight:700;">! ${escHtml(this.reverseDockDraft.err)}</div>` : '');
+                                const actionsHtml = isEditing
+                                    ? `<span style="display:inline-flex;align-items:center;gap:4px;">
+                                           <button type="button" class="tv-bp-btn tv-bp-ed-save" ${this.inlineDraft.saving ? 'disabled' : ''} style="background:#089981;color:#fff;height:23px;min-block-size:23px;padding:0 8px;">${this.inlineDraft.saving ? '<span>Saving…</span>' : `${BP_SVG.check}<span>Save</span>`}</button>
+                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.close}</button>
+                                       </span>`
+                                    : (isReversing
+                                        ? this.renderReverseDockHtml(this.reverseDockDraft, theme)
+                                        : (isConfirmDel
+                                            ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">Confirm Close</button>
+                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">Cancel</button>`
+                                            : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
+                                               <button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>
+                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.close}</button>`));
+                                const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
+                                const rowBg = isEditing ? (theme.isDark ? 'background:rgba(41,98,255,0.12);' : 'background:#eef4ff;') : '';
+                                const cellBorder = isEditing ? `1px solid ${theme.accent}` : `1px solid ${theme.border}`;
+                                const isExpandedMob = this.expandedMobileRows && this.expandedMobileRows.has(rowEditKey);
+                                return `
+                                    <tr class="tv-bp-pos-row ${isEditing ? 'tv-bp-inline-edit-row' : ''}${isExpandedMob ? ' tv-bp-mob-row-open' : ''}" data-row-key="${escHtml(rowEditKey)}" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-kind="pos" data-symbol="${escHtml(p.symbol || '')}" style="cursor:pointer;${rowBg}">
+                                        <td style="border-bottom:${cellBorder};"><strong>${escHtml(p.symbol)}</strong> <span class="tv-bp-pill" style="background:rgba(124,58,237,0.12);color:#7c3aed;font-size:9.5px;">PAPER</span> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(p.ticket)}</span>${dErr}</td>
+                                        <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || 'INTRADAY')}</span></td>
+                                        <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${isBuy ? 'Long' : 'Short'}</span></td>
+                                        <td style="border-bottom:${cellBorder};font-variant-numeric:tabular-nums;"><strong>${escHtml(netQtySigned)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(buyQ)}B/${escHtml(sellQ)}S)</span></td>
+                                        <td style="border-bottom:${cellBorder};font-variant-numeric:tabular-nums;">${fmtNum(p.open_price, 2)}</td>
+                                        <td class="tv-bp-live-px" style="border-bottom:${cellBorder};color:${this._livePxFlashColors.get(`${brokerKey}:${p.ticket}`) || theme.text};" data-live="pos-px-${escHtml(p.ticket)}">${livePx ? fmtNum(livePx, 2) : '—'}</td>
+                                        <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="tp"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineTpCellHtml(theme) : tpCellHtml}</td>
+                                        <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="pos" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" data-edit-field="${slDblField}"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineSlCellHtml(theme) : `${slCellHtml}${dynTag}`}</td>
+                                        <td style="border-bottom:${cellBorder};font-variant-numeric:tabular-nums;color:${rCol};">${fmtSignedMoney(realPnl, snap.currencySym)}</td>
+                                        <td style="border-bottom:${cellBorder};font-weight:700;color:${uCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${fmtSignedMoney(unReal, snap.currencySym)}</td>
+                                        <td style="border-bottom:${cellBorder};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
+                                        <td style="border-bottom:${cellBorder};text-align:center;">${actionsHtml}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            if (activeSub === 'orders' && paperIsFyers && this.fyersOrdersShowAll) {
+                const preStatusOrders = (snap.allOrders || snap.orders || []).filter((o) => this.matchesSymbolFilter(o.symbol));
+                const shownAll = preStatusOrders.filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses));
+                if (!shownAll.length) {
+                    return preStatusOrders.length > 0
+                        ? `<div style="padding:28px;text-align:center;color:${theme.muted};"><div>No orders match the selected status filter.</div><div style="margin-top:10px;display:inline-flex;gap:6px;"><button type="button" class="tv-bp-btn tv-bp-ord-status-reset" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show Executed</button><button type="button" class="tv-bp-btn tv-bp-ord-status-all" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show All (${preStatusOrders.length})</button></div></div>`
+                        : `<div style="padding:32px;text-align:center;color:${theme.muted};">No Paper orders placed today yet.</div>`;
+                }
+                const stBadge = (code) => {
+                    if (code === 2) return 'background:rgba(8,153,129,0.14);color:#089981;';
+                    if (code === 5) return 'background:rgba(242,54,69,0.14);color:#f23645;';
+                    if (code === 1 || code === 7) return `background:${theme.pillBg};color:${theme.muted};`;
+                    return `background:rgba(41,98,255,0.12);color:${theme.accent};`;
+                };
+                return `
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
+                        <thead><tr>
+                            <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
+                        </tr></thead>
+                        <tbody>
+                            ${shownAll.slice(0, 150).map((o) => {
+                                const isBuy = Number(o.side) === 1;
+                                const pxStr = o.limitPrice > 0 ? fmtNum(o.limitPrice, 2) : (o.stopPrice > 0 ? `Tr ${fmtNum(o.stopPrice, 2)}` : 'Market');
+                                return `
+                                    <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}">
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span></td>
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || 'INTRADAY')}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
+                                        <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
+                                        <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode)}">${escHtml(o.status)}</span></td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderTag || o.message || '—')}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
+                        </tbody>
+                    </table>
+                `;
             }
 
             if (activeSub === 'positions') {
@@ -7314,7 +7611,7 @@
                 b.onclick = (e) => {
                     e.stopPropagation();
                     this.fyersOrdersShowAll = b.getAttribute('data-show-all') === '1';
-                    this.renderOrPatch('fyers', true);
+                    this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-ord-status-all').forEach((b) => {
@@ -7323,7 +7620,7 @@
                     const sc = b.getAttribute('data-scope') === 'live' ? 'live' : 'hist';
                     if (sc === 'live') this.fyersLiveOrderStatuses = null;
                     else this.fyersHistOrderStatuses = null;
-                    this.renderOrPatch('fyers', true);
+                    this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-ord-status-reset').forEach((b) => {
@@ -7332,7 +7629,7 @@
                     const sc = b.getAttribute('data-scope') === 'live' ? 'live' : 'hist';
                     if (sc === 'live') this.fyersLiveOrderStatuses = new Set(['executed']);
                     else this.fyersHistOrderStatuses = new Set(['executed']);
-                    this.renderOrPatch('fyers', true);
+                    this.renderOrPatch(brokerKey, true);
                 };
             });
             slot.querySelectorAll('.tv-bp-ord-status-btn').forEach((b) => {
@@ -7351,7 +7648,7 @@
                         else next.add(key);
                         this[prop] = next;
                     }
-                    this.renderOrPatch('fyers', true);
+                    this.renderOrPatch(brokerKey, true);
                 };
             });
 
@@ -7414,7 +7711,7 @@
                         this.fyersHistoryMode = 'trades';
                         this.historyViewMode = (mode === 'raw') ? 'raw' : 'paired';
                     }
-                    this.renderOrPatch('fyers', true);
+                    this.renderOrPatch(brokerKey, true);
                 };
             });
             const fHistLoad = slot.querySelector('.tv-bp-fyers-hist-load');
@@ -7863,6 +8160,71 @@
 
             const editAccBtn = slot.querySelector('.tv-bp-paper-edit');
             if (editAccBtn) editAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(targetPaperId);
+
+            const execModeBtn = slot.querySelector('.tv-bp-paper-execmode');
+            if (execModeBtn && window.PaperTrading && typeof window.PaperTrading.setExecutionMode === 'function') {
+                execModeBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const curM = window.PaperTrading.getExecutionMode(targetPaperId);
+                    const nextM = curM === 'fyers' ? 'mt5' : 'fyers';
+                    await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
+                    window.FyersAPI?.showToast?.(`Paper Accounting Mode: ${nextM === 'fyers' ? 'FYERS Netting (Merged 0→0)' : 'MT5 Hedging (Tickets)'}`, 'info');
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            }
+
+            slot.querySelectorAll('.tv-bp-paper-acc-mode').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const aid = btn.getAttribute('data-account');
+                    if (!aid || !window.PaperTrading || typeof window.PaperTrading.setExecutionMode !== 'function') return;
+                    const curM = window.PaperTrading.getExecutionMode(aid);
+                    const nextM = curM === 'fyers' ? 'mt5' : 'fyers';
+                    await window.PaperTrading.setExecutionMode(nextM, aid);
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            });
+            slot.querySelectorAll('.tv-bp-paper-inspect-acc').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const aid = btn.getAttribute('data-account');
+                    if (!aid) return;
+                    this.inspectedPaperAccountId = aid;
+                    this.subTabs.paper = 'positions';
+                    this.paperHistoryPage = 0;
+                    this.paperLedgerPage = 0;
+                    this.paperPagedHistory = null;
+                    this.paperPagedLedger = null;
+                    window.PaperTrading?.hydrateScope?.(aid);
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            });
+            slot.querySelectorAll('.tv-bp-paper-activate-acc').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const aid = btn.getAttribute('data-account');
+                    if (!aid || !window.PaperTrading) return;
+                    if (typeof window.PaperTrading.selectTabAccount === 'function') {
+                        window.PaperTrading.selectTabAccount(aid, true);
+                    }
+                    if (window.TradingEngine && typeof window.TradingEngine.setBrokerMode === 'function' && window.PaperTrading.isTabPaperMode?.()) {
+                        window.TradingEngine.setBrokerMode('paper', aid);
+                    }
+                    this.inspectedPaperAccountId = aid;
+                    this.renderOrPatch('paper', true);
+                    this.syncBadgesToDock();
+                };
+            });
+            slot.querySelectorAll('.tv-bp-paper-edit-acc').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const aid = btn.getAttribute('data-account');
+                    if (aid) window.PaperAccountsUI?.openAccountModal?.(aid);
+                };
+            });
 
             const depBtn = slot.querySelector('.tv-bp-paper-dep');
             if (depBtn && window.PaperTrading) {
@@ -8443,6 +8805,15 @@
                 };
             });
 
+            slot.querySelectorAll('.tv-bp-hist-replay-btn').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    const idx = Number(btn.getAttribute('data-hist-idx'));
+                    const item = Number.isInteger(idx) ? this._renderedHistoryRows[idx] : null;
+                    if (item) this.replayHistoricalTrade(item, snap, null);
+                };
+            });
+
             slot.querySelectorAll('.tv-bp-hist-inspect-btn').forEach((btn) => {
                 btn.onclick = (e) => {
                     if (e) e.stopPropagation();
@@ -8544,6 +8915,14 @@
                     if (item) this.jumpChartToTrade(item, Boolean(this._pnlIsPaired), snap, null);
                 };
             });
+            slot.querySelectorAll('.tv-bp-pnl-replay').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    const idx = Number(btn.getAttribute('data-pnl-idx'));
+                    const item = Number.isInteger(idx) && Array.isArray(this._pnlShownTrades) ? this._pnlShownTrades[idx] : null;
+                    if (item) this.replayHistoricalTrade(item, snap, null);
+                };
+            });
             slot.querySelectorAll('.tv-bp-pnl-inspect').forEach((btn) => {
                 btn.onclick = (e) => {
                     if (e) e.stopPropagation();
@@ -8596,6 +8975,14 @@
                 btn.onclick = () => {
                     if (this.pnlInspectedTrade) {
                         this.jumpChartToTrade(this.pnlInspectedTrade, Boolean(this._pnlIsPaired), snap, null);
+                    }
+                };
+            });
+            slot.querySelectorAll('.tv-bp-detail-replay').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    if (this.pnlInspectedTrade) {
+                        this.replayHistoricalTrade(this.pnlInspectedTrade, snap, null);
                     }
                 };
             });
@@ -9082,7 +9469,7 @@
 
         buildPnlFullCsvContent(brokerKey, snap, singleTrade = null) {
             if (!window.TVPnlAnalytics || typeof window.TVPnlAnalytics.buildFullCsvReport !== 'function') return null;
-            const pairedAll = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+            const pairedAll = this.getPairedHistoryRows(brokerKey, snap);
             const hasSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
             const hasDateFilter = Boolean(this.historyFromDate || this.historyToDate);
             const rowMatchesAll = (r) => (!hasSymFilter || this.matchesSymbolFilter(r.symbol)) && (!hasDateFilter || this.matchesHistoryDateFilter(r));
@@ -9129,12 +9516,13 @@
                         : `${brokerKey}_pnl_report_${rangeTag}.csv`;
                 }
             }
+            const isFyersExp = brokerKey === 'fyers' || (brokerKey === 'paper' && (snap.paperUiStyle === 'fyers' || snap.executionMode === 'fyers'));
             if (rawCsvText === null) {
-                if (sub === 'history' && brokerKey === 'fyers' && this.fyersHistoryMode === 'orders') {
+                if (sub === 'history' && isFyersExp && this.fyersHistoryMode === 'orders') {
                     rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,TradedQty,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
                     (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o) && this.matchesFyersOrderStatus(o, this.fyersHistOrderStatuses)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
                 } else if (sub === 'history') {
-                    const paired = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+                    const paired = this.getPairedHistoryRows(brokerKey, snap);
                     if (paired && this.historyViewMode !== 'raw') {
                         rows.push(`PositionId,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,GrossProfit,Swap,Commission,NetProfit,OpenTime(${this.getHistoryTzLabel(snap)}),CloseTime(${this.getHistoryTzLabel(snap)})`);
                         paired.filter((r) => this.matchesSymbolFilter(r.symbol) && this.matchesHistoryDateFilter(r)).forEach((r) => rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${r.lots},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`));
@@ -9146,7 +9534,7 @@
                             rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
                         });
                     }
-                } else if (brokerKey === 'fyers') {
+                } else if (isFyersExp) {
                     if (sub === 'orders') {
                         const list = (this.fyersOrdersShowAll
                             ? (snap.allOrders || snap.orders).filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses))
@@ -9165,7 +9553,7 @@
                         (snap.historyLedger || []).forEach((l) => rows.push(`"${l.dateStr}","${l.voucherNumber || ''}","${l.transactionType || ''}","${String(l.description || '').replace(/"/g, '""')}",${l.credit || 0},${l.debit || 0},${l.runningBalance || 0}`));
                     } else {
                         rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
-                        snap.positions.forEach((p) => rows.push(`"${p.id}","${p.symbol}","${p.productType}","${p.type}",${p.netQty},${p.buyAvg},${p.sellAvg},${p.netAvg},${p.ltp},${p.realized_profit},${p.unrealized_profit},${p.pl}`));
+                        snap.positions.forEach((p) => rows.push(`"${p.id || p.ticket}","${p.symbol}","${p.productType || 'INTRADAY'}","${p.type}",${p.netQty ?? p.lots},${p.buyAvg || p.open_price || 0},${p.sellAvg || 0},${p.netAvg || p.open_price || 0},${p.ltp || p.current_price || 0},${p.realized_profit || 0},${p.unrealized_profit ?? p.profit ?? 0},${p.pl ?? p.profit ?? 0}`));
                     }
                 } else if (sub === 'orders') {
                     rows.push('Ticket,Symbol,Type,Lots,Price,TP,SL,Status');
@@ -9344,6 +9732,7 @@
                         <span class="tv-hist-ov-sym" style="color:${theme.accent};">${escHtml(symbol || '')}</span>
                         <span class="tv-hist-ov-desc" style="color:${theme.muted};">${escHtml(descText || 'Trade Marked')}</span>
                     </div>
+                    ${flowMeta && flowMeta.tradeItem ? `<button type="button" class="tv-bp-btn tv-bp-hist-replay-overlay-btn" title="Replay &amp; trade this historical trade live on chart" style="height:23px;min-block-size:23px;padding:0 8px;border-radius:6px;border:1px solid rgba(41,98,255,0.4);background:rgba(41,98,255,0.14);color:${theme.accent};font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.replay}<span>Replay</span></button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-hist-clear-overlay-btn" style="height:23px;min-block-size:23px;padding:0 7px;border-radius:6px;border:1px solid rgba(242,54,69,0.4);background:rgba(242,54,69,0.12);color:#f23645;font-size:10.5px;font-weight:700;cursor:pointer;flex-shrink:0;">${BP_SVG.close}<span>Clear</span></button>
                 </div>
                 ${legsRowHtml}
@@ -9353,6 +9742,13 @@
                 backBtn.onclick = (e) => {
                     e.stopPropagation();
                     this._revertHistoryChartBack(brokerKey);
+                };
+            }
+            const replayOvBtn = el.querySelector('.tv-bp-hist-replay-overlay-btn');
+            if (replayOvBtn && flowMeta && flowMeta.tradeItem) {
+                replayOvBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    this.replayHistoricalTrade(flowMeta.tradeItem, flowMeta.snap || this.getBrokerSnapshot(brokerKey), null);
                 };
             }
             const clearBtn = el.querySelector('.tv-bp-hist-clear-overlay-btn');
@@ -9678,19 +10074,20 @@
             }
 
             const brokerKey = (snap && snap.brokerKey) || this.activeBroker || 'mt5';
-            const rawFull = String(targetItem.symbol || item.symbol || '').trim();
+            const rawFull = String(targetItem.rawSymbol || item.rawSymbol || targetItem.symbol || item.symbol || '').trim();
             const rawSym = cleanSymName(rawFull);
             const curFull = String(typeof chart.symbol === 'function' ? chart.symbol() : '').trim();
             const curChartSym = cleanSymName(curFull);
-            const symAlreadyMatches = (brokerKey === 'fyers' || rawFull.includes(':'))
-                ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || (!curFull.includes(':') && rawSym === curChartSym)))
+            const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
+            const symAlreadyMatches = (isIndianSym || rawFull.includes(':'))
+                ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || cleanSymName(rawFull) === curChartSym))
                 : (rawSym && rawSym === curChartSym);
             const exch = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function')
                 ? window.MT5API.getCleanBrokerExchange(snap ? snap.targetAccount : null)
                 : 'MT5';
-            const targetSym = (brokerKey === 'fyers' || rawFull.includes(':'))
+            const targetSym = rawFull.includes(':')
                 ? rawFull
-                : (exch ? `${exch}:${rawSym}` : rawSym);
+                : (isIndianSym ? `NSE:${rawSym}` : (exch ? `${exch}:${rawSym}` : rawSym));
             const resStr = typeof chart.resolution === 'function' ? String(chart.resolution()) : '5';
 
             this._chartJumpInFlight = true;
@@ -9698,7 +10095,7 @@
             try {
                 verifyRes = await this._verifyAndPreloadTradeChartData({
                     targetSym: targetSym || rawFull,
-                    brokerKey,
+                    brokerKey: isIndianSym ? 'fyers' : brokerKey,
                     chart,
                     resStr,
                     tMinSec: checkMinSec,
@@ -9835,7 +10232,9 @@
                             pxDec,
                             qtyDec,
                             prevSymbol: curFull,
-                            prevVisibleRange: prevVisRange
+                            prevVisibleRange: prevVisRange,
+                            tradeItem: item,
+                            snap
                         });
                         Promise.allSettled(shapeJobs).then(() => this.renderOrPatch(brokerKey, true));
                         return;
@@ -10015,7 +10414,9 @@
                         pxDec,
                         qtyDec,
                         prevSymbol: curFull,
-                        prevVisibleRange: prevVisRange
+                        prevVisibleRange: prevVisRange,
+                        tradeItem: item,
+                        snap
                     });
                     if (legFocusSec > 0 && activeLegIdx >= 0) {
                         this._focusCampaignLegOnChart(activeLegIdx, { pan: false, drawMarker: true });
@@ -10081,6 +10482,111 @@
                 } catch (_) {}
             }
             performJumpAndDraw();
+        }
+
+        async replayHistoricalTrade(item, snap, specificLeg = null) {
+            if (!item || item.kind === 'balance' || item.kind === 'ledger') return;
+            if (window.TVPropAudit && typeof window.TVPropAudit.isBalanceOrLedgerDeal === 'function' && window.TVPropAudit.isBalanceOrLedgerDeal(item)) {
+                return;
+            }
+            const widget = window.tvWidget;
+            const chart = widget && typeof widget.activeChart === 'function' ? widget.activeChart() : null;
+            if (!chart) return;
+
+            const toSec = (v) => {
+                if (typeof v === 'string' && v.trim() && Number.isNaN(Number(v))) {
+                    const p = Date.parse(v);
+                    return Number.isFinite(p) ? Math.floor(p / 1000) : 0;
+                }
+                const n = Number(v || 0);
+                if (!n) return 0;
+                return n > 1e11 ? Math.floor(n / 1000) : Math.floor(n);
+            };
+            const targetItem = specificLeg || item;
+            const openSecRaw = toSec(item.openTime || item.open_ts || item.open_time || (specificLeg && (specificLeg.time || specificLeg.updatedAtMs)) || 0);
+            const closeSecRaw = toSec(item.closeTime || item.close_ts || item.close_time || item.lastFillTime || item.time || 0);
+            const focusSec = specificLeg
+                ? toSec(specificLeg.time || specificLeg.updatedAtMs || specificLeg.closeTime || specificLeg.openTime || openSecRaw || closeSecRaw)
+                : (openSecRaw || closeSecRaw);
+            if (!(focusSec > 0)) {
+                this._notifyChartJumpError('Historical trade timestamp unavailable for replay.', 'warning');
+                return;
+            }
+
+            const brokerKey = (snap && snap.brokerKey) || this.activeBroker || 'mt5';
+            const rawFull = String(targetItem.rawSymbol || item.rawSymbol || targetItem.symbol || item.symbol || '').trim();
+            const rawSym = cleanSymName(rawFull);
+            const curFull = String(typeof chart.symbol === 'function' ? chart.symbol() : '').trim();
+            const curChartSym = cleanSymName(curFull);
+            const isIndianSym = brokerKey === 'fyers' || rawFull.includes(':') || (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function' && window.TradingEngine.getMarketType(rawFull) === 'indian');
+            const symAlreadyMatches = (isIndianSym || rawFull.includes(':'))
+                ? (rawFull && (rawFull.toUpperCase() === curFull.toUpperCase() || cleanSymName(rawFull) === curChartSym))
+                : (rawSym && rawSym === curChartSym);
+            const exch = (window.MT5API && typeof window.MT5API.getCleanBrokerExchange === 'function')
+                ? window.MT5API.getCleanBrokerExchange(snap ? snap.targetAccount : null)
+                : 'MT5';
+            const targetSym = rawFull.includes(':')
+                ? rawFull
+                : (isIndianSym ? `NSE:${rawSym}` : (exch ? `${exch}:${rawSym}` : rawSym));
+            const resStr = typeof chart.resolution === 'function' ? String(chart.resolution()) : '5';
+            const resSec = this._getChartResolutionSec(chart);
+            const cutSec = Math.max(1, focusSec - Math.max(resSec * 12, 300));
+            const checkMax = Math.max(focusSec, closeSecRaw || focusSec);
+
+            const verifyRes = await this._verifyAndPreloadTradeChartData({
+                targetSym: targetSym || rawFull,
+                brokerKey: isIndianSym ? 'fyers' : brokerKey,
+                chart,
+                resStr,
+                tMinSec: cutSec,
+                tMaxSec: checkMax,
+                isExpiredHint: Boolean(item.isExpiredContract),
+                symAlreadyMatches
+            });
+            if (!verifyRes || !verifyRes.ok) {
+                this._notifyChartJumpError((verifyRes && verifyRes.reason) || `Historical chart data unavailable for ${targetSym || rawFull}`, 'warning');
+                return;
+            }
+
+            this.clearHistoryChartHighlight();
+            if (window.TVBottomDock && window.TVBottomDock.isOpen && (window.TVBottomDock.isFullscreen || window.TVBottomDock.height > (window.innerHeight || 800) * 0.45)) {
+                if (typeof window.TVBottomDock.minimizeForChartJump === 'function') {
+                    window.TVBottomDock.minimizeForChartJump({ prevSymbol: curFull });
+                } else if (typeof window.TVBottomDock.close === 'function') {
+                    window.TVBottomDock.close();
+                }
+            }
+
+            if (!window.TVBarReplay && typeof window.TVLazyLoadFeature === 'function') {
+                try { await window.TVLazyLoadFeature('features/bar_replay.js'); } catch (_) {}
+            }
+            const replay = window.TVBarReplay;
+            if (!replay || typeof replay.jumpToTimestamp !== 'function') {
+                this._notifyChartJumpError('Bar Replay module unavailable.', 'error');
+                return;
+            }
+
+            const startCut = async () => {
+                try {
+                    replay.openPanel();
+                    await replay.jumpToTimestamp(cutSec, true);
+                } catch (_) {}
+            };
+
+            if (rawFull && !symAlreadyMatches && typeof chart.setSymbol === 'function') {
+                try {
+                    let cutStarted = false;
+                    const runOnce = () => {
+                        if (cutStarted) return;
+                        cutStarted = true;
+                        setTimeout(startCut, 250);
+                    };
+                    setTimeout(runOnce, 950);
+                    chart.setSymbol(targetSym, runOnce);
+                    return;
+                } catch (_) {}
+            }
+            await startCut();
         }
 
         async _pollInspectQuotesOnce() {

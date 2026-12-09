@@ -543,7 +543,7 @@
             if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
             if (r.isOpenInventory || r.isPriorWindowExit) continue;
             if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) continue;
-            const tMs = toMs(r.closeTime || r.lastFillTime || r.time || r.openTime || 0);
+            const tMs = toMs(r.closeTime || r.close_ts || r.close_time || r.lastFillTime || r.time || r.openTime || r.open_ts || r.open_time || 0);
             if (!(tMs > 0)) continue;
             const net = Number(r.profit || 0);
             const gross = Number(r.gross_profit != null ? r.gross_profit : net);
@@ -666,7 +666,7 @@
         let profitablePeriods = 0;
         let losingPeriods = 0;
         for (const b of periodsAsc) {
-            b.trades.sort((a, x) => toMs(x.closeTime || x.lastFillTime || x.time) - toMs(a.closeTime || a.lastFillTime || a.time));
+            b.trades.sort((a, x) => toMs(x.closeTime || x.close_ts || x.close_time || x.lastFillTime || x.time || x.openTime || x.open_ts || x.open_time) - toMs(a.closeTime || a.close_ts || a.close_time || a.lastFillTime || a.time || a.openTime || a.open_ts || a.open_time));
             if (b.best === -Infinity) b.best = 0;
             if (b.worst === Infinity) b.worst = 0;
             if (b.net > 0.005) profitablePeriods++;
@@ -1001,6 +1001,7 @@
                     <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                         ${inspectReturnContext ? `<button type="button" class="tv-bp-btn tv-bp-detail-back-origin" style="background:${theme.pillBg};color:${theme.accent};border-color:rgba(41,98,255,0.38);font-weight:700;" title="Return to the same trade and scroll position">← ${escHtml(inspectReturnContext.label || 'Back to History')}</button>` : ''}
                         <button type="button" class="tv-bp-btn tv-bp-detail-csv" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Download this trade's full itemized fee, order &amp; fill breakdown as CSV">${SVG_ICO.csv}<span>Trade CSV</span></button>
+                        <button type="button" class="tv-bp-btn tv-bp-detail-replay" style="background:rgba(124,58,237,0.12);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};border-color:rgba(124,58,237,0.38);font-weight:700;" title="Replay this historical trade live on chart">▶ <span>Replay Trade</span></button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">${SVG_ICO.chart}<span>Chart Flow</span></button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Close Trade Inspector">${SVG_ICO.close}<span>Close</span></button>
                     </div>
@@ -1011,8 +1012,8 @@
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Close Price</div><strong>${item.close_price > 0 ? `${sym}${fmtNum(item.close_price, pxDec)}` : (item.isExpiredContract ? '₹0 (Expired)' : '—')}</strong></div>
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Points Captured</div><strong style="color:${ptsCaptured >= 0 ? '#089981' : '#f23645'};">${ptsCaptured !== 0 ? fmtSigned(ptsCaptured, '', 2) : '—'}</strong></div>
                     <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Orders / Fills</div><strong>${orderGroups.length} orders · ${legs.length} fills</strong></div>
-                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Entry Time</div><strong>${escHtml(formatTime(item.openTime, legs[0]))}</strong></div>
-                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Exit Time</div><strong>${escHtml(formatTime(item.closeTime || item.lastFillTime || item.time, legs[legs.length - 1]))}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Entry Time</div><strong>${escHtml(formatTime(item.openTime || item.open_ts || item.open_time, legs[0]))}</strong></div>
+                    <div style="padding:7px 9px;border-radius:6px;background:${theme.subBg};border:1px solid ${theme.border};"><div style="color:${theme.muted};font-size:10.5px;">Exit Time</div><strong>${escHtml(formatTime(item.closeTime || item.close_ts || item.close_time || item.lastFillTime || item.time, legs[legs.length - 1]))}</strong></div>
                 </div>
 
                 ${feeRowsHtml}
@@ -1615,7 +1616,7 @@
                                             const gross = Number(t.gross_profit != null ? t.gross_profit : net);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
                                             const isInsp = inspectTrade && (inspectTrade === t || (inspectTrade.campaignId && inspectTrade.campaignId === t.campaignId));
-                                            const tDur = fmtDur(t.openTime, t.closeTime || t.lastFillTime || t.time);
+                                            const tDur = fmtDur(t.openTime || t.open_ts || t.open_time, t.closeTime || t.close_ts || t.close_time || t.lastFillTime || t.time);
                                             const fillCnt = Array.isArray(t.legs) && t.legs.length ? `${t.legs.length}f` : '';
                                             const metaParts = [`Gross ${fmtSigned(gross, sym)}`, tDur, fillCnt].filter(Boolean).join(' · ');
                                             return `
@@ -1627,6 +1628,7 @@
                                                     <td data-col="net" style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
                                                     <td data-col="act" style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                                         <span class="tv-pnl-mob-trade-meta" style="color:${theme.muted};">${escHtml(metaParts)}</span>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-replay" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:rgba(124,58,237,0.10);color:${theme.isDark ? '#c4b5fd' : '#6d28d9'};" title="Replay trade live on chart">▶</button>
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
                                                         <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>
@@ -1808,8 +1810,8 @@
             const qtyBase = Number(t.totalEntryQty || t.lots || 0);
             const breakEven = qtyBase > 0 ? (chg / qtyBase) : 0;
             const revTag = t.hasSplitReversal ? 'Split @0' : (t.hasReversalFlip ? '0->0 Flip' : (t.isExpiredContract ? 'Expired' : ''));
-            const oTime = formatTime ? formatTime(t.openTime || t.time, legs[0]) : '';
-            const cTime = formatTime ? formatTime(t.closeTime || t.lastFillTime || t.time, legs[legs.length - 1]) : '';
+            const oTime = formatTime ? formatTime(t.openTime || t.open_ts || t.open_time || t.time, legs[0]) : '';
+            const cTime = formatTime ? formatTime(t.closeTime || t.close_ts || t.close_time || t.lastFillTime || t.time, legs[legs.length - 1]) : '';
             const dStr = fmtDur ? fmtDur(t.durationMs) : '';
 
             pushCsvRow(lines, [

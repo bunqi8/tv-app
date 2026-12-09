@@ -2358,6 +2358,78 @@
             };
         }
 
+        _computeBarDockMetrics() {
+            const isMobile = (window.innerWidth || 1200) <= 680;
+            const minBottom = isMobile ? 42 : 44;
+            const winH = window.innerHeight || 800;
+            const dock = window.TVBottomDock;
+            const dockBar = document.getElementById('tv-bottom-dock');
+            if (dock && typeof dock.isFullscreen === 'boolean') {
+                if (dock.isFullscreen) {
+                    return { hiddenByFullscreen: true, bottomPx: minBottom, isMobile };
+                }
+                const dockOpen = Boolean(dock.isOpen);
+                const rawH = dockBar ? Math.max(0, Math.round(winH - dockBar.getBoundingClientRect().top)) : 0;
+                const dockH = dockOpen
+                    ? (rawH > 0 ? rawH : Math.round(dock.height || 310))
+                    : (dockBar && !dockBar.classList.contains('tv-dock-boot-hidden') ? Math.min(54, Math.max(36, rawH || 38)) : 0);
+                if (dockH > Math.round(winH * 0.62)) {
+                    return { hiddenByFullscreen: true, bottomPx: minBottom, isMobile };
+                }
+                const bottomPx = dockH > 0 ? Math.max(minBottom, dockH + 6) : minBottom;
+                return { hiddenByFullscreen: false, bottomPx, isMobile };
+            }
+            if (!dockBar || dockBar.classList.contains('tv-dock-boot-hidden')) {
+                return { hiddenByFullscreen: false, bottomPx: minBottom, isMobile };
+            }
+            const rect = dockBar.getBoundingClientRect();
+            const isFs = dockBar.classList.contains('dock-fullscreen') || rect.top <= 48;
+            const isOpen = dockBar.classList.contains('dock-open');
+            const rawOff = Math.max(0, Math.round(winH - rect.top));
+            if (isFs || rawOff > Math.round(winH * 0.62)) {
+                return { hiddenByFullscreen: true, bottomPx: minBottom, isMobile };
+            }
+            const safeOff = isOpen ? rawOff : Math.min(54, rawOff);
+            return { hiddenByFullscreen: false, bottomPx: safeOff > 0 ? Math.max(minBottom, safeOff + 6) : minBottom, isMobile };
+        }
+
+        _bindDockPositionObservers() {
+            if (this._dockObsBound) return;
+            this._dockObsBound = true;
+            const syncPos = () => this._syncBarPosition();
+            window.addEventListener('resize', syncPos, { passive: true });
+            const attachToDock = () => {
+                const dockBar = document.getElementById('tv-bottom-dock');
+                if (!dockBar || this._dockElObserved === dockBar) return;
+                this._dockElObserved = dockBar;
+                if (typeof ResizeObserver === 'function') {
+                    const ro = new ResizeObserver(syncPos);
+                    ro.observe(dockBar);
+                }
+                if (typeof MutationObserver === 'function') {
+                    const mo = new MutationObserver(syncPos);
+                    mo.observe(dockBar, { attributes: true, attributeFilter: ['class', 'style'] });
+                }
+            };
+            attachToDock();
+            if (!this._dockElObserved) setTimeout(attachToDock, 400);
+        }
+
+        _syncBarPosition() {
+            if (!this._barEl || !this.panelOpen) return;
+            const { hiddenByFullscreen, bottomPx, isMobile } = this._computeBarDockMetrics();
+            if (hiddenByFullscreen) {
+                this._hideBarTooltip();
+                this._closeMenus();
+                this._barEl.style.display = 'none';
+                return;
+            }
+            if (this._barEl.style.display === 'none') {
+                this._barEl.style.display = isMobile ? 'flex' : 'inline-flex';
+            }
+            this._barEl.style.bottom = bottomPx + 'px';
+        }
+
         _syncBarState() {
             if (!this._barEl || !this.panelOpen) return;
             if (!this._ptBound && window.PaperTrading && typeof window.PaperTrading.onUpdate === 'function') {
@@ -2378,11 +2450,6 @@
             const repChk = (pt && typeof pt.canTradeReplay === 'function') ? pt.canTradeReplay() : { ok: true };
             const symChk = (pt && typeof pt.canTradeSymbol === 'function') ? pt.canTradeSymbol(sym) : { ok: true };
             const repAllowed = isPaper && Boolean(repChk && repChk.ok && symChk && symChk.ok);
-
-            const dockBar = document.getElementById('tv-bottom-dock');
-            const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
-            const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
-            this._barEl.style.bottom = bottomPx + 'px';
 
             const paperBtn = this._barEl.querySelector('#tv-rp-paper-btn');
             if (paperBtn) {
@@ -2465,6 +2532,8 @@
                     clkEl.setAttribute('data-tooltip', 'Jump to Date (IST)');
                 }
             }
+            this._bindDockPositionObservers();
+            this._syncBarPosition();
         }
 
         _renderBar() {
@@ -2491,13 +2560,11 @@
             const activeCol = isDark ? '#ffffff' : '#2962ff';
             const openBg = isDark ? '#2a2e39' : '#e0e3eb';
 
-            const dockBar = document.getElementById('tv-bottom-dock');
-            const dockTopOffset = dockBar ? Math.max(0, Math.round(window.innerHeight - dockBar.getBoundingClientRect().top)) : 0;
-            const bottomPx = dockTopOffset > 0 ? (dockTopOffset + 4) : (isMobile ? 42 : 44);
+            const { hiddenByFullscreen, bottomPx } = this._computeBarDockMetrics();
 
             this._barEl.style.cssText = isMobile
-                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:flex;align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
-                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:inline-flex;align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
+                ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:${hiddenByFullscreen ? 'none' : 'flex'};align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
+                : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:${hiddenByFullscreen ? 'none' : 'inline-flex'};align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
             const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp3`;
             if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-charttf')) {

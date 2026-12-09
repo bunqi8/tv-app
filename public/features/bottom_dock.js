@@ -2036,6 +2036,9 @@
             if (window.TVCommitStatus && window.TVCommitStatus.isPopoverOpen && typeof window.TVCommitStatus.syncPosition === 'function') {
                 requestAnimationFrame(() => window.TVCommitStatus.syncPosition());
             }
+            if (window.TVBarReplay && typeof window.TVBarReplay._syncBarPosition === 'function') {
+                window.TVBarReplay._syncBarPosition();
+            }
         }
 
         syncTradingControls() {

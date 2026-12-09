@@ -376,6 +376,7 @@
             leverage: 100,
             commissionPerLot: 0,
             feeMode: 'custom_lot', // 'custom_lot' | 'fyers_standard' | 'fyers_prime'
+            executionMode: 'mt5',  // 'mt5' (per-ticket hedging) | 'fyers' (merged net position + 0->0 exit splitting)
             spreadPips: 0,
             replayPermission: 'forward_only', // 'forward_only' | 'replay_dedicated' | 'both_isolated'
             tickerMode: 'all', // 'all' | 'whitelist'
@@ -563,6 +564,8 @@
                 initialBalance: Number(acc.initialBalance || 100000),
                 positions: [],
                 orders: [],
+                orderLog: [],
+                fillLog: [],
                 nextTicket: 100101,
                 dynRules: {},
                 stealthTargets: {},
@@ -927,6 +930,7 @@
         }
         const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'forward_only');
         const defFeeMode = opts.defaultFeeMode || ((curFeed.brokerKey === 'fyers' || defCurrency === 'INR') ? 'fyers_standard' : 'custom_lot');
+        const defExecMode = opts.defaultExecutionMode || ((curFeed.brokerKey === 'fyers' || defCurrency === 'INR') ? 'fyers' : 'mt5');
         return {
             symbol: symClean,
             rawSymbol: rawSym,
@@ -937,6 +941,7 @@
             currency: defCurrency,
             leverage: defLeverage,
             feeMode: defFeeMode,
+            executionMode: defExecMode,
             isReplay,
             replayPermission: defPerm,
             cutoffSec: (isReplay && rb && Number(rb.cutoffSec) > 0) ? Number(rb.cutoffSec) : 0
@@ -1277,6 +1282,8 @@
         let pnlDirty = false;
         let fills = 0;
         let closes = 0;
+        const execMode = this.getExecutionMode(acc.id);
+        const fyersExitQueue = [];
 
         const nextPositions = [];
         for (const pos of (hot.positions || [])) {
@@ -1298,10 +1305,16 @@
             if (effTp > 0) {
                 const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
-                    const tpPnl = this._computePositionPnL(pos, effTp, spec);
-                    pos.profit = tpPnl.profit;
-                    pos.pips = tpPnl.pips;
-                    this._finalizeClose(acc.id, sc, hot, pos, effTp, (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit', ts, iso);
+                    const tpReason = (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit';
+                    if (execMode === 'fyers' || pos.executionMode === 'fyers') {
+                        nextPositions.push(pos);
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effTp, reason: tpReason });
+                    } else {
+                        const tpPnl = this._computePositionPnL(pos, effTp, spec);
+                        pos.profit = tpPnl.profit;
+                        pos.pips = tpPnl.pips;
+                        this._finalizeClose(acc.id, sc, hot, pos, effTp, tpReason, ts, iso);
+                    }
                     dirty = true;
                     closes++;
                     continue;
@@ -1310,10 +1323,16 @@
             if (effSl > 0) {
                 const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
-                    const slPnl = this._computePositionPnL(pos, effSl, spec);
-                    pos.profit = slPnl.profit;
-                    pos.pips = slPnl.pips;
-                    this._finalizeClose(acc.id, sc, hot, pos, effSl, (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss', ts, iso);
+                    const slReason = (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss';
+                    if (execMode === 'fyers' || pos.executionMode === 'fyers') {
+                        nextPositions.push(pos);
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effSl, reason: slReason });
+                    } else {
+                        const slPnl = this._computePositionPnL(pos, effSl, spec);
+                        pos.profit = slPnl.profit;
+                        pos.pips = slPnl.pips;
+                        this._finalizeClose(acc.id, sc, hot, pos, effSl, slReason, ts, iso);
+                    }
                     dirty = true;
                     closes++;
                     continue;
@@ -1322,6 +1341,18 @@
             nextPositions.push(pos);
         }
         hot.positions = nextPositions;
+        for (const fx of fyersExitQueue) {
+            this._executeFillOnScope(acc.id, sc, hot, {
+                symbol: fx.symbol,
+                type: fx.type,
+                lots: fx.lots,
+                price: fx.price,
+                comment: fx.reason,
+                _closeReason: fx.reason,
+                ts,
+                iso
+            });
+        }
 
         const nextOrders = [];
         for (const ord of (hot.orders || [])) {
@@ -1446,6 +1477,8 @@
             adjAsk = mid + half;
         }
         const cSym = cleanSym(symbol);
+        if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
+        this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: Date.now() };
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         const { ts, iso } = this._nowIso(tickTimeMs);
 
@@ -1541,20 +1574,383 @@
         };
     };
 
-    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe }) {
+    engine.getExecutionMode = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (acc && (acc.executionMode === 'fyers' || acc.executionMode === 'mt5')) return acc.executionMode;
+        return 'mt5';
+    };
+
+    engine.setExecutionMode = async function (mode, accountId = null) {
+        const next = String(mode || '').toLowerCase() === 'fyers' ? 'fyers' : 'mt5';
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        return this.updateAccount(acc.id, { executionMode: next });
+    };
+
+    engine.getOrderLog = function (accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        const hot = this._ensureScopeHot(accId, sc);
+        return Array.isArray(hot.orderLog) ? hot.orderLog : [];
+    };
+
+    engine.getFillLog = function (accountId = null, scope = null) {
+        const accId = accountId || this.getTabAccountId();
+        const sc = scope || this.getActiveScope(accId);
+        const hot = this._ensureScopeHot(accId, sc);
+        return Array.isArray(hot.fillLog) ? hot.fillLog : [];
+    };
+
+    engine._recordOrderEvent = function (hot, ordEv) {
+        if (!hot) return;
+        if (!Array.isArray(hot.orderLog)) hot.orderLog = [];
+        const oid = String(ordEv.id || ordEv.ticket || '');
+        const rec = {
+            id: oid,
+            ticket: Number(ordEv.ticket || oid) || oid,
+            account_id: hot.accountId,
+            symbol: ordEv.rawSymbol || ordEv.symbol,
+            side: String(ordEv.side || '').toUpperCase() === 'SELL' ? -1 : 1,
+            orderType: ordEv.orderType || `${String(ordEv.side || 'BUY').toUpperCase()} MARKET`,
+            productType: ordEv.productType || 'INTRADAY',
+            qty: Number(ordEv.qty || 0),
+            filledQty: Number(ordEv.filledQty || 0),
+            remainingQuantity: Number(ordEv.remainingQuantity || 0),
+            limitPrice: Number(ordEv.limitPrice || 0),
+            stopPrice: Number(ordEv.stopPrice || 0),
+            tradedPrice: Number(ordEv.tradedPrice || 0),
+            statusCode: Number(ordEv.statusCode != null ? ordEv.statusCode : 6),
+            status: ordEv.status || 'Pending',
+            message: ordEv.message || '',
+            orderTag: ordEv.orderTag || (hot.scope === 'replay' ? 'Paper Replay' : 'Paper'),
+            ts: Number(ordEv.ts || Date.now()),
+            orderDateTime: ordEv.orderDateTime || new Date(Number(ordEv.ts || Date.now())).toISOString(),
+            update_ts: Number(ordEv.ts || Date.now())
+        };
+        const idx = hot.orderLog.findIndex(x => String(x.id) === oid);
+        if (idx >= 0) hot.orderLog[idx] = rec;
+        else hot.orderLog.unshift(rec);
+        if (hot.orderLog.length > 250) hot.orderLog.length = 250;
+    };
+
+    engine._recordFillEvent = function (hot, fillEv) {
+        if (!hot) return;
+        if (!Array.isArray(hot.fillLog)) hot.fillLog = [];
+        const rec = {
+            tradeNumber: String(fillEv.tradeNumber || fillEv.ticket || Date.now()),
+            orderNumber: String(fillEv.orderNumber || fillEv.ticket || ''),
+            symbol: fillEv.rawSymbol || fillEv.symbol,
+            type: String(fillEv.side || fillEv.type || 'BUY').toUpperCase(),
+            side: String(fillEv.side || fillEv.type || 'BUY').toUpperCase() === 'SELL' ? -1 : 1,
+            productType: fillEv.productType || 'INTRADAY',
+            tradedQty: Number(fillEv.qty || fillEv.lots || 0),
+            lots: Number(fillEv.lots || 0),
+            tradePrice: Number(fillEv.price || 0),
+            tradeValue: Math.round(Number(fillEv.qty || fillEv.lots || 0) * Number(fillEv.price || 0) * 100) / 100,
+            charges: Number(fillEv.charges || 0),
+            chargesBreakdown: fillEv.chargesBreakdown || null,
+            ts: Number(fillEv.ts || Date.now()),
+            time: Number(fillEv.ts || Date.now()),
+            orderDateTime: fillEv.iso || new Date(Number(fillEv.ts || Date.now())).toISOString(),
+            _estCharge: Number(fillEv.charges || 0),
+            _orderChargeBrk: fillEv.chargesBreakdown || null
+        };
+        hot.fillLog.unshift(rec);
+        if (hot.fillLog.length > 350) hot.fillLog.length = 350;
+        return rec;
+    };
+
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe, productType, _closeReason = null }) {
         const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
-        const feedCtx = this.getUnderlyingFeedContext(symbol);
+        const feedCtx = this.getUnderlyingFeedContext(rawSymbol || symbol);
         const feeMode = String((acc && acc.feeMode) || 'custom_lot');
         const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+        const execMode = this.getExecutionMode(accountId);
+        const sideU = String(type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const cSym = cleanSym(symbol);
+        const rawSym = feedCtx.rawSymbol || rawSymbol || symbol;
+        const contractSize = Number(spec.contractSize || 1);
+        const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+
+        if (execMode === 'fyers') {
+            const qtyUnits = Number(lots || 0) * contractSize;
+            const px = Number(price || 0);
+            let legCharges = null;
+            let legFee = 0;
+            if (usesFyersFees) {
+                legCharges = this._computeFyersTradeCharges({
+                    symbol: cSym,
+                    rawSymbol: rawSym,
+                    qty: qtyUnits,
+                    openPrice: px,
+                    side: sideU,
+                    plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
+                    ts,
+                    isExit: false
+                });
+                legFee = Number(legCharges?.total || 0);
+            } else {
+                legFee = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
+            }
+            if (legFee > 0) {
+                hot.balance = Math.round((Number(hot.balance) - legFee) * 100) / 100;
+                dbStore.addLedger({
+                    accountId, scope, ts, time: iso, kind: 'trade_charges',
+                    amount: -legFee, balanceAfter: hot.balance,
+                    note: `Order Charges ${sideU} ${lots} ${cSym} #${finalTicket}`
+                }).catch(() => {});
+            }
+
+            const fillRec = this._recordFillEvent(hot, {
+                ticket: finalTicket,
+                tradeNumber: `${finalTicket}`,
+                orderNumber: String(finalTicket),
+                symbol: cSym,
+                rawSymbol: rawSym,
+                side: sideU,
+                lots: Number(lots),
+                qty: qtyUnits,
+                price: px,
+                charges: legFee,
+                chargesBreakdown: legCharges,
+                ts,
+                iso
+            });
+            this._recordOrderEvent(hot, {
+                id: String(finalTicket),
+                ticket: finalTicket,
+                symbol: cSym,
+                rawSymbol: rawSym,
+                side: sideU,
+                orderType: comment && comment.includes('Limit') ? `${sideU} LIMIT` : `${sideU} MARKET`,
+                qty: qtyUnits,
+                filledQty: qtyUnits,
+                remainingQuantity: 0,
+                tradedPrice: px,
+                statusCode: 2,
+                status: 'Filled',
+                message: _closeReason || comment || 'Paper Executed',
+                ts,
+                orderDateTime: iso
+            });
+
+            hot.positions = hot.positions || [];
+            const matchIdx = hot.positions.findIndex(p =>
+                cleanSym(p.symbol) === cSym &&
+                (acc.brokerBindMode !== 'strict_broker_server' || this._itemMatchesChartFeed(acc, p, feedCtx))
+            );
+
+            // Case 1: No existing net position on symbol -> open fresh net position
+            if (matchIdx === -1) {
+                if (entryTimeframe) {
+                    hot.entryTimeframes = hot.entryTimeframes || {};
+                    hot.entryTimeframes[String(finalTicket)] = String(entryTimeframe);
+                }
+                const pos = {
+                    ticket: finalTicket,
+                    account_id: accountId,
+                    scope,
+                    executionMode: 'fyers',
+                    productType: productType || 'INTRADAY',
+                    symbol: cSym,
+                    rawSymbol: rawSym,
+                    type: sideU,
+                    lots: Number(lots),
+                    buyQty: sideU === 'BUY' ? qtyUnits : 0,
+                    sellQty: sideU === 'SELL' ? qtyUnits : 0,
+                    contractSize,
+                    open_price: px,
+                    current_price: px,
+                    sl: Number(sl || 0),
+                    tp: Number(tp || 0),
+                    profit: 0,
+                    realized_profit: 0,
+                    pips: 0,
+                    commission: legFee > 0 ? -legFee : 0,
+                    totalFeesPaid: legFee,
+                    entryCharges: legCharges,
+                    entryFills: [fillRec],
+                    feeMode,
+                    margin: this._computeMargin(symbol, lots, px, spec),
+                    feedBroker: feedCtx.brokerKey,
+                    feedServer: feedCtx.server,
+                    entryTimeframe: entryTimeframe || null,
+                    open_ts: ts,
+                    update_ts: ts,
+                    open_time: iso,
+                    comment: comment || (scope === 'replay' ? 'Replay Net Position' : 'Paper Net Position')
+                };
+                hot.positions.unshift(pos);
+                return pos;
+            }
+
+            const pos = hot.positions[matchIdx];
+            pos.entryFills = Array.isArray(pos.entryFills) ? pos.entryFills : [];
+            pos.entryFills.push(fillRec);
+            pos.totalFeesPaid = Math.round((Number(pos.totalFeesPaid || Math.abs(Math.min(0, Number(pos.commission || 0)))) + legFee) * 100) / 100;
+            pos.commission = pos.totalFeesPaid > 0 ? -pos.totalFeesPaid : 0;
+            pos.update_ts = ts;
+
+            // Case 2: Same direction -> Average into merged net position
+            if (pos.type === sideU) {
+                const prevLots = Number(pos.lots || 0);
+                const addLots = Number(lots || 0);
+                const combLots = Math.round((prevLots + addLots) * 1e6) / 1e6;
+                pos.open_price = combLots > 0 ? ((Number(pos.open_price) * prevLots) + (px * addLots)) / combLots : px;
+                pos.lots = combLots;
+                pos.buyQty = Number(pos.buyQty || 0) + (sideU === 'BUY' ? qtyUnits : 0);
+                pos.sellQty = Number(pos.sellQty || 0) + (sideU === 'SELL' ? qtyUnits : 0);
+                pos.current_price = px;
+                if (Number(sl) > 0) pos.sl = Number(sl);
+                if (Number(tp) > 0) pos.tp = Number(tp);
+                pos.margin = this._computeMargin(symbol, pos.lots, pos.open_price, spec);
+                const curPnl = this._computePositionPnL(pos, px, spec);
+                pos.profit = curPnl.profit;
+                pos.pips = curPnl.pips;
+                return pos;
+            }
+
+            // Case 3: Opposite direction -> Reduce, Square-Off (0->0 Campaign), or Reversal Crossing 0
+            const openLots = Number(pos.lots || 0);
+            const inLots = Number(lots || 0);
+            const closingLots = Math.min(openLots, inLots);
+            const remPosLots = Math.round((openLots - closingLots) * 1e6) / 1e6;
+            const excessLots = Math.round((inLots - closingLots) * 1e6) / 1e6;
+            const diffPts = pos.type === 'BUY' ? (px - Number(pos.open_price)) : (Number(pos.open_price) - px);
+            const realizedGross = Math.round((diffPts * closingLots * contractSize) * 100) / 100;
+            pos.buyQty = Number(pos.buyQty || 0) + (sideU === 'BUY' ? qtyUnits : 0);
+            pos.sellQty = Number(pos.sellQty || 0) + (sideU === 'SELL' ? qtyUnits : 0);
+            pos.realized_profit = Math.round((Number(pos.realized_profit || 0) + realizedGross) * 100) / 100;
+            hot.balance = Math.round((Number(hot.balance || 0) + realizedGross) * 100) / 100;
+
+            if (Math.abs(realizedGross) >= 0.005) {
+                dbStore.addLedger({
+                    accountId, scope, ts: ts + 1, time: iso, kind: 'trade_pnl',
+                    amount: realizedGross, balanceAfter: hot.balance,
+                    note: `${pos.type} Net Exit ${closingLots} ${pos.symbol} #${pos.ticket} @ ${px}`
+                }).catch(() => {});
+            }
+
+            if (remPosLots > 1e-6) {
+                // Partial reduction: net position remains open with reduced lots
+                pos.lots = remPosLots;
+                pos.current_price = px;
+                pos.margin = this._computeMargin(symbol, pos.lots, pos.open_price, spec);
+                const remPnl = this._computePositionPnL(pos, px, spec);
+                pos.profit = remPnl.profit;
+                pos.pips = remPnl.pips;
+                return pos;
+            }
+
+            // Net position reached 0! Close campaign completely into History & P&L
+            hot.positions.splice(matchIdx, 1);
+            if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
+            if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
+            const campGross = Number(pos.realized_profit || 0);
+            const campFees = Number(pos.totalFeesPaid || 0);
+            const campNet = Math.round((campGross - campFees) * 100) / 100;
+            // Combine charges breakdown across fills if available
+            let combinedBrk = null;
+            for (const fl of (pos.entryFills || [])) {
+                const b = fl && (fl.chargesBreakdown || fl._orderChargeBrk);
+                if (!b) continue;
+                if (!combinedBrk) combinedBrk = { ...b };
+                else {
+                    for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
+                        combinedBrk[k] = Math.round((Number(combinedBrk[k] || 0) + Number(b[k] || 0)) * 100) / 100;
+                    }
+                }
+            }
+            const totalEntryLots = (pos.entryFills || []).filter(f => f && f.type === pos.type).reduce((s, f) => s + Number(f.lots || 0), 0) || openLots;
+            const row = {
+                accountId,
+                scope,
+                ticket: pos.ticket,
+                campaignId: `paper_net_${pos.ticket}_${ts}`,
+                isCampaign: true,
+                executionMode: 'fyers',
+                productType: pos.productType || 'INTRADAY',
+                symbol: pos.symbol,
+                rawSymbol: pos.rawSymbol || pos.symbol,
+                type: pos.type,
+                lots: totalEntryLots,
+                open_price: pos.open_price,
+                close_price: px,
+                open_time: pos.open_time,
+                open_ts: pos.open_ts || Date.parse(pos.open_time) || ts,
+                close_time: iso,
+                close_ts: ts,
+                durationMs: Math.max(0, ts - Number(pos.open_ts || ts)),
+                gross_profit: campGross,
+                profit: campNet,
+                commission: campFees > 0 ? -campFees : 0,
+                chargesBreakdown: combinedBrk,
+                legs: (pos.entryFills || []).slice(),
+                fillCount: (pos.entryFills || []).length,
+                hasReversalFlip: excessLots > 1e-6,
+                reason: _closeReason || (excessLots > 1e-6 ? 'Reversed @ 0' : 'Squared Off (0→0)'),
+                comment: pos.comment || ''
+            };
+            const list = this._historyMemCache.get(hot.scopeKey) || [];
+            list.unshift(row);
+            if (list.length > 400) list.length = 400;
+            this._historyMemCache.set(hot.scopeKey, list);
+            dbStore.addHistory(row).then(() => {
+                dbStore.computeStats(accountId, scope).then(st => this._statsCache.set(hot.scopeKey, st));
+            }).catch(() => {});
+
+            if (excessLots > 1e-6) {
+                // Crossing 0 -> Open new opposite-side net position for remaining quantity
+                const revTicket = (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+                const revFill = { ...fillRec, tradeNumber: `${revTicket}`, lots: excessLots, tradedQty: excessLots * contractSize };
+                const newPos = {
+                    ticket: revTicket,
+                    account_id: accountId,
+                    scope,
+                    executionMode: 'fyers',
+                    productType: productType || 'INTRADAY',
+                    symbol: cSym,
+                    rawSymbol: rawSym,
+                    type: sideU,
+                    lots: excessLots,
+                    buyQty: sideU === 'BUY' ? (excessLots * contractSize) : 0,
+                    sellQty: sideU === 'SELL' ? (excessLots * contractSize) : 0,
+                    contractSize,
+                    open_price: px,
+                    current_price: px,
+                    sl: Number(sl || 0),
+                    tp: Number(tp || 0),
+                    profit: 0,
+                    realized_profit: 0,
+                    pips: 0,
+                    commission: 0,
+                    totalFeesPaid: 0,
+                    entryFills: [revFill],
+                    feeMode,
+                    margin: this._computeMargin(symbol, excessLots, px, spec),
+                    feedBroker: feedCtx.brokerKey,
+                    feedServer: feedCtx.server,
+                    entryTimeframe: entryTimeframe || null,
+                    open_ts: ts,
+                    update_ts: ts,
+                    open_time: iso,
+                    comment: 'Reversed @ 0'
+                };
+                hot.positions.unshift(newPos);
+                return newPos;
+            }
+            return { ticket: pos.ticket, symbol: pos.symbol, closed: true, profit: campNet };
+        }
+
         let entryCharges = null;
         let comm = 0;
         let posCommission = 0;
         if (usesFyersFees) {
             entryCharges = this._computeFyersTradeCharges({
                 symbol,
-                rawSymbol: feedCtx.rawSymbol || symbol,
-                qty: Number(lots || 0) * Number(spec.contractSize || 1),
+                rawSymbol: rawSym,
+                qty: Number(lots || 0) * contractSize,
                 openPrice: Number(price || 0),
                 side: type,
                 plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
@@ -1570,7 +1966,6 @@
         if (comm > 0) {
             hot.balance = Math.round((Number(hot.balance) - comm) * 100) / 100;
         }
-        const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
         if (entryTimeframe) {
             hot.entryTimeframes = hot.entryTimeframes || {};
             hot.entryTimeframes[String(finalTicket)] = String(entryTimeframe);
@@ -1579,11 +1974,12 @@
             ticket: finalTicket,
             account_id: accountId,
             scope,
-            symbol: cleanSym(symbol),
-            rawSymbol: feedCtx.rawSymbol || symbol,
-            type: String(type || 'BUY').toUpperCase(),
+            executionMode: 'mt5',
+            symbol: cSym,
+            rawSymbol: rawSym,
+            type: sideU,
             lots: Number(lots),
-            contractSize: Number(spec.contractSize || 1),
+            contractSize,
             open_price: Number(price),
             current_price: Number(price),
             sl: Number(sl || 0),
@@ -1655,6 +2051,7 @@
             scope,
             ticket: pos.ticket,
             symbol: pos.symbol,
+            rawSymbol: pos.rawSymbol || pos.symbol,
             type: pos.type,
             lots: pos.lots,
             open_price: pos.open_price,
@@ -1750,8 +2147,10 @@
         const comment = params.comment || (isReplay ? 'Replay Trade' : 'Paper Order');
 
         const ui = window.TradeUIInstance || window.TradeUI;
-        const liveAsk = Number((ui && ui.currentAsk) || targetPx || 1);
-        const liveBid = Number((ui && ui.currentBid) || targetPx || 1);
+        const uiMatchesSym = Boolean(ui && cleanSym(ui.currentSymbol) === cSym);
+        const symQuote = this._lastQuotesBySym && this._lastQuotesBySym[cSym];
+        const liveAsk = Number((symQuote && symQuote.ask) || (uiMatchesSym && ui.currentAsk) || targetPx || (ui && ui.currentAsk) || 1);
+        const liveBid = Number((symQuote && symQuote.bid) || (uiMatchesSym && ui.currentBid) || targetPx || (ui && ui.currentBid) || 1);
         const feedCtx = this.getUnderlyingFeedContext(cSym);
 
         const applyStealthOnPlace = (placedTicket, placedSym) => {
@@ -1811,14 +2210,15 @@
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
-                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
                 applyStealthOnPlace(pos.ticket, cSym);
                 this._persistHot(hot.scopeKey, 'place');
                 syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
             hot.orders.push(ord);
+            this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
             applyStealthOnPlace(ord.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(ord.ticket, 'exact_limit_pending');
@@ -1826,15 +2226,16 @@
         }
         if (ordType === 'market') {
             const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
-            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
+            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
             applyStealthOnPlace(pos.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(pos.ticket, 'market_fill');
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, type: pendingType, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: pendingType, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
         hot.orders.push(ord);
+        this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
         applyStealthOnPlace(ord.ticket, cSym);
         this._persistHot(hot.scopeKey, 'place');
         syncUiAfterPlace(ord.ticket, 'pending_place');
@@ -1860,6 +2261,23 @@
         const pos = hot.positions[idx];
         const curPx = pos.current_price || pos.open_price;
         const { ts, iso } = this._nowIso();
+
+        if (this.getExecutionMode(acc.id) === 'fyers' || pos.executionMode === 'fyers') {
+            const exitLots = (closeLots && Number(closeLots) > 0 && Number(closeLots) < Number(pos.lots)) ? Number(closeLots) : Number(pos.lots);
+            const oppSide = pos.type === 'BUY' ? 'SELL' : 'BUY';
+            const fillOut = this._executeFillOnScope(acc.id, sc, hot, {
+                symbol: pos.rawSymbol || pos.symbol,
+                type: oppSide,
+                lots: exitLots,
+                price: curPx,
+                comment: closeLots && exitLots < pos.lots ? 'Partial Net Exit' : 'Manual Square-Off',
+                _closeReason: closeLots && exitLots < pos.lots ? 'Partial Close' : 'Manual Close',
+                ts,
+                iso
+            });
+            this._persistHot(hot.scopeKey, 'close');
+            return { success: true, ticket, profit: fillOut?.profit ?? pos.realized_profit ?? 0, fill_price: curPx, partial: exitLots < pos.lots };
+        }
 
         if (closeLots && Number(closeLots) < Number(pos.lots)) {
             const ratio = Number(closeLots) / Number(pos.lots);
@@ -1887,7 +2305,12 @@
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
         if (idx === -1) return { success: false, error: 'Order not found' };
-        hot.orders.splice(idx, 1);
+        const [removedOrd] = hot.orders.splice(idx, 1);
+        const { ts, iso } = this._nowIso();
+        if (removedOrd) {
+            const sideU = String(removedOrd.type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
+            this._recordOrderEvent(hot, { id: String(removedOrd.ticket), ticket: removedOrd.ticket, symbol: removedOrd.symbol, rawSymbol: removedOrd.rawSymbol, side: sideU, orderType: removedOrd.type, qty: removedOrd.lots, filledQty: 0, remainingQuantity: removedOrd.lots, limitPrice: removedOrd.price, statusCode: 1, status: 'Cancelled', message: 'Cancelled by user', ts, orderDateTime: iso });
+        }
         if (hot.stealthTargets) delete hot.stealthTargets[String(rawT)];
         if (hot.dynRules) delete hot.dynRules[String(rawT)];
         this._persistHot(hot.scopeKey, 'cancel');
@@ -2181,6 +2604,7 @@
             leverage: Math.max(1, Number(opts.leverage || chartCtx.leverage || 100)),
             commissionPerLot: Math.max(0, Number(opts.commissionPerLot || 0)),
             feeMode: opts.feeMode || chartCtx.feeMode || 'custom_lot',
+            executionMode: opts.executionMode || chartCtx.executionMode || 'mt5',
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
             replayPermission: opts.replayPermission || chartCtx.replayPermission || 'forward_only',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
@@ -2229,6 +2653,7 @@
         if (patch.leverage != null && Number(patch.leverage) >= 1) acc.leverage = Number(patch.leverage);
         if (patch.commissionPerLot != null) acc.commissionPerLot = Math.max(0, Number(patch.commissionPerLot));
         if (patch.feeMode != null) acc.feeMode = String(patch.feeMode || 'custom_lot');
+        if (patch.executionMode != null) acc.executionMode = String(patch.executionMode).toLowerCase() === 'fyers' ? 'fyers' : 'mt5';
         if (patch.spreadPips != null) acc.spreadPips = Math.max(0, Number(patch.spreadPips));
         if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
         if (patch.tickerMode != null) acc.tickerMode = patch.tickerMode === 'whitelist' ? 'whitelist' : 'all';
@@ -2352,6 +2777,8 @@
                 initialBalance: Number(acc.initialBalance || 100000),
                 positions: [],
                 orders: [],
+                orderLog: [],
+                fillLog: [],
                 nextTicket: 100101,
                 dynRules: {},
                 stealthTargets: {},
@@ -2730,6 +3157,7 @@
                 leverage: acc ? acc.leverage : chartCtx.leverage,
                 commissionPerLot: acc ? (acc.commissionPerLot || 0) : 0,
                 feeMode: (acc && acc.feeMode) ? acc.feeMode : (chartCtx ? chartCtx.feeMode : 'custom_lot'),
+                executionMode: (acc && acc.executionMode) ? acc.executionMode : (chartCtx ? chartCtx.executionMode : 'mt5'),
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
                 replayPermission: acc ? acc.replayPermission : chartCtx.replayPermission,
                 tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || 'all'),
@@ -2851,6 +3279,14 @@
                             </div>
 
                             <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Order Execution &amp; Position Mode</label>
+                                <select id="tv-pm-execmode" class="tv-pm-ctrl">
+                                    <option value="mt5" ${vals.executionMode === 'mt5' ? 'selected' : ''}>MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket)</option>
+                                    <option value="fyers" ${vals.executionMode === 'fyers' ? 'selected' : ''}>FYERS Netting Mode (Merged Net Qty · 0→0 Exit / Flip)</option>
+                                </select>
+                            </div>
+
+                            <div class="tv-pm-span2">
                                 <label class="tv-pm-lbl">Brokerage &amp; Taxes Structure</label>
                                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                                     <select id="tv-pm-feemode" class="tv-pm-ctrl" style="flex:1 1 210px;">
@@ -2930,6 +3366,7 @@
             overlay.querySelector('#tv-pm-close').onclick = () => overlay.remove();
             overlay.querySelector('#tv-pm-cancel').onclick = () => overlay.remove();
             const feeModeSel = overlay.querySelector('#tv-pm-feemode');
+            const execModeSel = overlay.querySelector('#tv-pm-execmode');
             const commWrap = overlay.querySelector('#tv-pm-comm-wrap');
             const fyersFeeNote = overlay.querySelector('#tv-pm-fyers-fee-note');
             const curSel = overlay.querySelector('#tv-pm-cur');
@@ -2982,6 +3419,7 @@
                     initialBalance: Number(overlay.querySelector('#tv-pm-initbal').value || 100000),
                     leverage: Number(overlay.querySelector('#tv-pm-lev').value || 100),
                     feeMode: feeModeSel.value,
+                    executionMode: execModeSel ? execModeSel.value : 'mt5',
                     commissionPerLot: Number(overlay.querySelector('#tv-pm-comm').value || 0),
                     spreadPips: Number(overlay.querySelector('#tv-pm-spread').value || 0),
                     replayPermission: overlay.querySelector('#tv-pm-replay').value,

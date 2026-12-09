@@ -528,19 +528,38 @@
                 continue;
             }
             // Already paired (e.g. PaperTrading records) — never match single-price execution fills
+            const toMsLocal = (v) => {
+                if (v == null || v === '') return 0;
+                const n = Number(v);
+                if (Number.isFinite(n)) return n > 0 && n < 1e11 ? n * 1000 : n;
+                const p = Date.parse(String(v));
+                return Number.isFinite(p) ? p : 0;
+            };
+            const openCand = toMsLocal(d.openTime || d.open_ts || d.open_time || d.time || 0);
+            const closeCand = toMsLocal(d.closeTime || d.close_ts || d.close_time || d.time || 0);
             const hasDistinctPairedPrices = Number(d.open_price) > 0 && Number(d.close_price || d.price) > 0 && Number(d.open_price) !== Number(d.close_price || d.price);
-            const hasDistinctPairedTimes = Number(d.openTime) > 0 && Number(d.closeTime) > 0 && Number(d.openTime) !== Number(d.closeTime);
-            if (!d.entry && !d.isExecutionFill && (d.isPrePaired || hasDistinctPairedPrices || hasDistinctPairedTimes)) {
-                const openT = Number(d.openTime || d.time || 0);
-                const closeT = Number(d.closeTime || d.time || 0);
+            const hasDistinctPairedTimes = openCand > 0 && closeCand > 0 && openCand !== closeCand;
+            const isPaperPrePaired = Boolean(d.executionMode || d.isCampaign || d.close_time || d.close_ts);
+            if (!d.entry && !d.isExecutionFill && (d.isPrePaired || isPaperPrePaired || hasDistinctPairedPrices || hasDistinctPairedTimes)) {
+                const openT = openCand || closeCand;
+                const closeT = closeCand || openCand;
                 const commVal = Number(d.commission || 0);
                 const netVal = Number(d.profit || 0);
                 const grossVal = d.gross_profit != null ? Number(d.gross_profit) : netVal;
+                const legsArr = Array.isArray(d.legs) && d.legs.length ? d.legs : [d];
+                const tg = extractDealTpSl(d);
+                const rLower = String(d.reason || '').toLowerCase();
+                const hitTarget = d.hitTarget || extractDealHitTarget(d) || (rLower.includes('take profit') || rLower.includes('stealth tp') ? 'tp' : (rLower.includes('stop loss') || rLower.includes('stealth sl') ? 'sl' : ''));
                 prePairedRows.push({
                     kind: 'trade',
                     ticket: d.ticket || d.deal || '',
                     positionId: Number(d.position_id || d.ticket || 0),
+                    campaignId: d.campaignId || '',
+                    isCampaign: Boolean(d.isCampaign || legsArr.length > 1),
+                    fillCount: Number(d.fillCount || legsArr.length || 1),
+                    productType: d.productType || '',
                     symbol: String(d.symbol || '—'),
+                    rawSymbol: String(d.rawSymbol || d.symbol || ''),
                     type: String(d.type || 'TRADE').toUpperCase(),
                     lots: Number(d.lots || d.volume || 0),
                     totalPosLots: Number(d.lots || d.volume || 0),
@@ -548,17 +567,21 @@
                     isScaledIn: false,
                     open_price: Number(d.open_price || 0),
                     close_price: Number(d.close_price || d.price || 0),
+                    sl: tg.sl,
+                    tp: tg.tp,
+                    hitTarget,
                     gross_profit: grossVal,
                     swap: Number(d.swap || 0),
                     commission: commVal,
                     profit: netVal,
                     chargesBreakdown: d.chargesBreakdown || null,
+                    hasReversalFlip: Boolean(d.hasReversalFlip),
                     openTime: openT,
                     closeTime: closeT,
                     time: closeT,
-                    durationMs: closeT > openT ? (closeT - openT) : 0,
-                    comment: d.comment || '',
-                    legs: [d],
+                    durationMs: Number(d.durationMs || (closeT > openT ? (closeT - openT) : 0)),
+                    comment: d.comment || d.reason || '',
+                    legs: legsArr
                 });
                 continue;
             }
