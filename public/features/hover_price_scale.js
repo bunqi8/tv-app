@@ -5556,6 +5556,14 @@
                             legendBot = Math.max(legendBot, wr.bottom + 4);
                         }
                     }
+                    const qdBar = docRef && docRef.getElementById('tv-mob-quick-draft-bar');
+                    if (qdBar && typeof qdBar.getBoundingClientRect === 'function') {
+                        const qcs = (docRef.defaultView || window).getComputedStyle(qdBar);
+                        const qr = qdBar.getBoundingClientRect();
+                        if (qcs && qcs.display !== 'none' && qcs.visibility !== 'hidden' && Number(qcs.opacity || 1) > 0.1 && qr && qr.height > 8) {
+                            legendBot = Math.max(legendBot, qr.bottom + 4);
+                        }
+                    }
                 } catch (_) {}
                 const minTop = Math.round(ifRect.top + cvRect.top + 28);
                 const maxTop = Math.max(minTop, Math.round(ifRect.top + cvRect.bottom - 94));

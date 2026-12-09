@@ -199,18 +199,25 @@
                 getActiveAccount: () => window.FyersAPI ? window.FyersAPI.getActiveAccount() : null,
                 getAccountSummary: () => {
                     if (!window.FyersAPI) return null;
+                    if (typeof window.FyersAPI.getReadOnlyAccountSummary === 'function') {
+                        return window.FyersAPI.getReadOnlyAccountSummary();
+                    }
                     const acc = window.FyersAPI.getActiveAccount();
                     if (!acc) return null;
+                    const snap = (typeof window.FyersAPI.getReadOnlySnapshot === 'function') ? window.FyersAPI.getReadOnlySnapshot() : null;
+                    const f = (snap && snap.funds) || {};
+                    const bal = Number(f.totalBalance ?? f.equity ?? f.availableBalance ?? 0) || 0;
+                    const eq = Number(f.equity ?? bal) || bal;
                     return {
                         connected: true,
                         brokerName: 'Fyers',
                         accountLogin: acc.fy_id,
                         appId: acc.app_id,
-                        balance: 0.0,
-                        equity: 0.0,
-                        floatingPnl: 0.0,
-                        usedMargin: 0.0,
-                        freeMargin: 0.0,
+                        balance: bal,
+                        equity: eq,
+                        floatingPnl: Number(f.realizedPnl || 0),
+                        usedMargin: Number(f.utilizedAmount || 0),
+                        freeMargin: Number(f.availableBalance || 0),
                         currency: 'INR'
                     };
                 },
@@ -285,10 +292,18 @@
             if (!liveSym && typeof window !== 'undefined' && window.location && window.location.search) {
                 try { liveSym = new URLSearchParams(window.location.search).get('symbol') || ''; } catch (_) {}
             }
-            const sym = String(liveSym || '').toUpperCase();
-            if (sym.includes('NSE:') || sym.includes('BSE:') || sym.includes('MCX:') || 
-                sym.includes('NIFTY') || sym.includes('BANKNIFTY') || sym.includes('FINNIFTY') || 
-                sym.includes('SENSEX') || sym.includes('RELIANCE') || sym.includes('TCS') || sym.includes('INFY')) {
+            const sym = String(liveSym || '').toUpperCase().trim();
+            if (!sym) return 'forex';
+            if (sym.includes('NSE:') || sym.includes('BSE:') || sym.includes('MCX:') ||
+                sym.includes('NFO:') || sym.includes('BFO:') || sym.includes('CDS:') ||
+                /-(?:EQ|INDEX|BE|SM|BL|BZ|IL)$/.test(sym) ||
+                /^[A-Z0-9&-]+?\d{2}[A-Z]{3}\d+(?:\.\d+)?(?:CE|PE)$|^[A-Z0-9&-]+?\d+(?:CE|PE|FUT)$/.test(sym) ||
+                sym.includes('NIFTY') || sym.includes('BANKNIFTY') || sym.includes('FINNIFTY') || sym.includes('MIDCPNIFTY') ||
+                sym.includes('SENSEX') || sym.includes('BANKEX') || sym.includes('CRUDEOIL') || sym.includes('GOLDM') ||
+                sym.includes('GOLDGUINEA') || sym.includes('GOLDPETAL') || sym.includes('SILVERM') || sym.includes('SILVERMIC') ||
+                sym.includes('NATURALGAS') || sym.includes('NATGASMINI') || sym.includes('COPPER') || sym.includes('ZINC') ||
+                sym.includes('RELIANCE') || sym.includes('TCS') || sym.includes('INFY') ||
+                sym.includes('HDFCBANK') || sym.includes('ICICIBANK') || sym.includes('SBIN')) {
                 return 'indian';
             }
             return 'forex';
@@ -298,10 +313,7 @@
             if (this.activeBrokerMode === 'paper' || (window.PaperTrading && typeof window.PaperTrading.isTabPaperMode === 'function' && window.PaperTrading.isTabPaperMode())) {
                 return 'paper';
             }
-            if (this.activeBrokerMode === 'mt5') return 'mt5';
-            if (this.activeBrokerMode === 'fyers') return 'fyers';
-
-            // 'auto' mode: strictly route to real live broker for chart market
+            // Chart market strictly governs live broker routing: an MT5 preference must NEVER bind onto an Indian/MCX/NSE/BSE chart (and vice versa).
             const market = this.getMarketType(symbol);
             return market === 'indian' ? 'fyers' : 'mt5';
         }
@@ -515,8 +527,8 @@
             return await adapter.getHistory();
         }
 
-        getAccountSummary(brokerKey = null) {
-            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter();
+        getAccountSummary(brokerKey = null, symbol = null) {
+            const adapter = brokerKey ? this.adapters[brokerKey] : this.getActiveAdapter(symbol);
             if (!adapter || typeof adapter.getAccountSummary !== 'function') return null;
             return adapter.getAccountSummary();
         }

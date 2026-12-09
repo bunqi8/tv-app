@@ -396,9 +396,10 @@ window.getCustomIndicators = function (PineJS) {
                     isTVScript: false,
                     is_hidden_study: true,
                     is_price_study: true,
+                    format: { type: "inherit" },
                     defaults: {
                         styles: {
-                            plot_bg: { transparency: 88, visible: true }
+                            plot_bg: { transparency: 84, visible: true }
                         },
                         palettes: {
                             pal_bg: {
@@ -425,7 +426,8 @@ window.getCustomIndicators = function (PineJS) {
                                 0: { name: "Win Profit" },
                                 1: { name: "Loss" },
                                 2: { name: "Open Campaign" }
-                            }
+                            },
+                            valToIndex: { 0: 0, 1: 1, 2: 2 }
                         }
                     },
                     styles: {
@@ -434,10 +436,10 @@ window.getCustomIndicators = function (PineJS) {
                     description: "Trade Flow Highlight",
                     shortDescription: "Trade Flow",
                     inputs: [
-                        { id: "from_sec", name: "From (Unix Sec)", defval: 0, type: "integer", min: 0 },
-                        { id: "to_sec", name: "To (Unix Sec)", defval: 0, type: "integer", min: 0 },
+                        { id: "from_sec", name: "From (Unix Sec)", defval: 0, type: "integer", min: 0, max: 1e12 },
+                        { id: "to_sec", name: "To (Unix Sec)", defval: 0, type: "integer", min: 0, max: 1e12 },
                         { id: "color_idx", name: "Color Index", defval: 0, type: "integer", min: 0, max: 2 },
-                        { id: "res_sec", name: "Bar Seconds", defval: 300, type: "integer", min: 1 }
+                        { id: "res_sec", name: "Bar Seconds", defval: 300, type: "integer", min: 1, max: 1e8 }
                     ],
                     id: "Trade_Flow_Highlight@tv-basicstudies-1",
                     scriptIdPart: "",

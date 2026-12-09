@@ -4,10 +4,32 @@
 (function (window) {
     'use strict';
 
+    const CONSOLE_TYPES_STORAGE_KEY = 'tv_fr_console_types_v1';
+    const VALID_CONSOLE_TYPES = ['error', 'log', 'warn', 'ui'];
+    const DEFAULT_CONSOLE_TYPES = ['error', 'warn'];
+
+    function loadPersistedConsoleTypes() {
+        try {
+            const raw = localStorage.getItem(CONSOLE_TYPES_STORAGE_KEY);
+            if (!raw) return new Set(DEFAULT_CONSOLE_TYPES);
+            const arr = JSON.parse(raw);
+            if (!Array.isArray(arr)) return new Set(DEFAULT_CONSOLE_TYPES);
+            return new Set(arr.filter((t) => VALID_CONSOLE_TYPES.includes(t)));
+        } catch (_) {
+            return new Set(DEFAULT_CONSOLE_TYPES);
+        }
+    }
+
+    function persistConsoleTypes() {
+        try {
+            localStorage.setItem(CONSOLE_TYPES_STORAGE_KEY, JSON.stringify(Array.from(STATE.selectedTypes)));
+        } catch (_) {}
+    }
+
     const SOURCE_CACHE = new Map();
     const STATE = {
         tab: 'logs', // 'logs' | 'notifications' | 'activity'
-        selectedTypes: new Set(['error', 'log']), // Default: ONLY Error & Log selected; Warn & UI Events deselected
+        selectedTypes: loadPersistedConsoleTypes(), // Default: Errors & Warnings; persisted in localStorage across reloads
         checkedLogIds: new Set(),
         search: '',
         sizeMode: 'auto', // 'auto' | 'compact' | 'wide'
@@ -552,18 +574,20 @@
                 if (!t) return;
                 if (STATE.selectedTypes.has(t)) STATE.selectedTypes.delete(t);
                 else STATE.selectedTypes.add(t);
+                persistConsoleTypes();
                 renderInspectorContents(fr, modal);
             };
         });
         const toggleAllTypesBtn = document.getElementById('tv-fr-btn-toggle-all-types');
         if (toggleAllTypesBtn) {
             toggleAllTypesBtn.onclick = () => {
-                const allFour = ['error', 'log', 'warn', 'ui'];
+                const allFour = VALID_CONSOLE_TYPES;
                 if (allFour.every((k) => STATE.selectedTypes.has(k))) {
-                    STATE.selectedTypes = new Set(['error', 'log']);
+                    STATE.selectedTypes = new Set(DEFAULT_CONSOLE_TYPES);
                 } else {
                     STATE.selectedTypes = new Set(allFour);
                 }
+                persistConsoleTypes();
                 renderInspectorContents(fr, modal);
             };
         }

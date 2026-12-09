@@ -1929,6 +1929,9 @@
                         } else {
                             qd.style.setProperty('display', 'none', 'important');
                         }
+                        if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.syncUniversalOrdersPill === 'function') {
+                            window.TVHoverPriceScale.syncUniversalOrdersPill(ui, iframeDoc);
+                        }
                         return allowed;
                     } catch (_) {
                         return false;

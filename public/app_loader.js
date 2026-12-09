@@ -18,7 +18,7 @@
     { src: 'datafeed.js?v=20261209tk2' },
     { src: 'cache.js?v=20261207fastboot3' },
     { src: 'script_repo_manager.js?v=20261207fastboot4' },
-    { src: 'custom_indicators.js?v=20261021b' },
+    { src: 'custom_indicators.js?v=20261210tfh1' },
     { src: 'fyers_api.js?v=20261207notif3' },
     { src: 'mt5_api.js?v=20261207fastboot5' },
     { src: 'main.js?v=20261209tk1' }
@@ -36,9 +36,9 @@
     { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261209cdn3' },
     { src: 'paper_trading.js?v=20261209p1' },
-    { src: 'trade_manager.js?v=20261209p2' },
+    { src: 'trade_manager.js?v=20261210fyers1' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261209p2' },
+    { src: 'trade_ui.js?v=20261210fyers1' },
     { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {
