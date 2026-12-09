@@ -280,7 +280,7 @@
                 #tv-dock-tabs {
                     display: flex;
                     align-items: center;
-                    gap: 3px;
+                    gap: 0;
                     overflow-x: auto;
                     overflow-y: hidden;
                     scrollbar-width: none;
@@ -290,15 +290,16 @@
                     flex: 1 1 auto;
                     min-width: 0;
                     height: 100%;
+                    padding-right: 4px;
                 }
                 #tv-dock-tabs::-webkit-scrollbar { display: none; }
                 .tv-dock-tab-btn {
                     display: inline-flex;
                     align-items: center;
                     gap: 6px;
-                    height: 28px;
-                    margin: 4px 1px;
-                    padding: 0 10px;
+                    height: 26px;
+                    margin: 4px 0;
+                    padding: 0 9px;
                     border: 1px solid transparent;
                     border-radius: 6px;
                     background: transparent;
@@ -327,17 +328,17 @@
                     background: var(--tv-dock-selected-closed-bg, #ffffff);
                     color: var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff));
                     border-color: var(--tv-dock-selected-closed-border, rgba(41, 98, 255, 0.48));
-                    box-shadow: inset 0 -2.5px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)), 0 1px 4px var(--tv-dock-selected-closed-ring, rgba(41, 98, 255, 0.16));
+                    box-shadow: inset 0 -2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)), 0 1px 3px var(--tv-dock-selected-closed-ring, rgba(41, 98, 255, 0.14));
                 }
                 .tv-dock-tab-btn.is-selected-closed.is-paper-active {
                     --tv-dock-tab-accent: #7c3aed;
                     background: var(--tv-dock-paper-closed-bg, rgba(124, 58, 237, 0.10));
                     border-color: rgba(124, 58, 237, 0.52);
-                    box-shadow: inset 0 -2.5px 0 #7c3aed, 0 1px 4px rgba(124, 58, 237, 0.18);
+                    box-shadow: inset 0 -2px 0 #7c3aed, 0 1px 3px rgba(124, 58, 237, 0.16);
                 }
                 .tv-dock-tab-btn.is-selected-open {
-                    height: 32px;
-                    margin: 4px 1px 0 1px;
+                    height: 30px;
+                    margin: 4px 0 0 0;
                     border-radius: 7px 7px 0 0;
                     background: var(--tv-dock-panel-bg, #ffffff);
                     color: var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff));
@@ -358,16 +359,13 @@
                     gap: 4px;
                     box-sizing: border-box;
                     min-width: 0;
-                    max-width: 220px;
+                    max-width: 210px;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
                     font-size: 11px;
                     font-weight: 600;
                     font-variant-numeric: tabular-nums;
-                    padding-left: 6px;
-                    margin-left: 2px;
-                    border-left: 1px solid rgba(100, 116, 139, 0.22);
                 }
                 .tv-dock-live-main,
                 .tv-dock-live-delta {
@@ -379,24 +377,40 @@
                     max-width: 195px;
                 }
                 .tv-dock-tab-group {
+                    position: relative;
                     display: inline-flex;
-                    align-items: stretch;
+                    align-items: center;
+                    gap: 3px;
                     flex-shrink: 0;
                     height: 100%;
+                    box-sizing: border-box;
+                }
+                .tv-dock-tab-group.has-next-visible-tab {
+                    margin-right: 13px;
+                }
+                .tv-dock-tab-group.has-next-visible-tab::after {
+                    content: '';
+                    position: absolute;
+                    right: -7px;
+                    top: 7px;
+                    bottom: 7px;
+                    width: 1px;
+                    background: var(--tv-dock-sep, rgba(100, 116, 139, 0.28));
+                    pointer-events: none;
                 }
                 @keyframes tvDockQuickReveal {
-                    from { opacity: 0; transform: translateX(-4px); }
+                    from { opacity: 0; transform: translateX(-3px); }
                     to { opacity: 1; transform: translateX(0); }
                 }
                 .tv-dock-quick-jumps {
                     display: none;
                     align-items: center;
                     align-self: center;
-                    gap: 3px;
-                    padding: 0 6px;
-                    margin: 0 2px;
-                    border-left: 1px solid rgba(100, 116, 139, 0.22);
-                    border-right: 1px solid rgba(100, 116, 139, 0.22);
+                    gap: 2px;
+                    padding: 2px;
+                    margin: 0;
+                    border-radius: 6px;
+                    background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.08));
                     flex-shrink: 0;
                 }
                 .tv-dock-tab-group.is-connected .tv-dock-quick-jumps.has-idle-items,
@@ -477,8 +491,10 @@
                 #tv-dock-right {
                     display: flex;
                     align-items: center;
-                    gap: 5px;
+                    gap: 4px;
                     flex-shrink: 0;
+                    padding-left: 6px;
+                    border-left: 1px solid var(--tv-dock-sep, rgba(100, 116, 139, 0.24));
                 }
                 #tv-dock-notice-slot {
                     position: absolute;
@@ -582,29 +598,28 @@
                 #st-launcher-pill {
                     display: none !important;
                 }
-                @media (max-width: 720px) {
+                @media (max-width: 640px) {
                     #tv-dock-tabs #tv-dock-status-slot {
                         align-self: center;
                         margin-left: auto;
                         padding: 0 2px 0 4px;
                     }
-                    #tv-dock-strip { padding: 0 4px; gap: 3px; }
-                    .tv-dock-tab-btn { padding: 0 6px; gap: 4px; font-size: 11px; }
-                    .tv-dock-tab-live { min-width: 0; max-width: none; padding-left: 4px; margin-left: 1px; font-size: 10px; }
-                    .tv-dock-quick-jumps { padding: 0 4px; margin: 0 1px; gap: 2px; }
-                    .tv-dock-qjump-btn { min-width: 22px; padding: 0 5px; font-size: 10px; height: 22px; }
-                    .tv-dock-win-btn { width: 24px; height: 24px; }
+                    #tv-dock-strip { padding: 0 4px; gap: 4px; }
+                    .tv-dock-tab-group.has-next-visible-tab { margin-right: 8px; }
+                    .tv-dock-tab-group.has-next-visible-tab::after { right: -4px; top: 8px; bottom: 8px; }
+                    .tv-dock-tab-btn { min-width: 0 !important; padding: 0 7px; gap: 4px; font-size: 11px; height: 26px; }
+                    .tv-dock-tab-btn.is-selected-open { height: 30px; }
+                    .tv-dock-tab-live { min-width: 0; max-width: 145px; font-size: 10px; gap: 3px; }
+                    .tv-dock-tab-badge { margin-left: 0 !important; min-width: 16px; padding: 1px 4px; font-size: 9.5px; }
+                    .tv-dock-quick-jumps { display: none !important; }
+                    #tv-dock-right { padding-left: 3px; gap: 2px; }
+                    .tv-dock-win-btn { width: 22px; height: 22px; }
                 }
                 @media (max-width: 480px) {
-                    #tv-dock-strip { padding: 0 3px; gap: 2px; }
-                    #tv-dock-right { gap: 2px; }
-                    .tv-dock-tab-btn { padding: 0 5px; gap: 3px; font-size: 10.5px; }
-                    .tv-dock-tab-live { max-width: none; padding-left: 3px; margin-left: 1px; font-size: 9.5px; gap: 3px; }
-                    .tv-dock-tab-badge { min-width: 15px; padding: 1px 4px; font-size: 9.5px; }
-                    .tv-dock-quick-jumps { padding: 0 2px; margin: 0 1px; gap: 2px; }
-                    .tv-dock-qjump-btn { min-width: 19px; padding: 0 4px; gap: 2px; font-size: 9.5px; height: 21px; }
-                    .tv-dock-qjump-cnt { font-size: 9px; }
-                    .tv-dock-win-btn { width: 22px; height: 22px; }
+                    #tv-dock-strip { padding: 0 3px; gap: 3px; }
+                    .tv-dock-tab-btn { padding: 0 6px; gap: 3.5px; font-size: 10.5px; }
+                    .tv-dock-tab-live { max-width: 115px; font-size: 10px; }
+                    .tv-dock-live-delta { display: none !important; }
                 }
             `;
             document.head.appendChild(style);
@@ -763,8 +778,10 @@
             this.root.style.setProperty('--tv-dock-accent', theme.accent);
             this.root.style.setProperty('--tv-dock-selected-closed-bg', theme.isDark ? 'rgba(41, 98, 255, 0.22)' : '#ffffff');
             this.root.style.setProperty('--tv-dock-selected-closed-border', theme.isDark ? 'rgba(41, 98, 255, 0.60)' : 'rgba(41, 98, 255, 0.48)');
-            this.root.style.setProperty('--tv-dock-selected-closed-ring', theme.isDark ? 'rgba(41, 98, 255, 0.26)' : 'rgba(41, 98, 255, 0.16)');
+            this.root.style.setProperty('--tv-dock-selected-closed-ring', theme.isDark ? 'rgba(41, 98, 255, 0.26)' : 'rgba(41, 98, 255, 0.14)');
             this.root.style.setProperty('--tv-dock-paper-closed-bg', theme.isDark ? 'rgba(124, 58, 237, 0.24)' : 'rgba(124, 58, 237, 0.10)');
+            this.root.style.setProperty('--tv-dock-sep', theme.isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(100, 116, 139, 0.28)');
+            this.root.style.setProperty('--tv-dock-qjump-bg', theme.isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(19, 23, 34, 0.05)');
             this.root.style.background = theme.panelBg;
             this.root.style.borderTop = `1px solid ${theme.border}`;
             this.root.style.color = theme.text;
@@ -1358,6 +1375,7 @@
                 refs._liveCtxKey = liveCtxKey;
                 refs._liveHighPx = 0;
                 refs._mainHighPx = 0;
+                refs._btnHighPx = 0;
             }
 
             if (activeLiveText) {
@@ -1375,28 +1393,36 @@
                     if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
                     refs.liveDeltaEl.style.display = 'none';
                 }
-                // High-water pixel floor (with headroom for .XX decimals & sign) so tab size stays rock-steady on live price ticks
-                const mainW = Math.ceil(measureDockLiveSpanPx(mainPart));
-                const deltaW = deltaPart ? Math.ceil(measureDockLiveSpanPx(deltaPart)) : 0;
-                const hasTradeSlot = Boolean(tab.badge || deltaPart);
-                const maxLiveCap = this.isOpen ? 220 : 195;
-                const mainBandPx = Math.min(132, Math.ceil((mainW + (hasTradeSlot ? 14 : 8)) / 12) * 12);
-                const mainHighPx = Math.max(refs._mainHighPx || 0, mainBandPx);
-                refs._mainHighPx = mainHighPx;
-                const totalNeeded = Math.max(mainHighPx, mainW) + (deltaPart ? (deltaW + 4) : 0) + 7 + (hasTradeSlot ? 24 : 16);
-                const liveBandPx = Math.min(maxLiveCap, Math.ceil(totalNeeded / 16) * 16);
-                const liveHighPx = Math.max(refs._liveHighPx || 0, liveBandPx);
-                refs._liveHighPx = liveHighPx;
-                const mainWStr = mainHighPx > 0 ? `${mainHighPx}px` : '';
-                const liveWStr = liveHighPx > 0 ? `${liveHighPx}px` : '';
-                if (refs.liveMainEl.style.minWidth !== mainWStr) refs.liveMainEl.style.minWidth = mainWStr;
+                // Keep balance & PnL tight together (zero internal gap) and lock trailing desktop tab min-width via subtle high-water floor
+                const isMobile = (window.innerWidth || 1200) <= 640;
+                if (refs.liveMainEl.style.minWidth) refs.liveMainEl.style.minWidth = '';
                 if (refs.liveDeltaEl.style.minWidth) refs.liveDeltaEl.style.minWidth = '';
-                if (refs.liveEl.style.minWidth !== liveWStr) refs.liveEl.style.minWidth = liveWStr;
+                if (refs.liveEl.style.minWidth) refs.liveEl.style.minWidth = '';
+                if (!isMobile) {
+                    const iconW = tab.icon ? 22 : 0;
+                    const titleW = Math.ceil(measureDockLiveSpanPx(tab.title || '') * 1.08);
+                    const mainW = Math.ceil(measureDockLiveSpanPx(mainPart));
+                    const deltaW = deltaPart ? (Math.ceil(measureDockLiveSpanPx(deltaPart)) + 4) : 0;
+                    const liveW = Math.min(this.isOpen ? 210 : 195, mainW + deltaW);
+                    const badgeW = tab.badge ? (Math.max(18, Math.ceil(measureDockLiveSpanPx(tab.badge)) + 10) + 6) : 0;
+                    const subW = tab.subBadge ? (Math.ceil(measureDockLiveSpanPx(tab.subBadge)) + 16) : 0;
+                    const hasTradeSlot = Boolean(tab.badge || deltaPart);
+                    const cushionPx = hasTradeSlot ? 14 : 6;
+                    const rawBtnNeed = 20 + iconW + titleW + (liveW > 0 ? (6 + liveW) : 0) + badgeW + subW + cushionPx;
+                    const bandBtnPx = Math.ceil(rawBtnNeed / 8) * 8;
+                    refs._btnHighPx = Math.max(refs._btnHighPx || 0, bandBtnPx);
+                    const btnWStr = `${refs._btnHighPx}px`;
+                    if (refs.btn.style.minWidth !== btnWStr) refs.btn.style.minWidth = btnWStr;
+                } else if (refs.btn.style.minWidth) {
+                    refs.btn.style.minWidth = '';
+                }
                 refs.liveEl.style.color = theme.text;
                 refs.liveEl.style.display = 'inline-flex';
             } else {
                 refs._liveHighPx = 0;
                 refs._mainHighPx = 0;
+                refs._btnHighPx = 0;
+                if (refs.btn.style.minWidth) refs.btn.style.minWidth = '';
                 if (refs.liveMainEl.textContent !== '') refs.liveMainEl.textContent = '';
                 if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
                 refs.liveMainEl.style.minWidth = '';
@@ -1411,9 +1437,11 @@
                 const badgeAccent = (id === 'paper' && isTabPaper) ? '#7c3aed' : theme.accent;
                 refs.badgeEl.style.background = isActive ? badgeAccent : (theme.isDark ? '#2a2e39' : '#131722');
                 refs.badgeEl.style.color = '#ffffff';
+                refs.badgeEl.style.marginLeft = ((window.innerWidth || 1200) > 640 && activeLiveText) ? 'auto' : '';
                 refs.badgeEl.classList.toggle('has-other-active', Number(tab.otherActiveCount || 0) > 0);
                 refs.badgeEl.style.display = 'inline-block';
             } else {
+                refs.badgeEl.style.marginLeft = '';
                 refs.badgeEl.classList.remove('has-other-active');
                 refs.badgeEl.style.display = 'none';
             }
@@ -1475,8 +1503,15 @@
             } else {
                 this._renderedOrderSig = orderSig;
             }
+            const visIds = visible.map((t) => t.id);
+            const lastVisId = visIds[visIds.length - 1] || null;
             for (const id of this.tabOrder) {
                 this._patchTabButton(id);
+                const refs = this.tabEls.get(id);
+                const tab = this.tabs.get(id);
+                if (refs && refs.groupEl) {
+                    refs.groupEl.classList.toggle('has-next-visible-tab', Boolean(tab && tab.visible && id !== lastVisId));
+                }
             }
             this._renderQuickJumps();
             this.syncResponsiveStatusSlot();

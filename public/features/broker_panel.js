@@ -1563,7 +1563,7 @@
 
         onChartPendingEditDismissed(ticket) {
             if (!this.inlineDraft) return;
-            if (ticket != null && String(this.inlineDraft.item.ticket) !== String(ticket)) return;
+            if (ticket == null || String(this.inlineDraft.item.ticket) !== String(ticket)) return;
             const broker = this.inlineDraft.brokerKey;
             this.inlineDraft = null;
             if (this.activeBroker === broker && this.slots.has(broker)) {
