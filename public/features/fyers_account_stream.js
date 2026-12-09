@@ -1713,14 +1713,17 @@
             }
             if (!hasLedger && this.state.historyLedger.length > 0) {
                 hasLedger = true;
-                closeBal = Number(this.state.historyLedger[0].runningBalance || 0);
-                openBal = Number(this.state.historyLedger[this.state.historyLedger.length - 1].runningBalance || 0);
+                const newest = this.state.historyLedger[0];
+                const oldest = this.state.historyLedger[this.state.historyLedger.length - 1];
+                closeBal = Number(newest.runningBalance || 0);
+                // Opening balance is the balance BEFORE the oldest chronological entry was posted
+                openBal = Number(oldest.runningBalance || 0) - Number(oldest.credit || 0) + Number(oldest.debit || 0);
                 for (const le of this.state.historyLedger) {
                     totalCredits += Number(le.credit || 0);
                     totalDebits += Number(le.debit || 0);
                     const txU = String(le.transactionType || '').toUpperCase();
                     const dU = String(le.description || '').toUpperCase();
-                    if (le.credit > 0 && (txU === 'BR' || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN'))) fundsAdded += le.credit;
+                    if (le.credit > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT'))) fundsAdded += le.credit;
                     if (le.debit > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) fundsWithdrawn += le.debit;
                 }
             }
@@ -1728,7 +1731,16 @@
             const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
             this.state.reportsSummary.realised = hasRealised ? { gross_realised_pnl: r2(grossPnl), total_charges: r2(chargesInRealised), net_realised_pnl: r2(netRealised) } : null;
             this.state.reportsSummary.charges = hasCharges ? { total_brokerage: r2(totBrok), total_taxes_and_charges: r2(totTaxes), grand_total: r2(grandChg) } : null;
-            this.state.reportsSummary.ledger = hasLedger ? { opening_balance: r2(openBal), closing_balance: r2(closeBal), funds_added: r2(fundsAdded), funds_withdrawn: r2(fundsWithdrawn), total_credits: r2(totalCredits), total_debits: r2(totalDebits) } : null;
+            this.state.reportsSummary.ledger = hasLedger ? {
+                opening_balance: r2(openBal),
+                closing_balance: r2(closeBal),
+                funds_added: r2(fundsAdded),
+                funds_withdrawn: r2(fundsWithdrawn),
+                net_funds_flow: r2(fundsAdded - fundsWithdrawn),
+                actual_net_change: r2(closeBal - openBal),
+                total_credits: r2(totalCredits),
+                total_debits: r2(totalDebits)
+            } : null;
         }
 
         async syncOfficialReports(opts = {}) {
@@ -1797,6 +1809,15 @@
                         if (okOne) {
                             anyOk = true;
                             if (!win.always) repDone.add(win.fyKey);
+                            this.state.historyMeta.reportsLoadedOnce = true;
+                            this._recomputeReportsAggregateSummary();
+                            this._emit('fyers_history_updated', {
+                                historyLedger: this.state.historyLedger,
+                                historyCharges: this.state.historyCharges,
+                                historyRealisedPnl: this.state.historyRealisedPnl,
+                                reportsSummary: this.state.reportsSummary,
+                                historyMeta: { ...this.state.historyMeta }
+                            });
                         }
                         const any404 = [rRes, cRes, lRes].every((r) => r && (Number(r.code) === 404 || Number(r.code) === 405));
                         if (any404) break;

@@ -154,7 +154,10 @@
             this.pnlInspectedTrade = null;
             this._pnlShownTrades = [];
             this._pnlPreFullscreen = null;
+            this._wideTabPreState = null;
+            this._wideTabSessionPref = null;
             this.fyersLedgerTxFilter = 'all';
+            this.fyersLedgerSelectedTypes = null;
             this.historyTzMode = (typeof localStorage !== 'undefined' && localStorage.getItem('tv_bp_hist_tz')) || 'ist';
             this._autoHistRequested = new Set();
             this._histChartHighlightIds = [];
@@ -222,8 +225,50 @@
                     min-width: 0;
                     box-sizing: border-box;
                     contain: layout style;
+                    position: relative;
                     font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
                     font-size: 12px;
+                }
+                .tv-bp-chrome-collapse {
+                    display: grid;
+                    grid-template-rows: 1fr;
+                    opacity: 1;
+                    flex-shrink: 0;
+                    overflow: hidden;
+                    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+                }
+                .tv-bp-chrome-inner {
+                    min-height: 0;
+                    overflow: hidden;
+                    display: flex;
+                    flex-direction: column;
+                }
+                .tv-bp-wrap.tv-bp-hdr-collapsed .tv-bp-chrome-collapse {
+                    grid-template-rows: 0fr;
+                    opacity: 0;
+                    pointer-events: none;
+                }
+                .tv-bp-hdr-reveal-btn {
+                    display: none;
+                    position: absolute;
+                    bottom: 8px;
+                    right: 16px;
+                    z-index: 18;
+                    height: 24px;
+                    padding: 0 10px;
+                    border-radius: 999px;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    cursor: pointer;
+                    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+                }
+                .tv-bp-wrap.tv-bp-hdr-collapsed .tv-bp-hdr-reveal-btn {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    .tv-bp-chrome-collapse { transition: none !important; }
                 }
                 .tv-bp-header {
                     display: flex;
@@ -501,6 +546,26 @@
                 }
                 .tv-bp-table td {
                     padding: 6px 12px;
+                    font-variant-numeric: tabular-nums;
+                }
+                .tv-bp-ledger-table {
+                    table-layout: auto;
+                    width: 100%;
+                }
+                .tv-bp-ledger-table td.tv-bp-ledger-desc {
+                    white-space: normal;
+                    word-break: break-word;
+                    overflow-wrap: anywhere;
+                    min-width: 180px;
+                    max-width: 440px;
+                    line-height: 1.32;
+                }
+                .tv-bp-ledger-table th.tv-bp-ledger-num,
+                .tv-bp-ledger-table td.tv-bp-ledger-num {
+                    white-space: nowrap;
+                    text-align: right;
+                    min-width: 98px;
+                    padding-left: 14px;
                     font-variant-numeric: tabular-nums;
                 }
                 .tv-bp-table tbody tr:not(.tv-bp-inline-edit-row):hover {
@@ -961,37 +1026,85 @@
             document.head.appendChild(style);
         }
 
+        isWideSubtab(sub) {
+            return sub === 'pnl' || sub === 'ledger';
+        }
+
         syncPnlAutoFullscreen(brokerKey, activeSub) {
             const dock = window.TVBottomDock;
             if (!dock || typeof dock.setFullscreen !== 'function') return;
             if (!dock.isOpen) {
                 this._pnlPreFullscreen = null;
+                this._wideTabPreState = null;
                 return;
             }
-            if (activeSub === 'pnl') {
-                if (this._pnlPreFullscreen === null) {
+            if (this.isWideSubtab(activeSub)) {
+                if (this._wideTabPreState === null) {
+                    this._wideTabPreState = {
+                        isFullscreen: Boolean(dock.isFullscreen),
+                        height: Number(dock.height || 310)
+                    };
                     this._pnlPreFullscreen = Boolean(dock.isFullscreen);
                 }
-                if (!dock.isFullscreen) {
-                    dock.setFullscreen(true, { skipMount: true });
+                const pref = this._wideTabSessionPref;
+                if (!pref || pref.fullscreen !== false) {
+                    if (!dock.isFullscreen) {
+                        dock.setFullscreen(true, { skipMount: true });
+                    }
+                } else {
+                    const targetH = Math.max(180, Number(pref.height || dock.height || 310));
+                    dock.height = targetH;
+                    if (dock.isFullscreen) {
+                        dock.setFullscreen(false, { skipMount: true });
+                    } else {
+                        dock.syncLayout();
+                    }
                 }
-            } else if (this._pnlPreFullscreen !== null) {
-                const prev = Boolean(this._pnlPreFullscreen);
+            } else if (this._wideTabPreState !== null) {
+                const prev = this._wideTabPreState;
+                this._wideTabPreState = null;
                 this._pnlPreFullscreen = null;
-                dock.setFullscreen(prev, { skipMount: true });
+                if (Number(prev.height) > 0) dock.height = Number(prev.height);
+                dock.setFullscreen(Boolean(prev.isFullscreen), { skipMount: true });
+                dock.syncLayout();
             }
         }
 
         restorePnlAutoFullscreenIfNeeded(nextDockTabId = '') {
             const dock = window.TVBottomDock;
             if (!dock || typeof dock.setFullscreen !== 'function') return;
-            if (nextDockTabId && this.slots.has(nextDockTabId) && this.subTabs[nextDockTabId] === 'pnl') {
+            if (nextDockTabId && this.slots.has(nextDockTabId) && this.isWideSubtab(this.subTabs[nextDockTabId])) {
                 return;
             }
-            if (this._pnlPreFullscreen !== null) {
-                const prev = Boolean(this._pnlPreFullscreen);
+            if (this._wideTabPreState !== null) {
+                const prev = this._wideTabPreState;
+                this._wideTabPreState = null;
                 this._pnlPreFullscreen = null;
-                if (dock.isOpen) dock.setFullscreen(prev, { skipMount: true });
+                if (dock.isOpen) {
+                    if (Number(prev.height) > 0) dock.height = Number(prev.height);
+                    dock.setFullscreen(Boolean(prev.isFullscreen), { skipMount: true });
+                    dock.syncLayout();
+                }
+            }
+        }
+
+        onUserDockResized({ isFullscreen, height } = {}) {
+            const dock = window.TVBottomDock;
+            if (!dock || !dock.isOpen) return;
+            const activeTab = dock.activeTabId;
+            if (!this.slots.has(activeTab)) return;
+            const curSub = this.subTabs[activeTab] || 'positions';
+            if (this.isWideSubtab(curSub)) {
+                this._wideTabSessionPref = {
+                    fullscreen: Boolean(isFullscreen),
+                    height: Number(height || dock.height || 310)
+                };
+            } else if (this._wideTabPreState !== null) {
+                this._wideTabPreState = {
+                    isFullscreen: Boolean(isFullscreen),
+                    height: Number(height || dock.height || 310)
+                };
+                this._pnlPreFullscreen = Boolean(isFullscreen);
             }
         }
 
@@ -2201,8 +2314,11 @@
                 return `${aid}:${a.connected !== false}:${hasEq}:${algoBit}:${pc ? pc.updatedAt : 0}`;
             }).join(',');
             const dockFsBit = (window.TVBottomDock && window.TVBottomDock.isFullscreen) ? 1 : 0;
+            const ledTypesSig = this.fyersLedgerSelectedTypes instanceof Set
+                ? Array.from(this.fyersLedgerSelectedTypes).sort().join(',')
+                : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -2370,13 +2486,21 @@
             const filteredPos = snap.positions.filter((p) => this.matchesSymbolFilter(p.symbol));
             const filteredOrd = snap.orders.filter((o) => this.matchesSymbolFilter(o.symbol));
 
+            const forceUncollapsed = Boolean(this.inlineDraft || this.reverseDockDraft || this.confirmActionKey);
+            if (forceUncollapsed) slot._tvHdrCollapsed = false;
+            const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop > 16);
             slot.innerHTML = `
-                <div class="tv-bp-wrap" style="background:${theme.bg};color:${theme.text};">
-                    ${this.renderHeaderHtml(brokerKey, snap, theme)}
-                    ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
+                <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}" style="background:${theme.bg};color:${theme.text};">
+                    <div class="tv-bp-chrome-collapse">
+                        <div class="tv-bp-chrome-inner">
+                            ${this.renderHeaderHtml(brokerKey, snap, theme)}
+                            ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
+                        </div>
+                    </div>
                     <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
                         ${this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme)}
                     </div>
+                    <button type="button" class="tv-bp-btn tv-bp-hdr-reveal-btn" title="Expand account summary, filters &amp; tabs" style="background:${theme.subBg};color:${theme.accent};border:1px solid ${theme.border};">▾ Header &amp; Filters</button>
                 </div>
             `;
 
@@ -2390,11 +2514,38 @@
             });
             slot._liveElMap = liveMap;
 
+            const wrapEl = slot.querySelector('.tv-bp-wrap');
             const newBody = slot.querySelector('.tv-bp-body');
             if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
             if (newBody && !newBody._tvScrollPatchBound) {
                 newBody._tvScrollPatchBound = true;
+                slot._tvLastScrollTop = newBody.scrollTop || 0;
+                slot._tvScrollCollapseLockUntil = 0;
+                const setHeaderCollapsed = (collapsed) => {
+                    const next = Boolean(collapsed) && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
+                    if (Boolean(slot._tvHdrCollapsed) === next) return;
+                    slot._tvHdrCollapsed = next;
+                    slot._tvScrollCollapseLockUntil = Date.now() + 280;
+                    if (wrapEl) wrapEl.classList.toggle('tv-bp-hdr-collapsed', next);
+                    slot._tvLastScrollTop = newBody.scrollTop || 0;
+                };
                 newBody.addEventListener('scroll', () => {
+                    const now = Date.now();
+                    const curTop = newBody.scrollTop || 0;
+                    if (now < (slot._tvScrollCollapseLockUntil || 0)) {
+                        slot._tvLastScrollTop = curTop;
+                    } else {
+                        const prevTop = slot._tvLastScrollTop || 0;
+                        const deltaY = curTop - prevTop;
+                        const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > 48;
+                        if (!slot._tvHdrCollapsed && deltaY > 14 && curTop > 32 && canOverflow) {
+                            setHeaderCollapsed(true);
+                        } else if (slot._tvHdrCollapsed && (curTop <= 6 || deltaY < -16)) {
+                            setHeaderCollapsed(false);
+                        } else {
+                            slot._tvLastScrollTop = curTop;
+                        }
+                    }
                     if (slot._liveElMap && slot._liveElMap.size > 60 && !this._scrollPatchRaf) {
                         this._scrollPatchRaf = requestAnimationFrame(() => {
                             this._scrollPatchRaf = null;
@@ -2403,6 +2554,28 @@
                         });
                     }
                 }, { passive: true });
+                newBody.addEventListener('wheel', (e) => {
+                    if (slot._tvHdrCollapsed && e.deltaY < -14 && (newBody.scrollTop || 0) <= 24) {
+                        setHeaderCollapsed(false);
+                    }
+                }, { passive: true });
+                let touchY0 = 0;
+                newBody.addEventListener('touchstart', (e) => {
+                    touchY0 = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
+                }, { passive: true });
+                newBody.addEventListener('touchmove', (e) => {
+                    if (!slot._tvHdrCollapsed || (newBody.scrollTop || 0) > 12 || !e.touches || !e.touches[0]) return;
+                    if ((e.touches[0].clientY - touchY0) > 22) setHeaderCollapsed(false);
+                }, { passive: true });
+            }
+            const revealBtn = slot.querySelector('.tv-bp-hdr-reveal-btn');
+            if (revealBtn) {
+                revealBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    slot._tvHdrCollapsed = false;
+                    slot._tvScrollCollapseLockUntil = Date.now() + 280;
+                    if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed');
+                };
             }
 
             this.bindSlotEvents(brokerKey, slot, snap);
@@ -3317,13 +3490,13 @@
             } else if (brokerKey === 'fyers' && activeSub === 'ledger') {
                 const hm = snap.historyMeta || {};
                 const txBtns = [
-                    { id: 'all', label: 'All' },
-                    { id: 'credit', label: 'Credits' },
-                    { id: 'debit', label: 'Debits' },
-                    { id: 'funds', label: 'Funds In/Out' }
+                    { id: 'all', label: 'All Flows', tip: 'Show both Credit and Debit ledger entries' },
+                    { id: 'credit', label: 'Credits Only', tip: 'Show only entries that credited funds to your ledger (+)' },
+                    { id: 'debit', label: 'Debits Only', tip: 'Show only entries that debited funds from your ledger (-)' }
                 ].map((f) => {
-                    const on = (this.fyersLedgerTxFilter || 'all') === f.id;
-                    return `<button type="button" class="tv-bp-btn tv-bp-fyers-ledger-type" data-tx-filter="${f.id}" style="height:22px;padding:0 6px;font-size:10.5px;${on ? actBtnStyle : defBtnStyle}">${f.label}</button>`;
+                    const curMode = (this.fyersLedgerTxFilter === 'credit' || this.fyersLedgerTxFilter === 'debit') ? this.fyersLedgerTxFilter : 'all';
+                    const on = curMode === f.id;
+                    return `<button type="button" class="tv-bp-btn tv-bp-fyers-ledger-type" data-tx-filter="${f.id}" title="${f.tip}" style="height:22px;padding:0 6px;font-size:10.5px;${on ? actBtnStyle : defBtnStyle}">${f.label}</button>`;
                 }).join('');
                 historyControlsHtml = `
                     <span style="display:inline-flex;align-items:center;gap:3px;">${txBtns}</span>
@@ -4076,6 +4249,29 @@
             return out.html;
         }
 
+        classifyLedgerEntry(le) {
+            const txU = String((le && le.transactionType) || '').toUpperCase();
+            const dU = String((le && le.description) || '').toUpperCase();
+            const cr = Number((le && le.credit) || 0);
+            const dr = Number((le && le.debit) || 0);
+            if (cr > 0 && (txU === 'BR' || txU.includes('PAYIN') || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('DEPOSIT') || dU.includes('IMPS') || dU.includes('NEFT') || dU.includes('RTGS'))) {
+                return { id: 'funds_in', label: 'Funds Added' };
+            }
+            if (dr > 0 && (txU === 'BP' || dU.includes('WITHDRAW') || dU.includes('PAYOUT'))) {
+                return { id: 'funds_out', label: 'Withdrawals' };
+            }
+            if (dU.includes('CDSL') || dU.includes('NSDL') || dU.includes('DP ') || dU.includes('DEMAT') || dU.includes('AMC') || dU.includes('PLEDGE') || txU === 'DP') {
+                return { id: 'dp_charges', label: 'DP / AMC' };
+            }
+            if (dU.includes('BROKERAGE') || dU.includes('PENALTY') || dU.includes('SHORT MARGIN') || dU.includes('INTEREST') || dU.includes('DELAYED') || dU.includes('CHARGES') || dU.includes('GST') || dU.includes('SEBI') || dU.includes('STT') || dU.includes('CTT')) {
+                return { id: 'charges_fees', label: 'Charges / Fees' };
+            }
+            if (txU === 'SJ' || txU === 'JV' || txU === 'M2M' || txU === 'MTM' || txU === 'BILL' || dU.includes('BILL') || dU.includes('SETTLEMENT') || dU.includes('MTM') || dU.includes('REALIS') || dU.includes('OBLIGATION') || dU.includes('NSE') || dU.includes('MCX') || dU.includes('BSE') || dU.includes('F&O') || dU.includes('CDS')) {
+                return { id: 'settlement', label: 'Trade Settlement' };
+            }
+            return { id: 'other', label: txU && txU !== 'ENTRY' ? txU : 'Other' };
+        }
+
         renderFyersLedgerView(snap, theme, thStyle) {
             const hm = snap.historyMeta || {};
             const allEntries = Array.isArray(snap.historyLedger) ? snap.historyLedger : [];
@@ -4091,55 +4287,138 @@
                 `;
             }
             const q = String(this.symbolFilter || '').trim().toLowerCase();
+            const hasDateFilter = Boolean(this.historyFromDate || this.historyToDate);
+            const dateBaseEntries = allEntries.filter((le) => {
+                if (hasDateFilter && !this.matchesHistoryDateFilter(le)) return false;
+                return true;
+            });
+
+            // Build dynamic category list across entries matching current date filter
+            const catOrder = ['funds_in', 'funds_out', 'settlement', 'dp_charges', 'charges_fees', 'other'];
+            const catMap = new Map();
+            for (const le of (dateBaseEntries.length ? dateBaseEntries : allEntries)) {
+                const cat = this.classifyLedgerEntry(le);
+                const cur = catMap.get(cat.id) || { id: cat.id, label: cat.label, count: 0 };
+                cur.count += 1;
+                catMap.set(cat.id, cur);
+            }
+            const catList = Array.from(catMap.values()).sort((a, b) => {
+                const ia = catOrder.indexOf(a.id);
+                const ib = catOrder.indexOf(b.id);
+                return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+            });
+            this._fyersLedgerLastCategories = catList.map((c) => c.id);
+
+            const selTypes = this.fyersLedgerSelectedTypes instanceof Set ? this.fyersLedgerSelectedTypes : null;
+            const isNoneSelected = selTypes !== null && selTypes.size === 0;
+            const isAllSelected = selTypes === null || (catList.length > 0 && catList.every((c) => selTypes.has(c.id)));
             const txMode = this.fyersLedgerTxFilter || 'all';
-            const filtered = allEntries.filter((le) => {
-                if ((this.historyFromDate || this.historyToDate) && !this.matchesHistoryDateFilter(le)) return false;
+
+            const filtered = dateBaseEntries.filter((le) => {
                 if (txMode === 'credit' && !(Number(le.credit) > 0)) return false;
                 if (txMode === 'debit' && !(Number(le.debit) > 0)) return false;
-                if (txMode === 'funds') {
-                    const txU = String(le.transactionType || '').toUpperCase();
-                    const dU = String(le.description || '').toUpperCase();
-                    if (!(txU === 'BR' || txU === 'BP' || dU.includes('FUND') || dU.includes('UPI') || dU.includes('PAYIN') || dU.includes('PAYOUT') || dU.includes('WITHDRAW'))) return false;
+                if (selTypes !== null) {
+                    const cat = this.classifyLedgerEntry(le);
+                    if (!selTypes.has(cat.id)) return false;
                 }
                 if (q) {
-                    const hay = `${le.dateStr || ''} ${le.voucherNumber || ''} ${le.transactionType || ''} ${le.description || ''}`.toLowerCase();
+                    const cat = this.classifyLedgerEntry(le);
+                    const hay = `${le.dateStr || ''} ${le.voucherNumber || ''} ${le.transactionType || ''} ${cat.label} ${le.description || ''}`.toLowerCase();
                     if (!hay.includes(q)) return false;
                 }
                 return true;
             });
 
+            // Accurate accounting summary over the active date window + filtered rows breakdown
             const ledSum = (snap.reportsSummary && snap.reportsSummary.ledger) || {};
-            const totalCreditFilt = filtered.reduce((s, l) => s + Number(l.credit || 0), 0);
-            const totalDebitFilt = filtered.reduce((s, l) => s + Number(l.debit || 0), 0);
-            const closeBal = filtered.length ? Number(filtered[0].runningBalance || ledSum.closing_balance || 0) : Number(ledSum.closing_balance || 0);
-            const openBal = ledSum.opening_balance != null ? Number(ledSum.opening_balance) : (filtered.length ? Number(filtered[filtered.length - 1].runningBalance || 0) : 0);
+            const useGlobalSummary = !hasDateFilter && Boolean(ledSum && (ledSum.closing_balance != null || ledSum.opening_balance != null));
+            let closeBal = 0;
+            let openBal = 0;
+            let fundsAdded = 0;
+            let fundsWithdrawn = 0;
+            if (useGlobalSummary) {
+                closeBal = Number(ledSum.closing_balance || 0);
+                openBal = Number(ledSum.opening_balance || 0);
+                fundsAdded = Number(ledSum.funds_added || 0);
+                fundsWithdrawn = Number(ledSum.funds_withdrawn || 0);
+            } else if (dateBaseEntries.length > 0) {
+                const newest = dateBaseEntries[0];
+                const oldest = dateBaseEntries[dateBaseEntries.length - 1];
+                closeBal = Number(newest.runningBalance || 0);
+                openBal = Number(oldest.runningBalance || 0) - Number(oldest.credit || 0) + Number(oldest.debit || 0);
+                for (const le of dateBaseEntries) {
+                    const cat = this.classifyLedgerEntry(le);
+                    if (cat.id === 'funds_in') fundsAdded += Number(le.credit || 0);
+                    else if (cat.id === 'funds_out') fundsWithdrawn += Number(le.debit || 0);
+                }
+            }
+            const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+            const netFundsFlow = r2(fundsAdded - fundsWithdrawn);
+            const actualNetChange = r2(closeBal - openBal);
+            const tradingFeesNet = r2(actualNetChange - netFundsFlow);
+
+            const totalCreditFilt = r2(filtered.reduce((s, l) => s + Number(l.credit || 0), 0));
+            const totalDebitFilt = r2(filtered.reduce((s, l) => s + Number(l.debit || 0), 0));
+            const filteredNet = r2(totalCreditFilt - totalDebitFilt);
+            const creditCnt = filtered.filter((l) => Number(l.credit || 0) > 0).length;
+            const debitCnt = filtered.filter((l) => Number(l.debit || 0) > 0).length;
+            const hasSubFilter = hasDateFilter || txMode !== 'all' || !isAllSelected || Boolean(q);
+            const fmtSignedInr = (val) => `${val >= 0 ? '+' : '-'}₹${fmtNum(Math.abs(val), 2)}`;
+            const boxCss = `padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};white-space:nowrap;flex-shrink:0;`;
+            const chipBase = (on) => `height:22px;padding:0 8px;border-radius:999px;border:1px solid ${on ? theme.accent : theme.border};background:${on ? (theme.isDark ? 'rgba(41,98,255,0.22)' : 'rgba(41,98,255,0.10)') : theme.bg};color:${on ? theme.accent : theme.muted};font-size:10.5px;font-weight:600;cursor:pointer;`;
+
+            const typeChipsHtml = catList.length > 0 ? `
+                <div style="padding:6px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;background:${theme.bg};border-bottom:1px solid ${theme.border};font-size:11px;">
+                    <span style="color:${theme.muted};font-size:10.5px;font-weight:600;margin-right:2px;">Entry Types:</span>
+                    <button type="button" class="tv-bp-btn tv-bp-ledger-cat-all" style="${chipBase(isAllSelected)}" title="Select all ledger entry types">All</button>
+                    <button type="button" class="tv-bp-btn tv-bp-ledger-cat-none" style="${chipBase(isNoneSelected)}" title="Deselect all types to pick one or more cleanly">None</button>
+                    <span class="tv-bp-sep" style="background:${theme.border};margin:0 2px;"></span>
+                    ${catList.map((c) => {
+                        const on = selTypes === null || selTypes.has(c.id);
+                        return `<button type="button" class="tv-bp-btn tv-bp-ledger-cat-btn" data-cat-id="${escHtml(c.id)}" aria-pressed="${on ? 'true' : 'false'}" style="${chipBase(on)}" title="Toggle ${escHtml(c.label)} entries">${on ? '✓ ' : ''}${escHtml(c.label)} <span style="opacity:0.7;">(${c.count})</span></button>`;
+                    }).join('')}
+                    ${hasSubFilter ? `<span style="margin-left:auto;color:${theme.muted};font-size:10.5px;">Showing <strong>${filtered.length}</strong> / ${allEntries.length} rows</span>` : ''}
+                </div>
+            ` : '';
 
             return `
-                <div style="padding:10px 14px 6px;display:flex;flex-wrap:wrap;gap:8px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11.5px;">
-                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Closing Balance: <strong style="color:${theme.accent};">₹${fmtNum(closeBal, 2)}</strong></span>
-                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Opening Balance: <strong>₹${fmtNum(openBal, 2)}</strong></span>
-                    ${ledSum.funds_added > 0 ? `<span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Funds Added: <strong style="color:#089981;">+₹${fmtNum(ledSum.funds_added, 2)}</strong></span>` : ''}
-                    ${ledSum.funds_withdrawn > 0 ? `<span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Withdrawn: <strong style="color:#f23645;">-₹${fmtNum(ledSum.funds_withdrawn, 2)}</strong></span>` : ''}
-                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Filtered Credits: <strong style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</strong></span>
-                    <span style="padding:4px 9px;border-radius:6px;border:1px solid ${theme.border};background:${theme.bg};">Filtered Debits: <strong style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</strong></span>
+                <div style="padding:9px 14px;display:flex;flex-wrap:wrap;gap:7px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11px;">
+                    <span style="${boxCss}" title="Closing ledger balance for ${hasDateFilter ? 'selected range' : 'statement'}">Closing: <strong style="color:${theme.accent};">₹${fmtNum(closeBal, 2)}</strong></span>
+                    <span style="${boxCss}" title="Opening balance before the earliest entry in ${hasDateFilter ? 'selected range' : 'statement'}">Opening: <strong>₹${fmtNum(openBal, 2)}</strong></span>
+                    <span style="${boxCss}" title="Deposits / Payins added into FYERS (${fundsAdded > 0 ? 'BR / UPI / Payin' : 'None'})">Funds Added: <strong style="color:#089981;">+₹${fmtNum(fundsAdded, 2)}</strong></span>
+                    <span style="${boxCss}" title="Withdrawals / Payouts from FYERS">Withdrawn: <strong style="color:${fundsWithdrawn > 0 ? '#f23645' : theme.muted};">${fundsWithdrawn > 0 ? `-₹${fmtNum(fundsWithdrawn, 2)}` : '₹0.00'}</strong></span>
+                    <span style="${boxCss}" title="Net Funds Flow = Funds Added minus Funds Withdrawn">Net Funds Flow: <strong style="color:${netFundsFlow >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(netFundsFlow)}</strong></span>
+                    <span style="${boxCss}" title="Non-transfer balance impact (Realised Trade Settlements, DP/AMC &amp; Charges) = Actual Net Change minus Net Funds Flow">Trading &amp; Fees Net: <strong style="color:${tradingFeesNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(tradingFeesNet)}</strong></span>
+                    <span style="${boxCss}" title="Actual Account Net Change = Closing Balance − Opening Balance = Net Funds Flow (${fmtSignedInr(netFundsFlow)}) + Trading &amp; Fees Net (${fmtSignedInr(tradingFeesNet)})">Actual Net Change: <strong style="color:${actualNetChange >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(actualNetChange)}</strong></span>
+                    <span style="${boxCss}" title="Sum of all Credit (+) amounts across currently visible filtered rows (${creditCnt} entries)">${hasSubFilter ? 'Filtered Credits' : 'All Credits'} (${creditCnt}): <strong style="color:#089981;">+₹${fmtNum(totalCreditFilt, 2)}</strong></span>
+                    <span style="${boxCss}" title="Sum of all Debit (-) amounts across currently visible filtered rows (${debitCnt} entries)">${hasSubFilter ? 'Filtered Debits' : 'All Debits'} (${debitCnt}): <strong style="color:#f23645;">-₹${fmtNum(totalDebitFilt, 2)}</strong></span>
+                    <span style="${boxCss}" title="Filtered Credits minus Filtered Debits across visible rows">Filtered Net: <strong style="color:${filteredNet >= 0 ? '#089981' : '#f23645'};">${fmtSignedInr(filteredNet)}</strong></span>
                 </div>
-                ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">No ledger entries match the active date / search filter.</div>` : `
-                    <table class="tv-bp-table">
+                ${typeChipsHtml}
+                ${!filtered.length ? `<div style="padding:28px;text-align:center;color:${theme.muted};">${isNoneSelected ? 'No ledger entry types selected — click <strong>All</strong> or pick one or more entry types above.' : 'No ledger entries match the active Type / Date / Search filters.'}</div>` : `
+                    <table class="tv-bp-table tv-bp-ledger-table">
                         <thead><tr>
-                            <th style="${thStyle}">Date</th><th style="${thStyle}">Voucher #</th><th style="${thStyle}">Type</th><th style="${thStyle}">Narration / Description</th><th style="${thStyle};text-align:right;">Credit</th><th style="${thStyle};text-align:right;">Debit</th><th style="${thStyle};text-align:right;">Running Balance</th>
+                            <th style="${thStyle}">Date</th><th style="${thStyle}">Voucher #</th><th style="${thStyle}">Category / Type</th><th style="${thStyle}">Narration / Description</th><th class="tv-bp-ledger-num" style="${thStyle}">Credit</th><th class="tv-bp-ledger-num" style="${thStyle}">Debit</th><th class="tv-bp-ledger-num" style="${thStyle}">Running Balance</th>
                         </tr></thead>
                         <tbody>
-                            ${filtered.slice(0, 250).map((l) => `
-                                <tr>
-                                    <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;white-space:nowrap;">${escHtml(l.dateStr || '—')}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(l.voucherNumber || '—')}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(l.transactionType || 'ENTRY')}</span></td>
-                                    <td style="border-bottom:1px solid ${theme.border};max-width:460px;">${escHtml(l.description || '—')}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;color:${l.credit > 0 ? '#089981' : theme.muted};font-variant-numeric:tabular-nums;">${l.credit > 0 ? `+₹${fmtNum(l.credit, 2)}` : '—'}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;color:${l.debit > 0 ? '#f23645' : theme.muted};font-variant-numeric:tabular-nums;">${l.debit > 0 ? `-₹${fmtNum(l.debit, 2)}` : '—'}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;font-weight:700;font-variant-numeric:tabular-nums;">₹${fmtNum(l.runningBalance || 0, 2)}</td>
-                                </tr>
-                            `).join('')}
+                            ${filtered.slice(0, 250).map((l) => {
+                                const cat = this.classifyLedgerEntry(l);
+                                const txRaw = String(l.transactionType || '').trim();
+                                return `
+                                    <tr>
+                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;white-space:nowrap;">${escHtml(l.dateStr || '—')}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;white-space:nowrap;">${escHtml(l.voucherNumber || '—')}</td>
+                                        <td style="border-bottom:1px solid ${theme.border};white-space:nowrap;">
+                                            <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(cat.label)}</span>
+                                            ${txRaw && txRaw.toUpperCase() !== cat.label.toUpperCase() ? `<span style="color:${theme.muted};font-size:10px;margin-left:3px;">(${escHtml(txRaw)})</span>` : ''}
+                                        </td>
+                                        <td class="tv-bp-ledger-desc" style="border-bottom:1px solid ${theme.border};" title="${escHtml(l.description || '')}">${escHtml(l.description || '—')}</td>
+                                        <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.credit > 0 ? '#089981' : theme.muted};">${l.credit > 0 ? `+₹${fmtNum(l.credit, 2)}` : '—'}</td>
+                                        <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.debit > 0 ? '#f23645' : theme.muted};">${l.debit > 0 ? `-₹${fmtNum(l.debit, 2)}` : '—'}</td>
+                                        <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;">₹${fmtNum(l.runningBalance || 0, 2)}</td>
+                                    </tr>
+                                `;
+                            }).join('')}
                         </tbody>
                     </table>
                 `}
@@ -4510,7 +4789,7 @@
                 `;
             }
 
-            if (activeSub === 'ledger') {
+            if (activeSub === 'ledger' && brokerKey !== 'paper') {
                 return `${errBanner}${this.renderFyersLedgerView(snap, theme, thStyle)}`;
             }
 
@@ -5636,6 +5915,9 @@
                     this.subTabs[brokerKey] = nextSub;
                     this.confirmActionKey = null;
                     this.reverseDockDraft = null;
+                    slot._tvHdrCollapsed = false;
+                    slot._tvLastScrollTop = 0;
+                    slot._tvScrollCollapseLockUntil = Date.now() + 260;
                     this.syncPnlAutoFullscreen(brokerKey, nextSub);
                     const snapNow = this.getBrokerSnapshot(brokerKey);
                     if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snapNow && snapNow.targetAccount && !this.historyCache.has(String(snapNow.targetAccount.id))) {
@@ -6483,6 +6765,37 @@
                     this.renderOrPatch(brokerKey, true);
                 };
             });
+            slot.querySelectorAll('.tv-bp-ledger-cat-all').forEach((btn) => {
+                btn.onclick = () => {
+                    this.fyersLedgerSelectedTypes = null;
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-ledger-cat-none').forEach((btn) => {
+                btn.onclick = () => {
+                    this.fyersLedgerSelectedTypes = new Set();
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-ledger-cat-btn').forEach((btn) => {
+                btn.onclick = () => {
+                    const cid = btn.getAttribute('data-cat-id');
+                    if (!cid) return;
+                    const allCats = Array.isArray(this._fyersLedgerLastCategories) ? this._fyersLedgerLastCategories : [];
+                    if (!(this.fyersLedgerSelectedTypes instanceof Set)) {
+                        const next = new Set(allCats);
+                        next.delete(cid);
+                        this.fyersLedgerSelectedTypes = next;
+                    } else {
+                        if (this.fyersLedgerSelectedTypes.has(cid)) this.fyersLedgerSelectedTypes.delete(cid);
+                        else this.fyersLedgerSelectedTypes.add(cid);
+                        if (allCats.length > 0 && allCats.every((c) => this.fyersLedgerSelectedTypes.has(c))) {
+                            this.fyersLedgerSelectedTypes = null;
+                        }
+                    }
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
             slot.querySelectorAll('.tv-bp-fyers-ledger-sync, .tv-bp-fyers-sync-reports').forEach((btn) => {
                 btn.onclick = () => {
                     if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
@@ -6493,6 +6806,7 @@
             slot.querySelectorAll('.tv-bp-fyers-open-ledger').forEach((btn) => {
                 btn.onclick = () => {
                     this.subTabs.fyers = 'ledger';
+                    slot._tvHdrCollapsed = false;
                     this.syncPnlAutoFullscreen('fyers', 'ledger');
                     if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
                         window.FyersAPI.syncOfficialReports({}).catch(() => {});
@@ -6507,39 +6821,6 @@
                     const t = this.pnlInspectedTrade;
                     const leg = (t && Array.isArray(t.legs) && Number.isInteger(lIdx)) ? (t.legs[lIdx] || null) : null;
                     if (t) this.jumpChartToTrade(t, Boolean(this._pnlIsPaired), snap, leg);
-                };
-            });
-            slot.querySelectorAll('.tv-bp-pnl-sym-row').forEach((row) => {
-                row.onclick = () => {
-                    const sym = row.getAttribute('data-sym') || '';
-                    if (!sym) return;
-                    this.symbolFilter = (this.symbolFilter === sym) ? '' : sym;
-                    this.pnlSelectedPeriodKey = '';
-                    this.pnlInspectedTrade = null;
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
-            slot.querySelectorAll('.tv-bp-fyers-ledger-type').forEach((btn) => {
-                btn.onclick = () => {
-                    this.fyersLedgerTxFilter = btn.getAttribute('data-tx-filter') || 'all';
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
-            slot.querySelectorAll('.tv-bp-fyers-ledger-sync, .tv-bp-fyers-sync-reports').forEach((btn) => {
-                btn.onclick = () => {
-                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
-                        window.FyersAPI.syncOfficialReports({ force: true }).catch(() => {});
-                    }
-                };
-            });
-            slot.querySelectorAll('.tv-bp-fyers-open-ledger').forEach((btn) => {
-                btn.onclick = () => {
-                    this.subTabs.fyers = 'ledger';
-                    this.syncPnlAutoFullscreen('fyers', 'ledger');
-                    if (window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function') {
-                        window.FyersAPI.syncOfficialReports({}).catch(() => {});
-                    }
-                    this.renderOrPatch('fyers', true);
                 };
             });
 

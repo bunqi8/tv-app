@@ -231,9 +231,13 @@
                     user-select: none;
                     -webkit-user-select: none;
                 }
-                #tv-bottom-dock.dock-open:not(.dock-fullscreen) #tv-dock-resizer {
+                #tv-bottom-dock.dock-open #tv-dock-resizer {
                     display: block;
                     pointer-events: auto;
+                }
+                #tv-bottom-dock.dock-open.dock-fullscreen #tv-dock-resizer {
+                    top: 0;
+                    height: 8px;
                 }
                 #tv-dock-resizer:hover,
                 #tv-dock-resizer.active {
@@ -1662,10 +1666,12 @@
         }
 
         toggleFullscreen() {
-            if (window.TVBrokerPanel && '_pnlPreFullscreen' in window.TVBrokerPanel) {
-                window.TVBrokerPanel._pnlPreFullscreen = null;
+            const next = !this.isFullscreen;
+            const res = this.setFullscreen(next);
+            if (window.TVBrokerPanel && typeof window.TVBrokerPanel.onUserDockResized === 'function') {
+                window.TVBrokerPanel.onUserDockResized({ isFullscreen: this.isFullscreen, height: this.height, fromToggle: true });
             }
-            return this.setFullscreen(!this.isFullscreen);
+            return res;
         }
 
         detachActiveTab() {
@@ -1712,14 +1718,16 @@
             let activeTouchId = null;
             let startY = 0;
             let startH = 0;
+            let didMove = false;
 
             const beginDrag = (clientY, pointerId = null, touchId = null) => {
-                if (!this.isOpen || this.isFullscreen) return;
+                if (!this.isOpen) return;
                 dragging = true;
+                didMove = false;
                 activePointerId = pointerId;
                 activeTouchId = touchId;
                 startY = Number(clientY) || 0;
-                startH = this.height || 310;
+                startH = this.isFullscreen ? (window.innerHeight || 800) : (this.height || 310);
                 handle.classList.add('active');
                 document.body.classList.add('st-resizing', 'st-resizing-ns');
                 document.querySelectorAll('iframe').forEach((f) => { f.style.pointerEvents = 'none'; });
@@ -1727,9 +1735,25 @@
 
             const applyDragY = (clientY) => {
                 if (!dragging || !Number.isFinite(clientY)) return;
+                if (!didMove && Math.abs(startY - clientY) < 4) return;
+                didMove = true;
                 const minH = (window.innerWidth || 1200) <= 720 ? 150 : MIN_HEIGHT;
-                const maxH = Math.floor(window.innerHeight * 0.88);
-                this.height = Math.max(minH, Math.min(maxH, startH + (startY - clientY)));
+                const winH = window.innerHeight || 800;
+                const maxH = Math.floor(winH * 0.92);
+                const rawNext = startH + (startY - clientY);
+                if (rawNext >= Math.floor(winH * 0.96)) {
+                    this.isFullscreen = true;
+                    this.height = Math.max(minH, Math.min(maxH, this.height || 310));
+                    if (this.root) this.root.classList.add('dock-fullscreen');
+                    this.updateWindowButtons();
+                } else {
+                    if (this.isFullscreen) {
+                        this.isFullscreen = false;
+                        if (this.root) this.root.classList.remove('dock-fullscreen');
+                        this.updateWindowButtons();
+                    }
+                    this.height = Math.max(minH, Math.min(maxH, rawNext));
+                }
                 this.syncLayout();
             };
 
@@ -1744,12 +1768,17 @@
                 handle.classList.remove('active');
                 document.body.classList.remove('st-resizing', 'st-resizing-ns');
                 document.querySelectorAll('iframe').forEach((f) => { f.style.pointerEvents = ''; });
-                this.saveState();
-                window.dispatchEvent(new Event('resize'));
+                if (didMove) {
+                    if (window.TVBrokerPanel && typeof window.TVBrokerPanel.onUserDockResized === 'function') {
+                        window.TVBrokerPanel.onUserDockResized({ isFullscreen: this.isFullscreen, height: this.height, fromDrag: true });
+                    }
+                    this.saveState();
+                    window.dispatchEvent(new Event('resize'));
+                }
             };
 
             handle.addEventListener('pointerdown', (e) => {
-                if (!this.isOpen || this.isFullscreen) return;
+                if (!this.isOpen) return;
                 if (e.pointerType === 'mouse' && e.button !== 0) return;
                 if (e.pointerType === 'touch') return; // handled by non-passive touchstart below for iOS/Android stability
                 beginDrag(e.clientY, e.pointerId, null);
@@ -1777,7 +1806,7 @@
             });
 
             handle.addEventListener('touchstart', (e) => {
-                if (!this.isOpen || this.isFullscreen) return;
+                if (!this.isOpen) return;
                 const t = e.changedTouches && e.changedTouches[0];
                 if (!t) return;
                 beginDrag(t.clientY, null, t.identifier);
