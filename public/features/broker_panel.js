@@ -147,6 +147,8 @@
             };
             this.fyersOrdersShowAll = false;
             this.fyersHistoryMode = 'trades'; // 'trades' | 'orders'
+            this.fyersHistOrderStatuses = new Set(['executed']);
+            this.fyersLiveOrderStatuses = new Set(['executed']);
             this.inspectedMt5AccountId = null;
             this.inspectedPaperAccountId = null;
             this.inspectedPaperScope = 'auto'; // 'auto' | 'main' | 'replay'
@@ -976,7 +978,8 @@
                     outline: none;
                     box-sizing: border-box;
                 }
-                .tv-bp-mob-kpis-btn {
+                .tv-bp-mob-kpis-btn,
+                .tv-bp-kpis-mob-drawer {
                     display: none;
                 }
                 @media (max-width: 720px) {
@@ -1031,27 +1034,22 @@
                         padding: 5px 8px;
                         gap: 6px;
                     }
-                    .tv-bp-hdr-bar:has(.tv-bp-kpis-mob-open) {
-                        flex-wrap: wrap;
+                    .tv-bp-hdr-bar .tv-bp-kpis {
+                        display: none !important;
                     }
-                    .tv-bp-kpis {
-                        display: none;
-                        order: 3;
-                        flex: 0 0 100%;
+                    .tv-bp-kpis-mob-drawer {
+                        display: flex;
+                        flex: 0 0 auto;
                         width: 100%;
                         flex-wrap: nowrap;
                         overflow-x: auto;
                         gap: 12px;
                         padding: 5px 8px;
-                        border-left: none !important;
-                        border-top: 1px solid rgba(128,128,128,0.18);
+                        box-sizing: border-box;
                         scrollbar-width: none;
                         -webkit-overflow-scrolling: touch;
                     }
-                    .tv-bp-kpis::-webkit-scrollbar { display: none; }
-                    .tv-bp-kpis.tv-bp-kpis-mob-open {
-                        display: flex;
-                    }
+                    .tv-bp-kpis-mob-drawer::-webkit-scrollbar { display: none; }
                     .tv-bp-kpi {
                         flex-shrink: 0;
                     }
@@ -2931,12 +2929,14 @@
                 : 0;
             const shMeta = snap.historyMeta && snap.historyMeta.syncHealth;
             const shSig = shMeta ? `${shMeta.verifiedCount}:${shMeta.failedCount}:${shMeta.partialCount}:${shMeta.pendingCount}:${shMeta.allVerified ? 1 : 0}` : '';
+            const histOrdStSig = this.fyersHistOrderStatuses instanceof Set ? Array.from(this.fyersHistOrderStatuses).sort().join(',') : 'ALL';
+            const liveOrdStSig = this.fyersLiveOrderStatuses instanceof Set ? Array.from(this.fyersLiveOrderStatuses).sort().join(',') : 'ALL';
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
-                activeSub, this.mobileSubtabsOpen ? 1 : 0, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
+                activeSub, this.mobileSubtabsOpen ? 1 : 0, this.mobileDetailsOpen ? 1 : 0, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
                 algoStateVal, this.confirmActionKey || '', revSig, exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, fyersSig, this.getTheme().isDark
             ].join('|');
         }
@@ -3070,9 +3070,11 @@
             const filteredPos = snap.positions.filter((p) => this.matchesSymbolFilter(p.symbol));
             const filteredOrd = snap.orders.filter((o) => this.matchesSymbolFilter(o.symbol));
 
+            const isMobOrdersNow = ((window.innerWidth || 1200) <= 720)
+                && (activeSub === 'orders' || (brokerKey === 'fyers' && activeSub === 'history' && this.fyersHistoryMode === 'orders'));
             const forceUncollapsed = Boolean(this.inlineDraft || this.reverseDockDraft || this.confirmActionKey);
             if (forceUncollapsed) slot._tvHdrCollapsed = false;
-            const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop > 16);
+            const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop >= (isMobOrdersNow ? 1 : 16));
             slot.innerHTML = `
                 <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}" style="background:${theme.bg};color:${theme.text};">
                     <div class="tv-bp-chrome-collapse">
@@ -3160,6 +3162,11 @@
                     if (wrapEl) wrapEl.classList.toggle('tv-bp-hdr-collapsed', next);
                     slot._tvLastScrollTop = newBody.scrollTop || 0;
                 };
+                const isMobOrdersActive = () => {
+                    if ((window.innerWidth || 1200) > 720) return false;
+                    const curSub = this.subTabs[brokerKey] || 'positions';
+                    return curSub === 'orders' || (brokerKey === 'fyers' && curSub === 'history' && this.fyersHistoryMode === 'orders');
+                };
                 newBody.addEventListener('scroll', () => {
                     const now = Date.now();
                     const curTop = newBody.scrollTop || 0;
@@ -3168,10 +3175,11 @@
                     } else {
                         const prevTop = slot._tvLastScrollTop || 0;
                         const deltaY = curTop - prevTop;
-                        const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > 48;
-                        if (!slot._tvHdrCollapsed && deltaY > 14 && curTop > 32 && canOverflow) {
+                        const mobOrd = isMobOrdersActive();
+                        const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > (mobOrd ? 1 : 48);
+                        if (!slot._tvHdrCollapsed && canOverflow && (mobOrd ? (curTop >= 1 || deltaY >= 1) : (deltaY > 14 && curTop > 32))) {
                             setHeaderCollapsed(true);
-                        } else if (slot._tvHdrCollapsed && (curTop <= 6 || deltaY < -16)) {
+                        } else if (slot._tvHdrCollapsed && (mobOrd ? ((curTop <= 6 && deltaY < 0) || deltaY < -16) : (curTop <= 6 || deltaY < -16))) {
                             setHeaderCollapsed(false);
                         } else {
                             slot._tvLastScrollTop = curTop;
@@ -3195,8 +3203,14 @@
                     touchY0 = (e.touches && e.touches[0]) ? e.touches[0].clientY : 0;
                 }, { passive: true });
                 newBody.addEventListener('touchmove', (e) => {
-                    if (!slot._tvHdrCollapsed || (newBody.scrollTop || 0) > 12 || !e.touches || !e.touches[0]) return;
-                    if ((e.touches[0].clientY - touchY0) > 22) setHeaderCollapsed(false);
+                    if (!e.touches || !e.touches[0]) return;
+                    const dyFinger = e.touches[0].clientY - touchY0;
+                    if (!slot._tvHdrCollapsed && isMobOrdersActive() && dyFinger <= -1 && (newBody.scrollHeight - newBody.clientHeight) > 1) {
+                        setHeaderCollapsed(true);
+                        return;
+                    }
+                    if (!slot._tvHdrCollapsed || (newBody.scrollTop || 0) > 12) return;
+                    if (dyFinger > 22) setHeaderCollapsed(false);
                 }, { passive: true });
             }
             const revealBtn = slot.querySelector('.tv-bp-hdr-reveal-btn');
@@ -3525,13 +3539,12 @@
             }
 
             const pnlColor = snap.unrealizedPnl > 0.004 ? '#089981' : (snap.unrealizedPnl < -0.004 ? '#f23645' : theme.text);
-            const kpisStripHtml = brokerKey === 'fyers' ? (() => {
+            const kpisInnerHtml = brokerKey === 'fyers' ? (() => {
                 const rpnl = Number(snap.realizedPnl || 0);
                 const hpnl = Number((snap.holdingsOverall && snap.holdingsOverall.total_pl) || 0);
                 const rCol = rpnl > 0.004 ? '#089981' : (rpnl < -0.004 ? '#f23645' : theme.text);
                 const hCol = hpnl > 0.004 ? '#089981' : (hpnl < -0.004 ? '#f23645' : theme.text);
                 return `
-                    <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-left:1px solid ${theme.border};">
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
@@ -3540,7 +3553,6 @@
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Available</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Collateral</span><span class="tv-bp-kpi-val">${snap.currencySym}${fmtNum(snap.collaterals)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Holdings PnL</span><span class="tv-bp-kpi-val" data-live="fyers-hpnl" style="color:${hCol};">${fmtSignedMoney(hpnl, snap.currencySym)}</span></div>
-                    </div>
                 `;
             })() : (() => {
                 const ht = (brokerKey === 'mt5' && window.TVPropAudit && typeof window.TVPropAudit.computeAccountHistoryTotals === 'function')
@@ -3551,7 +3563,6 @@
                 const htComCol = ht && ht.hasHistory ? (ht.commission < 0 ? '#f23645' : theme.text) : theme.muted;
                 const htTip = ht && ht.hasHistory ? `Gross: ${fmtSignedMoney(ht.grossProfit, snap.currencySym)} | Swap: ${fmtSignedMoney(ht.swap, snap.currencySym)} | Comm: ${fmtSignedMoney(ht.commission, snap.currencySym)}` : 'Sync history to populate';
                 return `
-                    <div class="tv-bp-kpis${this.mobileDetailsOpen ? ' tv-bp-kpis-mob-open' : ''}" style="border-left:1px solid ${theme.border};">
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
@@ -3565,9 +3576,12 @@
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
                             <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
                         ` : ''}
-                    </div>
                 `;
             })();
+            const kpisStripHtml = `<div class="tv-bp-kpis" style="border-left:1px solid ${theme.border};">${kpisInnerHtml}</div>`;
+            const kpisMobDrawerHtml = this.mobileDetailsOpen
+                ? `<div class="tv-bp-kpis tv-bp-kpis-mob-drawer" style="background:${theme.subBg || theme.bg};border-top:1px solid ${theme.border};">${kpisInnerHtml}</div>`
+                : '';
             return `
                 <div class="tv-bp-header" style="background:${theme.bg};border-bottom:1px solid ${theme.border};">
                     <div class="tv-bp-hdr-bar">
@@ -3597,6 +3611,7 @@
                         </div>
                     </div>
 
+                    ${kpisMobDrawerHtml}
                     ${exitTickerBarHtml}
                 </div>
                 ${this.renderPropGuardStripHtml(brokerKey, snap, theme)}
@@ -4391,6 +4406,51 @@
             this.structSigByBroker.set('fyers', this.computeStructureSignature('fyers', snap, this.subTabs.fyers || 'positions'));
         }
 
+        getFyersOrderStatusBucket(o) {
+            if (!o) return 'other';
+            const code = Number(o.statusCode || 0);
+            if (code === 2) return 'executed';
+            if (code === 5) return 'rejected';
+            if (code === 1 || code === 7) return 'cancelled';
+            if (code === 4 || code === 6) return 'pending';
+            const s = String(o.status || '').toLowerCase();
+            if (s.includes('exec') || s.includes('fill') || s.includes('complete') || s.includes('trad')) return 'executed';
+            if (s.includes('rej')) return 'rejected';
+            if (s.includes('cancel')) return 'cancelled';
+            if (s.includes('pend') || s.includes('transit') || s.includes('work') || s.includes('open')) return 'pending';
+            return 'other';
+        }
+
+        matchesFyersOrderStatus(o, selectedSet) {
+            if (!(selectedSet instanceof Set)) return true;
+            if (selectedSet.size === 0) return false;
+            return selectedSet.has(this.getFyersOrderStatusBucket(o));
+        }
+
+        renderFyersOrderStatusFilterHtml(baseList, selectedSet, scopeName, theme, actBtnStyle, defBtnStyle, segBorder) {
+            const counts = { executed: 0, rejected: 0, cancelled: 0, pending: 0, other: 0 };
+            (baseList || []).forEach((o) => {
+                const k = this.getFyersOrderStatusBucket(o);
+                counts[k] = (counts[k] || 0) + 1;
+            });
+            const sel = selectedSet instanceof Set ? selectedSet : null;
+            const total = (baseList || []).length;
+            const defs = [
+                { key: 'executed', label: 'Executed', always: true },
+                { key: 'rejected', label: 'Rejected', always: true },
+                { key: 'cancelled', label: 'Cancelled', always: true },
+                { key: 'pending', label: 'Pending', always: false },
+                { key: 'other', label: 'Other', always: false }
+            ].filter((d) => d.always || counts[d.key] > 0 || (sel && sel.has(d.key)));
+            const allOn = sel === null;
+            const allBtn = `<button type="button" class="tv-bp-btn tv-bp-ord-status-all" data-scope="${scopeName}" style="${allOn ? actBtnStyle : defBtnStyle}" title="Show all order statuses">All (${total})</button>`;
+            const pillBtns = defs.map((d) => {
+                const isOn = sel !== null && sel.has(d.key);
+                return `<button type="button" class="tv-bp-btn tv-bp-ord-status-btn" data-scope="${scopeName}" data-status="${d.key}" aria-pressed="${isOn ? 'true' : 'false'}" style="${isOn ? actBtnStyle : defBtnStyle}" title="Toggle ${d.label} orders (multi-select)">${d.label} (${counts[d.key] || 0})</button>`;
+            }).join('');
+            return `<span class="tv-bp-seg tv-bp-ord-status-seg" style="${segBorder}">${allBtn}${pillBtns}</span>`;
+        }
+
         renderSubBarHtml(brokerKey, snap, activeSub, theme) {
             const flt = (brokerKey === 'mt5' && window.TVFleetMirror && typeof window.TVFleetMirror.getDiscoveryState === 'function')
                 ? window.TVFleetMirror.getDiscoveryState()
@@ -4523,11 +4583,15 @@
             } else if (brokerKey === 'fyers' && activeSub === 'orders') {
                 const actCnt = snap.orders.length;
                 const allCnt = (snap.allOrders || []).length;
+                const liveStatusHtml = this.fyersOrdersShowAll
+                    ? this.renderFyersOrderStatusFilterHtml((snap.allOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol)), this.fyersLiveOrderStatuses, 'live', theme, actBtnStyle, defBtnStyle, segBorder)
+                    : '';
                 historyControlsHtml = `
                     <span class="tv-bp-seg" style="${segBorder}">
                         <button type="button" class="tv-bp-btn tv-bp-fyers-ord-scope" data-show-all="0" style="${!this.fyersOrdersShowAll ? actBtnStyle : defBtnStyle}">Working (${actCnt})</button>
                         <button type="button" class="tv-bp-btn tv-bp-fyers-ord-scope" data-show-all="1" style="${this.fyersOrdersShowAll ? actBtnStyle : defBtnStyle}">All Day (${allCnt})</button>
                     </span>
+                    ${liveStatusHtml}
                 `;
             } else if (brokerKey === 'fyers' && activeSub === 'history') {
                 const hm = snap.historyMeta || {};
@@ -4537,6 +4601,9 @@
                 const usePaired = !isOrdersMode && Boolean(pairedAll) && this.historyViewMode !== 'raw';
                 const useRaw = !isOrdersMode && !usePaired;
                 const revSwitcherHtml = '';
+                const histOrdStatusHtml = isOrdersMode
+                    ? this.renderFyersOrderStatusFilterHtml((snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o)), this.fyersHistOrderStatuses, 'hist', theme, actBtnStyle, defBtnStyle, segBorder)
+                    : '';
                 const syncProgHtml = hm.syncProgress
                     ? `<span style="font-size:10.5px;color:${theme.accent};font-weight:600;">${escHtml(hm.syncProgress)}</span>`
                     : '';
@@ -4553,6 +4620,7 @@
                         <button type="button" class="tv-bp-btn tv-bp-fyers-hist-mode" data-mode="raw" style="${useRaw ? actBtnStyle : defBtnStyle}">Raw (${snap.history.length})</button>
                         <button type="button" class="tv-bp-btn tv-bp-fyers-hist-mode" data-mode="orders" style="${isOrdersMode ? actBtnStyle : defBtnStyle}">Orders (${(snap.historyOrders || []).length})</button>
                     </span>
+                    ${histOrdStatusHtml}
                     ${revSwitcherHtml}
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
@@ -4855,8 +4923,14 @@
 
             if (activeSub === 'orders') {
                 const rawList = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
-                const shownOrders = rawList.filter((o) => this.matchesSymbolFilter(o.symbol));
+                const preStatusOrders = rawList.filter((o) => this.matchesSymbolFilter(o.symbol));
+                const shownOrders = this.fyersOrdersShowAll
+                    ? preStatusOrders.filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses))
+                    : preStatusOrders;
                 if (!shownOrders.length) {
+                    if (this.fyersOrdersShowAll && preStatusOrders.length > 0) {
+                        return `${errBanner}<div style="padding:28px;text-align:center;color:${theme.muted};"><div>No orders match the selected status filter.</div><div style="margin-top:10px;display:inline-flex;gap:6px;"><button type="button" class="tv-bp-btn tv-bp-ord-status-reset" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show Executed</button><button type="button" class="tv-bp-btn tv-bp-ord-status-all" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show All (${preStatusOrders.length})</button></div></div>`;
+                    }
                     const hasAllDay = !this.fyersOrdersShowAll && (snap.allOrders || []).length > 0;
                     return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">${hasAllDay ? 'No pending/transit orders right now. Switch to <strong>All Day</strong> to view filled/canceled/rejected orders.' : 'No orders found for this session.'}</div>`;
                 }
@@ -5018,8 +5092,12 @@
                 }
 
                 const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;min-block-size:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;"><span>Time (${escHtml(this.getHistoryTzLabel(snap))})</span>${BP_SVG.sync}</button>`;
-                const ordList = (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o));
+                const preStatusOrdList = (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o));
+                const ordList = preStatusOrdList.filter((o) => this.matchesFyersOrderStatus(o, this.fyersHistOrderStatuses));
                 if (!ordList.length) {
+                    if (preStatusOrdList.length > 0) {
+                        return `${errBanner}<div style="padding:28px;text-align:center;color:${theme.muted};"><div>No historical orders match the selected status filter.</div><div style="margin-top:10px;display:inline-flex;gap:6px;"><button type="button" class="tv-bp-btn tv-bp-ord-status-reset" data-scope="hist" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show Executed</button><button type="button" class="tv-bp-btn tv-bp-ord-status-all" data-scope="hist" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show All (${preStatusOrdList.length})</button></div></div>`;
+                    }
                     return `${errBanner}<div style="padding:30px;text-align:center;color:${theme.muted};">No historical orders found for the selected date range / filter.</div>`;
                 }
                 const ordSlice = ordList.slice(0, 150);
@@ -6713,6 +6791,43 @@
                 b.onclick = (e) => {
                     e.stopPropagation();
                     this.fyersOrdersShowAll = b.getAttribute('data-show-all') === '1';
+                    this.renderOrPatch('fyers', true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-ord-status-all').forEach((b) => {
+                b.onclick = (e) => {
+                    e.stopPropagation();
+                    const sc = b.getAttribute('data-scope') === 'live' ? 'live' : 'hist';
+                    if (sc === 'live') this.fyersLiveOrderStatuses = null;
+                    else this.fyersHistOrderStatuses = null;
+                    this.renderOrPatch('fyers', true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-ord-status-reset').forEach((b) => {
+                b.onclick = (e) => {
+                    e.stopPropagation();
+                    const sc = b.getAttribute('data-scope') === 'live' ? 'live' : 'hist';
+                    if (sc === 'live') this.fyersLiveOrderStatuses = new Set(['executed']);
+                    else this.fyersHistOrderStatuses = new Set(['executed']);
+                    this.renderOrPatch('fyers', true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-ord-status-btn').forEach((b) => {
+                b.onclick = (e) => {
+                    e.stopPropagation();
+                    const sc = b.getAttribute('data-scope') === 'live' ? 'live' : 'hist';
+                    const key = b.getAttribute('data-status');
+                    if (!key) return;
+                    const prop = sc === 'live' ? 'fyersLiveOrderStatuses' : 'fyersHistOrderStatuses';
+                    const cur = this[prop];
+                    if (!(cur instanceof Set)) {
+                        this[prop] = new Set([key]);
+                    } else {
+                        const next = new Set(cur);
+                        if (next.has(key)) next.delete(key);
+                        else next.add(key);
+                        this[prop] = next;
+                    }
                     this.renderOrPatch('fyers', true);
                 };
             });
@@ -8482,7 +8597,7 @@
             if (rawCsvText === null) {
                 if (sub === 'history' && brokerKey === 'fyers' && this.fyersHistoryMode === 'orders') {
                     rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,TradedQty,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
-                    (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
+                    (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o) && this.matchesFyersOrderStatus(o, this.fyersHistOrderStatuses)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
                 } else if (sub === 'history') {
                     const paired = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
                     if (paired && this.historyViewMode !== 'raw') {
@@ -8498,7 +8613,10 @@
                     }
                 } else if (brokerKey === 'fyers') {
                     if (sub === 'orders') {
-                        const list = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
+                        const list = (this.fyersOrdersShowAll
+                            ? (snap.allOrders || snap.orders).filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses))
+                            : snap.orders
+                        ).filter((o) => this.matchesSymbolFilter(o.symbol));
                         rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,FilledQty,RemainingQty,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
                         list.forEach((o) => rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.filledQty},${o.remainingQuantity},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`));
                     } else if (sub === 'trades') {
