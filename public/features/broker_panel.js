@@ -1023,6 +1023,110 @@
                         height: 26px;
                         font-size: 13.5px;
                     }
+                    .tv-bp-body {
+                        -webkit-overflow-scrolling: touch;
+                    }
+                    .tv-bp-table:not(.tv-bp-mob-cards):not(.tv-bp-ledger-table) thead th {
+                        padding: 6px 8px;
+                        font-size: 10.5px;
+                    }
+                    .tv-bp-table:not(.tv-bp-mob-cards):not(.tv-bp-ledger-table) td {
+                        padding: 5px 8px;
+                        font-size: 11px;
+                    }
+                    .tv-bp-ledger-summary {
+                        padding: 7px 10px !important;
+                        display: grid !important;
+                        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                        gap: 5px !important;
+                    }
+                    .tv-bp-ledger-summary > span {
+                        white-space: normal !important;
+                        display: flex;
+                        align-items: center;
+                        justify-content: space-between;
+                        gap: 4px;
+                        font-size: 10.5px;
+                        padding: 4px 7px !important;
+                    }
+                    .tv-bp-ledger-chips {
+                        padding: 6px 10px !important;
+                        flex-wrap: nowrap !important;
+                        overflow-x: auto !important;
+                        scrollbar-width: none;
+                        -webkit-overflow-scrolling: touch;
+                    }
+                    .tv-bp-ledger-chips::-webkit-scrollbar { display: none; }
+                    .tv-bp-ledger-chips > * { flex-shrink: 0; }
+                    .tv-bp-ledger-table,
+                    .tv-bp-ledger-table tbody {
+                        display: block;
+                        width: 100%;
+                    }
+                    .tv-bp-ledger-table thead {
+                        display: none;
+                    }
+                    .tv-bp-ledger-table tbody tr {
+                        display: flex;
+                        flex-wrap: wrap;
+                        align-items: center;
+                        gap: 3px 8px;
+                        padding: 8px 10px;
+                        border-bottom: 1px solid rgba(128, 128, 128, 0.22);
+                    }
+                    .tv-bp-ledger-table tbody td {
+                        border-bottom: none !important;
+                        padding: 0 !important;
+                        min-width: 0 !important;
+                        max-width: none !important;
+                        font-size: 11px;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(1) {
+                        order: 1;
+                        font-weight: 600;
+                        font-size: 11px;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(3) {
+                        order: 2;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(5),
+                    .tv-bp-ledger-table tbody td:nth-child(6) {
+                        order: 3;
+                        margin-left: auto;
+                        font-size: 12px;
+                        text-align: right;
+                    }
+                    .tv-bp-ledger-table tbody td.tv-bp-led-empty {
+                        display: none;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(4) {
+                        order: 4;
+                        flex: 1 1 100%;
+                        font-size: 11px;
+                        line-height: 1.35;
+                        margin-top: 2px;
+                        opacity: 0.9;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(2) {
+                        order: 5;
+                        font-size: 10px;
+                        margin-top: 2px;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(2)::before {
+                        content: 'Ref ';
+                        opacity: 0.65;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(7) {
+                        order: 6;
+                        margin-left: auto;
+                        font-size: 10.5px;
+                        margin-top: 2px;
+                    }
+                    .tv-bp-ledger-table tbody td:nth-child(7)::before {
+                        content: 'Bal ';
+                        opacity: 0.65;
+                        font-weight: 500;
+                    }
                 }
             `;
             document.head.appendChild(style);
@@ -4378,7 +4482,7 @@
             const chipBase = (on) => `height:22px;padding:0 8px;border-radius:999px;border:1px solid ${on ? theme.accent : theme.border};background:${on ? (theme.isDark ? 'rgba(41,98,255,0.22)' : 'rgba(41,98,255,0.10)') : theme.bg};color:${on ? theme.accent : theme.muted};font-size:10.5px;font-weight:600;cursor:pointer;`;
 
             const typeChipsHtml = catList.length > 0 ? `
-                <div style="padding:6px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;background:${theme.bg};border-bottom:1px solid ${theme.border};font-size:11px;">
+                <div class="tv-bp-ledger-chips" style="padding:6px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:5px;background:${theme.bg};border-bottom:1px solid ${theme.border};font-size:11px;">
                     <span style="color:${theme.muted};font-size:10.5px;font-weight:600;margin-right:2px;">Entry Types:</span>
                     <button type="button" class="tv-bp-btn tv-bp-ledger-cat-all" style="${chipBase(isAllSelected)}" title="Select all ledger entry types">All</button>
                     <button type="button" class="tv-bp-btn tv-bp-ledger-cat-none" style="${chipBase(isNoneSelected)}" title="Deselect all types to pick one or more cleanly">None</button>
@@ -4392,7 +4496,7 @@
             ` : '';
 
             return `
-                <div style="padding:9px 14px;display:flex;flex-wrap:wrap;gap:7px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11px;">
+                <div class="tv-bp-ledger-summary" style="padding:9px 14px;display:flex;flex-wrap:wrap;gap:7px;background:${theme.subBg};border-bottom:1px solid ${theme.border};font-size:11px;">
                     <span style="${boxCss}" title="Closing ledger balance for ${hasDateFilter ? 'selected range' : 'statement'}">Closing: <strong style="color:${theme.accent};">₹${fmtNum(closeBal, 2)}</strong></span>
                     <span style="${boxCss}" title="Opening balance before the earliest entry in ${hasDateFilter ? 'selected range' : 'statement'}">Opening: <strong>₹${fmtNum(openBal, 2)}</strong></span>
                     <span style="${boxCss}" title="Deposits / Payins added into FYERS (${fundsAdded > 0 ? 'BR / UPI / Payin' : 'None'})">Funds Added: <strong style="color:#089981;">+₹${fmtNum(fundsAdded, 2)}</strong></span>
@@ -4426,8 +4530,8 @@
                                             ${txRaw && txRaw.toUpperCase() !== cat.label.toUpperCase() ? `<span style="color:${theme.muted};font-size:10px;margin-left:3px;">(${escHtml(txRaw)})</span>` : ''}
                                         </td>
                                         <td class="tv-bp-ledger-desc" style="border-bottom:1px solid ${theme.border};" title="${escHtml(l.description || '')}">${escHtml(l.description || '—')}</td>
-                                        <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.credit > 0 ? '#089981' : theme.muted};">${l.credit > 0 ? `+₹${fmtNum(l.credit, 2)}` : '—'}</td>
-                                        <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.debit > 0 ? '#f23645' : theme.muted};">${l.debit > 0 ? `-₹${fmtNum(l.debit, 2)}` : '—'}</td>
+                                        <td class="tv-bp-ledger-num${l.credit > 0 ? '' : ' tv-bp-led-empty'}" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.credit > 0 ? '#089981' : theme.muted};">${l.credit > 0 ? `+₹${fmtNum(l.credit, 2)}` : '—'}</td>
+                                        <td class="tv-bp-ledger-num${l.debit > 0 ? '' : ' tv-bp-led-empty'}" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${l.debit > 0 ? '#f23645' : theme.muted};">${l.debit > 0 ? `-₹${fmtNum(l.debit, 2)}` : '—'}</td>
                                         <td class="tv-bp-ledger-num" style="border-bottom:1px solid ${theme.border};font-weight:700;">₹${fmtNum(l.runningBalance || 0, 2)}</td>
                                     </tr>
                                 `;
