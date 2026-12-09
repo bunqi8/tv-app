@@ -1230,21 +1230,6 @@
                 const gapSec = Math.floor((Number(nextParentBar.time) - t0) / 1000);
                 if (gapSec > 0 && gapSec < spanSec) spanSec = gapSec;
             }
-            const symU = String(this.symbol || '').toUpperCase();
-            const isIndianEq = symU.startsWith('NSE:') || symU.startsWith('BSE:') || symU.startsWith('NFO:') || symU.startsWith('BFO:') || symU.startsWith('CDS:') || symU.includes('NIFTY') || symU.includes('SENSEX') || symU.includes('BANKEX');
-            const isMcx = symU.startsWith('MCX:');
-            if ((isIndianEq || isMcx) && spanSec >= 900) {
-                const istSecOfDay = ((Math.floor((t0 + 19800000) / 1000)) % 86400 + 86400) % 86400;
-                const openSec = isMcx ? (9 * 3600) : (9 * 3600 + 15 * 60);
-                const closeSec = isMcx ? (23 * 3600 + 30 * 60) : (15 * 3600 + 30 * 60);
-                if (istSecOfDay >= openSec && istSecOfDay < closeSec) {
-                    const remOpenSec = Math.max(1, closeSec - istSecOfDay);
-                    if (remOpenSec < spanSec) spanSec = remOpenSec;
-                } else if (spanSec >= 86400) {
-                    // Daily bar anchored at midnight/09:15 covers at most one exchange session
-                    spanSec = closeSec - openSec;
-                }
-            }
             return Math.max(1, spanSec);
         }
 
@@ -1363,6 +1348,7 @@
                             ? rawBars.filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs).sort((a, b) => Number(a.time) - Number(b.time))
                             : [];
                         if (relevant.length > 0) {
+                            this._lastFetchHadError = false;
                             this._rawForwardBars = relevant;
                             this._rawForwardSourceRes = srcRes;
                             this._rawForwardTargetRes = this._getEffectiveStepTf();
@@ -1374,6 +1360,9 @@
                             this._drainRawSourceToQueue(420);
                             if (this._queue.length > 0) break;
                             startSec = Math.max(startSec + 60, this._queueFetchedToSec);
+                        } else if (this._lastFetchHadError) {
+                            // Server/rate-limit error: do NOT skip forward over real candles as "no data"
+                            break;
                         } else {
                             startSec = Math.min(nowSec, startSec + Math.max(86400, chartStep * 60));
                             this._queueFetchedToSec = startSec;
@@ -1388,7 +1377,50 @@
             return this._prefetchPromise;
         }
 
+        _buildReplaySymInfo(clean) {
+            const sub = Array.from(this.subscribers.values())[0];
+            if (sub && sub.symbolInfo && sub.symbolInfo.exchange) return sub.symbolInfo;
+            const rawSym = String((sub && sub.symbolInfo && sub.symbolInfo.name) || this.symbol || clean || '').trim();
+            const prefix = rawSym.includes(':') ? rawSym.split(':')[0].toUpperCase() : '';
+            const isInd = Boolean(window.__tvIsIndianSymbol?.(rawSym) || window.TradingEngine?.getMarketType?.(rawSym) === 'indian');
+            const exch = (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS')
+                ? prefix
+                : (isInd ? 'NSE' : (prefix || ''));
+            return { name: rawSym || clean, ticker: rawSym || clean, exchange: exch };
+        }
+
+        async _fetchDatafeedBarsWithRetry(symInfo, tf, winFrom, winTo, countBack = 800) {
+            let lastErr = '';
+            for (let attempt = 0; attempt < 3; attempt++) {
+                const res = await Promise.race([
+                    new Promise((resolve) => {
+                        try {
+                            const p = window.Datafeed.getBars(
+                                symInfo,
+                                tf,
+                                { from: winFrom, to: winTo, countBack, firstDataRequest: false, _tvReplayBypass: true },
+                                (bars) => resolve({ bars: bars || [], hadError: false, errMsg: '' }),
+                                (err) => resolve({ bars: [], hadError: true, errMsg: String(err || 'Server error') })
+                            );
+                            if (p && typeof p.catch === 'function') {
+                                p.catch((e) => resolve({ bars: [], hadError: true, errMsg: String(e?.message || e || 'Fetch error') }));
+                            }
+                        } catch (e) {
+                            resolve({ bars: [], hadError: true, errMsg: String(e?.message || e || 'Fetch error') });
+                        }
+                    }),
+                    new Promise((r) => setTimeout(() => r({ bars: [], hadError: true, errMsg: 'Request timeout' }), 6500))
+                ]);
+                if (!res.hadError || res.bars.length > 0) return res;
+                lastErr = res.errMsg || 'Server error';
+                if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+            }
+            return { bars: [], hadError: true, errMsg: lastErr };
+        }
+
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
+            this._lastFetchHadError = false;
+            this._lastFetchErrMsg = '';
             const chartSec = resolutionToSec(this.chartRes);
             const effTf = this._getEffectiveStepTf();
             const effSec = resolutionToSec(effTf);
@@ -1402,7 +1434,7 @@
             if (isAtChartTf) {
                 candidateTfs = [String(this.chartRes)];
             } else if (isIndian) {
-                // Fyers /history supports >=5S & 1m..1D cleanly; if user chose 1S or 1T, fetch finest supported ('5S' or '1') and subdivide streaming to 1S
+                // Request finest real exchange candles ('1' / '5S') so session closes & extensions come strictly from API data
                 const finePref = effSec < 60 ? ['1', '5S', '15S', String(this.chartRes)] : [effTf, '1', String(this.chartRes)];
                 candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
             } else {
@@ -1412,7 +1444,6 @@
                 candidateTfs = Array.from(new Set(finePref));
             }
 
-            // Instant captured future chart bars ONLY when playing at chart TF directly (when sub-chart updateInterval is active, try finer TF first!)
             if (isAtChartTf && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const srcSpanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + srcSpanMs) > fromSec * 1000);
@@ -1464,44 +1495,43 @@
                                     return filtered;
                                 }
                             }
-                        } catch (_) {}
-                    }
-                }
-            }
-
-            // 3. Fyers / Datafeed bypass fetch — tries fine TF first (e.g. '1' when chartRes is '15'/'60' or '1S' updateInterval selected)
-            if (window.Datafeed && typeof window.Datafeed.getBars === 'function' && (window.FyersAPI?.token || !isAtChartTf)) {
-                const sub = Array.from(this.subscribers.values())[0];
-                const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
-                const tryTfs = isIndian ? candidateTfs : [effSec < 60 ? '1' : effTf, String(this.chartRes || '60')];
-                for (const tf of Array.from(new Set(tryTfs))) {
-                    const tfSec = Math.max(1, resolutionToSec(tf));
-                    if (!isIndian && tfSec < 60) continue;
-                    const winFrom = Math.max(0, fromSec - Math.round(tfSec));
-                    // Span at least 5 days ahead so 17.75h overnight closes & 3-day holiday/weekend gaps always catch the next session open
-                    const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 800));
-                    const fetched = await Promise.race([
-                        new Promise((resolve) => {
-                            window.Datafeed.getBars(symInfo, tf, { from: winFrom, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
-                                (bars) => resolve(bars || []),
-                                () => resolve([])
-                            ).catch(() => resolve([]));
-                        }),
-                        new Promise(r => setTimeout(() => r([]), 4500))
-                    ]);
-                    if (fetched.length > 0) {
-                        const spanMs = Math.max(1000, tfSec * 1000);
-                        const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
-                        if (filtered.length > 0) {
-                            this.sourceRes = tf;
-                            return filtered;
+                        } catch (e) {
+                            this._lastFetchHadError = true;
+                            this._lastFetchErrMsg = String(e?.message || 'Bridge fetch error');
                         }
                     }
                 }
             }
 
-            // 4. Guaranteed instant fallback: captured future chart bars (streaming-subdivided cleanly when effSec < chartSec!)
-            if (this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
+            // 3. Fyers / Datafeed bypass fetch — tries fine TF first and preserves API error state
+            const symInfo = this._buildReplaySymInfo(clean);
+            if (window.Datafeed && typeof window.Datafeed.getBars === 'function' && (window.FyersAPI?.token || !isAtChartTf)) {
+                const tryTfs = isIndian ? candidateTfs : [effSec < 60 ? '1' : effTf, String(this.chartRes || '60')];
+                for (const tf of Array.from(new Set(tryTfs))) {
+                    const tfSec = Math.max(1, resolutionToSec(tf));
+                    if (!isIndian && tfSec < 60) continue;
+                    const winFrom = Math.max(0, fromSec - Math.round(tfSec));
+                    const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 800));
+                    const { bars: fetched, hadError, errMsg } = await this._fetchDatafeedBarsWithRetry(symInfo, tf, winFrom, winTo, 800);
+                    if (fetched.length > 0) {
+                        const spanMs = Math.max(1000, tfSec * 1000);
+                        const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                        if (filtered.length > 0) {
+                            this._lastFetchHadError = false;
+                            this.sourceRes = tf;
+                            return filtered;
+                        }
+                    }
+                    if (hadError) {
+                        this._lastFetchHadError = true;
+                        this._lastFetchErrMsg = errMsg || 'History fetch error';
+                        return [];
+                    }
+                }
+            }
+
+            // 4. Fallback to captured future chart bars ONLY when API didn't error out (prevents masking server errors)
+            if (!this._lastFetchHadError && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const spanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
@@ -1511,27 +1541,22 @@
             }
 
             if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
-                const sub = Array.from(this.subscribers.values())[0];
-                const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
                 const tf = String(this.chartRes || '60');
                 const tfSec = Math.max(1, resolutionToSec(tf));
                 const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 800));
-                const fetched = await Promise.race([
-                    new Promise((resolve) => {
-                        window.Datafeed.getBars(symInfo, tf, { from: Math.max(0, fromSec - tfSec), to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
-                            (bars) => resolve(bars || []),
-                            () => resolve([])
-                        ).catch(() => resolve([]));
-                    }),
-                    new Promise(r => setTimeout(() => r([]), 4500))
-                ]);
+                const { bars: fetched, hadError, errMsg } = await this._fetchDatafeedBarsWithRetry(symInfo, tf, Math.max(0, fromSec - tfSec), winTo, 800);
                 if (fetched.length > 0) {
                     const spanMs = Math.max(1000, tfSec * 1000);
                     const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                     if (filtered.length > 0) {
+                        this._lastFetchHadError = false;
                         this.sourceRes = tf;
                         return filtered;
                     }
+                }
+                if (hadError) {
+                    this._lastFetchHadError = true;
+                    this._lastFetchErrMsg = errMsg || 'History fetch error';
                 }
             }
             return [];
@@ -1619,7 +1644,10 @@
             if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
-                window.FyersAPI?.showToast?.('Reached latest available historical bar', 'info');
+                window.FyersAPI?.showToast?.(
+                    this._lastFetchHadError ? `Server error fetching Replay bars (${this._lastFetchErrMsg || 'retry'})` : 'Reached latest available historical bar',
+                    this._lastFetchHadError ? 'warning' : 'info'
+                );
                 return;
             }
             const beforeState = this._getLiveSeriesBarState();
@@ -1651,7 +1679,10 @@
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
                 this.pause();
-                window.FyersAPI?.showToast?.('Reached end of historical replay data', 'info');
+                window.FyersAPI?.showToast?.(
+                    this._lastFetchHadError ? `Replay paused on server error (${this._lastFetchErrMsg || 'rate limit'}) — click Play to retry` : 'Reached end of historical replay data',
+                    this._lastFetchHadError ? 'warning' : 'info'
+                );
                 return;
             }
             const count = Math.min(n, this._queue.length);

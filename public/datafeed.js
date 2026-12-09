@@ -2424,51 +2424,38 @@ const Datafeed = {
                             }
                         }
                         
+                        let hadGapErr = false, gapErrMsg = '';
                         if (chosenBars.length > 0) {
                             finalBars = chosenBars;
-                            let earliestParquet = finalBars[0].time / 1000;
-                            let latestParquet = finalBars[finalBars.length - 1].time / 1000;
-                            
-                            // LEFT GAP: Fetch Deep History if TV wants older data than Parquet has
-                            if (rawFrom < earliestParquet && window.FyersAPI && window.FyersAPI.token) {
+                            const ep = finalBars[0].time / 1000, lp = finalBars[finalBars.length - 1].time / 1000;
+                            const fetchGap = async (gFrom, gTo) => {
                                 try {
-                                    DFLog.info('getBars', `Fetching LEFT GAP from Fyers: ${rawFrom} to ${earliestParquet}`);
-                                    let leftBars = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, rawFrom, earliestParquet);
-                                    leftBars = alignFyersDwmTime(Array.isArray(leftBars) ? leftBars : (leftBars.data || []), resolution);
-                                    finalBars = leftBars.concat(finalBars);
-                                } catch(e) { DFLog.error('getBars', 'Left gap fetch failed', e); }
-                            }
-                            
-                            // RIGHT GAP: Fetch Recent History if TV wants newer data than Parquet has
-                            if (rawTo > latestParquet && window.FyersAPI && window.FyersAPI.token) {
-                                try {
-                                    DFLog.info('getBars', `Fetching RIGHT GAP from Fyers: ${latestParquet} to ${rawTo}`);
-                                    let rightBars = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, latestParquet, rawTo);
-                                    rightBars = alignFyersDwmTime(Array.isArray(rightBars) ? rightBars : (rightBars.data || []), resolution);
-                                    finalBars = finalBars.concat(rightBars);
-                                } catch(e) { DFLog.error('getBars', 'Right gap fetch failed', e); }
-                            }
+                                    const r = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, gFrom, gTo);
+                                    if (r?.hadError) { hadGapErr = true; gapErrMsg = r.errorMsg || gapErrMsg; }
+                                    return alignFyersDwmTime(Array.isArray(r) ? r : (r.data || []), resolution);
+                                } catch (e) { hadGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
+                            };
+                            if (rawFrom < ep && window.FyersAPI?.token) finalBars = (await fetchGap(rawFrom, ep)).concat(finalBars);
+                            if (rawTo > lp && window.FyersAPI?.token) finalBars = finalBars.concat(await fetchGap(lp, rawTo));
+                        }
+                        if (_rByp && hadGapErr && !finalBars.some(b => b && b.time >= rawFrom * 1000)) {
+                            return onErrorCallback(gapErrMsg || 'History fetch error');
                         }
                     }
                 }
             }
-            
-            // 4. If DuckDB returned absolutely nothing for this range
-            let isEnd = false;
-            const isIndianSymbol = symbolInfo.exchange === 'NSE' || symbolInfo.exchange === 'BSE' || symbolInfo.exchange === 'MCX';
-            const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API && window.MT5API.isMt5Symbol(symbolInfo.name));
-            if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI && window.FyersAPI.token) {
-                DFLog.info('getBars', `No Parquet data found for range. Falling back to Fyers Deep History.`);
-                const isSubMin = /S$|T$/i.test(String(resolution || ''));
-                const fetchRes = (_isReplaying && isSubMin) ? '1' : resolution;
-                let res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);
-                let deepBars = Array.isArray(res) ? res : (res.data || []);
-                isEnd = res.isEnd || false;
-                finalBars = alignFyersDwmTime(deepBars, fetchRes);
-                if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) {
-                    finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
-                }
+            let isEnd = false, deepHadError = false, deepErrMsg = '';
+            const isIndianSymbol = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
+            const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API?.isMt5Symbol(symbolInfo.name));
+            if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI?.token) {
+                const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
+                const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
+                const res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);
+                isEnd = Boolean(res?.isEnd); deepHadError = Boolean(res?.hadError); deepErrMsg = res?.errorMsg || '';
+                finalBars = alignFyersDwmTime(Array.isArray(res) ? res : (res.data || []), fetchRes);
+                if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
             }
+            if (_rByp && deepHadError && finalBars.length === 0) return onErrorCallback(deepErrMsg || 'History fetch error');
 
             // 5. Final Deduplication and Time Filtering
             if (finalBars.length > 0) {

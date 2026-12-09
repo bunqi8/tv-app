@@ -1951,6 +1951,8 @@ class FyersEngine {
         
         let currentTo = to;
         let globalIsEnd = false;
+        let hadError = false;
+        let lastErrorMsg = '';
         
         while (currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
@@ -1977,100 +1979,59 @@ class FyersEngine {
             
             if (!isCovered) {
                 const datef = new Date(currentFrom * 1000).toISOString().split('T')[0];
-                const datet = new Date(currentTo * 1000).toISOString().split('T')[0];
+                const datet = new Date((currentTo + 19800) * 1000).toISOString().split('T')[0];
                 const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
-                
-                try {
-                    const res = await fetch(url, { headers: { 'Authorization': this.token } });
-                    const data = await res.json();
-                    
-                    let fetchedBars = [];
-                    
-                    if (data.s === 'ok' && data.candles) {
-                        fetchedBars = data.candles.map(c => ({
-                            id: `${symbol_res}_${c[0] * 1000}`,
-                            symbol_res: symbol_res,
-                            time: c[0] * 1000,
-                            open: c[1],
-                            high: c[2],
-                            low: c[3],
-                            close: c[4],
-                            volume: c[5]
-                        }));
-                    } else if (data.s === 'error' || data.s === 'no_data') {
-                        const isAuthErr = res.status === 401 || Boolean(data.message && /(token|expired|unauthori)/i.test(data.message));
-                        if (isAuthErr) {
-                            const active = this.getActiveAccount();
-                            if (active && active.webuiRefreshToken && !this.isRefreshExpired(active)) {
-                                console.log("[FyersEngine] Token expired during getDeepHistory, attempting reactive refresh...");
-                                const refreshed = await this.refreshAccountToken(active.id, false);
-                                if (refreshed.success) {
-                                    try {
-                                        const retryRes = await fetch(url, { headers: { 'Authorization': this.token } });
-                                        const retryData = await retryRes.json();
-                                        if (retryData.s === 'ok' && retryData.candles) {
-                                            fetchedBars = retryData.candles.map(c => ({
-                                                id: `${symbol_res}_${c[0] * 1000}`,
-                                                symbol_res: symbol_res,
-                                                time: c[0] * 1000,
-                                                open: c[1],
-                                                high: c[2],
-                                                low: c[3],
-                                                close: c[4],
-                                                volume: c[5]
-                                            }));
-                                        }
-                                    } catch (_) {}
-                                }
-                            }
-                            if (fetchedBars.length === 0) {
-                                this.markActiveAccountExpired('Token Expired');
-                            }
-                        }
-                        
-                        if (data.s === 'no_data' || (data.message && data.message.toLowerCase().includes('no data'))) {
-                            chunkIsEnd = true;
-                        } else {
-                            // Rate limit or server error! Do not cache this as end of data.
-                            console.error("Fyers API Error:", data);
+                let chunkFetchedOk = false;
+                let fetchedBars = [];
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        const res = await fetch(url, { headers: { 'Authorization': this.token } });
+                        const data = await res.json().catch(() => null);
+                        if (res.ok && data?.s === 'ok' && data.candles) {
+                            fetchedBars = data.candles.map(c => ({ id: `${symbol_res}_${c[0] * 1000}`, symbol_res, time: c[0] * 1000, open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] }));
+                            chunkFetchedOk = true;
                             break;
                         }
-                    }
-                    
-                    if (fetchedBars.length === 0 && data.s === 'ok' && (currentTo - currentFrom) >= (maxRangeSec - 86400)) {
-                        chunkIsEnd = true;
-                    }
-                    
-                    const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
-                    if (fetchedBars.length > 0) {
-                        const barStore = tx.objectStore('deep_history_bars');
-                        fetchedBars.forEach(b => barStore.put(b));
-                    }
-                    
-                    let newRanges = [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }];
-                    newRanges.sort((a,b) => a.start - b.start);
-                    let merged = [];
-                    if (newRanges.length > 0) {
-                        let current = newRanges[0];
-                        for (let i = 1; i < newRanges.length; i++) {
-                            if (newRanges[i].start <= current.end) {
-                                current.end = Math.max(current.end, newRanges[i].end);
-                                current.isEnd = current.isEnd || newRanges[i].isEnd;
-                            } else {
-                                merged.push(current);
-                                current = newRanges[i];
-                            }
+                        if (data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
+                            chunkIsEnd = true;
+                            chunkFetchedOk = true;
+                            break;
                         }
-                        merged.push(current);
+                        if (res.status === 401 || /token|expired|unauthori/i.test(data?.message || '')) {
+                            const active = this.getActiveAccount();
+                            if (active?.webuiRefreshToken && !this.isRefreshExpired(active) && (await this.refreshAccountToken(active.id, false)).success) continue;
+                            this.markActiveAccountExpired('Token Expired');
+                            lastErrorMsg = data?.message || `HTTP ${res.status}`;
+                            break;
+                        }
+                        lastErrorMsg = data?.message || `HTTP ${res.status || 0}`;
+                        if ((res.status === 429 || res.status >= 500 || !data) && attempt < 2) {
+                            await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+                            continue;
+                        }
+                        console.error("Fyers API Error:", data || { status: res.status });
+                        break;
+                    } catch (e) {
+                        lastErrorMsg = e?.message || 'Network error';
+                        if (attempt < 2) { await new Promise(r => setTimeout(r, 700 * (attempt + 1))); continue; }
+                        console.error("Fyers deep history error:", e);
                     }
-                    
-                    tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
-                    await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
-                    
-                } catch (e) {
-                    console.error("Fyers deep history error:", e);
-                    break;
                 }
+                if (!chunkFetchedOk) { hadError = true; break; }
+                if (fetchedBars.length === 0 && !chunkIsEnd && (currentTo - currentFrom) >= (maxRangeSec - 86400)) chunkIsEnd = true;
+                const tx = db.transaction(['deep_history_ranges', 'deep_history_bars'], 'readwrite');
+                if (fetchedBars.length > 0) {
+                    const barStore = tx.objectStore('deep_history_bars');
+                    fetchedBars.forEach(b => barStore.put(b));
+                }
+                const merged = [];
+                for (const r of [...ranges, { start: currentFrom, end: currentTo, isEnd: chunkIsEnd }].sort((a, b) => a.start - b.start)) {
+                    const prev = merged[merged.length - 1];
+                    if (prev && r.start <= prev.end) { prev.end = Math.max(prev.end, r.end); prev.isEnd = prev.isEnd || r.isEnd; }
+                    else merged.push({ ...r });
+                }
+                tx.objectStore('deep_history_ranges').put({ symbol_res, ranges: merged });
+                await new Promise(r => { tx.oncomplete = r; tx.onerror = r; });
             }
             
             if (chunkIsEnd) {
@@ -2094,7 +2055,7 @@ class FyersEngine {
             req.onerror = () => resolve([]);
         });
         
-        return { data: resultBars, isEnd: globalIsEnd };
+        return { data: resultBars, isEnd: globalIsEnd, hadError, errorMsg: lastErrorMsg };
     }
 
     
