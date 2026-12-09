@@ -1433,6 +1433,20 @@
                     ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
                     ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
                     ui.syncNativeChartLines?.();
+                    const kickRedraw = () => {
+                        try {
+                            if (window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) !== 'paper') return;
+                            const needSync = ordType === 'market'
+                                ? !(ui.nativeLines && ui.nativeLines.has(placedTicket))
+                                : !(ui.nativeOrderLines && ui.nativeOrderLines.has(placedTicket));
+                            if (needSync) ui.syncNativeChartLines?.();
+                            else window.TVHoverPriceScale?.redrawVisibleOrderLines?.();
+                        } catch (_) {}
+                    };
+                    if (typeof requestAnimationFrame === 'function') {
+                        requestAnimationFrame(() => requestAnimationFrame(kickRedraw));
+                    }
+                    setTimeout(kickRedraw, 160);
                 }
                 window.TVDiag?.log?.('paper_trade', `${kindLabel} #${placedTicket}`, {
                     symbol: cSym,
@@ -1628,6 +1642,12 @@
             hot.stealthTargets[key] = nextRule;
         }
         this._persistHot(hot.scopeKey, 'stealth');
+        try {
+            const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
+            if (uiNow && window.TradingEngine && window.TradingEngine.getActiveBrokerKey(uiNow.currentSymbol) === 'paper' && typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => requestAnimationFrame(() => window.TVHoverPriceScale?.redrawVisibleOrderLines?.()));
+            }
+        } catch (_) {}
         return { success: true, rule: (hot.stealthTargets[key] ? { ...hot.stealthTargets[key] } : null) };
     };
 
@@ -1701,9 +1721,34 @@
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
         if (!pos) return { success: false, error: 'Position not found' };
+        const syncPaperModifyRedraw = () => {
+            try {
+                const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
+                if (uiNow && window.TradingEngine && window.TradingEngine.getActiveBrokerKey(uiNow.currentSymbol) === 'paper') {
+                    if (typeof requestAnimationFrame === 'function') {
+                        requestAnimationFrame(() => requestAnimationFrame(() => {
+                            try {
+                                const d = uiNow.nativeLines && uiNow.nativeLines.get(Number(ticket));
+                                const needSync = Boolean(d && ((sl > 0 && !d.slLine) || (tp > 0 && !d.tpLine)));
+                                if (needSync) uiNow.syncNativeChartLines?.();
+                                window.TVHoverPriceScale?.redrawVisibleOrderLines?.();
+                            } catch (_) {}
+                        }));
+                    }
+                }
+            } catch (_) {}
+        };
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
-            return { success: true, sl: pos.sl, tp: pos.tp };
+            const stAfter = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+            syncPaperModifyRedraw();
+            return {
+                success: true,
+                sl: (stAfter && stAfter.hide_sl && Number(stAfter.sl) > 0) ? Number(stAfter.sl) : pos.sl,
+                tp: (stAfter && stAfter.hide_tp && Number(stAfter.tp) > 0) ? Number(stAfter.tp) : pos.tp,
+                broker_sl: pos.sl,
+                broker_tp: pos.tp
+            };
         }
         const curSt = hot.stealthTargets && hot.stealthTargets[String(ticket)];
         if (sl !== undefined && sl !== null) {
@@ -1723,7 +1768,15 @@
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
         pos.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
-        return { success: true, sl: pos.sl, tp: pos.tp };
+        syncPaperModifyRedraw();
+        const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+        return {
+            success: true,
+            sl: (stFinal && stFinal.hide_sl && Number(stFinal.sl) > 0) ? Number(stFinal.sl) : pos.sl,
+            tp: (stFinal && stFinal.hide_tp && Number(stFinal.tp) > 0) ? Number(stFinal.tp) : pos.tp,
+            broker_sl: pos.sl,
+            broker_tp: pos.tp
+        };
     };
 
     engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp }) {
@@ -1756,7 +1809,15 @@
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
         ord.update_ts = Date.now();
         this._persistHot(hot.scopeKey, 'modify');
-        return { success: true, order: ord };
+        const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+        return {
+            success: true,
+            order: ord,
+            sl: (stFinal && stFinal.hide_sl && Number(stFinal.sl) > 0) ? Number(stFinal.sl) : ord.sl,
+            tp: (stFinal && stFinal.hide_tp && Number(stFinal.tp) > 0) ? Number(stFinal.tp) : ord.tp,
+            broker_sl: ord.sl,
+            broker_tp: ord.tp
+        };
     };
 
     // =========================================================

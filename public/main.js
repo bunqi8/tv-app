@@ -988,7 +988,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261209exec4'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261209exec5'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
@@ -1001,13 +1001,13 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm2'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm3'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk2', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209wm2', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261209wm3', { immediate: true }),
             window.TVLazyLoadFeature('features/bar_replay.js?v=20261209tk1', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),

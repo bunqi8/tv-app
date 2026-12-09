@@ -532,12 +532,14 @@
         const cardRects = [];
         for (const a of adapters) {
             if (!a) continue;
-            const m = ui._getLineCanvasHitMetrics(a);
-            if (m && Number.isFinite(m.y)) {
-                if (m.y - 10 < minTop) minTop = m.y - 10;
-                if (m.y + 10 > maxBottom) maxBottom = m.y + 10;
+            if (typeof a.getPrice === 'function') {
+                let rawPx = NaN;
+                try {
+                    if (!('_line' in a) || (a._line && !a._line._isDestroyed)) rawPx = Number(a.getPrice());
+                } catch (_) { rawPx = NaN; }
+                if (!(rawPx > 0)) continue;
             }
-            const c = m && m.cache;
+            const m = ui._getLineCanvasHitMetrics(a);
             if (m && m.pane) {
                 if (typeof m.pane.width === 'function' && Number.isFinite(m.pane.width())) {
                     paneW = Math.max(paneW, Number(m.pane.width()));
@@ -546,7 +548,14 @@
                     paneH = Math.max(paneH, Number(m.pane.height()));
                 }
             }
+            const yLim = Math.max(4000, (paneH || 1000) * 4);
+            if (m && Number.isFinite(m.y) && Math.abs(m.y) <= yLim) {
+                if (m.y - 10 < minTop) minTop = m.y - 10;
+                if (m.y + 10 > maxBottom) maxBottom = m.y + 10;
+            }
+            const c = m && m.cache;
             if (!c || !Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
+            if (Math.abs(c.top) > yLim || Math.abs(c.bottom) > yLim) continue;
             count++;
             if (c.top < minTop) minTop = c.top;
             if (c.bottom > maxBottom) maxBottom = c.bottom;
@@ -825,7 +834,13 @@
     }
 
     function onDrawFrame(ui, lineAdapter) {
-        if (!ui || !lineAdapter || !ui._hoverScaleState || ui._hoverScaleState.animRaf == null || ui._bracketMicrotaskPending) return;
+        if (!ui || !lineAdapter) return;
+        const now = Date.now();
+        if (ui.nativeLines && ui.nativeLines.size > 0 && !(now - (ui._tvExecDrawSyncAt || 0) < 160)) {
+            ui._tvExecDrawSyncAt = now;
+            scheduleExecCandleMarkersSync(ui);
+        }
+        if (!ui._hoverScaleState || ui._hoverScaleState.animRaf == null || ui._bracketMicrotaskPending) return;
         const hoverT = typeof ui._getIsolateOrderTicket === 'function' ? ui._getIsolateOrderTicket() : ui._hoveredOrderTicket;
         if (hoverT != null && String(lineAdapter._tvGroupTicket) === String(hoverT)) {
             ui._bracketMicrotaskPending = true;
@@ -3418,7 +3433,17 @@
 
     function collectRailSpecs(ui, entries, primaryTicket) {
         const specs = [];
-        const isVis = (ad) => ad && (!Number.isFinite(ad._tvGroupOpacity) || ad._tvGroupOpacity > 0.05);
+        const isVis = (ad) => {
+            if (!ad) return false;
+            if (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.05) return false;
+            if (typeof ad.getPrice === 'function') {
+                try {
+                    if ('_line' in ad && (!ad._line || ad._line._isDestroyed)) return false;
+                    if (!(Number(ad.getPrice()) > 0)) return false;
+                } catch (_) { return false; }
+            }
+            return true;
+        };
         const multi = entries.length > 1;
         const stealthTarget = ui._hoveredStealthTarget;
 
@@ -3428,14 +3453,23 @@
             if (!isVis(entryAd)) continue;
             const pm = ui._getLineCanvasHitMetrics(entryAd);
             if (!pm || !Number.isFinite(pm.y)) continue;
+            const pH = (pm.pane && typeof pm.pane.height === 'function' && Number(pm.pane.height()) > 0) ? Number(pm.pane.height()) : 1600;
+            const yLim = Math.max(4000, pH * 4);
+            if (Math.abs(pm.y) > yLim) continue;
 
+            const safeMetrics = (ad) => {
+                if (!isVis(ad)) return null;
+                const m = ui._getLineCanvasHitMetrics(ad);
+                if (!m || !Number.isFinite(m.y) || Math.abs(m.y) > yLim) return null;
+                return m;
+            };
             const stealthFocus = Boolean(stealthTarget && String(stealthTarget.ticket) === String(ticket));
-            const tm = isVis(data.tpLine) ? ui._getLineCanvasHitMetrics(data.tpLine) : null;
-            const sm = isVis(data.slLine) ? ui._getLineCanvasHitMetrics(data.slLine) : null;
-            const dm = isVis(data.dynSlLine) ? ui._getLineCanvasHitMetrics(data.dynSlLine) : null;
-            const prm = isVis(data.projTpLine) ? ui._getLineCanvasHitMetrics(data.projTpLine) : null;
-            const tam = isVis(data.tpArmLine) ? ui._getLineCanvasHitMetrics(data.tpArmLine) : null;
-            const sam = isVis(data.slArmLine) ? ui._getLineCanvasHitMetrics(data.slArmLine) : null;
+            const tm = safeMetrics(data.tpLine);
+            const sm = safeMetrics(data.slLine);
+            const dm = safeMetrics(data.dynSlLine);
+            const prm = safeMetrics(data.projTpLine);
+            const tam = safeMetrics(data.tpArmLine);
+            const sam = safeMetrics(data.slArmLine);
 
             const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
             const isBuy = String((posLike && posLike.type) || 'BUY').toUpperCase().includes('BUY');
@@ -9028,6 +9062,12 @@
                     notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
                 });
             }
+            if (ch && !ch._tvExecChartSub) {
+                ch._tvExecChartSub = true;
+                try { ch.onDataLoaded?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 60)); } catch (_) {}
+                try { ch.onIntervalChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 140)); } catch (_) {}
+                try { ch.onSymbolChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 180)); } catch (_) {}
+            }
         } catch (_) {}
     }
 
@@ -9035,46 +9075,80 @@
         try {
             const raw = line && line._line;
             if (!ui || !raw || typeof raw.paneViews !== 'function') return;
+            const alive = () => Boolean(data && !data.destroyed && epoch === ui._lineEpoch && line && line._line && !line._line._isDestroyed && !raw._isDestroyed);
             const triggerPaint = () => {
-                data.lastPrice = null;
-                data.lastLots = null;
-                data.lastPnl = null;
-                data.lastPosThemeDark = undefined;
-                data.lastDirDraft = null;
-                data.lastOrderPrice = null;
-                data.lastOrderThemeDark = undefined;
-                applyFn();
-                if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
-                ui._refreshOrderGroupHighlight();
-                ui._scheduleLayoutOverlappingLines(20);
+                if (!alive()) return;
                 try {
-                    raw._model && raw._model.updateSource && raw._model.updateSource(raw);
-                    raw._model && raw._model.lightUpdate && raw._model.lightUpdate();
+                    if (typeof applyFn === 'function') applyFn();
+                    if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
+                    if (typeof ui._refreshOrderGroupHighlight === 'function') ui._refreshOrderGroupHighlight();
+                    if (typeof ui._scheduleLayoutOverlappingLines === 'function') ui._scheduleLayoutOverlappingLines(20);
+                    const m = raw._model || (typeof raw.model === 'function' && raw.model());
+                    if (m) {
+                        m.updateSource && m.updateSource(raw);
+                        m.lightUpdate && m.lightUpdate();
+                    }
+                } catch (_) {}
+            };
+            const isPainted = () => {
+                if (!alive()) return true;
+                const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(line) : null;
+                return Boolean(m && m.cache && Number.isFinite(m.y) && Number.isFinite(m.cache.left) && Number.isFinite(m.cache.right) && (m.cache.right - m.cache.left > 4));
+            };
+            let paintRetries = 0;
+            const verifyPaint = () => {
+                try {
+                    if (!alive() || isPainted()) return;
+                    let px = 1;
+                    try {
+                        px = (typeof line.getPrice === 'function' && line._line && !line._line._isDestroyed) ? Number(line.getPrice()) : 0;
+                    } catch (_) { px = 0; }
+                    if (px > 0) triggerPaint();
+                    if (++paintRetries < 8) {
+                        setTimeout(() => requestAnimationFrame(verifyPaint), 55);
+                    }
                 } catch (_) {}
             };
             const pv = raw.paneViews();
             if (pv && pv.length > 0) {
-                requestAnimationFrame(() => {
-                    if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
-                    const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(line) : null;
-                    if (!m || !m.cache) {
-                        triggerPaint();
-                    }
-                });
+                requestAnimationFrame(verifyPaint);
                 return;
             }
             let tries = 0;
             const waitPv = () => {
-                if (!data || data.destroyed || epoch !== ui._lineEpoch) return;
-                const curPv = raw.paneViews();
-                if (curPv && curPv.length > 0) {
-                    triggerPaint();
-                    return;
-                }
-                if (++tries < 40) setTimeout(waitPv, 60);
+                try {
+                    if (!alive()) return;
+                    const curPv = raw.paneViews();
+                    if (curPv && curPv.length > 0) {
+                        triggerPaint();
+                        requestAnimationFrame(verifyPaint);
+                        return;
+                    }
+                    if (++tries < 40) setTimeout(waitPv, 60);
+                } catch (_) {}
             };
             setTimeout(waitPv, 40);
         } catch (_) {}
+    }
+
+    function _parsePosExecSec(pos) {
+        if (!pos) return 0;
+        const cands = [pos.open_ts, pos.open_time, pos.time, pos.time_msc, pos.time_setup_msc, pos.time_setup];
+        for (let i = 0; i < cands.length; i++) {
+            const raw = cands[i];
+            if (raw == null || raw === '') continue;
+            if (typeof raw === 'number' || /^\s*\d+(\.\d+)?\s*$/.test(String(raw))) {
+                const num = Number(raw);
+                if (Number.isFinite(num) && num > 0) {
+                    return num > 1e11 ? Math.floor(num / 1000) : Math.floor(num);
+                }
+            }
+            const parsed = Date.parse(String(raw));
+            if (Number.isFinite(parsed) && parsed > 0) {
+                return Math.floor(parsed / 1000);
+            }
+        }
+        return 0;
     }
 
     function _findBarIndexByExecSec(items, execSec) {
@@ -9093,7 +9167,7 @@
                 hi = mid - 1;
             }
         }
-        return best >= 0 ? items[best].index : items[0].index;
+        return best >= 0 ? items[best].index : -1;
     }
 
     function scheduleExecCandleMarkersSync(ui, iframeDocOverride = null) {
@@ -9138,8 +9212,16 @@
             if (!items || !items.length || !ts || typeof ts.indexToCoordinate !== 'function' || !ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) {
                 ui._tvExecCandleMarkers = [];
                 if (layer) layer.innerHTML = '';
+                if (!ui._tvExecRetryTimer && (ui._tvExecRetryCount || 0) < 12) {
+                    ui._tvExecRetryCount = (ui._tvExecRetryCount || 0) + 1;
+                    ui._tvExecRetryTimer = setTimeout(() => {
+                        ui._tvExecRetryTimer = null;
+                        scheduleExecCandleMarkersSync(ui, iframeDoc);
+                    }, 220);
+                }
                 return;
             }
+            ui._tvExecRetryCount = 0;
             const paneW = canvas.clientWidth || paneHost.clientWidth || 1200;
             const paneH = canvas.clientHeight || paneHost.clientHeight || 600;
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
@@ -9152,12 +9234,10 @@
                 const pos = data.pos;
                 const entryPx = Number(pos.open_price || 0);
                 if (!(entryPx > 0)) continue;
-                let execSec = pos.open_ts ? Math.floor(Number(pos.open_ts) / 1000)
-                    : (pos.time ? (Number(pos.time) > 1e11 ? Math.floor(Number(pos.time) / 1000) : Number(pos.time))
-                    : (pos.open_time ? Math.floor(Date.parse(pos.open_time) / 1000) : 0));
+                const execSec = _parsePosExecSec(pos);
                 if (!(execSec > 0) || Number.isNaN(execSec)) continue;
                 const barIdx = _findBarIndexByExecSec(items, execSec);
-                if (!Number.isFinite(barIdx)) continue;
+                if (!Number.isFinite(barIdx) || barIdx < 0) continue;
                 const x = ts.indexToCoordinate(barIdx);
                 const y = ps.priceToCoordinate(entryPx, firstVal);
                 if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
@@ -9339,41 +9419,212 @@
             ui._forceLineRedraw = function (adapter) {
                 if (!adapter) return;
                 try {
-                    const src = adapter._line;
-                    if (src && typeof src.updateAllViewsAndRedraw === 'function') {
-                        src.updateAllViewsAndRedraw({ sourceId: typeof src.id === 'function' ? src.id() : '', type: 'source-changed' });
-                        src._model && src._model.updateSource && src._model.updateSource(src);
-                        src._model && src._model.lightUpdate && src._model.lightUpdate();
-                        return;
-                    }
                     if (typeof adapter.getText === 'function' && typeof adapter.setText === 'function') {
                         adapter.setText(adapter.getText());
+                    }
+                    const src = adapter._line;
+                    if (src) {
+                        let pv0 = null;
+                        try {
+                            const pv = typeof src.paneViews === 'function' ? src.paneViews() : null;
+                            pv0 = pv && pv[0];
+                        } catch (_) {}
+                        const ch = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
+                        const cw = ch && ch._chartWidget;
+                        const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
+                        const activeModel = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
+                        const mdl = src._model || (typeof src.model === 'function' && src.model()) || (pv0 && pv0._model) || activeModel;
+                        if (mdl) {
+                            try { if (typeof mdl.updateSource === 'function') mdl.updateSource(src); } catch (_) {}
+                            try { if (typeof mdl.lightUpdate === 'function') mdl.lightUpdate(); } catch (_) {}
+                        }
                     }
                 } catch (_) {}
             };
         }
-        const wrapApply = (methodName) => {
+        if (typeof ui._onPosLineDragStart === 'function' && !ui._tvDragStartEffWrapped) {
+            const origDragStart = ui._onPosLineDragStart;
+            ui._tvDragStartEffWrapped = true;
+            ui._onPosLineDragStart = function () {
+                const res = origDragStart.apply(this, arguments);
+                const sess = this._posDragSession;
+                if (sess && sess.pos && typeof this._getEffectiveTargetPrice === 'function') {
+                    const effTp = this._getEffectiveTargetPrice(sess.pos, 'tp');
+                    const effSl = this._getEffectiveTargetPrice(sess.pos, 'sl');
+                    if (effTp > 0) sess.startTargetTp = effTp;
+                    if (effSl > 0) sess.startTargetSl = effSl;
+                }
+                return res;
+            };
+        }
+        const wrapApply = (methodName, kind) => {
             const orig = ui[methodName];
             if (typeof orig !== 'function') return;
             ui[methodName] = function (line, item, data) {
                 const res = orig.apply(this, arguments);
+                if (kind === 'sl' || kind === 'tp') {
+                    const pos = item || (data && data.pos);
+                    const effLive = (pos && typeof this._getEffectiveTargetPrice === 'function') ? this._getEffectiveTargetPrice(pos, kind) : 0;
+                    const expectedPx = kind === 'sl'
+                        ? (data && data.pendingSlCancel ? effLive : (data && data.pendingSlPrice != null ? Number(data.pendingSlPrice) : effLive))
+                        : (data && data.pendingTpCancel ? effLive : (data && data.pendingTpPrice != null ? Number(data.pendingTpPrice) : effLive));
+                    let curLinePx = 0;
+                    try {
+                        curLinePx = (line && typeof line.getPrice === 'function' && line._line && !line._line._isDestroyed) ? Number(line.getPrice()) : NaN;
+                    } catch (_) { curLinePx = NaN; }
+                    if (line && line._line && !line._line._isDestroyed && expectedPx > 0 && !(curLinePx > 0)) {
+                        try { line.setPrice(expectedPx); } catch (_) {}
+                        if (data) {
+                            if (kind === 'sl') data.lastSl = expectedPx;
+                            else data.lastTp = expectedPx;
+                        }
+                        if (typeof this._forceLineRedraw === 'function') this._forceLineRedraw(line);
+                    }
+                } else if (kind === 'dyn') {
+                    const rule = arguments[3] || (pos => (typeof this._getDynSlRule === 'function' ? this._getDynSlRule(pos && pos.ticket) : null))(item);
+                    const dynPx = (data && data.pendingDynSlPrice != null) ? Number(data.pendingDynSlPrice) : Number((rule && rule.trigger_price) || 0);
+                    let curDynPx = 0;
+                    try {
+                        curDynPx = (line && typeof line.getPrice === 'function' && line._line && !line._line._isDestroyed) ? Number(line.getPrice()) : NaN;
+                    } catch (_) { curDynPx = NaN; }
+                    if (line && line._line && !line._line._isDestroyed && dynPx > 0 && !(curDynPx > 0)) {
+                        try { line.setPrice(dynPx); } catch (_) {}
+                        if (data) data.lastDynSlPrice = dynPx;
+                        if (typeof this._forceLineRedraw === 'function') this._forceLineRedraw(line);
+                    }
+                }
                 if (line && data && !data.destroyed && !line._tvPaneWatched) {
                     line._tvPaneWatched = true;
                     this._refreshOrderGroupHighlight();
                     this._scheduleLayoutOverlappingLines(40);
-                    watchLinePaneViews(this, line, data, this._lineEpoch, () => orig.call(this, line, data.pos || data.ord || item, data));
+                    watchLinePaneViews(this, line, data, this._lineEpoch, () => orig.apply(this, [line, data.pos || data.ord || item, data, arguments[3]]));
                     scheduleExecCandleMarkersSync(this);
                 }
                 return res;
             };
         };
-        wrapApply('applyPositionLineProperties');
-        wrapApply('applyPendingOrderLineProperties');
+        wrapApply('applyPositionLineProperties', 'pos');
+        wrapApply('applyPendingOrderLineProperties', 'ord');
+        wrapApply('applySlOrderProperties', 'sl');
+        wrapApply('applyTpOrderProperties', 'tp');
+        wrapApply('applyDynSlOrderProperties', 'dyn');
+
+        const hasCreatingLineInFlight = (inst) => {
+            if (!inst) return false;
+            if ((inst._tvInFlightLineCreates || 0) > 0) return true;
+            if (inst.nativeLines) {
+                for (const d of inst.nativeLines.values()) {
+                    if (!d || d.destroyed) continue;
+                    if (d.creatingPos || d.creatingTp || d.creatingSl || d.creatingDynSl
+                        || d.creatingProjTp || d.creatingTpArm || d.creatingSlArm
+                        || d.creatingTpDecoy || d.creatingSlDecoy || d.creatingDynSlDecoy) {
+                        return true;
+                    }
+                }
+            }
+            if (inst.nativeOrderLines) {
+                for (const d of inst.nativeOrderLines.values()) {
+                    if (!d || d.destroyed) continue;
+                    if (d.creating || d.creatingTp || d.creatingSl || d.creatingDynSl
+                        || d.creatingProjTp || d.creatingTpDecoy || d.creatingSlDecoy || d.creatingDynSlDecoy) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        const ensureChartCreateTracked = (inst) => {
+            try {
+                const ch = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
+                if (!ch || ch._tvCreateLineTracked) return;
+                ch._tvCreateLineTracked = true;
+                for (const fnName of ['createPositionLine', 'createOrderLine']) {
+                    if (typeof ch[fnName] !== 'function') continue;
+                    const origCreate = ch[fnName].bind(ch);
+                    ch[fnName] = function () {
+                        inst._tvInFlightLineCreates = (inst._tvInFlightLineCreates || 0) + 1;
+                        inst._tvLastLineCreateAt = Date.now();
+                        try {
+                            const p = origCreate.apply(this, arguments);
+                            if (p && typeof p.then === 'function') {
+                                return p.then(
+                                    (line) => {
+                                        inst._tvInFlightLineCreates = Math.max(0, (inst._tvInFlightLineCreates || 1) - 1);
+                                        inst._tvLastLineCreateAt = Date.now();
+                                        return line;
+                                    },
+                                    (err) => {
+                                        inst._tvInFlightLineCreates = Math.max(0, (inst._tvInFlightLineCreates || 1) - 1);
+                                        throw err;
+                                    }
+                                );
+                            }
+                            inst._tvInFlightLineCreates = Math.max(0, (inst._tvInFlightLineCreates || 1) - 1);
+                            return p;
+                        } catch (err) {
+                            inst._tvInFlightLineCreates = Math.max(0, (inst._tvInFlightLineCreates || 1) - 1);
+                            throw err;
+                        }
+                    };
+                }
+            } catch (_) {}
+        };
+
+        if (typeof ui.purgeOrphanedTradingLines === 'function' && !ui._tvPurgeGuardWrapped) {
+            const origPurge = ui.purgeOrphanedTradingLines.bind(ui);
+            ui._tvPurgeGuardWrapped = true;
+            ui.purgeOrphanedTradingLines = function () {
+                const inFlight = hasCreatingLineInFlight(this) || ((Date.now() - (this._tvLastLineCreateAt || 0)) < 350);
+                if (inFlight) {
+                    if (!this._tvDeferredPurgeTimer) {
+                        this._tvDeferredPurgeTimer = setTimeout(() => {
+                            this._tvDeferredPurgeTimer = null;
+                            this.purgeOrphanedTradingLines?.();
+                        }, 400);
+                    }
+                    return;
+                }
+                return origPurge.apply(this, arguments);
+            };
+        }
+
+        const scrubDestroyedAdapters = (inst) => {
+            try {
+                const isDead = (ad) => Boolean(ad && ad._line && ad._line._isDestroyed);
+                if (inst.nativeLines) {
+                    for (const d of inst.nativeLines.values()) {
+                        if (!d || d.destroyed) continue;
+                        if (isDead(d.posLine)) { d.posLine = null; d.posConfigured = false; d.lastPrice = null; d.lastPnl = null; d.lastLots = null; d.lastPosThemeDark = undefined; }
+                        if (isDead(d.tpLine)) { d.tpLine = null; d.tpConfigured = false; d.lastTp = null; d.lastTpText = null; d.lastTpLots = null; d.lastTpThemeDark = undefined; }
+                        if (isDead(d.slLine)) { d.slLine = null; d.slConfigured = false; d.lastSl = null; d.lastSlText = null; d.lastSlLots = null; d.lastSlThemeDark = undefined; }
+                        if (isDead(d.dynSlLine)) { d.dynSlLine = null; d.dynSlConfigured = false; d.lastDynSl = null; d.lastDynSlText = null; d.lastDynSlLots = null; d.lastDynSlThemeDark = undefined; }
+                        if (isDead(d.projTpLine)) { d.projTpLine = null; d.projTpConfigured = false; d.lastProjTp = null; d.lastProjTpText = null; d.lastProjTpLots = null; d.lastProjTpThemeDark = undefined; }
+                        if (isDead(d.tpArmLine)) { d.tpArmLine = null; d.tpArmConfigured = false; }
+                        if (isDead(d.slArmLine)) { d.slArmLine = null; d.slArmConfigured = false; }
+                    }
+                }
+                if (inst.nativeOrderLines) {
+                    for (const d of inst.nativeOrderLines.values()) {
+                        if (!d || d.destroyed) continue;
+                        if (isDead(d.line)) { d.line = null; d.configured = false; d.lastOrderPrice = null; d.lastOrderThemeDark = undefined; }
+                        if (isDead(d.tpLine)) { d.tpLine = null; d.tpConfigured = false; d.lastTp = null; }
+                        if (isDead(d.slLine)) { d.slLine = null; d.slConfigured = false; d.lastSl = null; }
+                        if (isDead(d.dynSlLine)) { d.dynSlLine = null; d.dynSlConfigured = false; d.lastDynSl = null; }
+                        if (isDead(d.projTpLine)) { d.projTpLine = null; d.projTpConfigured = false; d.lastProjTp = null; }
+                    }
+                }
+            } catch (_) {}
+        };
+
+        ensureChartCreateTracked(ui);
 
         if (typeof ui.syncNativeChartLines === 'function' && !ui._tvSyncLineRecoveryWrapped) {
             const origSync = ui.syncNativeChartLines.bind(ui);
             ui._tvSyncLineRecoveryWrapped = true;
             ui.syncNativeChartLines = function () {
+                ensureChartCreateTracked(this);
+                scrubDestroyedAdapters(this);
                 const res = origSync.apply(this, arguments);
                 try {
                     const now = Date.now();

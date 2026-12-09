@@ -3385,10 +3385,16 @@
             const origShow = window.TVNotify.show;
             window.TVNotify.show = function (opts = {}) {
                 const execKind = inferExecKind(opts);
+                const tktM = String(opts.groupKey || opts.message || '').match(/(\d{3,})/);
+                const dedupKey = `${tktM ? tktM[1] : (opts.groupKey || 'any')}:${execKind}`;
+                if (execKind && !opts._fromLogActivity && !opts.batchTitle && String(opts.groupKey || '').startsWith('trade:')) {
+                    const prevAt = lastToastByKey.get(dedupKey) || 0;
+                    if ((Date.now() - prevAt) < 650) {
+                        return null;
+                    }
+                }
                 const key = origShow.apply(this, arguments);
                 if (execKind && key && typeof document !== 'undefined') {
-                    const tktM = String(opts.groupKey || opts.message || '').match(/(\d{3,})/);
-                    const dedupKey = `${tktM ? tktM[1] : (opts.groupKey || 'any')}:${execKind}`;
                     lastToastByKey.set(dedupKey, Date.now());
                     const escId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') ? CSS.escape(key) : key;
                     const bar = document.querySelector(`.tv-nb-bar[data-notice-id="${escId}"]`);
@@ -3454,12 +3460,13 @@
                     const tktM = String(details || '').match(/#(\d+)/);
                     const dedupKey = `${tktM ? tktM[1] : 'any'}:${execKind}`;
                     const prevShownAt = lastToastByKey.get(dedupKey) || 0;
-                    const alreadyToasted = (title === '1-Click Fill' || title === 'Exact Limit' || title === 'Order Submitted' || title === 'Pending Order Placed') && (nowMs - prevShownAt) < 400;
+                    const alreadyToasted = (title === '1-Click Fill' || title === 'Exact Limit' || title === 'Order Submitted' || title === 'Pending Order Placed') && (nowMs - prevShownAt) < 650;
                     if (!alreadyToasted && window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                         const tType = execKind === 'executed' ? 'success' : (execKind === 'closed' ? 'warning' : 'info');
                         window.FyersAPI.showToast(`${title}: ${details || ''}`.trim(), tType, 4200, {
                             execKind,
                             _skipBeep: true,
+                            _fromLogActivity: true,
                             groupKey: tktM ? `trade:${tktM[1]}` : undefined,
                         });
                     }
