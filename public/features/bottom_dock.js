@@ -407,20 +407,7 @@
                     to { opacity: 1; transform: translateX(0); }
                 }
                 .tv-dock-quick-jumps {
-                    display: none;
-                    align-items: center;
-                    align-self: center;
-                    gap: 2px;
-                    padding: 2px;
-                    margin: 0;
-                    border-radius: 6px;
-                    background: var(--tv-dock-qjump-bg, rgba(100, 116, 139, 0.08));
-                    flex-shrink: 0;
-                }
-                .tv-dock-tab-group.is-connected .tv-dock-quick-jumps.has-idle-items,
-                .tv-dock-tab-group.is-connected.is-hover-expanded .tv-dock-quick-jumps {
-                    display: inline-flex;
-                    animation: tvDockQuickReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+                    display: none !important;
                 }
                 #tv-bottom-dock.dock-open .tv-dock-quick-jumps {
                     display: none !important;
@@ -542,19 +529,25 @@
                 #tv-fr-hud-pill { order: 2; }
                 #tv-oci-ip-pill { order: 3; }
                 .tv-dock-win-btn {
+                    position: relative;
                     display: inline-flex;
                     align-items: center;
                     justify-content: center;
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 4px;
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 6px;
                     border: none;
                     background: transparent;
                     cursor: pointer;
                     padding: 0;
+                    transition: background-color 60ms ease, color 60ms ease, transform 80ms ease;
                 }
                 .tv-dock-win-btn:hover {
-                    background: rgba(100, 116, 139, 0.12);
+                    background: var(--tv-dock-hover-bg, rgba(19, 23, 34, 0.06));
+                    color: var(--tv-dock-text, #131722) !important;
+                }
+                .tv-dock-win-btn:active {
+                    transform: scale(0.95);
                 }
                 #tv-dock-body {
                     flex: 1 1 0%;
@@ -849,10 +842,11 @@
             }
         }
 
-        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null, connected = null, visible = null, otherActiveCount = null } = {}) {
+        updateTabLiveText(id, { title = null, liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null, connected = null, visible = null, otherActiveCount = null } = {}) {
             const tab = this.tabs.get(id);
             if (!tab) return;
             const prevVisible = tab.visible;
+            if (title !== null) tab.title = String(title);
             tab.liveText = liveText;
             if (closedLiveText !== null) tab.closedLiveText = closedLiveText;
             else if (tab.closedLiveText === undefined) tab.closedLiveText = liveText;
@@ -945,94 +939,16 @@
         }
 
         _renderQuickJumpsForTab(id) {
-            const tab = this.tabs.get(id);
             const refs = this.tabEls.get(id);
-            if (!tab || !refs || !refs.groupEl || !refs.qjumpWrap) return;
+            if (!refs) return;
             const wrap = refs.qjumpWrap;
-            const items = Array.isArray(tab.quickJumps) ? tab.quickJumps : [];
-            const isConn = Boolean(tab.connected) && items.length > 0;
-            refs.groupEl.classList.toggle('is-connected', isConn);
-
-            if (!isConn || this.isOpen) {
+            if (refs.groupEl) refs.groupEl.classList.remove('is-hover-expanded', 'is-connected');
+            if (wrap && wrap.childElementCount > 0) {
                 wrap.classList.remove('has-idle-items');
-                if (!isConn && wrap.childElementCount > 0) {
-                    wrap.innerHTML = '';
-                    refs.qjumpBtns.clear();
-                    refs.qjumpSig = '';
-                }
-                return;
-            }
-
-            const theme = this.getTheme();
-            const sig = items.map((it) => it.id).join(',');
-            if (refs.qjumpSig !== sig) {
-                refs.qjumpSig = sig;
                 wrap.innerHTML = '';
                 refs.qjumpBtns.clear();
-                for (const it of items) {
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'tv-dock-qjump-btn';
-                    btn.dataset.qjump = it.id;
-                    btn.dataset.qjumpTab = id;
-
-                    const ico = document.createElement('span');
-                    ico.style.cssText = 'display:inline-flex;align-items:center;opacity:0.9;';
-                    ico.innerHTML = this._getQuickJumpIconSvg(it.id);
-
-                    const cnt = document.createElement('span');
-                    cnt.className = 'tv-dock-qjump-cnt';
-
-                    btn.append(ico, cnt);
-                    btn.addEventListener('click', (e) => {
-                        e.stopPropagation();
-                        const subId = btn.dataset.qjump;
-                        const bp = window.TVBrokerPanel;
-                        if (bp && bp.subTabs) {
-                            bp.subTabs[id] = subId;
-                        }
-                        this.openTab(id, { userInitiated: true });
-                        if (bp && typeof bp.renderOrPatch === 'function') {
-                            bp.renderOrPatch(id, true);
-                        }
-                    });
-                    wrap.appendChild(btn);
-                    refs.qjumpBtns.set(it.id, { btn, cnt });
-                }
+                refs.qjumpSig = '';
             }
-
-            let anyIdleVisible = false;
-            for (const it of items) {
-                const qRef = refs.qjumpBtns.get(it.id);
-                if (!qRef) continue;
-                const diffCnt = Number(it.diffCount || 0);
-                const hasNum = it.count !== null && it.count !== undefined;
-                const countNum = hasNum ? Number(it.count || 0) : 0;
-                const isAlert = diffCnt > 0 || it.alertLevel === 'caution' || it.alertLevel === 'critical' || it.alertLevel === 'breached';
-                const isIdleVisible = Boolean(it.alwaysVisible || isAlert || (it.showWhenNonZero && countNum > 0));
-                if (isIdleVisible) anyIdleVisible = true;
-                qRef.btn.classList.toggle('is-idle-visible', isIdleVisible);
-
-                const lblText = it.label || it.id;
-                const cntText = diffCnt > 0 ? `⚠${diffCnt}` : (hasNum ? `${countNum}` : '');
-                if (qRef.cnt.textContent !== cntText) qRef.cnt.textContent = cntText;
-                qRef.cnt.style.display = cntText ? 'inline' : 'none';
-                qRef.btn.title = cntText ? `${lblText} (${cntText})` : lblText;
-                if (diffCnt > 0 || it.alertLevel === 'caution') {
-                    qRef.btn.style.background = 'rgba(245,158,11,0.16)';
-                    qRef.btn.style.color = '#d97706';
-                    qRef.btn.style.borderColor = 'rgba(245,158,11,0.45)';
-                } else if (it.alertLevel === 'critical' || it.alertLevel === 'breached') {
-                    qRef.btn.style.background = 'rgba(242,54,69,0.14)';
-                    qRef.btn.style.color = '#f23645';
-                    qRef.btn.style.borderColor = 'rgba(242,54,69,0.45)';
-                } else {
-                    qRef.btn.style.background = theme.isDark ? 'rgba(255,255,255,0.06)' : '#ffffff';
-                    qRef.btn.style.color = theme.text;
-                    qRef.btn.style.borderColor = theme.border;
-                }
-            }
-            wrap.classList.toggle('has-idle-items', anyIdleVisible);
         }
 
         _renderQuickJumps() {
@@ -1062,9 +978,9 @@
                 }
             });
 
-            this.registerTab(makeBrokerTab('mt5', 'MT5', 10));
-            this.registerTab(makeBrokerTab('fyers', 'Fyers', 20));
-            this.registerTab(makeBrokerTab('paper', 'Paper', 30));
+            this.registerTab(makeBrokerTab('mt5', '', 10));
+            this.registerTab(makeBrokerTab('fyers', '', 20));
+            this.registerTab(makeBrokerTab('paper', '', 30));
 
             this.registerTab({
                 id: 'strategy',
@@ -1413,9 +1329,10 @@
             refs.btn.style.borderTop = '';
             refs.btn.style.borderBottom = '';
 
-            if (refs.titleEl.textContent !== tab.title) {
-                refs.titleEl.textContent = tab.title;
+            if (refs.titleEl.textContent !== (tab.title || '')) {
+                refs.titleEl.textContent = tab.title || '';
             }
+            refs.titleEl.style.display = tab.title ? 'inline' : 'none';
 
             const activeLiveText = this.isOpen
                 ? (tab.openLiveText || tab.liveText)

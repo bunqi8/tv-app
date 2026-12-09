@@ -426,10 +426,10 @@
 #tv-commit-alert-banner .tv-cb-msg{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;overflow:hidden}
 #tv-commit-alert-banner .tv-cb-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 #tv-commit-alert-banner .tv-cb-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
-@media(max-width:720px){#tv-commit-alert-banner{padding:4px 8px;gap:6px;font-size:11px}#tv-commit-alert-banner #tv-commit-banner-details{display:none}#tv-commit-popover{left:10px;right:10px;bottom:44px;width:auto;max-width:none;transform:none}}
-#tv-commit-popover{--p-bg:#fff;--p-sub:#f8fafd;--p-hov:#f0f3fa;--p-bd:#e0e3eb;--p-bds:#d1d4dc;--p-fg:#131722;--p-mut:#6a6d78;--p-acc:#2962ff;--p-ok:#089981;--p-warn:#d97706;--p-err:#f23645;position:fixed;bottom:34px;right:12px;width:368px;max-width:calc(100vw - 16px);max-height:calc(100vh - 44px);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;z-index:100020;background:var(--p-bg);border:1px solid var(--p-bd);border-radius:8px;box-shadow:0 8px 28px rgba(19,23,34,.12);color:var(--p-fg);font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11.5px;color-scheme:light;display:none}
+#tv-commit-popover{--p-bg:#fff;--p-sub:#f8fafd;--p-hov:#f0f3fa;--p-bd:#e0e3eb;--p-bds:#d1d4dc;--p-fg:#131722;--p-mut:#6a6d78;--p-acc:#2962ff;--p-ok:#089981;--p-warn:#d97706;--p-err:#f23645;position:fixed;bottom:34px;right:12px;width:368px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 56px);box-sizing:border-box;overflow-x:hidden;overflow-y:auto;z-index:100020;background:var(--p-bg);border:1px solid var(--p-bd);border-radius:8px;box-shadow:0 8px 28px rgba(19,23,34,.12);color:var(--p-fg);font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:11.5px;color-scheme:light;display:none}
 #tv-commit-popover[data-theme="dark"]{--p-bg:#1e222d;--p-sub:#181c27;--p-hov:#2a2e39;--p-bd:#2a2e39;--p-bds:#363c4e;--p-fg:#d1d4dc;--p-mut:#868993;--p-warn:#f59e0b;color-scheme:dark}
-.cbs-hd{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--p-bd)}
+.cbs-hd{position:sticky;top:0;z-index:6;background:var(--p-bg);display:flex;align-items:center;justify-content:space-between;padding:8px 10px 8px 12px;border-bottom:1px solid var(--p-bd)}
+@media(max-width:720px){#tv-commit-alert-banner{padding:4px 8px;gap:6px;font-size:11px}#tv-commit-alert-banner #tv-commit-banner-details{display:none}#tv-commit-popover{left:8px;right:8px;top:auto;bottom:44px;width:auto;max-width:none;max-height:calc(100dvh - 58px);transform:none}}
 .cbs-st{padding:7px 12px;border-bottom:1px solid var(--p-bd);font-size:11px;font-weight:600;line-height:1.35}
 .cbs-sec{padding:8px 12px;border-bottom:1px solid var(--p-bd)}
 .cbs-grid{display:grid;grid-template-columns:72px minmax(0,1fr);row-gap:5px;column-gap:8px;font-size:11px;align-items:baseline}
@@ -1088,81 +1088,40 @@
             const tvCmp = (tvLatestVer && tvLoadedSemver) ? this._compareSemver(tvLatestVer, tvLoadedSemver) : 0;
             const tvDocsUrl = (tvInfo && tvInfo.source_url) || 'https://www.tradingview.com/charting-library-docs/latest/releases/release-notes';
 
-            const bodyHtml = `
-                <div class="cbs-hd">
-                    <div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--p-acc)" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>
-                        <span>Deploy &amp; Status</span>
-                        <span id="tv-commit-hdr-checking" style="font-size:10px;color:var(--p-acc);font-weight:600;display:${this.isChecking ? 'inline' : 'none'};">Checking…</span>
-                    </div>
-                    <button id="tv-commit-close-btn" type="button" style="background:none;border:none;color:var(--p-mut);cursor:pointer;font-size:14px;padding:0 2px;">✕</button>
-                </div>
-
-                <div class="cbs-st" style="background:${bannerColors.bg};color:${bannerColors.fg};">
-                    ${escapeHtml(st.headline)}${escapeHtml(autoCountdownNote)}
-                </div>
-
-                <div class="cbs-sec">
-                    <div class="cbs-grid">
-                        <span class="cbs-k">Frontend:</span>
-                        <div class="cbs-v" title="${escapeHtml(loaded.message || '')}">
-                            <code style="font-weight:700;">${escapeHtml(loaded.short_sha || 'dev')}</code>
-                            <span style="color:var(--p-mut);margin-left:4px;">${escapeHtml(formatAge(loaded.committed_at || loaded.deployed_at))}</span>
-                            ${live.short_sha && live.short_sha !== loaded.short_sha
-                                ? `<span style="color:var(--p-acc);margin-left:6px;font-weight:600;">Live ${escapeHtml(live.short_sha)}</span>`
-                                : `<span style="color:var(--p-mut);margin-left:4px;">· Live${live.run_number ? ` #${escapeHtml(live.run_number)}` : ''}</span>`}
-                        </div>
-
-                        <span class="cbs-k">${getActiveCdn() === 'hf' ? 'HF Space:' : 'GitHub:'}</span>
-                        <div class="cbs-v" title="${escapeHtml(remote.message || '')}">
-                            ${getActiveCdn() === 'hf'
-                                ? `${remote.short_sha
-                                    ? `<a href="${escapeHtml(remote.html_url || `https://huggingface.co/spaces/${getRepoSlug(this)}/commits/main`)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
-                                    : '<code style="color:var(--p-mut);">—</code>'}
-                                  <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · HF Direct</span>`
-                                : `${remote.short_sha
-                                    ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>`
-                                    : '<code style="color:var(--p-mut);">—</code>'}
-                                  <span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : (this._hasAnyGitHubToken() ? 'Not fetched' : 'Manual (No PAT)')} · </span>
-                                  ${(remote.sha && wf.head_sha && !wfMatchesGh)
-                                      ? `<a href="${escapeHtml(wfWorkflowUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-warn);font-weight:600;text-decoration:underline;">${escapeHtml(wfLabel)}</a>${this._workflowDispatchToken ? ` <button id="tv-commit-pop-dispatch" type="button" class="cbs-btn" style="margin-left:4px;padding:1px 6px;font-size:10px;">▶ Run</button>` : ''}`
-                                      : (wf.html_url
-                                          ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>`
-                                          : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`)}`}
-                        </div>
-
-                        ${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
-
-                        <span class="cbs-k">Engine:</span>
-                        <div class="cbs-v" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}">
-                            <code style="font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:var(--p-mut);margin-left:4px;font-size:10px;">${escapeHtml(tvMeta)}</span>` : ''}
-                            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:3px;">
-                                ${tvLatestVer
-                                    ? (tvCmp > 0
-                                        ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#eff6ff;color:var(--p-acc);border:1px solid rgba(41,98,255,0.28);">v${escapeHtml(tvLatestVer)} avail</span>`
-                                        : `<span style="font-size:10px;font-weight:600;color:var(--p-ok);">✓ Latest</span>`)
-                                    : ''}
-                                <button id="tv-cl-changelog-btn" type="button" style="background:none;border:none;color:var(--p-mut);font-size:10.5px;font-weight:600;padding:0;cursor:pointer;">${this.isChangelogExpanded ? 'Changelog ▴' : 'Changelog ▾'}</button>
-                                <a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10.5px;color:var(--p-acc);text-decoration:none;">Docs ↗</a>
-                            </div>
-                        </div>
-                    </div>
-                    ${this.isChangelogExpanded ? this._renderChartEngineChangelog(tvLoadedSemver, tvInfo, tvDocsUrl) : ''}
-                </div>
-
-                <div class="cbs-sec">
-                    ${be && be.short_sha
-                        ? `<div class="cbs-grid">
-                            <span class="cbs-k">Bridge:</span>
-                            <div class="cbs-v" title="${escapeHtml(be.message || '')}">
-                                <code style="font-weight:700;">${escapeHtml(be.short_sha)}</code>
-                                <span style="margin-left:4px;color:${be.dirty ? 'var(--p-warn)' : 'var(--p-ok)'};font-weight:600;">${be.dirty ? 'dirty' : 'clean'}</span>
-                                <span style="color:var(--p-mut);margin-left:4px;">· ${escapeHtml(be.host || 'bridge')} (${escapeHtml(be.branch || 'main')}) · up ${escapeHtml(formatAge(be.started_at))}</span>
-                            </div>
-                            ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBackendExtrasHtml === 'function' ? window.TVBranchSwitcher.renderBackendExtrasHtml(be, getActiveBranchName(this), { esc: escapeHtml, formatAge, formatLocalTime }) : ''}
-                           </div>`
-                        : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}
-                </div>
+const bodyHtml = `<div class="cbs-hd">
+<div style="font-weight:700;font-size:12.5px;display:flex;align-items:center;gap:6px;">
+<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--p-acc)" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></svg>
+<span>Deploy &amp; Status</span>
+<span id="tv-commit-hdr-checking" style="font-size:10px;color:var(--p-acc);font-weight:600;display:${this.isChecking ? 'inline' : 'none'};">Checking…</span>
+</div>
+<button id="tv-commit-close-btn" type="button" aria-label="Close Deploy Status" title="Close" style="background:none;border:none;color:var(--p-mut);cursor:pointer;width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
+</div>
+<div class="cbs-st" style="background:${bannerColors.bg};color:${bannerColors.fg};">${escapeHtml(st.headline)}${escapeHtml(autoCountdownNote)}</div>
+<div class="cbs-sec"><div class="cbs-grid">
+<span class="cbs-k">Frontend:</span>
+<div class="cbs-v" title="${escapeHtml(loaded.message || '')}"><code style="font-weight:700;">${escapeHtml(loaded.short_sha || 'dev')}</code>
+<span style="color:var(--p-mut);margin-left:4px;">${escapeHtml(formatAge(loaded.committed_at || loaded.deployed_at))}</span>
+${live.short_sha && live.short_sha !== loaded.short_sha ? `<span style="color:var(--p-acc);margin-left:6px;font-weight:600;">Live ${escapeHtml(live.short_sha)}</span>` : `<span style="color:var(--p-mut);margin-left:4px;">· Live${live.run_number ? ` #${escapeHtml(live.run_number)}` : ''}</span>`}
+</div>
+<span class="cbs-k">${getActiveCdn() === 'hf' ? 'HF Space:' : 'GitHub:'}</span>
+<div class="cbs-v" title="${escapeHtml(remote.message || '')}">
+${getActiveCdn() === 'hf'
+? `${remote.short_sha ? `<a href="${escapeHtml(remote.html_url || `https://huggingface.co/spaces/${getRepoSlug(this)}/commits/main`)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>` : '<code style="color:var(--p-mut);">—</code>'}
+<span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : 'Not fetched'} · HF Direct</span>`
+: `${remote.short_sha ? `<a href="${escapeHtml(remote.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc);font-family:monospace;font-weight:700;text-decoration:none;">${escapeHtml(remote.short_sha)}</a>` : '<code style="color:var(--p-mut);">—</code>'}
+<span style="color:var(--p-mut);margin-left:4px;">${remote.committed_at ? escapeHtml(formatAge(remote.committed_at)) : (this._hasAnyGitHubToken() ? 'Not fetched' : 'Manual (No PAT)')} · </span>
+${(remote.sha && wf.head_sha && !wfMatchesGh) ? `<a href="${escapeHtml(wfWorkflowUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-warn);font-weight:600;text-decoration:underline;">${escapeHtml(wfLabel)}</a>${this._workflowDispatchToken ? ` <button id="tv-commit-pop-dispatch" type="button" class="cbs-btn" style="margin-left:4px;padding:1px 6px;font-size:10px;">▶ Run</button>` : ''}` : (wf.html_url ? `<a href="${escapeHtml(wf.html_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-fg);text-decoration:underline;">${escapeHtml(wfLabel)}</a>` : `<span style="color:var(--p-mut);">${escapeHtml(wfLabel)}</span>`)}`}
+</div>
+${window.TVBranchSwitcher ? window.TVBranchSwitcher.renderSectionHtml(getActiveBranchName(this), escapeHtml) : ''}
+<span class="cbs-k">Engine:</span>
+<div class="cbs-v" title="${escapeHtml(tvRawVer || 'TradingView Charting Library')}"><code style="font-weight:700;">${escapeHtml(tvShortVer)}</code>${tvMeta ? `<span style="color:var(--p-mut);margin-left:4px;font-size:10px;">${escapeHtml(tvMeta)}</span>` : ''}
+<div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:3px;">
+${tvLatestVer ? (tvCmp > 0 ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:3px;background:#eff6ff;color:var(--p-acc);border:1px solid rgba(41,98,255,0.28);">v${escapeHtml(tvLatestVer)} avail</span>` : `<span style="font-size:10px;font-weight:600;color:var(--p-ok);">✓ Latest</span>`) : ''}
+<button id="tv-cl-changelog-btn" type="button" style="background:none;border:none;color:var(--p-mut);font-size:10.5px;font-weight:600;padding:0;cursor:pointer;">${this.isChangelogExpanded ? 'Changelog ▴' : 'Changelog ▾'}</button>
+<a href="${escapeHtml(tvDocsUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:10.5px;color:var(--p-acc);text-decoration:none;">Docs ↗</a>
+</div></div>
+</div>${this.isChangelogExpanded ? this._renderChartEngineChangelog(tvLoadedSemver, tvInfo, tvDocsUrl) : ''}</div>
+<div class="cbs-sec">${be && be.short_sha ? `<div class="cbs-grid"><span class="cbs-k">Bridge:</span><div class="cbs-v" title="${escapeHtml(be.message || '')}"><code style="font-weight:700;">${escapeHtml(be.short_sha)}</code><span style="margin-left:4px;color:${be.dirty ? 'var(--p-warn)' : 'var(--p-ok)'};font-weight:600;">${be.dirty ? 'dirty' : 'clean'}</span><span style="color:var(--p-mut);margin-left:4px;">· ${escapeHtml(be.host || 'bridge')} (${escapeHtml(be.branch || 'main')}) · up ${escapeHtml(formatAge(be.started_at))}</span></div>${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBackendExtrasHtml === 'function' ? window.TVBranchSwitcher.renderBackendExtrasHtml(be, getActiveBranchName(this), { esc: escapeHtml, formatAge, formatLocalTime }) : ''}</div>` : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}</div>
 
                 <div class="cbs-sec" id="tv-hf-vis-section">
                     ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderHfControlHtml === 'function' ? window.TVBranchSwitcher.renderHfControlHtml(this, escapeHtml) : ''}

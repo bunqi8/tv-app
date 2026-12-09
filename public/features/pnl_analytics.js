@@ -5,6 +5,13 @@
 (function (global) {
     'use strict';
 
+    const SVG_ICO = {
+        chart: '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5 6.8 9l3.2 2.8 5.5-6.3"/><path d="M12.5 5.5h3v3"/></svg>',
+        csv: '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v8.5M5.8 8.5 9 11.7l3.2-3.2"/><path d="M3.5 14.5h11"/></svg>',
+        sync: '<svg width="13" height="13" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 7A5.8 5.8 0 0 0 4.8 4.8L3 6.5M3 3.2v3.3h3.3"/><path d="M3.5 11a5.8 5.8 0 0 0 9.7 2.2L15 11.5M15 14.8v-3.3h-3.3"/></svg>',
+        close: '<svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>'
+    };
+
     function fmtCompactTick(v, sym = '₹') {
         const n = Number(v || 0);
         if (!Number.isFinite(n) || Math.abs(n) < 0.01) return `${sym}0`;
@@ -755,10 +762,10 @@
                         <span style="font-size:12px;font-weight:700;color:${netCol};">Net ${fmtSigned(net, sym)}</span>
                         <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
                     </div>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                        <button type="button" class="tv-bp-btn tv-bp-detail-csv" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Download this campaign's full itemized fee, order &amp; fill breakdown as CSV">⬇ Trade CSV</button>
-                        <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">📈 View Campaign on Chart</button>
-                        <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">✕ Close</button>
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <button type="button" class="tv-bp-btn tv-bp-detail-csv" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Download this trade's full itemized fee, order &amp; fill breakdown as CSV">${SVG_ICO.csv}<span>Trade CSV</span></button>
+                        <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">${SVG_ICO.chart}<span>Chart Flow</span></button>
+                        <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Close Trade Inspector">${SVG_ICO.close}<span>Close</span></button>
                     </div>
                 </div>
 
@@ -1086,17 +1093,10 @@
                         ${off.ledger ? `<span title="${escHtml(cashEquationTip)}">Ledger Closing: <strong>${sym}${fmtNum(off.ledger.closing, 2)}</strong> <span style="color:${theme.muted};">(Net Flow ${fmtSigned(off.ledger.netFundsFlow, sym)} · In ${sym}${fmtNum(off.ledger.fundsAdded, 0)} / Out ${sym}${fmtNum(off.ledger.fundsWithdrawn, 0)})</span></span>` : ''}
                         ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
                     </div>
+                    ${(!off.hasOffReal && !off.hasOffChg) ? `
                     <div class="tv-pnl-official-actions">
-                        ${(!off.hasOffReal && !off.hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
-                        <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
-                        <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export P&amp;L summary, periods, symbols, campaigns, itemized charges, orders &amp; fills to CSV for the active range/filters">${csvBtnLabel}</button>
-                    </div>
-                </div>
-            `;
-        } else {
-            fyersOfficialHtml = `
-                <div style="display:flex;align-items:center;justify-content:flex-end;">
-                    <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export P&amp;L summary, periods, symbols, trades, and order breakdown to CSV for the active range/filters">${csvBtnLabel}</button>
+                        <button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:24px;padding:0 9px;background:${theme.accent};color:#fff;">${SVG_ICO.sync}<span>${hm.reportsLoading ? 'Syncing Official Reports…' : 'Sync Official P&amp;L / Charges'}</span></button>
+                    </div>` : ''}
                 </div>
             `;
         }
@@ -1285,10 +1285,7 @@
                         <div class="tv-pnl-card" style="border:1px solid ${theme.border};">
                             <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
-                                <div style="display:flex;align-items:center;gap:8px;">
-                                    <span style="font-size:10.5px;color:${theme.muted};">Click row for full Breakdown</span>
-                                    ${!isFyers ? `<button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:21px;padding:0 8px;font-size:10.5px;background:#089981;color:#fff;" title="Export complete P&amp;L summary, periods, symbols, trades &amp; charges to CSV">⬇ Export Full CSV</button>` : ''}
-                                </div>
+                                <span style="font-size:10.5px;color:${theme.muted};">Click row for full breakdown</span>
                             </div>
                             <div class="tv-pnl-tbl-scroll" style="max-height:${tblMaxH}px;">
                                 <table class="tv-bp-table" style="font-size:11px;">
@@ -1313,8 +1310,8 @@
                                                     <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};color:#f23645;font-variant-numeric:tabular-nums;">-${sym}${fmtNum(chg, 2)}</td>
                                                     <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};font-variant-numeric:tabular-nums;">${fmtSigned(net, sym)}</td>
                                                     <td style="padding:6px 8px;border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:20px;padding:0 5px;font-size:10px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">📈</button>
-                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:20px;padding:0 6px;font-size:10px;background:${isInsp ? theme.accent : theme.pillBg};color:${isInsp ? '#fff' : theme.text};border-color:${theme.border};">Details</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-chart" data-pnl-idx="${tIdx}" style="height:22px;padding:0 6px;background:transparent;color:${theme.text};" title="Show on Chart">${SVG_ICO.chart}</button>
+                                                        <button type="button" class="tv-bp-btn tv-bp-pnl-inspect" data-pnl-idx="${tIdx}" style="height:22px;padding:0 7px;font-size:10.5px;${isInsp ? `background:${theme.accent};color:#fff;` : `background:transparent;color:${theme.text};`}" title="Open Order &amp; Fee Breakdown">Details</button>
                                                     </td>
                                                 </tr>
                                             `;

@@ -181,13 +181,14 @@
                 --fr-fg:#0f172a; --fr-mut:#64748b; --fr-acc:#2563eb; --fr-ok:#059669; --fr-warn:#d97706; --fr-err:#dc2626;
                 --fr-hov:rgba(148,163,184,0.10);
                 position:fixed; bottom:38px; right:12px;
-                width:370px; max-width:calc(100vw - 20px); max-height:calc(100vh - 58px);
+                width:370px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 58px);
                 display:flex; flex-direction:column; z-index:100025;
                 background:var(--fr-bg); border:1px solid var(--fr-bd); border-radius:10px;
                 box-shadow:0 14px 36px rgba(15,23,42,0.20); color:var(--fr-fg);
                 font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif; font-size:11.5px; color-scheme:light;
                 overflow:hidden; transition:width 0.16s ease, max-height 0.16s ease;
             }
+            .fr-hd { position:sticky; top:0; z-index:6; background:var(--fr-bg); display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px 8px 12px; border-bottom:1px solid var(--fr-bd); flex-shrink:0; }
             #tv-fr-inspector-modal.fr-size-empty { width:370px; }
             #tv-fr-inspector-modal.fr-size-compact { width:440px; }
             #tv-fr-inspector-modal.fr-size-medium { width:clamp(500px, 58vw, 720px); }
@@ -223,7 +224,7 @@
             @media (max-width:680px) {
                 #tv-fr-inspector-modal, #tv-fr-inspector-modal.fr-size-empty, #tv-fr-inspector-modal.fr-size-compact,
                 #tv-fr-inspector-modal.fr-size-medium, #tv-fr-inspector-modal.fr-size-wide {
-                    left:10px; right:10px; bottom:44px; width:auto; max-width:none;
+                    left:8px; right:8px; top:auto; bottom:44px; width:auto; max-width:none; max-height:calc(100dvh - 58px);
                 }
             }
         `;
@@ -304,12 +305,12 @@
         // When zero logs exist, show sleek compact Diagnostics card without empty toolbar clutter
         if (allLogs.length === 0) {
             modal.innerHTML = `
-                <div style="padding:9px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
+                <div class="fr-hd">
                     <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;">
                         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
                         <span>Diagnostics</span>
                     </div>
-                    <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 3px;">✕</button>
+                    <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close Diagnostics" title="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
                 </div>
                 ${crashHtml}
                 <div class="fr-row"><span style="color:var(--fr-mut);">Session Uptime</span><b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b></div>
@@ -378,8 +379,8 @@
             }).join('') : `<div style="padding:18px 12px;text-align:center;color:var(--fr-mut);font-size:11.5px;">No logs match current filter/search.</div>`;
 
             modal.innerHTML = `
-                <div style="padding:8px 12px;border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;">
-                    <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;flex-wrap:wrap;">
+                <div class="fr-hd">
+                    <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;flex-wrap:wrap;min-width:0;">
                         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
                         <span>Console Logs &amp; Diagnostics</span>
                         ${counts.errCount > 0 ? `<span style="padding:1px 6px;border-radius:999px;font-size:10px;color:var(--fr-err);background:rgba(220,38,38,0.12);">${counts.errCount} err</span>` : ''}
@@ -387,7 +388,7 @@
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
                         <button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm" title="Cycle panel width (Auto adapts to log volume &amp; length)">${sizeBtnLabel}</button>
-                        <button id="tv-fr-btn-close-inspector" type="button" style="background:none;border:none;color:var(--fr-mut);font-size:14px;cursor:pointer;padding:0 3px;">✕</button>
+                        <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close Diagnostics" title="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
                     </div>
                 </div>
                 ${crashHtml}
