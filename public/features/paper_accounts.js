@@ -2700,33 +2700,53 @@
 
             const paperHtml = this.renderPopoverSection(pop, { cleanSym, isDark, border, cardBg, fg, muted, bg });
             let brokerSectionHtml = '';
+            const buildFyersTabUrl = (fa) => {
+                const u = new URL(window.location.href);
+                u.searchParams.set('account_id', String(fa.id));
+                if (rawSym) u.searchParams.set('symbol', rawSym);
+                return u.toString();
+            };
+            const fApi = isIndianMarket ? (window.FyersAPI || null) : null;
+            const fList = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];
             if (isIndianMarket) {
-                const fApi = window.FyersAPI || null;
-                const fAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
-                const fOnline = Boolean(fAcc && typeof fApi.isAccountExpired === 'function' && !fApi.isAccountExpired(fAcc));
+                const activeFyersAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
+                const activeFyersId = activeFyersAcc ? String(activeFyersAcc.id) : '';
                 const fSnap = (fApi && typeof fApi.getReadOnlySnapshot === 'function') ? fApi.getReadOnlySnapshot() : null;
                 const fBal = Number(fSnap?.funds?.totalBalance ?? fSnap?.funds?.equity ?? fSnap?.funds?.availableBalance ?? 0) || 0;
-                const fBalTxt = fOnline ? `₹${fBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Offline';
-                const fIsActive = activeBrokerKey === 'fyers';
-                const fRowBorder = fIsActive ? '#2962ff' : border;
-                const fRowBg = fIsActive ? (isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : cardBg;
-                brokerSectionHtml = fAcc
+                brokerSectionHtml = fList.length > 0
                     ? `
                         <div style="font-size:9.5px;font-weight:700;color:${muted};margin:4px 0 5px;">FYERS · Indian Markets (NSE / BSE / MCX)</div>
-                        <div id="tv-acc-sw-fyers-row" role="button" tabindex="0" style="width:100%;box-sizing:border-box;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;margin-bottom:5px;border-radius:7px;border:1px solid ${fRowBorder};background:${fRowBg};color:${fg};cursor:pointer;">
-                            <div style="min-width:0;">
-                                <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:11.5px;">
-                                    <span style="width:7px;height:7px;border-radius:50%;background:${fOnline ? '#10b981' : '#f59e0b'};flex-shrink:0;"></span>
-                                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui._escHtml(fAcc.fy_id || 'FYERS Account')}</span>
-                                    ${fIsActive ? `<span style="padding:1px 5px;border-radius:3px;background:#2962ff;color:#fff;font-size:9px;font-weight:800;">ACTIVE</span>` : ''}
+                        ${fList.map((fa) => {
+                            const fOnline = Boolean(typeof fApi.isAccountExpired === 'function' && !fApi.isAccountExpired(fa));
+                            const isCurFyers = Boolean(activeFyersId && String(fa.id) === activeFyersId);
+                            const fIsActive = activeBrokerKey === 'fyers' && isCurFyers;
+                            const fRowBorder = fIsActive ? '#2962ff' : border;
+                            const fRowBg = fIsActive ? (isDark ? 'rgba(41,98,255,0.16)' : 'rgba(41,98,255,0.08)') : cardBg;
+                            const label = fa.displayName || fa.fyId || fa.fy_id || 'FYERS Account';
+                            const subId = fa.fyId || fa.fy_id || fa.id || '';
+                            const fBalTxt = (isCurFyers && fOnline)
+                                ? `₹${fBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                                : (fOnline ? 'Connected' : 'Expired');
+                            return `
+                                <div class="tv-acc-sw-fyers-row" data-fy-id="${ui._escHtml(fa.id)}" role="button" tabindex="0" style="width:100%;box-sizing:border-box;text-align:left;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;margin-bottom:5px;border-radius:7px;border:1px solid ${fRowBorder};background:${fRowBg};color:${fg};cursor:pointer;">
+                                    <div style="min-width:0;">
+                                        <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:11.5px;">
+                                            <span style="width:7px;height:7px;border-radius:50%;background:${fOnline ? '#10b981' : '#f59e0b'};flex-shrink:0;"></span>
+                                            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${ui._escHtml(label)}</span>
+                                            ${fIsActive ? `<span style="padding:1px 5px;border-radius:3px;background:#2962ff;color:#fff;font-size:9px;font-weight:800;">ACTIVE</span>` : ''}
+                                        </div>
+                                        <div style="font-size:10px;color:${muted};margin-top:2px;">${ui._escHtml(subId)} · Read-Only Feed</div>
+                                    </div>
+                                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                                        <div style="text-align:right;">
+                                            <div style="font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;">${fBalTxt}</div>
+                                            <div style="font-size:9.5px;color:${fOnline ? '#10b981' : '#f59e0b'};margin-top:1px;">${fOnline ? 'View-Only' : 'Token Expired'}</div>
+                                        </div>
+                                        <button type="button" class="tv-acc-sw-fyers-newtab" data-fy-id="${ui._escHtml(fa.id)}" title="Open ${ui._escHtml(label)} in a new browser tab" style="display:inline-flex;align-items:center;gap:2px;height:24px;padding:0 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;">↗<span>Tab</span></button>
+                                    </div>
                                 </div>
-                                <div style="font-size:10px;color:${muted};margin-top:2px;">FYERS Read-Only Feed · View positions, orders &amp; P&amp;L</div>
-                            </div>
-                            <div style="text-align:right;flex-shrink:0;">
-                                <div style="font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;">${fBalTxt}</div>
-                                <div style="font-size:9.5px;color:${fOnline ? '#10b981' : '#f59e0b'};margin-top:1px;">${fOnline ? 'View-Only' : 'Token Expired'}</div>
-                            </div>
-                        </div>
+                            `;
+                        }).join('')}
                     `
                     : `<div style="padding:12px;text-align:center;color:${muted};font-size:11px;">FYERS account not connected. Connect FYERS or use Paper Trading above.</div>`;
             } else {
@@ -2739,31 +2759,58 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid ${border};">
                     <div>
                         <div style="font-weight:800;font-size:12px;">Execution Account · ${ui._escHtml(cleanSym)}</div>
-                        <div style="font-size:10px;color:${muted};">${isIndianMarket ? 'Indian Market (NSE / BSE / MCX) · Switch to Paper to simulate' : 'Click to switch here · ↗ Tab opens a separate tab'}</div>
+                        <div style="font-size:10px;color:${muted};">${isIndianMarket ? 'Indian Market (NSE / BSE / MCX) · Switch here or ↗ Tab per FYERS account' : 'Click to switch here · ↗ Tab opens a separate tab'}</div>
                     </div>
                     <button id="tv-acc-sw-close" type="button" style="background:none;border:none;color:${muted};font-size:13px;cursor:pointer;padding:0 3px;">✕</button>
                 </div>
                 ${paperHtml}
                 ${brokerSectionHtml}
                 <div style="margin-top:6px;padding-top:6px;border-top:1px solid ${border};display:flex;justify-content:flex-end;">
-                    <button id="tv-acc-sw-manage" type="button" style="padding:4px 9px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:10.5px;font-weight:700;cursor:pointer;">${isIndianMarket ? '⚙ Connect FYERS Account…' : '⚙ Manage / Add Accounts…'}</button>
+                    <button id="tv-acc-sw-manage" type="button" style="padding:4px 9px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:10.5px;font-weight:700;cursor:pointer;">${isIndianMarket ? '⚙ Connect / Manage FYERS Accounts…' : '⚙ Manage / Add Accounts…'}</button>
                 </div>
             `;
             this.bindPopoverEvents(pop);
 
-            const fyersRow = pop.querySelector('#tv-acc-sw-fyers-row');
-            if (fyersRow) {
-                fyersRow.onclick = () => {
+            const openFyersInNewTab = (fyAccId) => {
+                const chosen = fList.find(x => x && String(x.id) === String(fyAccId));
+                if (!chosen) return;
+                pop.style.display = 'none';
+                window.open(buildFyersTabUrl(chosen), '_blank', 'noopener');
+            };
+            pop.querySelectorAll('.tv-acc-sw-fyers-newtab').forEach(tabBtn => {
+                tabBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    openFyersInNewTab(tabBtn.getAttribute('data-fy-id'));
+                };
+            });
+            pop.querySelectorAll('.tv-acc-sw-fyers-row').forEach(row => {
+                row.onauxclick = (e) => {
+                    if (e.button === 1) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openFyersInNewTab(row.getAttribute('data-fy-id'));
+                    }
+                };
+                row.onclick = async (e) => {
+                    const fyAccId = row.getAttribute('data-fy-id');
+                    if (e && (e.metaKey || e.ctrlKey || e.shiftKey)) {
+                        e.preventDefault();
+                        openFyersInNewTab(fyAccId);
+                        return;
+                    }
                     pop.style.display = 'none';
                     if (window.TradingEngine && typeof window.TradingEngine.setBrokerMode === 'function') {
                         window.TradingEngine.setBrokerMode('fyers');
+                    }
+                    if (fApi && typeof fApi.setActiveAccount === 'function' && fyAccId) {
+                        await fApi.setActiveAccount(fyAccId);
                     }
                     if (window.PaperTrading && typeof window.PaperTrading._syncSandboxBorder === 'function') {
                         window.PaperTrading._syncSandboxBorder();
                     }
                     ui.renderOnChartWidget();
                 };
-            }
+            });
 
             const closeBtn = pop.querySelector('#tv-acc-sw-close');
             if (closeBtn) closeBtn.onclick = () => { pop.style.display = 'none'; };

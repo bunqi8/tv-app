@@ -433,7 +433,48 @@ class FyersEngine {
         localStorage.setItem('tv_broker_accounts', JSON.stringify(accounts || []));
     }
 
+    _getTabPinnedAccountId() {
+        try {
+            const urlAcc = (typeof window !== 'undefined')
+                ? new URLSearchParams(window.location.search || '').get('account_id')
+                : null;
+            if (urlAcc && String(urlAcc).trim()) {
+                const trimId = String(urlAcc).trim();
+                const accs = this.getAccounts();
+                const hit = accs.find(a => a && (String(a.id) === trimId || (a.fyId && String(a.fyId).toUpperCase() === trimId.toUpperCase())));
+                if (hit) {
+                    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('tv_tab_active_fyers_account_id', String(hit.id));
+                    return hit.id;
+                }
+            }
+            if (typeof sessionStorage !== 'undefined') {
+                const sessAcc = sessionStorage.getItem('tv_tab_active_fyers_account_id');
+                if (sessAcc && String(sessAcc).trim()) return String(sessAcc).trim();
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    _setTabPinnedAccountId(accountId) {
+        if (!accountId) return;
+        try {
+            if (typeof sessionStorage !== 'undefined') {
+                sessionStorage.setItem('tv_tab_active_fyers_account_id', String(accountId));
+            }
+        } catch (_) {}
+        try {
+            if (typeof window !== 'undefined' && typeof window.__tvUpdateUrlParams === 'function') {
+                window.__tvUpdateUrlParams();
+            }
+        } catch (_) {}
+    }
+
     getActiveAccountId() {
+        const accounts = this.getAccounts();
+        const pinnedId = this._getTabPinnedAccountId();
+        if (pinnedId && accounts.some(a => a && String(a.id) === String(pinnedId))) {
+            return pinnedId;
+        }
         return localStorage.getItem('tv_active_broker_id') || null;
     }
 
@@ -469,12 +510,15 @@ class FyersEngine {
         return copy;
     }
 
-    async setActiveAccount(accountId) {
+    async setActiveAccount(accountId, opts = {}) {
         const accounts = this.getAccounts();
         const acc = accounts.find(a => a.id === accountId);
         if (!acc) return false;
         
-        localStorage.setItem('tv_active_broker_id', accountId);
+        this._setTabPinnedAccountId(accountId);
+        if (!opts || !opts.tabOnly) {
+            localStorage.setItem('tv_active_broker_id', accountId);
+        }
         
         // Decrypt API Access Token for in-memory session
         let rawApi = acc.apiAccessToken || '';
@@ -578,7 +622,8 @@ class FyersEngine {
         this.autoEncryptAccounts().then(() => {
             const active = this.getActiveAccount();
             if (active) {
-                return this.setActiveAccount(active.id);
+                const hasUrlPin = Boolean(this._getTabPinnedAccountId());
+                return this.setActiveAccount(active.id, { tabOnly: hasUrlPin });
             }
         }).catch(() => {});
         
@@ -1046,6 +1091,9 @@ class FyersEngine {
         this.saveAccounts(remaining);
         
         const activeId = this.getActiveAccountId();
+        if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('tv_tab_active_fyers_account_id') === accountId) {
+            try { sessionStorage.removeItem('tv_tab_active_fyers_account_id'); } catch (_) {}
+        }
         if (activeId === accountId) {
             if (remaining.length > 0) {
                 this.setActiveAccount(remaining[0].id);

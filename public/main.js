@@ -236,12 +236,13 @@ const localSaveLoadAdapter = {
             const existing = new URLSearchParams(window.location.search);
             const sym = existing.get('symbol') || (window.tvWidget ? window.tvWidget.activeChart().symbol() : null);
             const intv = existing.get('interval') || (window.tvWidget ? window.tvWidget.activeChart().resolution() : null);
-            const accId = (window.MT5API && window.MT5API.activeAccountId)
-                || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
-                || existing.get('account_id');
+            const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
+            const accId = isIndian
+                ? ((window.FyersAPI?.getActiveAccountId?.()) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_fyers_account_id') : null))
+                : ((window.MT5API && window.MT5API.activeAccountId) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null) || existing.get('account_id'));
             if (sym) currentUrl.searchParams.set('symbol', sym);
             if (intv) currentUrl.searchParams.set('interval', intv);
-            if (accId) currentUrl.searchParams.set('account_id', String(accId));
+            if (accId && String(accId).trim()) currentUrl.searchParams.set('account_id', String(accId).trim());
             currentUrl.searchParams.set('layout', chartData.id);
             window.history.replaceState({}, '', currentUrl.toString());
             
@@ -360,8 +361,12 @@ function bootWidget() {
     let urlInterval = urlParams.get('interval');
     const urlLayoutId = urlParams.get('layout');
     const urlAccountId = urlParams.get('account_id');
-    if (urlAccountId && typeof sessionStorage !== 'undefined') {
-        try { sessionStorage.setItem('tv_tab_active_account_id', String(urlAccountId)); } catch (_) {}
+    if (urlAccountId && String(urlAccountId).trim() && typeof sessionStorage !== 'undefined') {
+        const trimAcc = String(urlAccountId).trim();
+        try {
+            if (trimAcc.startsWith('acc_')) sessionStorage.setItem('tv_tab_active_fyers_account_id', trimAcc);
+            else sessionStorage.setItem('tv_tab_active_account_id', trimAcc);
+        } catch (_) {}
     }
 
     // Handle any malformed legacy URL artifacts (e.g. "?v=5,symbol=...")
@@ -662,14 +667,18 @@ function bootWidget() {
             const res = activeChart.resolution();
             const existingParams = new URLSearchParams(window.location.search);
             const layout = existingParams.get('layout');
-            const activeAccId = (window.MT5API && window.MT5API.activeAccountId)
-                || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
-                || existingParams.get('account_id');
+            const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
+            const rawUrlAcc = existingParams.get('account_id');
+            const activeAccId = isIndian
+                ? ((window.FyersAPI?.getActiveAccountId?.()) || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_fyers_account_id') : null))
+                : ((window.MT5API && window.MT5API.activeAccountId)
+                    || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('tv_tab_active_account_id') : null)
+                    || (rawUrlAcc && !rawUrlAcc.startsWith('acc_') ? rawUrlAcc : null));
 
             if (sym) currentUrl.searchParams.set('symbol', sym);
             if (res) currentUrl.searchParams.set('interval', res);
             if (layout) currentUrl.searchParams.set('layout', layout);
-            if (activeAccId) currentUrl.searchParams.set('account_id', String(activeAccId));
+            if (activeAccId && String(activeAccId).trim()) currentUrl.searchParams.set('account_id', String(activeAccId).trim());
 
             window.history.replaceState({}, '', currentUrl.toString());
         };
@@ -1008,7 +1017,7 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm5', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm6', { immediate: true }),
             window.TVLazyLoadFeature('features/bar_replay.js?v=20261209rp2', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),

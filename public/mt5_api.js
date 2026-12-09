@@ -40,8 +40,9 @@
             try {
                 if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
                     const urlAcc = new URLSearchParams(window.location.search || '').get('account_id');
-                    if (urlAcc && String(urlAcc).trim()) {
-                        sessionStorage.setItem('tv_tab_active_account_id', String(urlAcc).trim());
+                    const trimUrlAcc = urlAcc ? String(urlAcc).trim() : '';
+                    if (trimUrlAcc && !trimUrlAcc.startsWith('acc_')) {
+                        sessionStorage.setItem('tv_tab_active_account_id', trimUrlAcc);
                     }
                 }
             } catch (_) {}
@@ -2916,11 +2917,12 @@
             try {
                 if (typeof window !== 'undefined') {
                     const urlAcc = new URLSearchParams(window.location.search || '').get('account_id');
-                    if (urlAcc && String(urlAcc).trim()) return String(urlAcc).trim();
+                    const trimUrl = urlAcc ? String(urlAcc).trim() : '';
+                    if (trimUrl && !trimUrl.startsWith('acc_')) return trimUrl;
                 }
                 if (typeof sessionStorage !== 'undefined') {
                     const sessAcc = sessionStorage.getItem('tv_tab_active_account_id');
-                    if (sessAcc && String(sessAcc).trim()) return String(sessAcc).trim();
+                    if (sessAcc && String(sessAcc).trim() && !String(sessAcc).trim().startsWith('acc_')) return String(sessAcc).trim();
                 }
             } catch (_) {}
             return null;
