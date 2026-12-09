@@ -874,14 +874,56 @@
             }
         }
 
-        setBrokerTabOrderForPaper(isTabPaper) {
+        setBrokerTabOrderForPaper(isTabPaper, chartBroker = null) {
+            const prefChartBroker = chartBroker || this.getChartBrokerId();
+            const mt5Tab = this.tabs.get('mt5');
+            const fyersTab = this.tabs.get('fyers');
             const paperTab = this.tabs.get('paper');
-            if (!paperTab) return;
-            const targetOrder = isTabPaper ? 5 : 30;
-            if (paperTab.order === targetOrder) return;
-            paperTab.order = targetOrder;
+            const wantPaper = isTabPaper ? 5 : 30;
+            const wantFyers = prefChartBroker === 'fyers' ? 10 : 20;
+            const wantMt5 = prefChartBroker === 'mt5' ? 10 : 20;
+            let changed = false;
+            if (paperTab && paperTab.order !== wantPaper) { paperTab.order = wantPaper; changed = true; }
+            if (fyersTab && fyersTab.order !== wantFyers) { fyersTab.order = wantFyers; changed = true; }
+            if (mt5Tab && mt5Tab.order !== wantMt5) { mt5Tab.order = wantMt5; changed = true; }
+            if (!changed) return;
             this.tabOrder.sort((a, b) => (this.tabs.get(a)?.order || 50) - (this.tabs.get(b)?.order || 50));
             this.renderTabs(true);
+        }
+
+        _getActiveChartSymbol() {
+            let sym = '';
+            try {
+                if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                    sym = window.tvWidget.activeChart().symbol() || '';
+                }
+            } catch (_) {}
+            if (!sym && window.TradeUIInstance && window.TradeUIInstance.currentSymbol) {
+                sym = window.TradeUIInstance.currentSymbol;
+            }
+            if (!sym && typeof window.location !== 'undefined' && window.location.search) {
+                try { sym = new URLSearchParams(window.location.search).get('symbol') || ''; } catch (_) {}
+            }
+            return String(sym || '').trim();
+        }
+
+        getChartBrokerId() {
+            const activeSym = this._getActiveChartSymbol();
+            const upper = activeSym.toUpperCase();
+            if (
+                upper.includes('NSE:') || upper.includes('BSE:') || upper.includes('MCX:') ||
+                upper.includes('NFO:') || upper.includes('BFO:') || upper.includes('CDS:') ||
+                upper.includes('NIFTY') || upper.includes('BANKNIFTY') || upper.includes('FINNIFTY') ||
+                upper.includes('SENSEX') || upper.includes('BANKEX') || upper.includes('INDIAVIX') ||
+                upper.includes('RELIANCE') || upper.includes('TCS') || upper.includes('INFY') ||
+                upper.endsWith('-EQ') || upper.endsWith('-INDEX')
+            ) {
+                return 'fyers';
+            }
+            if (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') {
+                return window.TradingEngine.getMarketType(activeSym) === 'indian' ? 'fyers' : 'mt5';
+            }
+            return 'mt5';
         }
 
         _getQuickJumpIconSvg(subId) {
@@ -1098,15 +1140,7 @@
         getPreferredBrokerTabId() {
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             if (isTabPaper) return 'paper';
-            const activeSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
-            const market = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
-                ? window.TradingEngine.getMarketType(activeSym)
-                : 'forex';
-            const pref = market === 'indian' ? 'fyers' : 'mt5';
-            const prefTab = this.tabs.get(pref);
-            if (prefTab && prefTab.visible) return pref;
-            const visible = this.getVisibleTabs();
-            return (visible[0] && visible[0].id) || pref;
+            return this.getChartBrokerId();
         }
 
         resolvePreferredTabId() {
@@ -1128,16 +1162,21 @@
 
         syncActiveTabForAvailability() {
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
-            const activeSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
-            const curMarket = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
-                ? window.TradingEngine.getMarketType(activeSym)
-                : 'forex';
-            if ((this._lastSyncedMarket && this._lastSyncedMarket !== curMarket) || (this._lastTabPaper !== undefined && this._lastTabPaper !== isTabPaper) || !this.isOpen) {
+            const chartBroker = this.getChartBrokerId();
+            this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
+            const chartTab = this.tabs.get(chartBroker);
+            if (chartTab && !chartTab.visible) {
+                chartTab.visible = true;
+                this.renderTabs(false);
+                this.updateWindowButtons();
+            }
+            const curPref = isTabPaper ? 'paper' : chartBroker;
+            const prefChanged = (this._lastPrefBrokerId !== undefined && this._lastPrefBrokerId !== curPref);
+            if (prefChanged || !this.isOpen) {
                 this.userSelectedTabId = null;
                 this._inspectingUnavailableTabId = null;
             }
-            this._lastSyncedMarket = curMarket;
-            this._lastTabPaper = isTabPaper;
+            this._lastPrefBrokerId = curPref;
             if (this._inspectingUnavailableTabId) {
                 if (this._inspectingUnavailableTabId === this.activeTabId && !this.isTabAvailable(this._inspectingUnavailableTabId)) {
                     return;
@@ -1182,7 +1221,13 @@
             }
             if (!forcedOpenStrategy) {
                 const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
-                this.setBrokerTabOrderForPaper(isTabPaper);
+                const chartBroker = this.getChartBrokerId();
+                const curPref = isTabPaper ? 'paper' : chartBroker;
+                this._lastPrefBrokerId = curPref;
+                this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
+                if (this.userSelectedTabId && ['mt5', 'fyers', 'paper'].includes(this.userSelectedTabId) && this.userSelectedTabId !== curPref) {
+                    this.userSelectedTabId = null;
+                }
                 this.activeTabId = this.resolvePreferredTabId();
             }
             if (this.isOpen) {
@@ -1542,7 +1587,7 @@
             const tab = this.tabs.get(targetId);
             if (!tab) return;
             if (!tab.visible) tab.visible = true;
-            if (opts && opts.userInitiated) {
+            if (!opts || opts.autoSync !== true) {
                 this.userSelectedTabId = targetId;
                 this._inspectingUnavailableTabId = this.isTabAvailable(targetId) ? null : targetId;
             }

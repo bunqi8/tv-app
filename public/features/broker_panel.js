@@ -1686,11 +1686,12 @@
                 }
             }
 
+            const chartBrokerId = (typeof dock.getChartBrokerId === 'function') ? dock.getChartBrokerId() : 'mt5';
             const mt5BadgeText = (totalPosAll > 0 && totalOrdAll > 0)
                 ? `${totalPosAll}P·${totalOrdAll}O`
                 : (totalPosAll > 0 ? String(totalPosAll) : (totalOrdAll > 0 ? `${totalOrdAll}O` : ''));
             const mt5HasAnyData = Boolean(mt5Online || totalPosAll > 0 || totalOrdAll > 0 || totalHistAll > 0);
-            const mt5Visible = Boolean(mt5HasAnyData || (dock.isOpen && dock.activeTabId === 'mt5'));
+            const mt5Visible = Boolean(chartBrokerId === 'mt5' || mt5HasAnyData || (dock.isOpen && dock.activeTabId === 'mt5'));
 
             if (mt5Online) {
                 const m = this.getMt5AccountMetrics(activeAcc);
@@ -1773,7 +1774,7 @@
             const fHoldCnt = Array.isArray(fyersSnap.holdings) ? fyersSnap.holdings.length : 0;
             const fTradeCnt = Array.isArray(fyersSnap.trades) ? fyersSnap.trades.length : 0;
             const fyersHasData = Boolean(fPosCnt > 0 || fOrdCnt > 0 || fTradeCnt > 0 || fHoldCnt > 0);
-            const fyersVisible = Boolean((fyersSnap.connected && fyersSnap.targetAccount) || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
+            const fyersVisible = Boolean(chartBrokerId === 'fyers' || (fyersSnap.connected && fyersSnap.targetAccount) || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
             if (fyersSnap.connected && fyersSnap.targetAccount) {
                 const fName = String(fyersSnap.targetAccount.fyId || fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.displayName || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
                 const fPnl = Number(fyersSnap.unrealizedPnl || 0);
@@ -1837,7 +1838,7 @@
             const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
             const paperVisible = Boolean(isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 1 || (dock.isOpen && dock.activeTabId === 'paper'));
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
-                dock.setBrokerTabOrderForPaper(isTabPaper);
+                dock.setBrokerTabOrderForPaper(isTabPaper, chartBrokerId);
             }
             const paperQuickJumps = [
                 { id: 'positions', label: 'Positions', count: paperSnap.positions.length, showWhenNonZero: true },

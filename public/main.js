@@ -909,7 +909,7 @@ const _tvAppBootOnLoad = function() {
         
         bootWidget();
         setTimeout(() => {
-            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk6', { immediate: true })
+            window.__tvBottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209fyers2', { immediate: true })
                 .catch(() => { window.__tvBottomDockFailed = true; });
         }, 0);
     };
@@ -1003,7 +1003,7 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm4'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
-        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209clk6', { immediate: true })
+        const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209fyers2', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
         wave2Promise.then(() => Promise.all([
@@ -1015,7 +1015,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261206prop7'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers1', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers1')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers2')),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {
