@@ -315,7 +315,7 @@
                     transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease;
                 }
                 @media (hover: hover) {
-                    .tv-dock-tab-btn:not(.is-selected-open):hover {
+                    .tv-dock-tab-btn:not(.is-selected-open):not(.is-selected-closed):hover {
                         background: var(--tv-dock-hover-bg, rgba(19, 23, 34, 0.05));
                         color: var(--tv-dock-text, #131722);
                     }
@@ -324,19 +324,29 @@
                     transform: scale(0.98);
                 }
                 .tv-dock-tab-btn.is-selected-closed {
-                    background: var(--tv-dock-selected-closed-bg, rgba(41, 98, 255, 0.08));
-                    color: var(--tv-dock-text, #131722);
-                    box-shadow: inset 0 -2px 0 var(--tv-dock-accent, #2962ff);
+                    background: var(--tv-dock-selected-closed-bg, #ffffff);
+                    color: var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff));
+                    border-color: var(--tv-dock-selected-closed-border, rgba(41, 98, 255, 0.48));
+                    box-shadow: inset 0 -2.5px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff)), 0 1px 4px var(--tv-dock-selected-closed-ring, rgba(41, 98, 255, 0.16));
+                }
+                .tv-dock-tab-btn.is-selected-closed.is-paper-active {
+                    --tv-dock-tab-accent: #7c3aed;
+                    background: var(--tv-dock-paper-closed-bg, rgba(124, 58, 237, 0.10));
+                    border-color: rgba(124, 58, 237, 0.52);
+                    box-shadow: inset 0 -2.5px 0 #7c3aed, 0 1px 4px rgba(124, 58, 237, 0.18);
                 }
                 .tv-dock-tab-btn.is-selected-open {
                     height: 32px;
                     margin: 4px 1px 0 1px;
                     border-radius: 7px 7px 0 0;
                     background: var(--tv-dock-panel-bg, #ffffff);
-                    color: var(--tv-dock-accent, #2962ff);
+                    color: var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff));
                     border-color: var(--tv-dock-border, #e0e3eb);
                     border-bottom-color: transparent;
-                    box-shadow: inset 0 2px 0 var(--tv-dock-accent, #2962ff);
+                    box-shadow: inset 0 2px 0 var(--tv-dock-tab-accent, var(--tv-dock-accent, #2962ff));
+                }
+                .tv-dock-tab-btn.is-selected-open.is-paper-active {
+                    --tv-dock-tab-accent: #7c3aed;
                 }
                 .tv-dock-tab-btn > *,
                 .tv-dock-qjump-btn > * {
@@ -751,7 +761,10 @@
             this.root.style.setProperty('--tv-dock-muted', theme.textMuted);
             this.root.style.setProperty('--tv-dock-border', theme.border);
             this.root.style.setProperty('--tv-dock-accent', theme.accent);
-            this.root.style.setProperty('--tv-dock-selected-closed-bg', theme.isDark ? 'rgba(41, 98, 255, 0.12)' : 'rgba(41, 98, 255, 0.08)');
+            this.root.style.setProperty('--tv-dock-selected-closed-bg', theme.isDark ? 'rgba(41, 98, 255, 0.22)' : '#ffffff');
+            this.root.style.setProperty('--tv-dock-selected-closed-border', theme.isDark ? 'rgba(41, 98, 255, 0.60)' : 'rgba(41, 98, 255, 0.48)');
+            this.root.style.setProperty('--tv-dock-selected-closed-ring', theme.isDark ? 'rgba(41, 98, 255, 0.26)' : 'rgba(41, 98, 255, 0.16)');
+            this.root.style.setProperty('--tv-dock-paper-closed-bg', theme.isDark ? 'rgba(124, 58, 237, 0.24)' : 'rgba(124, 58, 237, 0.10)');
             this.root.style.background = theme.panelBg;
             this.root.style.borderTop = `1px solid ${theme.border}`;
             this.root.style.color = theme.text;
@@ -1081,6 +1094,9 @@
 
         resolvePreferredTabId() {
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            if (!this.isOpen) {
+                return this.getPreferredBrokerTabId();
+            }
             if (isTabPaper) {
                 if (this.userSelectedTabId && this.isTabAvailable(this.userSelectedTabId)) {
                     return this.userSelectedTabId;
@@ -1094,15 +1110,17 @@
         }
 
         syncActiveTabForAvailability() {
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             const activeSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
             const curMarket = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
                 ? window.TradingEngine.getMarketType(activeSym)
                 : 'forex';
-            if (this._lastSyncedMarket && this._lastSyncedMarket !== curMarket) {
+            if ((this._lastSyncedMarket && this._lastSyncedMarket !== curMarket) || (this._lastTabPaper !== undefined && this._lastTabPaper !== isTabPaper) || !this.isOpen) {
                 this.userSelectedTabId = null;
                 this._inspectingUnavailableTabId = null;
             }
             this._lastSyncedMarket = curMarket;
+            this._lastTabPaper = isTabPaper;
             if (this._inspectingUnavailableTabId) {
                 if (this._inspectingUnavailableTabId === this.activeTabId && !this.isTabAvailable(this._inspectingUnavailableTabId)) {
                     return;
@@ -1311,9 +1329,11 @@
             if (this.isOpen && refs.groupEl && typeof refs.groupEl._tvCollapseHover === 'function') {
                 refs.groupEl._tvCollapseHover();
             }
+            const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             refs.btn.classList.toggle('active', isActive);
             refs.btn.classList.toggle('is-selected-open', Boolean(isActive && this.isOpen));
             refs.btn.classList.toggle('is-selected-closed', Boolean(isActive && !this.isOpen));
+            refs.btn.classList.toggle('is-paper-active', Boolean(isActive && id === 'paper' && isTabPaper));
             if (tab.liveTitle && refs.btn.title !== tab.liveTitle) {
                 refs.btn.title = tab.liveTitle;
             }
@@ -1388,7 +1408,8 @@
 
             if (tab.badge) {
                 if (refs.badgeEl.textContent !== tab.badge) refs.badgeEl.textContent = tab.badge;
-                refs.badgeEl.style.background = isActive ? theme.accent : (theme.isDark ? '#2a2e39' : '#131722');
+                const badgeAccent = (id === 'paper' && isTabPaper) ? '#7c3aed' : theme.accent;
+                refs.badgeEl.style.background = isActive ? badgeAccent : (theme.isDark ? '#2a2e39' : '#131722');
                 refs.badgeEl.style.color = '#ffffff';
                 refs.badgeEl.classList.toggle('has-other-active', Number(tab.otherActiveCount || 0) > 0);
                 refs.badgeEl.style.display = 'inline-block';
@@ -1511,6 +1532,12 @@
             recordUiDiag('dock', 'collapse', { reason, activeTab: this.activeTabId, wasOpen: this.isOpen });
             this.isOpen = false;
             this.isFullscreen = false;
+            this.userSelectedTabId = null;
+            this._inspectingUnavailableTabId = null;
+            const chartPrefId = this.getPreferredBrokerTabId();
+            if (chartPrefId && this.tabs.has(chartPrefId) && this.tabs.get(chartPrefId).visible) {
+                this.activeTabId = chartPrefId;
+            }
             if (this.root) this.root.classList.remove('dock-fullscreen');
             for (const [tid, slot] of this.slots.entries()) {
                 slot.classList.remove('active');
