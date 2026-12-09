@@ -3096,6 +3096,196 @@
                     }
                     return { total: sum.total, totalBreakdown: sum, perOrderMap };
                 },
+                calibrateCampaignsToOfficialCharges: (campaigns, historyChargesOpt = null) => {
+                    if (!Array.isArray(campaigns) || !campaigns.length) return campaigns;
+                    const chargesList = Array.isArray(historyChargesOpt) ? historyChargesOpt : (this.state.historyCharges || []);
+                    if (!chargesList.length) return campaigns;
+
+                    const offByDay = new Map();
+                    for (const ch of chargesList) {
+                        if (!ch) continue;
+                        const dk = normalizeIstDayStr(ch.dateStr || ch.date || ch.time || '');
+                        if (dk) offByDay.set(dk, ch);
+                    }
+                    if (!offByDay.size) return campaigns;
+
+                    const allocateCents = (targetCents, weightsList) => {
+                        const n = (weightsList && weightsList[0] && weightsList[0].length) || 0;
+                        const out = new Array(n).fill(0);
+                        if (!n || targetCents === 0) return out;
+                        const sign = targetCents < 0 ? -1 : 1;
+                        const absTarget = Math.abs(Math.round(targetCents));
+                        let wArr = [];
+                        for (let pass = 0; pass < weightsList.length; pass++) {
+                            const cand = weightsList[pass];
+                            let s = 0;
+                            const clean = cand.map((v) => { const x = Math.max(0, Number(v) || 0); s += x; return x; });
+                            if (s > 0) { wArr = clean; break; }
+                        }
+                        if (!wArr.length) wArr = new Array(n).fill(1);
+                        const sumW = wArr.reduce((a, b) => a + b, 0) || n;
+                        const rem = [];
+                        let used = 0;
+                        for (let i = 0; i < n; i++) {
+                            const exact = (absTarget * wArr[i]) / sumW;
+                            const fl = Math.floor(exact);
+                            out[i] = fl;
+                            used += fl;
+                            rem.push({ i, r: exact - fl });
+                        }
+                        rem.sort((a, b) => (b.r - a.r) || (a.i - b.i));
+                        let left = absTarget - used;
+                        for (let k = 0; k < rem.length && left > 0; k++, left--) out[rem[k].i] += 1;
+                        if (sign < 0) for (let i = 0; i < n; i++) out[i] = -out[i];
+                        return out;
+                    };
+
+                    const toCents = (v) => Math.round((Number(v) || 0) * 100);
+                    const slotsByDay = new Map();
+                    const slotsByCampaign = new Map();
+
+                    for (let cIdx = 0; cIdx < campaigns.length; cIdx++) {
+                        const c = campaigns[cIdx];
+                        if (!c || c.isOpenInventory || c.isPriorWindowExit || c.gross_profit == null || !Array.isArray(c.legs) || !c.legs.length) continue;
+                        const ordMap = new Map();
+                        for (const lg of c.legs) {
+                            const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${ordMap.size}`);
+                            let slot = ordMap.get(oid);
+                            if (!slot) {
+                                const dk = normalizeIstDayStr(lg.time || lg.updatedAtMs || 0);
+                                slot = {
+                                    cIdx,
+                                    oid,
+                                    dayKey: dk,
+                                    side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(),
+                                    buyTurn: 0,
+                                    sellTurn: 0,
+                                    turn: 0,
+                                    isZeroExp: (/^[A-Z]{2}\d{5,}0{4,}$/i.test(oid) || /^EXP_/i.test(oid)) && Number(lg.tradePrice || lg.price || lg.close_price || 0) === 0,
+                                    brk: lg._orderChargeBrk ? { ...lg._orderChargeBrk } : null,
+                                    legs: []
+                                };
+                                ordMap.set(oid, slot);
+                            }
+                            const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                            const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
+                            const tv = Number(lg.tradeValue || 0) || (q * p);
+                            slot.turn += tv;
+                            if (slot.side === 'BUY') slot.buyTurn += tv;
+                            else slot.sellTurn += tv;
+                            slot.legs.push({ lg, tv });
+                        }
+                        const cSlots = Array.from(ordMap.values());
+                        slotsByCampaign.set(cIdx, cSlots);
+                        for (const slot of cSlots) {
+                            if (!slot.dayKey || slot.isZeroExp || !offByDay.has(slot.dayKey)) continue;
+                            let arr = slotsByDay.get(slot.dayKey);
+                            if (!arr) { arr = []; slotsByDay.set(slot.dayKey, arr); }
+                            arr.push(slot);
+                        }
+                    }
+
+                    if (!slotsByDay.size) return campaigns;
+
+                    const touchedCampaigns = new Set();
+                    for (const [dk, slots] of slotsByDay.entries()) {
+                        const off = offByDay.get(dk);
+                        if (!off || !slots.length) continue;
+                        const activeSlots = slots.filter((s) => s.turn > 0);
+                        if (!activeSlots.length) continue;
+
+                        const brokC = toCents(off.brokerage);
+                        const txnC = toCents(off.transactionCharges ?? off.transaction);
+                        const sttC = toCents(off.stt);
+                        const stampC = toCents(off.stamp);
+                        const sebiC = toCents(off.sebi);
+                        const ipftC = toCents(off.ipft);
+                        let gstC = toCents(off.gst);
+                        const offTotC = toCents(off.total);
+                        const partsSum = brokC + txnC + sttC + stampC + sebiC + ipftC + gstC;
+                        if (offTotC !== partsSum) gstC += (offTotC - partsSum);
+
+                        const nonzeroTurn = activeSlots.map((s) => s.turn);
+                        const sellTurnW = activeSlots.map((s) => s.sellTurn);
+                        const buyTurnW = activeSlots.map((s) => s.buyTurn);
+                        const brokAlloc = allocateCents(brokC, [activeSlots.map((s) => Number(s.brk && s.brk.brokerage || 0)), nonzeroTurn]);
+                        const txnAlloc = allocateCents(txnC, [activeSlots.map((s) => Number(s.brk && s.brk.transaction || 0)), nonzeroTurn]);
+                        const sttAlloc = allocateCents(sttC, [activeSlots.map((s) => Number(s.brk && s.brk.stt || 0)), sellTurnW, nonzeroTurn]);
+                        const stampAlloc = allocateCents(stampC, [activeSlots.map((s) => Number(s.brk && s.brk.stamp || 0)), buyTurnW, nonzeroTurn]);
+                        const sebiAlloc = allocateCents(sebiC, [activeSlots.map((s) => Number(s.brk && s.brk.sebi || 0)), nonzeroTurn]);
+                        const ipftAlloc = allocateCents(ipftC, [activeSlots.map((s) => Number(s.brk && s.brk.ipft || 0)), nonzeroTurn]);
+                        const gstW = activeSlots.map((s, i) => Number(s.brk && s.brk.gst || 0));
+                        const gstFallback = activeSlots.map((_, i) => brokAlloc[i] + txnAlloc[i] + sebiAlloc[i] + ipftAlloc[i]);
+                        const gstAlloc = allocateCents(gstC, [gstW, gstFallback, nonzeroTurn]);
+
+                        for (let i = 0; i < activeSlots.length; i++) {
+                            const sl = activeSlots[i];
+                            const totC = brokAlloc[i] + txnAlloc[i] + sttAlloc[i] + stampAlloc[i] + sebiAlloc[i] + ipftAlloc[i] + gstAlloc[i];
+                            const newBrk = {
+                                ...(sl.brk || {}),
+                                turnover: sl.brk ? sl.brk.turnover : Math.round(sl.turn * 100) / 100,
+                                buyTurnover: sl.brk ? sl.brk.buyTurnover : Math.round(sl.buyTurn * 100) / 100,
+                                sellTurnover: sl.brk ? sl.brk.sellTurnover : Math.round(sl.sellTurn * 100) / 100,
+                                brokerage: brokAlloc[i] / 100,
+                                transaction: txnAlloc[i] / 100,
+                                stt: sttAlloc[i] / 100,
+                                stamp: stampAlloc[i] / 100,
+                                sebi: sebiAlloc[i] / 100,
+                                ipft: ipftAlloc[i] / 100,
+                                gst: gstAlloc[i] / 100,
+                                total: totC / 100,
+                                calibratedOfficial: true
+                            };
+                            sl.brk = newBrk;
+                            const fillCents = allocateCents(totC, [sl.legs.map((x) => x.tv), sl.legs.map(() => 1)]);
+                            for (let fIdx = 0; fIdx < sl.legs.length; fIdx++) {
+                                const fl = sl.legs[fIdx].lg;
+                                fl._estCharge = fillCents[fIdx] / 100;
+                                fl._orderChargeBrk = newBrk;
+                            }
+                            touchedCampaigns.add(sl.cIdx);
+                        }
+                    }
+
+                    for (const cIdx of touchedCampaigns) {
+                        const c = campaigns[cIdx];
+                        const cSlots = slotsByCampaign.get(cIdx) || [];
+                        let brokC = 0, txnC = 0, sttC = 0, stampC = 0, sebiC = 0, ipftC = 0, gstC = 0, turnC = 0, bTurnC = 0, sTurnC = 0;
+                        for (const sl of cSlots) {
+                            const b = sl.brk;
+                            if (!b) continue;
+                            brokC += toCents(b.brokerage);
+                            txnC += toCents(b.transaction);
+                            sttC += toCents(b.stt);
+                            stampC += toCents(b.stamp);
+                            sebiC += toCents(b.sebi);
+                            ipftC += toCents(b.ipft);
+                            gstC += toCents(b.gst);
+                            turnC += toCents(b.turnover);
+                            bTurnC += toCents(b.buyTurnover);
+                            sTurnC += toCents(b.sellTurnover);
+                        }
+                        const totC = brokC + txnC + sttC + stampC + sebiC + ipftC + gstC;
+                        c.chargesBreakdown = {
+                            ...(c.chargesBreakdown || {}),
+                            turnover: turnC / 100,
+                            buyTurnover: bTurnC / 100,
+                            sellTurnover: sTurnC / 100,
+                            brokerage: brokC / 100,
+                            transaction: txnC / 100,
+                            stt: sttC / 100,
+                            stamp: stampC / 100,
+                            sebi: sebiC / 100,
+                            ipft: ipftC / 100,
+                            gst: gstC / 100,
+                            total: totC / 100,
+                            calibratedOfficial: true
+                        };
+                        c.commission = -(totC / 100);
+                        c.profit = Math.round(toCents(c.gross_profit || 0) - totC) / 100;
+                    }
+                    return campaigns;
+                },
                 estimateTradeCharges: (item) => {
                     if (!item) return null;
                     const plan = this.rateLimiter.getPlan();

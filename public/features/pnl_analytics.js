@@ -345,7 +345,9 @@
             const isExpiryZero = isSynth && avgPx === 0;
             const zeroBrokerage = isSynth && avgPx > 0;
             let brk = null;
-            if (hasCalc) {
+            if (g.ref && g.ref._orderChargeBrk && g.ref._orderChargeBrk.calibratedOfficial) {
+                brk = { ...g.ref._orderChargeBrk };
+            } else if (hasCalc) {
                 const fullTurn = isExpiryZero ? 0 : (ordW < 0.9999 ? (g.val / ordW) : g.val);
                 const rawBrk = window.FyersAPI.calculateBrokerage({
                     symbol: item.symbol || g.ref.symbol || '',

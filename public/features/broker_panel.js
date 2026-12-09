@@ -3298,11 +3298,15 @@
                 const estimateCampaignCharges = (window.FyersAPI && typeof window.FyersAPI.estimateCampaignCharges === 'function')
                     ? (c) => window.FyersAPI.estimateCampaignCharges(c)
                     : null;
-                return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
+                const list = paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
                     mode: 'zero_to_zero',
                     reversalMode: this.reversalMode || 'keep_flip',
                     estimateCampaignCharges
                 });
+                if (window.FyersAPI && typeof window.FyersAPI.calibrateCampaignsToOfficialCharges === 'function') {
+                    window.FyersAPI.calibrateCampaignsToOfficialCharges(list, snap.historyCharges);
+                }
+                return list;
             }
             const estimateCharges = null;
             return paMod.buildPairedTradeHistory(snap.history, snap.positions || [], {
