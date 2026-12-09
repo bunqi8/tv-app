@@ -571,7 +571,7 @@
             const cat = category === 'data' ? 'data' : 'tx';
             const n = (this.consecutive429[cat] || 0) + 1;
             this.consecutive429[cat] = n;
-            const expMs = Math.min(120000, 15000 * Math.pow(2, Math.min(3, n - 1)));
+            const expMs = Math.min(60000, 15000 * Math.pow(2, Math.min(2, n - 1)));
             const waitMs = Math.max(expMs, Number(headerRetryMs || 0));
             this.backoffUntil[cat] = Date.now() + waitMs;
             this.backoffReason[cat] = reason || 'rate_limit';
@@ -583,16 +583,28 @@
             const n = (this.consecutive5xx[cat] || 0) + 1;
             this.consecutive5xx[cat] = n;
             if (n >= 2) {
-                const waitMs = this.triggerBackoff(cat, 0, 'server_limit');
+                const waitMs = 15000;
+                this.backoffUntil[cat] = Date.now() + waitMs;
+                this.backoffReason[cat] = 'server_limit';
                 return { triggerCooldown: true, waitMs, count: n };
             }
             return { triggerCooldown: false, waitMs: 850, count: n };
+        }
+
+        clear5xx(category = 'tx') {
+            const cat = category === 'data' ? 'data' : 'tx';
+            this.consecutive5xx[cat] = 0;
+            if (this.backoffReason[cat] === 'server_limit') {
+                this.backoffUntil[cat] = 0;
+                this.backoffReason[cat] = '';
+            }
         }
 
         clear429(category = 'tx') {
             const cat = category === 'data' ? 'data' : 'tx';
             this.consecutive429[cat] = 0;
             this.consecutive5xx[cat] = 0;
+            this.backoffUntil[cat] = 0;
             this.backoffReason[cat] = '';
         }
 
@@ -1637,12 +1649,14 @@
 
             const gate = this.rateLimiter.canAcquire(category);
             if (!gate.allowed) {
+                const isSrvLimit = gate.reason === 'backoff' && this.rateLimiter.backoffReason[category === 'data' ? 'data' : 'tx'] === 'server_limit';
                 return {
                     s: 'error',
-                    code: -429,
-                    rateLimited: true,
+                    code: isSrvLimit ? 503 : -429,
+                    serverError: isSrvLimit,
+                    rateLimited: !isSrvLimit,
                     retryAfterMs: gate.retryAfterMs,
-                    message: `Rate limit protection (${gate.reason}) — retry in ${Math.ceil(gate.retryAfterMs / 1000)}s`
+                    message: `${isSrvLimit ? 'Server limit cooldown' : `Rate limit protection (${gate.reason})`} — retry in ${Math.ceil(gate.retryAfterMs / 1000)}s`
                 };
             }
 
@@ -1668,10 +1682,13 @@
                     const statusNum = Number((res && res.status) || (data && data.code) || 500);
                     const s5 = this.rateLimiter.record5xx(category);
                     if (s5.triggerCooldown) {
-                        this.state.lastError = `Server limit / busy (${statusNum}). Paused ${Math.ceil(s5.waitMs / 1000)}s.`;
-                        return { s: 'error', code: statusNum, serverError: true, rateLimited: true, retryAfterMs: s5.waitMs, message: this.state.lastError };
+                        this.state.lastError = `Server limit / busy (HTTP ${statusNum}). Cooldown ${Math.ceil(s5.waitMs / 1000)}s.`;
+                        return { s: 'error', code: statusNum, __httpStatus: statusNum, serverError: true, rateLimited: false, retryAfterMs: s5.waitMs, message: this.state.lastError };
                     }
-                    return { res, data: data || { s: 'error', code: statusNum, serverError: true, message: `Server busy (${statusNum})` } };
+                    const payload5xx = (data && typeof data === 'object')
+                        ? { ...data, __httpStatus: statusNum, serverError: true, retryAfterMs: s5.waitMs }
+                        : { s: 'error', code: statusNum, __httpStatus: statusNum, serverError: true, retryAfterMs: s5.waitMs, message: `Server busy (HTTP ${statusNum})` };
+                    return { res, data: payload5xx };
                 }
 
                 if (res && res.ok) {
@@ -2403,7 +2420,12 @@
                 const shouldRunEp = (win, ep) => {
                     if (opts.forceFull) return true;
                     const cell = this._getManifestCell(win.fyKey, ep);
-                    if (!cell || cell.status !== 'verified') return true;
+                    if (!cell || cell.status !== 'verified') {
+                        if (cell && cell.status === 'failed' && !opts.force && !opts.forceRetryFailed && cell.lastAttemptAt && (Date.now() - Number(cell.lastAttemptAt)) < 15 * 60 * 1000) {
+                            return false;
+                        }
+                        return true;
+                    }
                     if (opts.onlyFailed) return false;
                     // Locked past closed FY already verified HTTP 200 across all pages -> 0 API calls
                     if (!win.always && isClosedFySettledIst(win.fyKey, todayIst)) return false;
@@ -2682,7 +2704,7 @@
             }
         }
 
-        async _callHistoryWithRetry(fn, params, accountKey, maxTransientRetries = 6) {
+        async _callHistoryWithRetry(fn, params, accountKey, maxTransientRetries = 3) {
             let errAttempt = 0;
             let rlWaits = 0;
             while (true) {
@@ -2701,21 +2723,25 @@
                 }
                 if (res && res.rateLimited) {
                     rlWaits++;
-                    if (rlWaits > 20) return res;
-                    const waitMs = Math.min(125000, Math.max(1200, Number(res.retryAfterMs || 2000) + 200));
-                    const ok = await this._waitWithCountdown(waitMs, accountKey, res.serverError ? 'Server limit cooldown' : 'Rate limit (429) cooldown', params && params.respectUserPause !== false);
+                    if (rlWaits > 4) return res;
+                    const waitMs = Math.min(65000, Math.max(1200, Number(res.retryAfterMs || 2000) + 200));
+                    const ok = await this._waitWithCountdown(waitMs, accountKey, 'Rate limit (429) cooldown', params && params.respectUserPause !== false);
                     if (!ok) return { s: 'error', aborted: true, message: 'Sync paused or account changed' };
                     continue;
                 }
-                if (errAttempt >= maxTransientRetries) {
-                    return res || { s: 'error', code: -1, message: 'History API failed after retries' };
+                const is5xx = code >= 500 || (res && res.serverError);
+                const limitRetries = is5xx ? Math.min(maxTransientRetries, 2) : maxTransientRetries;
+                if (errAttempt >= limitRetries) {
+                    if (is5xx && this.rateLimiter && typeof this.rateLimiter.clear5xx === 'function') {
+                        this.rateLimiter.clear5xx('tx');
+                    }
+                    return res || { s: 'error', code: code || -1, message: 'History API failed after retries' };
                 }
                 errAttempt++;
-                const is5xx = code >= 500 || (res && res.serverError);
                 const backoffMs = is5xx
-                    ? Math.min(30000, Number((res && res.retryAfterMs) || 850) * Math.pow(2, errAttempt - 1))
-                    : Math.min(10000, 750 * Math.pow(2, errAttempt - 1));
-                const ok = await this._waitWithCountdown(backoffMs, accountKey, is5xx ? 'Server busy — retrying' : 'Retrying request', params && params.respectUserPause !== false);
+                    ? Math.min(15000, Math.max(850, Number((res && res.retryAfterMs) || 850)))
+                    : Math.min(8000, 750 * Math.pow(2, errAttempt - 1));
+                const ok = await this._waitWithCountdown(backoffMs, accountKey, is5xx ? 'Server limit cooldown' : 'Retrying request', params && params.respectUserPause !== false);
                 if (!ok) return { s: 'error', aborted: true, message: 'Sync paused or account changed' };
             }
         }
@@ -2862,18 +2888,26 @@
             const curHealth = this._computeSyncHealth();
             const hasFailedOrPartial = Boolean(curHealth.failedCount > 0 || curHealth.partialCount > 0);
             const isAlreadyFull = Boolean(sm.fullHistoryComplete && sm.fyKey === fyNow && !opts.forceFull);
+            const hasRecentFailOnly = (() => {
+                const issues = (curHealth && curHealth.issues) || [];
+                const nowMs = Date.now();
+                return issues.length > 0 && issues.every((it) => {
+                    const c = this._getManifestCell(it.fyKey, it.endpoint);
+                    return c && c.status === 'failed' && c.lastAttemptAt && (nowMs - Number(c.lastAttemptAt)) < 15 * 60 * 1000;
+                });
+            })();
             const curIncDone = Boolean(
                 isAlreadyFull &&
-                !hasFailedOrPartial &&
+                (!hasFailedOrPartial || hasRecentFailOnly) &&
                 sm.lastIncrementalDate === todayIst &&
                 sm.historySyncedAt &&
                 (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS
             );
 
             if (!opts.force && !opts.onlyFailed && curIncDone) {
-                const needRep = Boolean(opts.includeReports !== false && (!sm.reportsSyncedAt || !sm.reportsAllComplete || hasFailedOrPartial));
+                const needRep = Boolean(opts.includeReports !== false && (!sm.reportsSyncedAt || (!sm.reportsAllComplete && !hasRecentFailOnly)));
                 if (needRep && !this._historySyncUserPaused) {
-                    this.syncOfficialReports({ includeBackfill: true, onlyFailed: hasFailedOrPartial, respectUserPause: true }).catch(() => {});
+                    this.syncOfficialReports({ includeBackfill: true, onlyFailed: hasFailedOrPartial, forceRetryFailed: Boolean(opts.forceRetryFailed), respectUserPause: true }).catch(() => {});
                 }
                 return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders, syncHealth: curHealth };
             }
@@ -2951,6 +2985,7 @@
                                 force: Boolean(opts.force && curOk),
                                 forceFull: Boolean(opts.forceFull),
                                 onlyFailed: Boolean(!opts.force && (postHealth.failedCount > 0 || postHealth.partialCount > 0)),
+                                forceRetryFailed: Boolean(opts.forceRetryFailed),
                                 includeBackfill: true,
                                 respectUserPause: true,
                                 progressBasePct: 52,
@@ -3101,6 +3136,7 @@
                             force: Boolean(opts.forceFull),
                             forceFull: Boolean(opts.forceFull),
                             onlyFailed: Boolean(opts.onlyFailed),
+                            forceRetryFailed: Boolean(opts.forceRetryFailed),
                             includeBackfill: opts.includeBackfill !== false,
                             respectUserPause: !opts.onlyFailed && opts.respectUserPause !== false,
                             progressBasePct: 66,
@@ -3139,10 +3175,14 @@
 
         async retryMissingSync() {
             this._historySyncUserPaused = false;
+            if (this.rateLimiter && typeof this.rateLimiter.clear5xx === 'function') {
+                this.rateLimiter.clear5xx('tx');
+            }
             return await this.syncAllHistoricalReports({
                 force: false,
                 forceFull: false,
                 onlyFailed: true,
+                forceRetryFailed: true,
                 includeBackfill: true,
                 includeReports: true,
                 respectUserPause: false

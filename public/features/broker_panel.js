@@ -196,6 +196,7 @@
             this._inspectQuoteInFlight = false;
             this.mobileDetailsOpen = false;
             this.mobileSubtabsOpen = false;
+            this.fyersSyncMatrixOnlyErrors = false;
             this.expandedMobileRows = new Set();
             this._selectInteractingUntil = 0;
             this.tableRowLimits = new Map();
@@ -678,6 +679,51 @@
                 }
                 .tv-bp-hist-row:hover td {
                     background: rgba(41, 98, 255, 0.06);
+                }
+                .tv-bp-fy-sync-scroll {
+                    width: 100%;
+                    max-width: 100%;
+                    max-height: clamp(120px, 34vh, 230px);
+                    overflow: auto;
+                    overscroll-behavior: contain;
+                    -webkit-overflow-scrolling: touch;
+                    box-sizing: border-box;
+                }
+                #tv-bottom-dock.dock-fullscreen .tv-bp-fy-sync-scroll {
+                    max-height: min(44vh, 360px);
+                }
+                .tv-bp-fy-sync-scroll table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    font-size: 10.5px;
+                    white-space: nowrap;
+                }
+                .tv-bp-fy-sync-scroll thead th {
+                    position: sticky;
+                    top: 0;
+                    z-index: 2;
+                }
+                .tv-bp-fy-sync-err-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 3px;
+                    padding: 6px 8px;
+                    font-size: 10.5px;
+                    line-height: 1.35;
+                }
+                .tv-bp-fy-sync-err-item {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 6px;
+                    flex-wrap: wrap;
+                }
+                @media (max-width: 720px) {
+                    .tv-bp-fy-sync-banner {
+                        padding: 6px 10px !important;
+                    }
+                    .tv-bp-fy-sync-scroll {
+                        max-height: min(38vh, 240px);
+                    }
                 }
                 .tv-bp-body {
                     flex: 1 1 0%;
@@ -1254,7 +1300,52 @@
                         height: 26px;
                         font-size: 13.5px;
                     }
-                    .tv-bp-body {
+                    .tv-bp-fy-sync-scroll {
+                    width: 100%;
+                    max-width: 100%;
+                    max-height: clamp(120px, 34vh, 230px);
+                    overflow: auto;
+                    overscroll-behavior: contain;
+                    -webkit-overflow-scrolling: touch;
+                    box-sizing: border-box;
+                }
+                #tv-bottom-dock.dock-fullscreen .tv-bp-fy-sync-scroll {
+                    max-height: min(44vh, 360px);
+                }
+                .tv-bp-fy-sync-scroll table {
+                    width: 100%;
+                    border-collapse: collapse;
+                    font-size: 10.5px;
+                    white-space: nowrap;
+                }
+                .tv-bp-fy-sync-scroll thead th {
+                    position: sticky;
+                    top: 0;
+                    z-index: 2;
+                }
+                .tv-bp-fy-sync-err-list {
+                    display: flex;
+                    flex-direction: column;
+                    gap: 3px;
+                    padding: 6px 8px;
+                    font-size: 10.5px;
+                    line-height: 1.35;
+                }
+                .tv-bp-fy-sync-err-item {
+                    display: flex;
+                    align-items: baseline;
+                    gap: 6px;
+                    flex-wrap: wrap;
+                }
+                @media (max-width: 720px) {
+                    .tv-bp-fy-sync-banner {
+                        padding: 6px 10px !important;
+                    }
+                    .tv-bp-fy-sync-scroll {
+                        max-height: min(38vh, 240px);
+                    }
+                }
+                .tv-bp-body {
                         -webkit-overflow-scrolling: touch;
                     }
                     .tv-bp-table:not(.tv-bp-mob-cards):not(.tv-bp-ledger-table) thead th {
@@ -2858,7 +2949,7 @@
             const shMeta = snap.historyMeta && snap.historyMeta.syncHealth;
             const shSig = shMeta ? `${shMeta.verifiedCount}:${shMeta.failedCount}:${shMeta.partialCount}:${shMeta.pendingCount}:${shMeta.allVerified ? 1 : 0}` : '';
             const fyersSig = brokerKey === 'fyers'
-                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${this.fyersSyncMatrixOpen ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                ? `FY:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
@@ -2987,6 +3078,9 @@
             const theme = this.getTheme();
             const bodyEl = slot.querySelector('.tv-bp-body');
             const prevScrollTop = bodyEl ? bodyEl.scrollTop : 0;
+            const prevMatrixScrollEl = slot.querySelector('.tv-bp-fy-sync-scroll');
+            const prevMatrixTop = prevMatrixScrollEl ? prevMatrixScrollEl.scrollTop : Number(slot._tvMatrixScrollTop || 0);
+            const prevMatrixLeft = prevMatrixScrollEl ? prevMatrixScrollEl.scrollLeft : Number(slot._tvMatrixScrollLeft || 0);
             const prevSubTabsEl = slot.querySelector('.tv-bp-subtabs');
             const prevSubTabsScrollLeft = prevSubTabsEl ? prevSubTabsEl.scrollLeft : Number(slot._tvSubTabsScrollLeft || 0);
 
@@ -3031,6 +3125,15 @@
             slot._liveElMap = liveMap;
 
             const wrapEl = slot.querySelector('.tv-bp-wrap');
+            const newMatrixScroll = slot.querySelector('.tv-bp-fy-sync-scroll');
+            if (newMatrixScroll) {
+                if (prevMatrixTop > 0) newMatrixScroll.scrollTop = prevMatrixTop;
+                if (prevMatrixLeft > 0) newMatrixScroll.scrollLeft = prevMatrixLeft;
+                newMatrixScroll.addEventListener('scroll', () => {
+                    slot._tvMatrixScrollTop = newMatrixScroll.scrollTop;
+                    slot._tvMatrixScrollLeft = newMatrixScroll.scrollLeft;
+                }, { passive: true });
+            }
             const newBody = slot.querySelector('.tv-bp-body');
             if (newBody && prevScrollTop > 0) newBody.scrollTop = prevScrollTop;
             if (keepCollapsed && newBody && (newBody.scrollHeight - newBody.clientHeight) <= 24) {
@@ -4104,6 +4207,12 @@
             const pct = Math.max(2, Math.min(100, Math.round(Number(ss.pct || (hm.loading || hm.reportsLoading ? 8 : 0)))));
             const lbl = hm.syncProgress || ss.label || (hm.reportsLoading ? 'Syncing P&L & Ledger…' : (hm.loading ? 'Syncing FYERS history…' : ''));
             const barCol = isPaused ? '#f59e0b' : theme.accent;
+            const pausedFlag = ss.userPaused ? '1' : '0';
+            const busyFlag = (hm.loading || hm.reportsLoading) ? '1' : '0';
+            const matrixSig = showMatrix
+                ? `${sh.verifiedCount}:${sh.failedCount}:${sh.partialCount}:${sh.pendingCount}:${sh.totalCells}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${busyFlag}`
+                : '0';
+            const bannerMode = `${show ? 1 : 0}:${showActive ? 1 : 0}:${pausedFlag}:${showIssues ? 1 : 0}:${matrixSig}`;
             const actBtn = ss.userPaused
                 ? `<button type="button" class="tv-bp-btn tv-bp-fy-sync-resume" style="height:20px;min-block-size:20px;padding:0 8px;font-size:10px;background:${theme.accent};color:#fff;">▶ Resume</button>`
                 : `<button type="button" class="tv-bp-btn tv-bp-fy-sync-pause" style="height:20px;min-block-size:20px;padding:0 8px;font-size:10px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">⏸ Pause</button>`;
@@ -4133,34 +4242,60 @@
                         return `<span class="tv-bp-pill" style="background:rgba(8,153,129,0.12);color:#089981;font-size:10px;font-weight:700;" title="${escHtml(label)} verified HTTP ${c.httpStatus || 200}${tsStr ? ` @ ${tsStr} IST` : ''}">${BP_SVG.check} 200 · ${Number(c.rowCount || 0)}</span>`;
                     }
                     if (c.status === 'failed' || c.status === 'partial' || c.status === 'truncated') {
-                        return `<span class="tv-bp-pill" style="background:rgba(242,54,69,0.14);color:#f23645;font-size:10px;font-weight:700;" title="${escHtml(c.error || c.status)}">${BP_SVG.warn} ${c.status === 'truncated' ? 'Trunc' : (c.httpStatus ? `HTTP ${c.httpStatus}` : 'Err')}</span>`;
+                        const badgeTxt = c.status === 'truncated' ? 'Trunc' : (c.httpStatus ? `HTTP ${c.httpStatus}` : 'Err');
+                        return `<span class="tv-bp-pill" style="background:rgba(242,54,69,0.14);color:#f23645;font-size:10px;font-weight:700;" title="${escHtml(c.error || c.status)}">${BP_SVG.warn} ${badgeTxt}</span>`;
                     }
                     return `<span style="color:${theme.muted};font-size:10px;">Pending</span>`;
                 };
+                const isRowIssue = (r) => ['trades', 'orders', 'realised', 'charges', 'ledger'].some((ep) => {
+                    const st = r && r[ep] && r[ep].status;
+                    return st === 'failed' || st === 'partial' || st === 'truncated';
+                });
+                const errRows = sh.fys.filter(isRowIssue);
+                const onlyErr = Boolean(this.fyersSyncMatrixOnlyErrors && errRows.length > 0);
+                const visibleFys = onlyErr ? errRows : sh.fys;
+                const epLabel = { trades: 'Trades', orders: 'Orders', realised: 'Realised P&L', charges: 'Charges', ledger: 'Ledger' };
+                const errListHtml = issues.length > 0 ? `
+                    <div class="tv-bp-fy-sync-err-list" style="border-bottom:1px solid ${theme.border};background:rgba(242,54,69,0.06);">
+                        ${issues.map((it) => `
+                            <div class="tv-bp-fy-sync-err-item">
+                                <span style="font-weight:700;color:#f23645;flex-shrink:0;">${escHtml(it.fyKey)} · ${escHtml(epLabel[it.endpoint] || it.endpoint)}${it.httpStatus ? ` (HTTP ${it.httpStatus})` : ''}</span>
+                                <span style="color:${theme.text};word-break:break-word;">— ${escHtml(it.error || it.status || 'Failed')}</span>
+                            </div>
+                        `).join('')}
+                    </div>
+                ` : '';
                 return `
-                    <div class="tv-bp-fy-sync-matrix" style="margin-top:4px;padding-top:6px;border-top:1px solid ${theme.border};display:flex;flex-direction:column;gap:6px;">
+                    <div class="tv-bp-fy-sync-matrix" style="margin-top:4px;padding-top:6px;border-top:1px solid ${theme.border};display:flex;flex-direction:column;gap:6px;min-width:0;">
                         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
                             <span style="font-size:11px;font-weight:700;color:${theme.text};">FYERS Cache &amp; HTTP 200 Verification Ledger (${Number(sh.verifiedCount || 0)}/${Number(sh.totalCells || 0)} cells verified)</span>
-                            <span style="display:inline-flex;align-items:center;gap:5px;">
+                            <span style="display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">
+                                ${errRows.length > 0 ? `
+                                    <span class="tv-bp-seg" style="border:1px solid ${theme.border};background:${theme.bg};">
+                                        <button type="button" class="tv-bp-btn tv-bp-fy-matrix-filter" data-fy-filter="all" style="height:20px!important;min-block-size:20px!important;font-size:10px;${!onlyErr ? `background:${theme.text};color:${theme.bg};` : `background:transparent;color:${theme.text};`}">All (${sh.fys.length})</button>
+                                        <button type="button" class="tv-bp-btn tv-bp-fy-matrix-filter" data-fy-filter="errors" style="height:20px!important;min-block-size:20px!important;font-size:10px;${onlyErr ? `background:#f23645;color:#fff;` : `background:transparent;color:#f23645;`}">Errors (${errCnt})</button>
+                                    </span>
+                                ` : ''}
                                 ${errCnt > 0 || Number(sh.pendingCount || 0) > 0 ? `<button type="button" class="tv-bp-btn tv-bp-fy-retry-missing" ${hm.loading || hm.reportsLoading ? 'disabled' : ''} style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:${theme.accent};color:#fff;">${BP_SVG.sync}<span>Retry Missing Only</span></button>` : ''}
                                 <button type="button" class="tv-bp-btn tv-bp-fy-force-verify" ${hm.loading || hm.reportsLoading ? 'disabled' : ''} style="height:22px;min-block-size:22px;padding:0 8px;font-size:10.5px;background:${theme.bg};color:${theme.text};border-color:${theme.border};" title="Force full HTTP 200 re-check across all FYs &amp; overwrite stale cache">${BP_SVG.sync}<span>Re-Verify All</span></button>
                                 <button type="button" class="tv-bp-btn tv-bp-fy-inspect-sync" style="height:22px;min-block-size:22px;width:22px;padding:0;background:${theme.bg};color:${theme.muted};border-color:${theme.border};" title="Close verification matrix">${BP_SVG.close}</button>
                             </span>
                         </div>
-                        <div style="overflow-x:auto;">
-                            <table style="width:100%;border-collapse:collapse;font-size:10.5px;white-space:nowrap;">
+                        <div class="tv-bp-fy-sync-scroll" style="border:1px solid ${theme.border};border-radius:6px;background:${theme.bg};">
+                            ${errListHtml}
+                            <table>
                                 <thead><tr style="color:${theme.muted};text-align:left;border-bottom:1px solid ${theme.border};">
-                                    <th style="padding:3px 6px;">FY</th><th style="padding:3px 6px;">Trades</th><th style="padding:3px 6px;">Orders</th><th style="padding:3px 6px;">Realised P&amp;L</th><th style="padding:3px 6px;">Charges</th><th style="padding:3px 6px;">Ledger</th>
+                                    <th style="padding:5px 8px;background:${theme.subBg};">FY</th><th style="padding:5px 8px;background:${theme.subBg};">Trades</th><th style="padding:5px 8px;background:${theme.subBg};">Orders</th><th style="padding:5px 8px;background:${theme.subBg};">Realised P&amp;L</th><th style="padding:5px 8px;background:${theme.subBg};">Charges</th><th style="padding:5px 8px;background:${theme.subBg};">Ledger</th>
                                 </tr></thead>
                                 <tbody>
-                                    ${sh.fys.map((f) => `
+                                    ${visibleFys.map((f) => `
                                         <tr style="border-bottom:1px solid ${theme.border};">
-                                            <td style="padding:4px 6px;font-weight:700;">${escHtml(f.fyKey)}</td>
-                                            <td style="padding:4px 6px;">${fmtCell(f.trades, 'Trades')}</td>
-                                            <td style="padding:4px 6px;">${fmtCell(f.orders, 'Orders')}</td>
-                                            <td style="padding:4px 6px;">${fmtCell(f.realised, 'Realised P&L')}</td>
-                                            <td style="padding:4px 6px;">${fmtCell(f.charges, 'Charges')}</td>
-                                            <td style="padding:4px 6px;">${fmtCell(f.ledger, 'Ledger')}</td>
+                                            <td style="padding:4px 8px;font-weight:700;">${escHtml(f.fyKey)}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.trades, 'Trades')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.orders, 'Orders')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.realised, 'Realised P&L')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.charges, 'Charges')}</td>
+                                            <td style="padding:4px 8px;">${fmtCell(f.ledger, 'Ledger')}</td>
                                         </tr>
                                     `).join('')}
                                 </tbody>
@@ -4171,20 +4306,20 @@
             })() : '';
 
             return `
-                <div class="tv-bp-fy-sync-banner" style="display:${show ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:5px 14px 6px;background:${theme.subBg};border-top:1px solid ${theme.border};font-size:11px;">
+                <div class="tv-bp-fy-sync-banner" data-banner-mode="${escHtml(bannerMode)}" style="display:${show ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:5px 14px 6px;background:${theme.subBg};border-top:1px solid ${theme.border};font-size:11px;width:100%;max-width:100%;box-sizing:border-box;">
                     ${showActive ? `
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;">
                             <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:${isPaused ? '#d97706' : theme.text};font-weight:600;">
-                                <span style="width:7px;height:7px;border-radius:50%;background:${barCol};flex-shrink:0;"></span>
+                                <span class="tv-bp-fy-sync-dot" style="width:7px;height:7px;border-radius:50%;background:${barCol};flex-shrink:0;"></span>
                                 <span class="tv-bp-fy-sync-lbl" style="overflow:hidden;text-overflow:ellipsis;">${escHtml(lbl)}</span>
                             </span>
                             <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">
-                                <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${pct}%</span>
+                                <span class="tv-bp-fy-sync-pct" style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${pct}%</span>
                                 ${actBtn}
                             </span>
                         </div>
                         <div style="height:3px;width:100%;border-radius:99px;background:${theme.border};overflow:hidden;">
-                            <div style="height:100%;width:${pct}%;background:${barCol};transition:width 0.25s ease;"></div>
+                            <div class="tv-bp-fy-sync-bar" style="height:100%;width:${pct}%;background:${barCol};transition:width 0.25s ease;"></div>
                         </div>
                     ` : issueBannerHtml}
                     ${matrixHtml}
@@ -4199,7 +4334,41 @@
             const tmp = document.createElement('div');
             tmp.innerHTML = this.renderFyersSyncBannerHtml(snap, this.getTheme());
             const next = tmp.firstElementChild;
-            if (next) banner.replaceWith(next);
+            if (!next) return;
+            const prevMode = banner.getAttribute('data-banner-mode');
+            const nextMode = next.getAttribute('data-banner-mode');
+            if (prevMode && nextMode && prevMode === nextMode) {
+                const lblA = banner.querySelector('.tv-bp-fy-sync-lbl');
+                const lblB = next.querySelector('.tv-bp-fy-sync-lbl');
+                if (lblA && lblB) lblA.textContent = lblB.textContent;
+                if (lblA && lblA.parentElement && lblB && lblB.parentElement) lblA.parentElement.style.color = lblB.parentElement.style.color;
+                const dotA = banner.querySelector('.tv-bp-fy-sync-dot');
+                const dotB = next.querySelector('.tv-bp-fy-sync-dot');
+                if (dotA && dotB) dotA.style.background = dotB.style.background;
+                const pctA = banner.querySelector('.tv-bp-fy-sync-pct');
+                const pctB = next.querySelector('.tv-bp-fy-sync-pct');
+                if (pctA && pctB) pctA.textContent = pctB.textContent;
+                const barA = banner.querySelector('.tv-bp-fy-sync-bar');
+                const barB = next.querySelector('.tv-bp-fy-sync-bar');
+                if (barA && barB) {
+                    barA.style.width = barB.style.width;
+                    barA.style.background = barB.style.background;
+                }
+                return;
+            }
+            const oldScroll = banner.querySelector('.tv-bp-fy-sync-scroll');
+            const savedTop = oldScroll ? oldScroll.scrollTop : Number(slot._tvMatrixScrollTop || 0);
+            const savedLeft = oldScroll ? oldScroll.scrollLeft : Number(slot._tvMatrixScrollLeft || 0);
+            banner.replaceWith(next);
+            const newScroll = next.querySelector('.tv-bp-fy-sync-scroll');
+            if (newScroll) {
+                if (savedTop > 0) newScroll.scrollTop = savedTop;
+                if (savedLeft > 0) newScroll.scrollLeft = savedLeft;
+                newScroll.addEventListener('scroll', () => {
+                    slot._tvMatrixScrollTop = newScroll.scrollTop;
+                    slot._tvMatrixScrollLeft = newScroll.scrollLeft;
+                }, { passive: true });
+            }
         }
 
         renderSubBarHtml(brokerKey, snap, activeSub, theme) {
@@ -7821,6 +7990,13 @@
                     if (inspectBtn) {
                         e.stopPropagation();
                         this.fyersSyncMatrixOpen = !this.fyersSyncMatrixOpen;
+                        this.renderOrPatch('fyers', true);
+                        return;
+                    }
+                    const matFilterBtn = e.target && e.target.closest ? e.target.closest('.tv-bp-fy-matrix-filter') : null;
+                    if (matFilterBtn) {
+                        e.stopPropagation();
+                        this.fyersSyncMatrixOnlyErrors = matFilterBtn.getAttribute('data-fy-filter') === 'errors';
                         this.renderOrPatch('fyers', true);
                     }
                 });
