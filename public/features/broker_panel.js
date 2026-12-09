@@ -3539,7 +3539,7 @@
                             <input class="tv-bp-filter-sym" type="text" value="${escHtml(this.symbolFilter)}" placeholder="${activeSub === 'ledger' ? 'Search ledger...' : (selSyms.length > 0 ? 'Add symbol...' : 'Filter symbol...')}" style="height:24px;width:120px;padding:0 ${hasFilterActive ? '20px' : '8px'} 0 8px;border-radius:4px;border:1px solid ${selSyms.length > 0 ? theme.accent : theme.border};background:${theme.bg};color:${theme.text};font-size:11px;outline:none;box-sizing:border-box;">
                             ${hasFilterActive ? `<button type="button" class="tv-bp-sym-clear-btn" title="Clear symbol filter" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:${theme.muted};font-size:12px;line-height:1;padding:0 2px;cursor:pointer;">×</button>` : ''}
                         </div>` : ''}
-                        <button type="button" class="tv-bp-btn tv-bp-export-csv" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
+                        <button type="button" class="tv-bp-btn tv-bp-export-csv" title="Export active tab view to CSV (exports Full or Selected-Range P&amp;L report when P&amp;L tab is open)" style="background:${theme.bg};color:${theme.muted};border-color:${theme.border};">CSV</button>
                     </div>
                 </div>
             `;
@@ -7194,9 +7194,12 @@
                 rawCsvText = this.buildPnlFullCsvContent(brokerKey, snap, singleTrade);
                 if (rawCsvText) {
                     const dayTag = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+                    const rangeTag = (this.historyFromDate || this.historyToDate)
+                        ? `${this.historyFromDate || 'start'}_to_${this.historyToDate || dayTag}`
+                        : (this.pnlSelectedPeriodKey ? `period_${String(this.pnlSelectedPeriodKey).replace(/[^A-Za-z0-9_-]+/g, '_')}` : dayTag);
                     filename = singleTrade
                         ? `${brokerKey}_pnl_trade_${String(singleTrade.symbol || 'detail').replace(/[^A-Za-z0-9_-]+/g, '_')}_${dayTag}.csv`
-                        : `${brokerKey}_pnl_full_report_${dayTag}.csv`;
+                        : `${brokerKey}_pnl_report_${rangeTag}.csv`;
                 }
             }
             if (rawCsvText === null) {

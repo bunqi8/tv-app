@@ -52,7 +52,24 @@
         MCX_OPTIONS:         { brokPct: 100,    sttBuy: 0, sttSell: 0.0005, exchBuy: 0.000418, exchSell: 0.000418, cmBuy: 0.0005, cmSell: 0.0005, sebi: 0.000001, stampBuy: 0.00003, ipft: 0, gst: 0.18 }
     };
 
-    function classifyFyersFeeProfile({ symbol = '', exchange = 0, segment = 0, productType = '' } = {}) {
+    function normalizeIstDayStr(val) {
+        if (!val) return '';
+        if (typeof val === 'string') {
+            const s = val.trim();
+            if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+            const ms = Date.parse(s);
+            if (Number.isFinite(ms) && ms > 0) return new Date(ms + 19800000).toISOString().slice(0, 10);
+            return '';
+        }
+        const n = Number(val);
+        if (Number.isFinite(n) && n > 0) {
+            const ms = n < 1e12 ? n * 1000 : n;
+            return new Date(ms + 19800000).toISOString().slice(0, 10);
+        }
+        return '';
+    }
+
+    function classifyFyersFeeProfile({ symbol = '', exchange = 0, segment = 0, productType = '', tradeDate = '' } = {}) {
         const symU = String(symbol || '').toUpperCase().trim();
         const prefix = symU.includes(':') ? symU.split(':')[0] : '';
         const bare = symU.includes(':') ? symU.split(':').pop() : symU;
@@ -61,6 +78,7 @@
         const exch = (prefix === 'MCX' || exchCode === 11) ? 'MCX' : ((prefix === 'BSE' || exchCode === 12) ? 'BSE' : 'NSE');
         const isOpt = /(CE|PE)$/.test(bare);
         const isFut = /FUT$/.test(bare);
+        const dayKey = normalizeIstDayStr(tradeDate);
         if (exch === 'MCX' || segCode === 20) {
             const rootSym = bare.replace(/\d{2}[A-Z]{3}.*$/, '');
             const key = isOpt ? 'MCX_OPTIONS' : 'MCX_FUTURES';
@@ -71,20 +89,36 @@
         const isCur = segCode === 12 || /^(USD|EUR|GBP|JPY)INR/.test(bare);
         if (isCur) {
             const key = `${isOpt ? 'CD_OPTIONS' : 'CD_FUTURES'}_${exch}`;
-            return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.CD_FUTURES_NSE };
+            return { key, exchange: exch, def: { ...(FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.CD_FUTURES_NSE) } };
         }
         if (segCode === 11 || isOpt || isFut) {
             const key = `${isOpt ? 'EQUITY_OPTIONS' : 'EQUITY_FUTURES'}_${exch}`;
-            return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_FUTURES_NSE };
+            const def = { ...(FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_FUTURES_NSE) };
+            // Historical Indian F&O STT & NSE Options IPFT regimes (Budget 2024 vs Apr 1, 2026)
+            if (dayKey) {
+                if (isOpt) {
+                    if (dayKey < '2024-10-01') def.sttSell = 0.000625;
+                    else if (dayKey < '2026-04-01') def.sttSell = 0.001;
+                    if (exch === 'NSE' && dayKey < '2026-03-01') {
+                        def.exchBuy = 0.0003503;
+                        def.exchSell = 0.0003503;
+                        def.ipft = 0.000005;
+                    }
+                } else {
+                    if (dayKey < '2024-10-01') def.sttSell = 0.000125;
+                    else if (dayKey < '2026-04-01') def.sttSell = 0.0002;
+                }
+            }
+            return { key, exchange: exch, def };
         }
         const prodU = String(productType || '').toUpperCase();
         const isDelivery = prodU === 'CNC' || prodU === 'DELIVERY' || prodU === 'MTF';
         const key = `${isDelivery ? 'EQUITY_DELIVERY' : 'EQUITY_INTRADAY'}_${exch}`;
-        return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_INTRADAY_NSE };
+        return { key, exchange: exch, def: { ...(FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_INTRADAY_NSE) } };
     }
 
-    function computeFyersBrokerage({ symbol = '', exchange = 0, segment = 0, productType = '', buyTurnover = 0, sellTurnover = 0, buyOrderCount = 1, sellOrderCount = 1, plan = 'standard', contractNote = false } = {}) {
-        const { key, exchange: exchName, def } = classifyFyersFeeProfile({ symbol, exchange, segment, productType });
+    function computeFyersBrokerage({ symbol = '', exchange = 0, segment = 0, productType = '', buyTurnover = 0, sellTurnover = 0, buyOrderCount = 1, sellOrderCount = 1, plan = 'standard', contractNote = false, tradeDate = '', zeroBrokerage = false } = {}) {
+        const { key, exchange: exchName, def } = classifyFyersFeeProfile({ symbol, exchange, segment, productType, tradeDate });
         const r2 = (n) => Math.round(((Number(n) || 0) + 1e-12) * 100) / 100;
         const capPerOrd = plan === 'prime' ? 15 : 20;
         const bTurn = Math.max(0, Number(buyTurnover) || 0);
@@ -92,9 +126,9 @@
         const bOrdW = Math.max(0, Number(buyOrderCount) || 0);
         const sOrdW = Math.max(0, Number(sellOrderCount) || 0);
 
-        const brokBuy = bTurn > 0 ? Math.min(capPerOrd * (bOrdW > 0 ? bOrdW : 1), bTurn * def.brokPct) : 0;
-        const brokSell = sTurn > 0 ? Math.min(capPerOrd * (sOrdW > 0 ? sOrdW : 1), sTurn * def.brokPct) : 0;
-        const rawBrok = brokBuy + brokSell;
+        const brokBuy = (!zeroBrokerage && bTurn > 0 && bOrdW > 0) ? Math.min(capPerOrd * bOrdW, bTurn * def.brokPct) : 0;
+        const brokSell = (!zeroBrokerage && sTurn > 0 && sOrdW > 0) ? Math.min(capPerOrd * sOrdW, sTurn * def.brokPct) : 0;
+        const rawBrok = zeroBrokerage ? 0 : (brokBuy + brokSell);
 
         if (contractNote) {
             const brokerage = r2(rawBrok);
@@ -1648,45 +1682,113 @@
         }
 
         _recomputeReportsAggregateSummary() {
+            const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
             const byFy = (this.state.reportsSummary && this.state.reportsSummary.byFy) || {};
-            const fyKeys = Object.keys(byFy).sort();
+            const realisedRowSumsByFy = {};
+            for (const row of (this.state.historyRealisedPnl || [])) {
+                const fk = String(row.fyKey || currentFyKeyIst());
+                realisedRowSumsByFy[fk] = (realisedRowSumsByFy[fk] || 0) + Number(row.realizedPnl || 0);
+            }
+            const chargesRowSumsByFy = {};
+            for (const c of (this.state.historyCharges || [])) {
+                const ds = String(c.dateStr || c.date || '').trim();
+                const m = /^(\d{4})-(\d{2})-\d{2}/.exec(ds);
+                const fk = m ? ((Number(m[2]) >= 4 ? Number(m[1]) : Number(m[1]) - 1) + '-' + ((Number(m[2]) >= 4 ? Number(m[1]) + 1 : Number(m[1])))) : currentFyKeyIst();
+                const cur = chargesRowSumsByFy[fk] || { brok: 0, total: 0 };
+                cur.brok += Number(c.brokerage || 0);
+                cur.total += Number(c.total || 0);
+                chargesRowSumsByFy[fk] = cur;
+            }
+            const fyKeySet = new Set([...Object.keys(byFy), ...Object.keys(realisedRowSumsByFy), ...Object.keys(chargesRowSumsByFy)]);
+            const fyKeys = Array.from(fyKeySet).sort();
+
             let grossPnl = 0;
             let chargesInRealised = 0;
             let netRealised = 0;
             let hasRealised = false;
-            for (const fk of fyKeys) {
-                const rs = byFy[fk] && byFy[fk].realisedSummary;
-                if (!rs) continue;
-                hasRealised = true;
-                grossPnl += Number(rs.gross_realised_pnl ?? rs.gross_realized_pnl ?? 0);
-                chargesInRealised += Number(rs.total_charges || 0);
-                netRealised += Number(rs.net_realised_pnl ?? rs.net_realized_pnl ?? 0);
-            }
-            if (!hasRealised && this.state.historyRealisedPnl.length > 0) {
-                hasRealised = true;
-                grossPnl = this.state.historyRealisedPnl.reduce((s, r) => s + Number(r.realizedPnl || 0), 0);
-            }
-
             let totBrok = 0;
             let totTaxes = 0;
             let grandChg = 0;
             let hasCharges = false;
-            if (this.state.historyCharges.length > 0) {
-                hasCharges = true;
-                for (const c of this.state.historyCharges) {
-                    totBrok += Number(c.brokerage || 0);
-                    grandChg += Number(c.total || 0);
+
+            for (const fk of fyKeys) {
+                const entry = byFy[fk] = byFy[fk] || {};
+                const rs = entry.realisedSummary || null;
+                const cs = entry.chargesSummary || null;
+                const cFromRows = chargesRowSumsByFy[fk] || null;
+                const rowGross = realisedRowSumsByFy[fk];
+
+                let fyBrok = 0;
+                let fyTaxes = 0;
+                let fyChg = 0;
+                let fyHasChg = false;
+                if (cFromRows) {
+                    fyHasChg = true;
+                    fyBrok = r2(cFromRows.brok);
+                    fyChg = r2(cFromRows.total);
+                    fyTaxes = r2(Math.max(0, fyChg - fyBrok));
+                } else if (cs) {
+                    fyHasChg = true;
+                    fyBrok = r2(cs.total_brokerage || 0);
+                    fyTaxes = r2(cs.total_taxes_and_charges || 0);
+                    fyChg = r2(cs.grand_total || 0);
                 }
-                totTaxes = Math.max(0, grandChg - totBrok);
-            } else {
-                for (const fk of fyKeys) {
-                    const cs = byFy[fk] && byFy[fk].chargesSummary;
-                    if (!cs) continue;
+                if (fyHasChg) {
                     hasCharges = true;
-                    totBrok += Number(cs.total_brokerage || 0);
-                    totTaxes += Number(cs.total_taxes_and_charges || 0);
-                    grandChg += Number(cs.grand_total || 0);
+                    totBrok += fyBrok;
+                    totTaxes += fyTaxes;
+                    grandChg += fyChg;
                 }
+
+                let fyGross = null;
+                let fyNet = null;
+                let fyHasReal = false;
+                if (rs) {
+                    fyHasReal = true;
+                    const apiGross = rs.gross_realised_pnl ?? rs.gross_realized_pnl ?? rs.gross_pnl ?? rs.realised_pnl ?? rs.realized_pnl;
+                    const apiNet = rs.net_realised_pnl ?? rs.net_realized_pnl;
+                    const apiChg = Number(rs.total_charges || 0);
+                    if (apiGross != null && (Number(apiGross) !== 0 || !(Math.abs(Number(rowGross || 0)) > 0.001))) {
+                        fyGross = r2(apiGross);
+                    } else if (rowGross !== undefined) {
+                        fyGross = r2(rowGross);
+                    } else if (apiNet != null && fyHasChg) {
+                        fyGross = r2(Number(apiNet) + (apiChg || fyChg));
+                    } else {
+                        fyGross = 0;
+                    }
+                    const effChg = apiChg > 0 ? apiChg : fyChg;
+                    if (apiNet != null && Number(apiNet) !== 0 && !(rowGross !== undefined && Math.abs(fyGross - Number(rowGross)) > 0.01)) {
+                        fyNet = r2(apiNet);
+                    } else {
+                        fyNet = r2(fyGross - effChg);
+                    }
+                } else if (rowGross !== undefined) {
+                    fyHasReal = true;
+                    fyGross = r2(rowGross);
+                    fyNet = r2(fyGross - fyChg);
+                }
+                if (fyHasReal) {
+                    hasRealised = true;
+                    grossPnl += fyGross;
+                    chargesInRealised += fyChg;
+                    netRealised += fyNet;
+                }
+                const ls = entry.ledgerSummary || null;
+                entry.computed = {
+                    fromDate: `${fk.slice(0, 4)}-04-01`,
+                    toDate: `${Number(fk.slice(0, 4)) + 1}-03-31`,
+                    hasRealised: fyHasReal,
+                    grossRealised: fyHasReal ? fyGross : 0,
+                    totalCharges: fyChg,
+                    brokerage: fyBrok,
+                    taxes: fyTaxes,
+                    netRealised: fyHasReal ? fyNet : 0,
+                    ledgerOpen: ls ? r2(ls.opening_balance || 0) : null,
+                    ledgerClose: ls ? r2(ls.closing_balance || 0) : null,
+                    fundsAdded: ls ? r2(ls.funds_added || 0) : null,
+                    fundsWithdrawn: ls ? r2(ls.funds_withdrawn || 0) : null
+                };
             }
             if (hasRealised && chargesInRealised === 0 && hasCharges) {
                 chargesInRealised = grandChg;
@@ -1728,7 +1830,6 @@
                 }
             }
 
-            const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
             this.state.reportsSummary.realised = hasRealised ? { gross_realised_pnl: r2(grossPnl), total_charges: r2(chargesInRealised), net_realised_pnl: r2(netRealised) } : null;
             this.state.reportsSummary.charges = hasCharges ? { total_brokerage: r2(totBrok), total_taxes_and_charges: r2(totTaxes), grand_total: r2(grandChg) } : null;
             this.state.reportsSummary.ledger = hasLedger ? {
@@ -2840,7 +2941,9 @@
                         let g = orderGroups.get(oid);
                         if (!g) {
                             const pxInit = Number(lg.tradePrice || lg.price || lg.close_price || 0);
-                            const isExpiryZero = /^YA\d+/i.test(oid) && pxInit === 0;
+                            const isSynth = /^[A-Z]{2}\d{5,}0{4,}$/i.test(oid) || /^EXP_/i.test(oid);
+                            const isExpiryZero = isSynth && pxInit === 0;
+                            const zeroBrokerage = isSynth && pxInit > 0;
                             g = {
                                 oid,
                                 side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(),
@@ -2849,6 +2952,7 @@
                                 sellTurn: 0,
                                 orderWeight: 0,
                                 isExpiryZero,
+                                zeroBrokerage,
                                 ref: lg
                             };
                             orderGroups.set(oid, g);
@@ -2867,7 +2971,7 @@
                     for (const g of orderGroups.values()) {
                         let dn = dayNotes.get(g.dayKey);
                         if (!dn) {
-                            dn = { orders: [], buyTurnFull: 0, sellTurnFull: 0, buyOrdCnt: 0, sellOrdCnt: 0, buyBrok: 0, sellBrok: 0, ref: g.ref };
+                            dn = { dayKey: g.dayKey, orders: [], buyTurnFull: 0, sellTurnFull: 0, buyOrdCnt: 0, sellOrdCnt: 0, buyBrok: 0, sellBrok: 0, ref: g.ref };
                             dayNotes.set(g.dayKey, dn);
                         }
                         dn.orders.push(g);
@@ -2875,11 +2979,11 @@
                             const ordW = Math.min(1, Math.max(0.0001, g.orderWeight || 1));
                             if (g.buyTurn > 0) {
                                 dn.buyTurnFull += g.buyTurn;
-                                dn.buyOrdCnt += ordW;
+                                if (!g.zeroBrokerage) dn.buyOrdCnt += ordW;
                             }
                             if (g.sellTurn > 0) {
                                 dn.sellTurnFull += g.sellTurn;
-                                dn.sellOrdCnt += ordW;
+                                if (!g.zeroBrokerage) dn.sellOrdCnt += ordW;
                             }
                         }
                     }
@@ -2902,7 +3006,9 @@
                             buyOrderCount: dn.buyOrdCnt,
                             sellOrderCount: dn.sellOrdCnt,
                             plan,
-                            contractNote: true
+                            contractNote: true,
+                            tradeDate: dn.dayKey,
+                            zeroBrokerage: (dn.buyOrdCnt === 0 && dn.sellOrdCnt === 0)
                         });
                         // Compute exact per-order brokerage (so split reversal orders with _chargeWeight < 1 never double-count ₹20 cap, even when mixed with full orders on the same day)
                         const brokCap = plan === 'prime' ? 15 : 20;
@@ -2910,12 +3016,13 @@
                             symbol: campaign.symbol || ref.symbol || '',
                             exchange: ref.exchange || campaign.exchange || 0,
                             segment: ref.segment || campaign.segment || 0,
-                            productType: ref.productType || campaign.productType || ''
+                            productType: ref.productType || campaign.productType || '',
+                            tradeDate: dn.dayKey
                         });
                         let exactDayBrok = 0;
                         let hasFractionalOrder = false;
                         for (const o of dn.orders) {
-                            if (o.isExpiryZero) continue;
+                            if (o.isExpiryZero || o.zeroBrokerage) continue;
                             const oTurn = o.buyTurn + o.sellTurn;
                             if (!(oTurn > 0)) continue;
                             const ordW = Math.min(1, Math.max(0.0001, o.orderWeight || 1));
@@ -2923,7 +3030,7 @@
                             const fullOrdTurn = oTurn / ordW;
                             exactDayBrok += Math.min(brokCap, fullOrdTurn * def.brokPct) * ordW;
                         }
-                        if (hasFractionalOrder || exactDayBrok > 0) {
+                        if (hasFractionalOrder || exactDayBrok > 0 || (dn.buyOrdCnt === 0 && dn.sellOrdCnt === 0)) {
                             const nextBrok = r2(exactDayBrok);
                             if (Math.abs(nextBrok - dayBrk.brokerage) > 0.001) {
                                 dayBrk.brokerage = nextBrok;
@@ -2950,28 +3057,37 @@
 
                         // Distribute daily Contract Note fees proportionally to each order for leg/order breakdown UI
                         const dayTurn = dn.orders.reduce((s, o) => s + o.buyTurn + o.sellTurn, 0);
+                        const dayBrokTurn = dn.orders.reduce((s, o) => s + ((o.isExpiryZero || o.zeroBrokerage) ? 0 : (o.buyTurn + o.sellTurn)), 0);
                         for (const o of dn.orders) {
                             const oTurn = o.buyTurn + o.sellTurn;
                             if (o.isExpiryZero || !(oTurn > 0)) {
-                                perOrderMap.set(o.oid, computeFyersBrokerage({ symbol: campaign.symbol || ref.symbol || '', exchange: ref.exchange || campaign.exchange || 0, segment: ref.segment || campaign.segment || 0, productType: ref.productType || campaign.productType || '', buyTurnover: 0, sellTurnover: 0, buyOrderCount: 0, sellOrderCount: 0, plan, contractNote: true }));
+                                perOrderMap.set(o.oid, computeFyersBrokerage({ symbol: campaign.symbol || ref.symbol || '', exchange: ref.exchange || campaign.exchange || 0, segment: ref.segment || campaign.segment || 0, productType: ref.productType || campaign.productType || '', buyTurnover: 0, sellTurnover: 0, buyOrderCount: 0, sellOrderCount: 0, plan, contractNote: true, tradeDate: dn.dayKey, zeroBrokerage: true }));
                                 continue;
                             }
                             const share = dayTurn > 0 ? (oTurn / dayTurn) : (1 / Math.max(1, dn.orders.length));
+                            const brokShare = o.zeroBrokerage ? 0 : (dayBrokTurn > 0 ? (oTurn / dayBrokTurn) : 0);
                             const oSellShare = dn.sellTurnFull > 0 ? (o.sellTurn / dn.sellTurnFull) : 0;
                             const oBuyShare = dn.buyTurnFull > 0 ? (o.buyTurn / dn.buyTurnFull) : 0;
+                            const oBrok = r2(dayBrk.brokerage * brokShare);
+                            const oTxn = r2(dayBrk.transaction * share);
+                            const oStt = r2(dayBrk.stt * (o.sellTurn > 0 ? oSellShare : 0));
+                            const oStamp = r2(dayBrk.stamp * (o.buyTurn > 0 ? oBuyShare : 0));
+                            const oSebi = r2(dayBrk.sebi * share);
+                            const oIpft = r2(dayBrk.ipft * share);
+                            const oGst = r2(def.gst * (oBrok + oTxn + oSebi + oIpft));
                             perOrderMap.set(o.oid, {
                                 ...dayBrk,
                                 turnover: r2(oTurn),
                                 buyTurnover: r2(o.buyTurn),
                                 sellTurnover: r2(o.sellTurn),
-                                brokerage: r2(dayBrk.brokerage * share),
-                                transaction: r2(dayBrk.transaction * share),
-                                stt: r2(dayBrk.stt * (o.sellTurn > 0 ? oSellShare : 0)),
-                                stamp: r2(dayBrk.stamp * (o.buyTurn > 0 ? oBuyShare : 0)),
-                                sebi: r2(dayBrk.sebi * share),
-                                ipft: r2(dayBrk.ipft * share),
-                                gst: r2(dayBrk.gst * share),
-                                total: r2(dayBrk.total * share)
+                                brokerage: oBrok,
+                                transaction: oTxn,
+                                stt: oStt,
+                                stamp: oStamp,
+                                sebi: oSebi,
+                                ipft: oIpft,
+                                gst: oGst,
+                                total: r2(oBrok + oTxn + oGst + oSebi + oStt + oStamp + oIpft)
                             });
                         }
                     }
@@ -3037,7 +3153,8 @@
                         buyOrderCount: buyTurn > 0 ? Math.max(1, buyOrders.size) : 0,
                         sellOrderCount: sellTurn > 0 ? Math.max(1, sellOrders.size) : 0,
                         plan,
-                        contractNote: true
+                        contractNote: true,
+                        tradeDate: normalizeIstDayStr(ref.time || ref.updatedAtMs || item.closeTime || item.time || 0)
                     });
                 },
                 onAccountStreamUpdate: (cb) => {

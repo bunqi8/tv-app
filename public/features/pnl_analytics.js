@@ -341,20 +341,25 @@
         for (const g of groups.values()) {
             const avgPx = g.qty > 0 ? (g.val / g.qty) : 0;
             const ordW = Math.min(1, Math.max(0.0001, g.weight || 1));
+            const isSynth = /^[A-Z]{2}\d{5,}0{4,}$/i.test(g.oid) || /^EXP_/i.test(g.oid);
+            const isExpiryZero = isSynth && avgPx === 0;
+            const zeroBrokerage = isSynth && avgPx > 0;
             let brk = null;
             if (hasCalc) {
-                const fullTurn = ordW < 0.9999 ? (g.val / ordW) : g.val;
+                const fullTurn = isExpiryZero ? 0 : (ordW < 0.9999 ? (g.val / ordW) : g.val);
                 const rawBrk = window.FyersAPI.calculateBrokerage({
                     symbol: item.symbol || g.ref.symbol || '',
                     exchange: g.ref.exchange || item.exchange || 0,
                     segment: g.ref.segment || item.segment || 0,
                     productType: g.ref.productType || item.productType || '',
-                    buyTurnover: g.side === 'BUY' ? fullTurn : 0,
-                    sellTurnover: g.side === 'SELL' ? fullTurn : 0,
-                    buyOrderCount: g.side === 'BUY' ? 1 : 0,
-                    sellOrderCount: g.side === 'SELL' ? 1 : 0,
+                    buyTurnover: (!isExpiryZero && g.side === 'BUY') ? fullTurn : 0,
+                    sellTurnover: (!isExpiryZero && g.side === 'SELL') ? fullTurn : 0,
+                    buyOrderCount: (!isExpiryZero && !zeroBrokerage && g.side === 'BUY') ? 1 : 0,
+                    sellOrderCount: (!isExpiryZero && !zeroBrokerage && g.side === 'SELL') ? 1 : 0,
                     plan,
-                    contractNote: true
+                    contractNote: true,
+                    tradeDate: Number(g.time || (g.ref && (g.ref.time || g.ref.updatedAtMs)) || 0),
+                    zeroBrokerage: isExpiryZero || zeroBrokerage
                 });
                 if (ordW < 0.9999 && rawBrk) {
                     const r2 = (n) => Math.round((Number(n) || 0) * ordW * 100) / 100;
@@ -551,6 +556,111 @@
         `;
     }
 
+    function resolveFyersScopedOfficial(snap, fFrom = '', fTo = '') {
+        const rs = (snap && snap.reportsSummary) || {};
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const rawCharges = Array.isArray(snap && snap.historyCharges) ? snap.historyCharges : [];
+        const filtCharges = rawCharges.filter((c) => {
+            const ds = String(c.dateStr || c.date || '').trim();
+            if (!fFrom && !fTo) return true;
+            if (!ds || ds === '—') return false;
+            if (fFrom && ds < fFrom) return false;
+            if (fTo && ds > fTo) return false;
+            return true;
+        });
+        let filtBrok = null;
+        let filtTaxes = null;
+        let filtTot = null;
+        if (filtCharges.length > 0 || ((fFrom || fTo) && rawCharges.length > 0)) {
+            filtBrok = r2(filtCharges.reduce((s, c) => s + Number(c.brokerage || 0), 0));
+            filtTot = r2(filtCharges.reduce((s, c) => s + Number(c.total || 0), 0));
+            filtTaxes = r2(Math.max(0, filtTot - filtBrok));
+        }
+
+        // Match exact FY window(s) in byFy when Date Filter covers complete FY(s) (e.g. Last FY 2025-04-01..2026-03-31)
+        const byFy = rs.byFy || {};
+        let scopedRealised = rs.realised ? {
+            gross: Number(rs.realised.gross_realised_pnl || 0),
+            charges: Number(rs.realised.total_charges || 0),
+            net: Number(rs.realised.net_realised_pnl || 0),
+            scopeLabel: 'All FYs'
+        } : null;
+        let scopedLedger = rs.ledger ? {
+            opening: Number(rs.ledger.opening_balance || 0),
+            closing: Number(rs.ledger.closing_balance || 0),
+            fundsAdded: Number(rs.ledger.funds_added || 0),
+            fundsWithdrawn: Number(rs.ledger.funds_withdrawn || 0),
+            scopeLabel: 'All FYs'
+        } : null;
+
+        if ((fFrom || fTo) && Object.keys(byFy).length > 0) {
+            const fKeys = Object.keys(byFy).sort();
+            const overlapping = fKeys.filter((fk) => {
+                const c = byFy[fk] && byFy[fk].computed;
+                if (!c) return false;
+                if (fTo && c.fromDate > fTo) return false;
+                if (fFrom && c.toDate < fFrom) return false;
+                return true;
+            });
+            const exactFullFy = overlapping.length > 0 && overlapping.every((fk) => {
+                const c = byFy[fk].computed;
+                return (!fFrom || fFrom <= c.fromDate) && (!fTo || fTo >= c.toDate || (c.toDate > todayIsoIst() && fTo >= todayIsoIst()));
+            });
+            if (overlapping.length > 0) {
+                const realEntries = overlapping.map((fk) => ({ fk, c: byFy[fk].computed })).filter((x) => x.c && x.c.hasRealised);
+                if (realEntries.length > 0) {
+                    const gSum = r2(realEntries.reduce((s, x) => s + x.c.grossRealised, 0));
+                    const cSum = filtTot !== null ? filtTot : r2(realEntries.reduce((s, x) => s + x.c.totalCharges, 0));
+                    const fyLbl = exactFullFy ? (realEntries.length === 1 ? `FY ${realEntries[0].fk}` : `${realEntries.length} FYs`) : `FY ${realEntries.map((x) => x.fk).join(', ')}`;
+                    scopedRealised = {
+                        gross: gSum,
+                        charges: cSum,
+                        net: exactFullFy ? (realEntries.length === 1 ? r2(gSum - cSum) : r2(realEntries.reduce((s, x) => s + x.c.netRealised, 0))) : r2(gSum - cSum),
+                        scopeLabel: fyLbl,
+                        isPartialRange: !exactFullFy
+                    };
+                }
+                const ledEntries = overlapping.map((fk) => ({ fk, c: byFy[fk].computed })).filter((x) => x.c && x.c.ledgerClose !== null);
+                if (ledEntries.length > 0 && exactFullFy) {
+                    scopedLedger = {
+                        opening: Number(ledEntries[0].c.ledgerOpen || 0),
+                        closing: Number(ledEntries[ledEntries.length - 1].c.ledgerClose || 0),
+                        fundsAdded: r2(ledEntries.reduce((s, x) => s + Number(x.c.fundsAdded || 0), 0)),
+                        fundsWithdrawn: r2(ledEntries.reduce((s, x) => s + Number(x.c.fundsWithdrawn || 0), 0)),
+                        scopeLabel: ledEntries.length === 1 ? `FY ${ledEntries[0].fk}` : `${ledEntries.length} FYs`
+                    };
+                }
+            }
+        }
+
+        const offBrok = filtBrok !== null ? filtBrok : (rs.charges ? Number(rs.charges.total_brokerage || 0) : 0);
+        const offTaxes = filtTaxes !== null ? filtTaxes : (rs.charges ? Number(rs.charges.total_taxes_and_charges || 0) : 0);
+        const offChg = filtTot !== null ? filtTot : (rs.charges ? Number(rs.charges.grand_total || 0) : (scopedRealised ? scopedRealised.charges : null));
+        const offGross = scopedRealised ? scopedRealised.gross : null;
+        const offNet = scopedRealised
+            ? ((offChg !== null && offGross !== null && scopedRealised.scopeLabel !== 'All FYs') ? r2(offGross - offChg) : (offGross !== null && offChg !== null ? r2(offGross - offChg) : scopedRealised.net))
+            : null;
+        const hasOffChg = filtTot !== null || Boolean(rs.charges);
+        return {
+            hasOffReal: Boolean(scopedRealised),
+            hasOffChg,
+            hasOffLed: Boolean(scopedLedger),
+            offGross,
+            offBrok,
+            offTaxes,
+            offChg,
+            offNet,
+            realScopeLabel: scopedRealised ? scopedRealised.scopeLabel : '',
+            isPartialRealRange: Boolean(scopedRealised && scopedRealised.isPartialRange),
+            ledger: scopedLedger,
+            filtCharges
+        };
+    }
+
+    function todayIsoIst() {
+        return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    }
+
     function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle, isFullscreen = false }) {
         const sym = snap ? (snap.currencySym || '₹') : '₹';
         const isFyers = brokerKey === 'fyers';
@@ -604,62 +714,43 @@
 
         // FYERS Official Statement Reconciliation (from /realised-pnl-history, /charges-history, /ledger-history)
         let fyersOfficialHtml = '';
+        const fFrom = (state && state.fromDate) || '';
+        const fTo = (state && state.toDate) || '';
+        const csvBtnLabel = selPeriod
+            ? '⬇ Export Period P&amp;L CSV'
+            : ((fFrom || fTo) ? '⬇ Export Range P&amp;L CSV' : '⬇ Export Full P&amp;L CSV');
         if (isFyers) {
-            const rs = snap && snap.reportsSummary ? snap.reportsSummary : {};
             const hm = (snap && snap.historyMeta) || {};
-            const fFrom = (state && state.fromDate) || '';
-            const fTo = (state && state.toDate) || '';
-            const rawChargesRows = Array.isArray(snap && snap.historyCharges) ? snap.historyCharges : [];
-            const filtChargesRows = rawChargesRows.filter((c) => {
-                const ds = String(c.dateStr || c.date || '').trim();
-                if (!fFrom && !fTo) return true;
-                if (!ds || ds === '—') return false;
-                if (fFrom && ds < fFrom) return false;
-                if (fTo && ds > fTo) return false;
-                return true;
-            });
-            let filteredChargesTotals = null;
-            if (filtChargesRows.length > 0 || ((fFrom || fTo) && rawChargesRows.length > 0)) {
-                filteredChargesTotals = {
-                    brokerage: Math.round(filtChargesRows.reduce((s, c) => s + Number(c.brokerage || 0), 0) * 100) / 100,
-                    total: Math.round(filtChargesRows.reduce((s, c) => s + Number(c.total || 0), 0) * 100) / 100
-                };
-                filteredChargesTotals.taxes = Math.round(Math.max(0, filteredChargesTotals.total - filteredChargesTotals.brokerage) * 100) / 100;
-            }
-            const hasOffReal = Boolean(rs.realised);
-            const hasOffChg = Boolean(filteredChargesTotals || rs.charges);
-            const hasOffLed = Boolean(rs.ledger);
+            const off = resolveFyersScopedOfficial(snap, fFrom, fTo);
             const unreconCount = skippedOpen + skippedPrior + skippedExpFut;
             const unreconHints = [
                 skippedPrior > 0 ? `${skippedPrior} carry-forward/prior-window` : '',
                 skippedExpFut > 0 ? `${skippedExpFut} expired futures MTM` : '',
                 skippedOpen > 0 ? `${skippedOpen} open inventory` : ''
             ].filter(Boolean).join(', ');
+            const realScopeTag = off.realScopeLabel ? ` (${escHtml(off.realScopeLabel)}${off.isPartialRealRange ? ' · FY Statement' : ''})` : '';
 
-            const offGross = hasOffReal ? Number(rs.realised.gross_realised_pnl || 0) : null;
-            const effOffBrok = filteredChargesTotals ? filteredChargesTotals.brokerage : (rs.charges ? Number(rs.charges.total_brokerage || 0) : 0);
-            const effOffTaxes = filteredChargesTotals ? filteredChargesTotals.taxes : (rs.charges ? Number(rs.charges.total_taxes_and_charges || 0) : 0);
-            const offChg = filteredChargesTotals
-                ? filteredChargesTotals.total
-                : (rs.charges ? Number(rs.charges.grand_total || 0) : (hasOffReal ? Number(rs.realised.total_charges || 0) : null));
-            const offNet = hasOffReal
-                ? (hasOffChg && offGross !== null ? (offGross - offChg) : Number(rs.realised.net_realised_pnl || 0))
-                : null;
             fyersOfficialHtml = `
                 <div style="border:1px solid ${theme.border};border-radius:8px;padding:9px 12px;background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;">
                     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                         <strong style="color:${theme.accent};">FYERS Official Statement vs Campaign Tradebook:</strong>
-                        ${offGross !== null ? `<span>Official Gross: <strong style="color:${offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(offGross, sym)}</strong></span>` : ''}
-                        ${offChg !== null ? `<span>Exact Billed Charges${(fFrom || fTo) ? ' (Range)' : ''}: <strong style="color:#f23645;">-${sym}${fmtNum(offChg, 2)}</strong>${hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(effOffBrok, 2)} · Taxes ${sym}${fmtNum(effOffTaxes, 2)})</span>` : ''}</span>` : ''}
-                        ${offNet !== null ? `<span>Official Net P&amp;L: <strong style="color:${offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(offNet, sym)}</strong></span>` : ''}
-                        ${hasOffLed ? `<span>Ledger Closing: <strong>${sym}${fmtNum(rs.ledger.closing_balance, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(rs.ledger.funds_added, 0)} / Out ${sym}${fmtNum(rs.ledger.funds_withdrawn, 0)})</span></span>` : ''}
+                        ${off.offGross !== null ? `<span>Official Gross${realScopeTag}: <strong style="color:${off.offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(off.offGross, sym)}</strong></span>` : ''}
+                        ${off.offChg !== null ? `<span>Exact Billed Charges${(fFrom || fTo) ? ' (Range)' : ''}: <strong style="color:#f23645;">-${sym}${fmtNum(off.offChg, 2)}</strong>${off.hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(off.offBrok, 2)} · Taxes ${sym}${fmtNum(off.offTaxes, 2)})</span>` : ''}</span>` : ''}
+                        ${off.offNet !== null ? `<span>Official Net P&amp;L${realScopeTag}: <strong style="color:${off.offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(off.offNet, sym)}</strong></span>` : ''}
+                        ${off.ledger ? `<span>Ledger Closing: <strong>${sym}${fmtNum(off.ledger.closing, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(off.ledger.fundsAdded, 0)} / Out ${sym}${fmtNum(off.ledger.fundsWithdrawn, 0)})</span></span>` : ''}
                         ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;">
-                        ${(!hasOffReal && !hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
+                        ${(!off.hasOffReal && !off.hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
                         <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
-                        <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export complete P&amp;L summary, periods, symbols, campaigns, itemized charges, orders &amp; fills to CSV">⬇ Export Full P&amp;L CSV</button>
+                        <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export P&amp;L summary, periods, symbols, campaigns, itemized charges, orders &amp; fills to CSV for the active range/filters">${csvBtnLabel}</button>
                     </div>
+                </div>
+            `;
+        } else {
+            fyersOfficialHtml = `
+                <div style="display:flex;align-items:center;justify-content:flex-end;">
+                    <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export P&amp;L summary, periods, symbols, trades, and order breakdown to CSV for the active range/filters">${csvBtnLabel}</button>
                 </div>
             `;
         }
@@ -853,12 +944,15 @@
         const accLabel = (snap && snap.targetAccount && (snap.targetAccount.displayName || snap.targetAccount.nickname || snap.targetAccount.fyId || snap.targetAccount.id)) || brokerKey.toUpperCase();
 
         const targetRows = singleTrade ? [singleTrade] : (rows || []);
-        const cleanItems = normalizeRowsForAnalytics(brokerKey, targetRows);
-        const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
-        const selPeriod = (!singleTrade && selPeriodKey) ? agg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
+        const allItems = normalizeRowsForAnalytics(brokerKey, targetRows);
+        const fullAgg = computeAggregate(allItems, gran, tzMode, serverOffSec);
+        const selPeriod = (!singleTrade && selPeriodKey) ? fullAgg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
+        const agg = selPeriod
+            ? computeAggregate(normalizeRowsForAnalytics(brokerKey, selPeriod.trades), gran, tzMode, serverOffSec)
+            : fullAgg;
         const shownTrades = selPeriod
             ? selPeriod.trades
-            : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+            : allItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
 
         const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
         const nFix = (v, d = 2) => Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '';
@@ -891,36 +985,23 @@
         if (agg.worstPeriod) pushCsvRow(lines, ['Worst Period', `${agg.worstPeriod.label} (${nFix(agg.worstPeriod.net, 2)})`]);
 
         if (isFyers && snap && snap.reportsSummary && !singleTrade) {
-            const rs = snap.reportsSummary;
-            const rawCharges = Array.isArray(snap.historyCharges) ? snap.historyCharges : [];
-            const filtChg = rawCharges.filter((c) => {
-                const ds = String(c.dateStr || c.date || '').trim();
-                if (!fFrom && !fTo) return true;
-                if (!ds || ds === '—') return false;
-                if (fFrom && ds < fFrom) return false;
-                if (fTo && ds > fTo) return false;
-                return true;
-            });
-            if (rs.realised) {
-                pushCsvRow(lines, ['FYERS Official Gross Realised P&L', nFix(rs.realised.gross_realised_pnl, 2)]);
-                pushCsvRow(lines, ['FYERS Official Net Realised P&L', nFix(rs.realised.net_realised_pnl, 2)]);
+            const off = resolveFyersScopedOfficial(snap, fFrom, fTo);
+            const scopeNote = off.realScopeLabel ? ` (${off.realScopeLabel})` : '';
+            if (off.hasOffReal && off.offGross !== null) {
+                pushCsvRow(lines, [`FYERS Official Gross Realised P&L${scopeNote}`, nFix(off.offGross, 2)]);
+                pushCsvRow(lines, [`FYERS Official Net Realised P&L${scopeNote}`, nFix(off.offNet, 2)]);
             }
-            if (filtChg.length > 0 || rs.charges) {
-                const cTot = filtChg.length > 0
-                    ? r2(filtChg.reduce((s, c) => s + Number(c.total || 0), 0))
-                    : Number(rs.charges.grand_total || 0);
-                const cBrok = filtChg.length > 0
-                    ? r2(filtChg.reduce((s, c) => s + Number(c.brokerage || 0), 0))
-                    : Number(rs.charges.total_brokerage || 0);
-                pushCsvRow(lines, ['FYERS Official Billed Charges', nFix(-cTot, 2)]);
-                pushCsvRow(lines, ['FYERS Official Billed Brokerage', nFix(cBrok, 2)]);
-                pushCsvRow(lines, ['FYERS Official Statutory & Taxes', nFix(Math.max(0, cTot - cBrok), 2)]);
+            if (off.hasOffChg && off.offChg !== null) {
+                pushCsvRow(lines, ['FYERS Official Billed Charges', nFix(-off.offChg, 2)]);
+                pushCsvRow(lines, ['FYERS Official Billed Brokerage', nFix(off.offBrok, 2)]);
+                pushCsvRow(lines, ['FYERS Official Statutory & Taxes', nFix(off.offTaxes, 2)]);
             }
-            if (rs.ledger) {
-                pushCsvRow(lines, ['FYERS Ledger Closing Balance', nFix(rs.ledger.closing_balance, 2)]);
-                pushCsvRow(lines, ['FYERS Ledger Opening Balance', nFix(rs.ledger.opening_balance, 2)]);
-                pushCsvRow(lines, ['FYERS Ledger Net Funds Flow', nFix(Number(rs.ledger.funds_added || 0) - Number(rs.ledger.funds_withdrawn || 0), 2)]);
-                pushCsvRow(lines, ['FYERS Ledger Actual Net Change', nFix(Number(rs.ledger.closing_balance || 0) - Number(rs.ledger.opening_balance || 0), 2)]);
+            if (off.ledger) {
+                const ledTag = off.ledger.scopeLabel ? ` (${off.ledger.scopeLabel})` : '';
+                pushCsvRow(lines, [`FYERS Ledger Closing Balance${ledTag}`, nFix(off.ledger.closing, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Opening Balance${ledTag}`, nFix(off.ledger.opening, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Net Funds Flow${ledTag}`, nFix(off.ledger.fundsAdded - off.ledger.fundsWithdrawn, 2)]);
+                pushCsvRow(lines, [`FYERS Ledger Actual Net Change${ledTag}`, nFix(off.ledger.closing - off.ledger.opening, 2)]);
             }
         }
         lines.push('');
