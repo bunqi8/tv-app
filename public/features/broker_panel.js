@@ -1130,6 +1130,45 @@
                         justify-content: flex-start;
                         gap: 5px;
                     }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-subbar {
+                        flex-direction: row !important;
+                        align-items: center !important;
+                        flex-wrap: nowrap !important;
+                        overflow-x: auto !important;
+                        gap: 4px !important;
+                        padding: 3px 8px !important;
+                        scrollbar-width: none;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-subbar::-webkit-scrollbar { display: none; }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-mob-sub-row {
+                        width: auto !important;
+                        flex: 0 0 auto !important;
+                        gap: 4px !important;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-subtools {
+                        width: auto !important;
+                        flex: 1 0 auto !important;
+                        flex-wrap: nowrap !important;
+                        gap: 4px !important;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-subbar button:has(> svg),
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-toolbar button:has(> svg) {
+                        gap: 0 !important;
+                        padding: 0 6px !important;
+                        min-width: 24px !important;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-subbar button:has(> svg) > span,
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-toolbar button:has(> svg) > span {
+                        display: none !important;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-sym-filter-wrap {
+                        flex: 0 0 auto !important;
+                        min-width: 68px !important;
+                    }
+                    .tv-bp-wrap.tv-bp-mob-compact-icons .tv-bp-filter-sym {
+                        width: 72px !important;
+                        min-width: 68px !important;
+                    }
                     .tv-bp-sym-filter-wrap {
                         flex: 1 1 112px;
                         min-width: 104px;
@@ -3070,13 +3109,20 @@
             const filteredPos = snap.positions.filter((p) => this.matchesSymbolFilter(p.symbol));
             const filteredOrd = snap.orders.filter((o) => this.matchesSymbolFilter(o.symbol));
 
-            const isMobOrdersNow = ((window.innerWidth || 1200) <= 720)
+            const isMobNow = (window.innerWidth || 1200) <= 720;
+            const isMobOrdersNow = isMobNow
                 && (activeSub === 'orders' || (brokerKey === 'fyers' && activeSub === 'history' && this.fyersHistoryMode === 'orders'));
             const forceUncollapsed = Boolean(this.inlineDraft || this.reverseDockDraft || this.confirmActionKey);
-            if (forceUncollapsed) slot._tvHdrCollapsed = false;
+            if (forceUncollapsed) {
+                slot._tvHdrCollapsed = false;
+                slot._tvMobCompactIcons = false;
+            }
+            const isDockFsNow = Boolean(window.TVBottomDock && window.TVBottomDock.isFullscreen);
+            if (!isMobNow || isDockFsNow) slot._tvMobCompactIcons = false;
             const keepCollapsed = !forceUncollapsed && Boolean(slot._tvHdrCollapsed && prevScrollTop >= (isMobOrdersNow ? 1 : 16));
+            const keepCompactIcons = !forceUncollapsed && !this.mobileSubtabsOpen && isMobNow && !isDockFsNow && Boolean(slot._tvMobCompactIcons && prevScrollTop >= 1);
             slot.innerHTML = `
-                <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}" style="background:${theme.bg};color:${theme.text};">
+                <div class="tv-bp-wrap${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}" style="background:${theme.bg};color:${theme.text};">
                     <div class="tv-bp-chrome-collapse">
                         <div class="tv-bp-chrome-inner">
                             ${this.renderHeaderHtml(brokerKey, snap, theme)}
@@ -3153,14 +3199,26 @@
             if (newBody && !newBody._tvScrollPatchBound) {
                 newBody._tvScrollPatchBound = true;
                 slot._tvLastScrollTop = newBody.scrollTop || 0;
+                slot._tvLastCompactTop = newBody.scrollTop || 0;
                 slot._tvScrollCollapseLockUntil = 0;
+                slot._tvCompactCollapseLockUntil = 0;
                 const setHeaderCollapsed = (collapsed) => {
                     const next = Boolean(collapsed) && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
                     if (Boolean(slot._tvHdrCollapsed) === next) return;
                     slot._tvHdrCollapsed = next;
                     slot._tvScrollCollapseLockUntil = Date.now() + 280;
+                    if (next) slot._tvCompactCollapseLockUntil = Date.now() + 340;
                     if (wrapEl) wrapEl.classList.toggle('tv-bp-hdr-collapsed', next);
                     slot._tvLastScrollTop = newBody.scrollTop || 0;
+                };
+                const isMobNonFullscreen = () => (window.innerWidth || 1200) <= 720 && !(window.TVBottomDock && window.TVBottomDock.isFullscreen);
+                const setMobCompactIcons = (compact) => {
+                    const next = Boolean(compact) && isMobNonFullscreen() && !this.mobileSubtabsOpen && !this.inlineDraft && !this.reverseDockDraft && !this.confirmActionKey;
+                    if (Boolean(slot._tvMobCompactIcons) === next) return;
+                    slot._tvMobCompactIcons = next;
+                    if (next) slot._tvCompactCollapseLockUntil = Date.now() + 340;
+                    if (wrapEl) wrapEl.classList.toggle('tv-bp-mob-compact-icons', next);
+                    slot._tvLastCompactTop = newBody.scrollTop || 0;
                 };
                 const isMobOrdersActive = () => {
                     if ((window.innerWidth || 1200) > 720) return false;
@@ -3170,12 +3228,29 @@
                 newBody.addEventListener('scroll', () => {
                     const now = Date.now();
                     const curTop = newBody.scrollTop || 0;
+                    const mobOrd = isMobOrdersActive();
+                    const prevCompactTop = slot._tvLastCompactTop || 0;
+                    const deltaCompactY = curTop - prevCompactTop;
+                    slot._tvLastCompactTop = curTop;
+                    if (isMobNonFullscreen()) {
+                        if (now < (slot._tvCompactCollapseLockUntil || 0)) {
+                            // Ignore passive scrollTop clamping caused by header/subbar shrink right after collapsing
+                        } else {
+                            const compactOverflow = (newBody.scrollHeight - newBody.clientHeight) > (mobOrd ? 1 : 12);
+                            if (!slot._tvMobCompactIcons && compactOverflow && (mobOrd ? (curTop >= 1 || deltaCompactY >= 1) : (deltaCompactY >= 3 && curTop >= 4))) {
+                                setMobCompactIcons(true);
+                            } else if (slot._tvMobCompactIcons && (deltaCompactY <= -6 || curTop <= 2)) {
+                                setMobCompactIcons(false);
+                            }
+                        }
+                    } else if (slot._tvMobCompactIcons) {
+                        setMobCompactIcons(false);
+                    }
                     if (now < (slot._tvScrollCollapseLockUntil || 0)) {
                         slot._tvLastScrollTop = curTop;
                     } else {
                         const prevTop = slot._tvLastScrollTop || 0;
                         const deltaY = curTop - prevTop;
-                        const mobOrd = isMobOrdersActive();
                         const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > (mobOrd ? 1 : 48);
                         if (!slot._tvHdrCollapsed && canOverflow && (mobOrd ? (curTop >= 1 || deltaY >= 1) : (deltaY > 14 && curTop > 32))) {
                             setHeaderCollapsed(true);
@@ -3194,6 +3269,14 @@
                     }
                 }, { passive: true });
                 newBody.addEventListener('wheel', (e) => {
+                    if (isMobNonFullscreen()) {
+                        const mobOrdW = isMobOrdersActive();
+                        if (!slot._tvMobCompactIcons && e.deltaY >= (mobOrdW ? 1 : 6) && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdW ? 1 : 12)) {
+                            setMobCompactIcons(true);
+                        } else if (slot._tvMobCompactIcons && (e.deltaY <= -8 || (newBody.scrollTop || 0) <= 2)) {
+                            setMobCompactIcons(false);
+                        }
+                    }
                     if (slot._tvHdrCollapsed && e.deltaY < -14 && (newBody.scrollTop || 0) <= 24) {
                         setHeaderCollapsed(false);
                     }
@@ -3205,7 +3288,15 @@
                 newBody.addEventListener('touchmove', (e) => {
                     if (!e.touches || !e.touches[0]) return;
                     const dyFinger = e.touches[0].clientY - touchY0;
-                    if (!slot._tvHdrCollapsed && isMobOrdersActive() && dyFinger <= -1 && (newBody.scrollHeight - newBody.clientHeight) > 1) {
+                    const mobOrdT = isMobOrdersActive();
+                    if (isMobNonFullscreen() && (newBody.scrollHeight - newBody.clientHeight) > (mobOrdT ? 1 : 12)) {
+                        if (!slot._tvMobCompactIcons && (mobOrdT ? dyFinger <= -1 : dyFinger <= -10)) {
+                            setMobCompactIcons(true);
+                        } else if (slot._tvMobCompactIcons && dyFinger >= 12) {
+                            setMobCompactIcons(false);
+                        }
+                    }
+                    if (!slot._tvHdrCollapsed && mobOrdT && dyFinger <= -1 && (newBody.scrollHeight - newBody.clientHeight) > 1) {
                         setHeaderCollapsed(true);
                         return;
                     }
@@ -3218,8 +3309,9 @@
                 revealBtn.onclick = (e) => {
                     e.stopPropagation();
                     slot._tvHdrCollapsed = false;
+                    slot._tvMobCompactIcons = false;
                     slot._tvScrollCollapseLockUntil = Date.now() + 280;
-                    if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed');
+                    if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed', 'tv-bp-mob-compact-icons');
                 };
             }
 

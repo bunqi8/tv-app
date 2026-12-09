@@ -1001,7 +1001,7 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm6'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261209dm7'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261209fyers8', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
@@ -1016,7 +1016,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propD'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl11'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers19', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers26')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers27')),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {

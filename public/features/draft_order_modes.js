@@ -1041,6 +1041,12 @@
                 let mobHideTimer = null;
                 let touchDrag = null;
                 const IDLE_HIDE_MS = 3000;
+                const LEFT_TAP_HIDE_MS = 60000;
+                const RIGHT_TAP_HIDE_MS = 15000;
+                const TOP_TAP_HIDE_MS = 15000;
+                const DOUBLE_TAP_HIDE_MS = 5000;
+                let mobHudDelayMs = IDLE_HIDE_MS;
+                let mobHudDeadlineAt = 0;
 
                 if (!document.getElementById('tv-parent-landscape-chrome-styles')) {
                     const pLSt = document.createElement('style');
@@ -1108,10 +1114,16 @@
                         const accPop = document.getElementById('tv-acc-switcher-popover');
                         const isAccOpen = Boolean(accPop && accPop.style.display !== 'none');
                         if (hasFocusInHud || isAccOpen) {
-                            mobHideTimer = setTimeout(hideOverlays, IDLE_HIDE_MS);
+                            const waitMs = mobHudDelayMs || IDLE_HIDE_MS;
+                            mobHudDeadlineAt = Date.now() + waitMs;
+                            mobHideTimer = setTimeout(() => {
+                                mobHudDeadlineAt = 0;
+                                hideOverlays();
+                            }, waitMs);
                             return;
                         }
                     } catch (_) {}
+                    mobHudDeadlineAt = 0;
                     iframeDoc.querySelectorAll('.chart-widget.tv-mob-ctrl-visible').forEach((cw) => {
                         cw.classList.remove('tv-mob-ctrl-visible');
                     });
@@ -1136,6 +1148,10 @@
                     rightHidden: false,
                     leftTimer: null,
                     rightTimer: null,
+                    leftDelayMs: DOUBLE_TAP_HIDE_MS,
+                    rightDelayMs: DOUBLE_TAP_HIDE_MS,
+                    leftDeadlineAt: 0,
+                    rightDeadlineAt: 0,
                     scrollCooldownUntil: 0,
                 };
                 pinState.leftHidden = !pinState.leftPinned;
@@ -1245,15 +1261,14 @@
                             .tv-mob-pin-btn[data-pinned="0"] {
                                 opacity: 0.78 !important;
                             }
-                            body.tv-mob-hide-left .tv-mob-pin-btn.tv-mob-pin-left {
-                                left: 0px !important;
-                                opacity: 0.62 !important;
-                            }
+                            body.tv-mob-hide-left .tv-mob-pin-btn.tv-mob-pin-left,
                             body.tv-mob-hide-right .tv-mob-pin-btn.tv-mob-pin-right {
-                                right: 0px !important;
-                                opacity: 0.62 !important;
+                                display: none !important;
+                                opacity: 0 !important;
+                                pointer-events: none !important;
                             }
                             body.tv-mob-left-native-collapsed:not(.tv-mob-hide-left) .tv-mob-pin-btn.tv-mob-pin-left {
+                                display: none !important;
                                 opacity: 0 !important;
                                 pointer-events: none !important;
                                 transform: translate(-100%, -50%) !important;
@@ -1532,35 +1547,49 @@
                 };
 
                 const clearSideTimer = (side) => {
-                    if (side === 'left' && pinState.leftTimer) {
-                        clearTimeout(pinState.leftTimer);
+                    if (side === 'left') {
+                        if (pinState.leftTimer) clearTimeout(pinState.leftTimer);
                         pinState.leftTimer = null;
+                        pinState.leftDeadlineAt = 0;
                     }
-                    if (side === 'right' && pinState.rightTimer) {
-                        clearTimeout(pinState.rightTimer);
+                    if (side === 'right') {
+                        if (pinState.rightTimer) clearTimeout(pinState.rightTimer);
                         pinState.rightTimer = null;
+                        pinState.rightDeadlineAt = 0;
                     }
                 };
 
-                const scheduleSideHide = (side) => {
+                const scheduleSideHide = (side, delayOverrideMs = null) => {
                     clearSideTimer(side);
                     if (side === 'left' && !pinState.leftPinned) {
+                        if (typeof delayOverrideMs === 'number' && delayOverrideMs > 0) {
+                            pinState.leftDelayMs = delayOverrideMs;
+                        }
+                        const waitMs = pinState.leftDelayMs || LEFT_TAP_HIDE_MS;
+                        pinState.leftDeadlineAt = Date.now() + waitMs;
                         pinState.leftTimer = setTimeout(() => {
                             pinState.leftTimer = null;
+                            pinState.leftDeadlineAt = 0;
                             if (!pinState.leftPinned) {
                                 pinState.leftHidden = true;
                                 syncPinLayoutMetrics(true);
                             }
-                        }, IDLE_HIDE_MS);
+                        }, waitMs);
                     }
                     if (side === 'right' && !pinState.rightPinned) {
+                        if (typeof delayOverrideMs === 'number' && delayOverrideMs > 0) {
+                            pinState.rightDelayMs = delayOverrideMs;
+                        }
+                        const waitMs = pinState.rightDelayMs || RIGHT_TAP_HIDE_MS;
+                        pinState.rightDeadlineAt = Date.now() + waitMs;
                         pinState.rightTimer = setTimeout(() => {
                             pinState.rightTimer = null;
+                            pinState.rightDeadlineAt = 0;
                             if (!pinState.rightPinned) {
                                 pinState.rightHidden = true;
                                 syncPinLayoutMetrics(true);
                             }
-                        }, IDLE_HIDE_MS);
+                        }, waitMs);
                     }
                 };
 
@@ -1571,18 +1600,18 @@
                     return Boolean(m._lastCleanEndAt && (Date.now() - m._lastCleanEndAt) < 350);
                 };
 
-                const revealUnpinnedSide = (side = 'both') => {
+                const revealUnpinnedSide = (side = 'both', delayOverrideMs = null) => {
                     if (!isMobileOrTouchEnv() || isToolBlockingUi()) return;
                     let changed = false;
                     if ((side === 'left' || side === 'both') && !pinState.leftPinned) {
                         if (pinState.leftHidden) changed = true;
                         pinState.leftHidden = false;
-                        scheduleSideHide('left');
+                        scheduleSideHide('left', delayOverrideMs);
                     }
                     if ((side === 'right' || side === 'both') && !pinState.rightPinned) {
                         if (pinState.rightHidden) changed = true;
                         pinState.rightHidden = false;
-                        scheduleSideHide('right');
+                        scheduleSideHide('right', delayOverrideMs);
                     }
                     syncPinLayoutMetrics(changed);
                 };
@@ -1617,7 +1646,7 @@
                             pinState.leftHidden = false;
                         } else {
                             pinState.leftHidden = false;
-                            scheduleSideHide('left');
+                            scheduleSideHide('left', DOUBLE_TAP_HIDE_MS);
                         }
                     } else if (side === 'right') {
                         pinState.rightPinned = nextPinned;
@@ -1627,7 +1656,7 @@
                             pinState.rightHidden = false;
                         } else {
                             pinState.rightHidden = false;
-                            scheduleSideHide('right');
+                            scheduleSideHide('right', DOUBLE_TAP_HIDE_MS);
                         }
                     }
                     syncPinLayoutMetrics(true);
@@ -1671,6 +1700,10 @@
                     rightPinned: pinState.rightPinned,
                     leftHidden: !pinState.leftPinned && pinState.leftHidden,
                     rightHidden: !pinState.rightPinned && pinState.rightHidden,
+                    leftDelayMs: pinState.leftDelayMs,
+                    rightDelayMs: pinState.rightDelayMs,
+                    leftRemainingMs: pinState.leftDeadlineAt > 0 ? Math.max(0, pinState.leftDeadlineAt - Date.now()) : 0,
+                    rightRemainingMs: pinState.rightDeadlineAt > 0 ? Math.max(0, pinState.rightDeadlineAt - Date.now()) : 0,
                 });
                 window.TVDraftOrderModes.setMobilePin = setMobilePin;
                 window.TVDraftOrderModes.revealMobileUnpinned = revealUnpinnedSide;
@@ -1733,9 +1766,17 @@
                     }
                 } catch (_) {}
 
-                const scheduleHide = () => {
+                const scheduleHide = (delayOverrideMs = null) => {
                     if (mobHideTimer) clearTimeout(mobHideTimer);
-                    mobHideTimer = setTimeout(hideOverlays, IDLE_HIDE_MS);
+                    if (typeof delayOverrideMs === 'number' && delayOverrideMs > 0) {
+                        mobHudDelayMs = delayOverrideMs;
+                    }
+                    const waitMs = mobHudDelayMs || IDLE_HIDE_MS;
+                    mobHudDeadlineAt = Date.now() + waitMs;
+                    mobHideTimer = setTimeout(() => {
+                        mobHudDeadlineAt = 0;
+                        hideOverlays();
+                    }, waitMs);
                 };
 
                 const syncPlotCenter = (cwArg) => {
@@ -1769,6 +1810,7 @@
                         clearTimeout(mobHideTimer);
                         mobHideTimer = null;
                     }
+                    mobHudDeadlineAt = 0;
                     iframeDoc.querySelectorAll('.chart-widget.tv-mob-ctrl-visible').forEach((cwEl) => {
                         cwEl.classList.remove('tv-mob-ctrl-visible');
                     });
@@ -1779,7 +1821,7 @@
                     if (isMobileLandscapeEnv()) setLandscapeChromeHidden(true);
                 };
 
-                const revealAll = (cw) => {
+                const revealAll = (cw, delayOverrideMs = null) => {
                     if (isMobileOrTouchEnv() && (mobScrolling || isToolBlockingUi())) return;
                     if (iframeDoc.body) {
                         iframeDoc.body.classList.remove('tv-mob-scrolling');
@@ -1789,12 +1831,14 @@
                     if (targetCw) targetCw.classList.add('tv-mob-ctrl-visible');
                     if (isMobileLandscapeEnv()) setLandscapeChromeHidden(false);
                     syncPlotCenter(targetCw);
-                    scheduleHide();
+                    scheduleHide(delayOverrideMs);
                 };
                 window.TVDraftOrderModes.getMobileHudState = () => ({
                     visible: Boolean(iframeDoc.body && iframeDoc.body.classList.contains('tv-mob-hud-visible')),
                     scrolling: mobScrolling,
                     landscapeChromeHidden: Boolean(landscapeChromeHidden && isMobileLandscapeEnv()),
+                    hudDelayMs: mobHudDelayMs,
+                    hudRemainingMs: mobHudDeadlineAt > 0 ? Math.max(0, mobHudDeadlineAt - Date.now()) : 0,
                 });
 
                 const syncQuickDraftBarAvailability = () => {
@@ -2089,10 +2133,19 @@
                     }
                 };
 
+                let suppressTvDblUntil = 0;
+                let lastDoubleTapHandledAt = 0;
+                const isPlotDblClickTarget = (t) => Boolean(
+                    t && t.closest
+                    && !t.closest('input, textarea, select, [contenteditable="true"], #tv-mob-quick-draft-bar, .tv-mob-pin-btn, #tv-native-onchart-trade-widget, .tv-dock-card, .tv-order-inline-hud, .tv-confirm-pill, .control-bar, .layout__area--left, [data-name*="dialog"], [data-dialog-name]')
+                    && t.closest('.chart-widget, .layout__area--center, .chart-gui-wrapper, .chart-markup-table')
+                );
                 const revealAllThreeZones = (cw) => {
+                    lastDoubleTapHandledAt = Date.now();
+                    suppressTvDblUntil = lastDoubleTapHandledAt + 450;
                     clearPendingHideTap();
-                    revealUnpinnedSide('both');
-                    revealAll(cw);
+                    revealUnpinnedSide('both', DOUBLE_TAP_HIDE_MS);
+                    revealAll(cw, DOUBLE_TAP_HIDE_MS);
                 };
 
                 iframeDoc.addEventListener('pointerdown', (e) => {
@@ -2318,11 +2371,11 @@
                     }
                     // When all unpinned zones are hidden: single tap only opens the specific zone tapped!
                     if (tapZone === 'left' && !pinState.leftPinned) {
-                        revealUnpinnedSide('left');
+                        revealUnpinnedSide('left', LEFT_TAP_HIDE_MS);
                     } else if (tapZone === 'right' && !pinState.rightPinned) {
-                        revealUnpinnedSide('right');
+                        revealUnpinnedSide('right', RIGHT_TAP_HIDE_MS);
                     } else if (tapZone === 'top') {
-                        revealAll(cw);
+                        revealAll(cw, TOP_TAP_HIDE_MS);
                     }
                 };
 
@@ -2368,11 +2421,29 @@
                 }
 
                 iframeDoc.addEventListener('touchend', (e) => {
+                    if (e && Date.now() < suppressTvDblUntil && isPlotDblClickTarget(e.target)) {
+                        try { if (e.cancelable) e.preventDefault(); } catch (_) {}
+                        e.stopPropagation();
+                        e.stopImmediatePropagation();
+                        return;
+                    }
                     if (e && e.touches && e.touches.length > 0) return;
                     if (!mobScrolling) return;
                     const cw = (e && e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
                     finishTouchInteraction(cw, false);
-                }, { passive: true, capture: true });
+                }, { passive: false, capture: true });
+
+                iframeDoc.addEventListener('dblclick', (e) => {
+                    if (!e || !isMobileOrTouchEnv()) return;
+                    if (!isPlotDblClickTarget(e.target)) return;
+                    try { e.preventDefault(); } catch (_) {}
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    if ((Date.now() - lastDoubleTapHandledAt) > 400 && !isToolBlockingUi()) {
+                        const cw = (e.target && e.target.closest ? e.target.closest('.chart-widget') : null) || iframeDoc.querySelector('.chart-widget');
+                        if (cw) revealAllThreeZones(cw);
+                    }
+                }, true);
 
                 iframeDoc.addEventListener('pointercancel', (e) => {
                     if (rightScaleDrag && e && e.pointerId === rightScaleDrag.id) {
