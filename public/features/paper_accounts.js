@@ -658,16 +658,13 @@
             const fAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
             const fOnline = Boolean(fAcc && typeof fApi.isAccountExpired === 'function' && !fApi.isAccountExpired(fAcc));
             const fyId = fAcc ? String(fAcc.fyId || fAcc.fy_id || '').trim() : '';
-            const fyName = fAcc ? String(fAcc.displayName || fAcc.name || '').trim() : '';
-            wmHeadline = fyId || fyName || 'FYERS';
-            wmSubline = fAcc
-                ? [fyName && fyName !== fyId ? fyName : '', fOnline ? 'FYERS · View-Only' : 'FYERS · Offline'].filter(Boolean).join(' · ')
-                : 'FYERS · Offline';
+            wmHeadline = fyId || 'FYERS';
+            wmSubline = fOnline ? 'FYERS · View-Only' : 'FYERS · Offline';
             wmColor = 'rgba(120, 123, 134, 0.14)';
         } else if (activeBroker === 'mt5') {
             const mt5Acc = (window.MT5API && typeof window.MT5API.getActiveAccount === 'function') ? window.MT5API.getActiveAccount() : null;
             if (mt5Acc) {
-                const nick = String(mt5Acc.nickname || mt5Acc.name || '').trim();
+                const nick = String(mt5Acc.nickname || '').trim();
                 const login = mt5Acc.login || mt5Acc.id || '';
                 const srv = String(mt5Acc.server || '').trim();
                 const accName = nick || (login ? `MT5 #${login}` : 'MT5');
