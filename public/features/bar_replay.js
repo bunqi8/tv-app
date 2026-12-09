@@ -11,16 +11,23 @@
     window.__tvBarReplayLoaded = true;
 
     const SPEED_STEPS = [
-        { val: 10,  label: '10x',  desc: '10 upd per 1 sec', intervalMs: 100,   batch: 1 },
-        { val: 7,   label: '7x',   desc: '7 upd per 1 sec',  intervalMs: 143,   batch: 1 },
-        { val: 5,   label: '5x',   desc: '5 upd per 1 sec',  intervalMs: 200,   batch: 1 },
-        { val: 3,   label: '3x',   desc: '3 upd per 1 sec',  intervalMs: 333,   batch: 1 },
-        { val: 1,   label: '1x',   desc: '1 upd per 1 sec',  intervalMs: 1000,  batch: 1 },
-        { val: 0.5, label: '0.5x', desc: '1 upd per 2 sec',  intervalMs: 2000,  batch: 1 },
-        { val: 0.3, label: '0.3x', desc: '1 upd per 3 sec',  intervalMs: 3000,  batch: 1 },
-        { val: 0.2, label: '0.2x', desc: '1 upd per 5 sec',  intervalMs: 5000,  batch: 1 },
-        { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec', intervalMs: 10000, batch: 1 }
+        { val: 500, label: '500x', desc: '500 upd/s (turbo)', intervalMs: 40,    batch: 20 },
+        { val: 250, label: '250x', desc: '250 upd/s (fast)',  intervalMs: 40,    batch: 10 },
+        { val: 100, label: '100x', desc: '100 upd/s (fast)',  intervalMs: 40,    batch: 4 },
+        { val: 50,  label: '50x',  desc: '50 upd/s',          intervalMs: 40,    batch: 2 },
+        { val: 25,  label: '25x',  desc: '25 upd/s',          intervalMs: 40,    batch: 1 },
+        { val: 10,  label: '10x',  desc: '10 upd per 1 sec',  intervalMs: 100,   batch: 1 },
+        { val: 7,   label: '7x',   desc: '7 upd per 1 sec',   intervalMs: 143,   batch: 1 },
+        { val: 5,   label: '5x',   desc: '5 upd per 1 sec',   intervalMs: 200,   batch: 1 },
+        { val: 3,   label: '3x',   desc: '3 upd per 1 sec',   intervalMs: 333,   batch: 1 },
+        { val: 1,   label: '1x',   desc: '1 upd per 1 sec',   intervalMs: 1000,  batch: 1 },
+        { val: 0.5, label: '0.5x', desc: '1 upd per 2 sec',   intervalMs: 2000,  batch: 1 },
+        { val: 0.3, label: '0.3x', desc: '1 upd per 3 sec',   intervalMs: 3000,  batch: 1 },
+        { val: 0.2, label: '0.2x', desc: '1 upd per 5 sec',   intervalMs: 5000,  batch: 1 },
+        { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec',  intervalMs: 10000, batch: 1 }
     ];
+    const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
+    const IST_OFFSET_MS = 19800000; // UTC+5:30
 
     const DEFAULT_SUPPORTED_INTERVALS = ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
 
@@ -98,22 +105,33 @@
         return Math.floor((barMs - off) / stepMs) * stepMs + off;
     }
 
+    function toIstShiftedDate(ms) {
+        return new Date(Number(ms) + IST_OFFSET_MS);
+    }
+
     function fmtAxisDate(ms) {
         if (!(ms > 0)) return '';
-        const d = new Date(ms);
+        const d = toIstShiftedDate(ms);
         const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         const p = (n) => String(n).padStart(2, '0');
-        return `${days[d.getDay()]} ${p(d.getDate())} ${months[d.getMonth()]} '${String(d.getFullYear()).slice(-2)}  ${p(d.getHours())}:${p(d.getMinutes())}`;
+        return `${days[d.getUTCDay()]} ${p(d.getUTCDate())} ${months[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(-2)}  ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
     }
 
-    function fmtUtcClock(ms, withSec = false) {
+    function fmtIstClock(ms, withSec = false) {
         if (!(ms > 0)) return 'Select bar';
-        const d = new Date(ms);
+        const d = toIstShiftedDate(ms);
         const p = (n) => String(n).padStart(2, '0');
         const sec = d.getUTCSeconds();
         const showSec = Boolean(withSec || sec !== 0);
-        return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${showSec ? `:${p(sec)}` : ''}`;
+        return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${showSec ? `:${p(sec)}` : ''} IST`;
+    }
+
+    function parseIstIsoToSec(raw) {
+        if (!raw) return 0;
+        const ms = Date.parse(raw.endsWith('Z') ? raw : (raw + ':00Z'));
+        if (!Number.isFinite(ms)) return 0;
+        return Math.floor((ms - IST_OFFSET_MS) / 1000);
     }
 
     class BarReplayController {
@@ -123,8 +141,10 @@
             this.selectingBar = false;
             this.playing = false;
             this.cutoffSec = 0;
-            this.speedIdx = 4;            // default 1x (1 upd per 1 sec)
+            this.speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9; // default 1x (1 upd per 1 sec)
             this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
+            this.autoTfPace = false;      // when true, scales speed proportionally to chartRes & preserves smallest ticks
+            this.paceAnchorSec = 60;      // base timeframe (sec) at which autoTfPace multiplier == 1x
             this.startMode = 'bar';       // 'bar' | 'date' | 'first' | 'random'
             this.intrabarTicks = true;
             this.symbol = '';
@@ -137,6 +157,10 @@
             this._anchorOffsetByRes = new Map();
             this._preloadedFutureChartBars = []; // instant in-memory snapshot captured BEFORE cut!
             this._preloadedAllChartBars = [];    // captures existing bars so First/Random bar also works instantly!
+            this._preloadedAllRes = '';
+            this._capturedBarsByRes = new Map(); // resolution-keyed snapshots so exitReplay never cross-contaminates TF caches
+            this._capturedCacheEntries = new Map();
+            this._liveLastSecBeforeReplay = 0;
             this._pendingScrollSec = 0;
             this._queue = [];
             this._queueFetchedToSec = 0;
@@ -163,7 +187,10 @@
             this._intervalSubBound = false;
             this._headerBtn = null;
             this._outsideMenuClick = null;
+            this._kbdBoundDocs = new WeakSet();
+            this._onKeyDown = null;
             this._installBridge();
+            this._bindKeyboardShortcuts(document);
         }
 
         _installBridge() {
@@ -284,6 +311,7 @@
         // =========================================================
         injectButton(targetEl, iframeDoc) {
             if (!iframeDoc) return;
+            this._bindKeyboardShortcuts(iframeDoc);
             this._ensureIntervalSync();
             const exist = iframeDoc.getElementById('tv-header-bar-replay-btn');
             if (exist) {
@@ -345,10 +373,98 @@
             const on = Boolean(this.panelOpen || this.active);
             btn.classList.toggle('isActive-GwQQdU8S', on);
             btn.classList.toggle('pressed-GwQQdU8S', on);
-            const tip = this.active ? `Bar Replay (${fmtUtcClock(this.cutoffSec * 1000)} UTC)` : 'Bar Replay';
+            const tip = this.active ? `Bar Replay (${fmtIstClock(this.cutoffSec * 1000)})` : 'Bar Replay';
             btn.setAttribute('data-tooltip', tip);
             btn.setAttribute('aria-label', tip);
             try { btn.dispatchEvent(new CustomEvent('common-tooltip-update')); } catch (_) {}
+        }
+
+        _bindKeyboardShortcuts(targetDoc) {
+            if (!targetDoc) return;
+            if (!this._onKeyDown) {
+                this._onKeyDown = (e) => {
+                    if (!this.panelOpen || !this.active) return;
+                    const t = e.target;
+                    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(String(t.tagName || '').toUpperCase()))) return;
+                    if (document.getElementById('tv-replay-date-modal') || document.getElementById('tv-replay-rewind-modal')) return;
+                    if (e.code === 'Space' || e.key === ' ') {
+                        if (e.ctrlKey || e.metaKey || e.altKey) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.togglePlay();
+                    } else if (e.shiftKey && e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.togglePlay();
+                    } else if (e.shiftKey && e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        this.stepOneChartBar();
+                    }
+                };
+            }
+            if (!this._kbdBoundDocs) this._kbdBoundDocs = new WeakSet();
+            if (this._kbdBoundDocs.has(targetDoc)) return;
+            this._kbdBoundDocs.add(targetDoc);
+            try { targetDoc.addEventListener('keydown', this._onKeyDown, true); } catch (_) {}
+        }
+
+        _getEffectivePlaybackPlan() {
+            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
+            const curSec = Math.max(1, resolutionToSec(this.chartRes || '60'));
+            const anchorSec = Math.max(1, Number(this.paceAnchorSec || curSec));
+            const tfMult = this.autoTfPace ? Math.max(0.25, curSec / anchorSec) : 1;
+            const effectiveRate = Math.min(2000, Math.max(0.1, Number((sp.val * tfMult).toFixed(2))));
+            let intervalMs;
+            let batch;
+            if (effectiveRate <= 20) {
+                intervalMs = Math.max(40, Math.round(1000 / effectiveRate));
+                batch = 1;
+            } else {
+                intervalMs = 40;
+                batch = Math.max(1, Math.round(effectiveRate / 25));
+            }
+            return {
+                baseRate: sp.val,
+                tfMult,
+                effectiveRate,
+                intervalMs,
+                batch,
+                scaled: Boolean(this.autoTfPace && Math.abs(tfMult - 1) > 0.01)
+            };
+        }
+
+        applyLiveTickPreset(enable = true) {
+            this.autoTfPace = Boolean(enable);
+            if (this.autoTfPace) {
+                this.paceAnchorSec = Math.max(1, resolutionToSec(this.chartRes || '1'));
+                this.intrabarTicks = true;
+                this.updateInterval = '1S';
+                if (this.active) {
+                    this._queue = [];
+                    this._rawForwardBars = [];
+                    this._rawForwardCursorIdx = 0;
+                    this._rawForwardSubIdx = 0;
+                    this._rawForwardLastSec = 0;
+                    this._queueFetchedToSec = this.cutoffSec;
+                    this._prefetchQueue();
+                }
+            } else if (this.updateInterval === '1S') {
+                this.updateInterval = 'auto';
+            }
+            if (this.playing) {
+                this.pause();
+                this.play();
+            } else {
+                this._renderBar();
+            }
+            window.FyersAPI?.showToast?.(
+                this.autoTfPace
+                    ? `Live Tick Pace active (1s ticks + Auto TF speed scaling from ${resolutionLabel(this.chartRes)})`
+                    : 'Live Tick Pace disabled',
+                'info'
+            );
+            return this.autoTfPace;
         }
 
         _ensureIntervalSync() {
@@ -361,19 +477,29 @@
                 chart.onIntervalChanged().subscribe(null, (interval) => {
                     const nextRes = String(interval || chart.resolution() || this.chartRes || '60');
                     const changed = nextRes !== this.chartRes;
+                    const wasPlaying = this.playing;
                     this.chartRes = nextRes;
-                    if (this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
+                    if (!this.autoTfPace && this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
                         this.updateInterval = 'auto';
                     }
                     if (changed && this.active) {
                         this._preloadedPastChartBars = [];
                         this._preloadedFutureChartBars = [];
                         this._queue = [];
+                        this._rawForwardBars = [];
+                        this._rawForwardCursorIdx = 0;
+                        this._rawForwardSubIdx = 0;
+                        this._rawForwardLastSec = 0;
                         this._queueFetchedToSec = this.cutoffSec;
+                        this._prefetchPromise = null;
                         this._lastDeliveredBarByRes.clear();
                         this._anchorOffsetByRes.clear();
                         this._pendingScrollSec = this.cutoffSec;
                         this._prefetchQueue();
+                        if (wasPlaying && this.autoTfPace) {
+                            this.pause();
+                            this.play();
+                        }
                     }
                     if (this.panelOpen) this._renderBar();
                 });
@@ -408,10 +534,11 @@
             const target = String(newRes || '').trim();
             if (!target) return false;
             const { chart } = this._getChartAndIframe();
+            const wasPlaying = this.playing;
             this.pause();
             this._closeMenus();
             this.chartRes = target;
-            if (this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(target)) {
+            if (!this.autoTfPace && this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(target)) {
                 this.updateInterval = 'auto';
             }
             if (this.active) {
@@ -445,6 +572,7 @@
             if (this.active) {
                 this._prefetchQueue();
                 this._notifyTradingStateChanged();
+                if (wasPlaying) this.play();
             }
             this._renderBar();
             return true;
@@ -484,7 +612,8 @@
         openPanel() {
             this.panelOpen = true;
             this._ensureIntervalSync();
-            const { chart } = this._getChartAndIframe();
+            const { chart, doc } = this._getChartAndIframe();
+            if (doc) this._bindKeyboardShortcuts(doc);
             if (chart) {
                 try {
                     this.symbol = String(chart.symbol() || this.symbol || 'XAUUSD');
@@ -534,25 +663,38 @@
                     }
                 }
             } catch (_) {}
-            // 2. Fallback / merge from Datafeed's _barsCache for current symbol/res
+            // 2. Fallback / merge from Datafeed's _barsCache for current symbol/res (never cross-contaminate TFs!)
             try {
                 const clean = cleanSymName(this.symbol);
-                const res = String(this.chartRes || '60');
+                let liveRes = String(this.chartRes || '60');
+                try { if (chart && typeof chart.resolution === 'function') liveRes = String(chart.resolution() || liveRes); } catch (_) {}
                 const m = new Map();
                 for (const b of barsOut) m.set(b.time, b);
-                if (window._barsCache) {
+                if (!this.active && window._barsCache) {
                     if (!this._capturedCacheEntries) this._capturedCacheEntries = new Map();
                     for (const [k, arr] of Object.entries(window._barsCache)) {
-                        if (k.toUpperCase().includes(clean) && k.endsWith(`_${res}`) && Array.isArray(arr)) {
+                        if (k.toUpperCase().includes(clean) && Array.isArray(arr) && arr.length >= 15) {
                             this._capturedCacheEntries.set(k, arr.slice());
-                            for (const b of arr) {
-                                if (b && b.time > 0) m.set(Number(b.time), { time: Number(b.time), open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 1) });
+                            if (k.endsWith(`_${liveRes}`)) {
+                                for (const b of arr) {
+                                    if (b && b.time > 0) m.set(Number(b.time), { time: Number(b.time), open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 1) });
+                                }
                             }
                         }
                     }
                 }
                 const sorted = Array.from(m.values()).sort((a, b) => a.time - b.time);
-                if (sorted.length > 0) this._preloadedAllChartBars = sorted;
+                if (sorted.length > 0) {
+                    if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
+                    if (!this.active && sorted.length >= 15) {
+                        this._capturedBarsByRes.set(liveRes, sorted);
+                    }
+                    this._preloadedAllChartBars = sorted;
+                    this._preloadedAllRes = liveRes;
+                    if (!this.active) {
+                        this._liveLastSecBeforeReplay = Math.floor(sorted[sorted.length - 1].time / 1000);
+                    }
+                }
             } catch (_) {}
         }
 
@@ -935,7 +1077,7 @@
                     <div style="width:410px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
                         <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind Replay Before Existing Trades?</div>
                         <div style="font-size:12px;color:${muted};line-height:1.45;margin-bottom:12px;">
-                            Target cutoff <strong>${fmtUtcClock(targetSec * 1000)} UTC</strong> is earlier than:
+                            Target cutoff <strong>${fmtIstClock(targetSec * 1000)}</strong> is earlier than:
                             <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:7px;">
@@ -979,16 +1121,23 @@
             this.pause();
             this.stopSelectBar();
             this._closeMenus();
+            const { chart } = this._getChartAndIframe();
             const wasSym = this.symbol;
-            const wasRes = this.chartRes;
+            let liveChartRes = String(this.chartRes || '60');
+            try { if (chart && typeof chart.resolution === 'function') liveChartRes = String(chart.resolution() || liveChartRes); } catch (_) {}
+            const wasRes = liveChartRes;
             const wasCutSec = Number(this.cutoffSec || 0);
+            const wasLiveLastSec = Number(this._liveLastSecBeforeReplay || 0);
             const queueSnap = (this._queue || []).slice();
             const rawSnap = (this._rawForwardBars || []).slice(this._rawForwardCursorIdx || 0);
             const futSnap = (this._preloadedFutureChartBars || []).slice();
             const catchUpTargets = (window.PaperTrading && typeof window.PaperTrading.getReplayCatchUpTargets === 'function')
                 ? window.PaperTrading.getReplayCatchUpTargets()
                 : [];
-            const restoreBars = (this._preloadedAllChartBars || []).slice();
+            // NEVER write bars from another TF (or tiny <15 stubs) into wasRes cache key!
+            const resSnap = (this._capturedBarsByRes && this._capturedBarsByRes.get(wasRes))
+                || (this._preloadedAllRes === wasRes && this._preloadedAllChartBars.length >= 15 ? this._preloadedAllChartBars : null);
+            const restoreBars = Array.isArray(resSnap) && resSnap.length >= 15 ? resSnap.slice() : [];
             this.active = false;
             this.panelOpen = false;
             this.cutoffSec = 0;
@@ -1003,13 +1152,17 @@
             this._lastDeliveredBarByRes.clear();
             this._anchorOffsetByRes.clear();
             this._purgeSymbolDataCache(wasSym);
-            if (restoreBars.length > 0 && wasSym) {
+            if (wasSym) {
                 if (!window._barsCache) window._barsCache = {};
                 const clean = cleanSymName(wasSym);
-                window._barsCache[`${clean}_${wasRes}`] = restoreBars;
+                if (restoreBars.length >= 15) {
+                    window._barsCache[`${clean}_${wasRes}`] = restoreBars;
+                }
                 if (this._capturedCacheEntries) {
                     for (const [ck, cArr] of this._capturedCacheEntries.entries()) {
-                        if (ck.toUpperCase().includes(clean)) window._barsCache[ck] = cArr;
+                        if (ck.toUpperCase().includes(clean) && Array.isArray(cArr) && cArr.length >= 15) {
+                            window._barsCache[ck] = cArr.slice();
+                        }
                     }
                 }
             }
@@ -1017,10 +1170,42 @@
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
 
-            const { chart } = this._getChartAndIframe();
             this._resetChartForReplay(chart, false);
             this._notifyTradingStateChanged();
             window.FyersAPI?.showToast?.('Returned to real-time chart', 'info');
+
+            // Ensure viewport scrolls cleanly back to latest live bars and never lands on "No data here"
+            const barSec = Math.max(1, resolutionToSec(wasRes));
+            const ensureLiveViewport = (attempt = 0) => {
+                if (this.active) return;
+                const { chart: curChart } = this._getChartAndIframe();
+                if (!curChart) return;
+                const st = this._getLiveSeriesBarState();
+                const targetTailSec = st.lastSec || wasLiveLastSec || (restoreBars.length ? Math.floor(restoreBars[restoreBars.length - 1].time / 1000) : 0);
+                if (st.size === 0 && attempt === 0) {
+                    // Re-seed cached bars if missing, never purge valid restored resolution bars
+                    if (wasSym && restoreBars.length > 0) {
+                        if (!window._barsCache) window._barsCache = {};
+                        window._barsCache[`${cleanSymName(wasSym)}_${wasRes}`] = restoreBars.slice();
+                    }
+                    this._resetChartForReplay(curChart, false);
+                    setTimeout(() => ensureLiveViewport(1), 900);
+                    return;
+                }
+                if (targetTailSec > 0 && typeof curChart.setVisibleRange === 'function') {
+                    let needScroll = st.size === 0 || (wasCutSec > 0 && (targetTailSec - wasCutSec) > barSec * 4);
+                    try {
+                        const vr = curChart.getVisibleRange ? curChart.getVisibleRange() : null;
+                        if (vr && Number.isFinite(vr.to) && (targetTailSec - Number(vr.to)) > barSec * 15) needScroll = true;
+                    } catch (_) {}
+                    if (needScroll) {
+                        const from = Math.max(0, targetTailSec - barSec * 120);
+                        const to = targetTailSec + barSec * 10;
+                        try { Promise.resolve(curChart.setVisibleRange({ from, to })).catch(() => {}); } catch (_) {}
+                    }
+                }
+            };
+            setTimeout(() => ensureLiveViewport(0), 1200);
 
             if (catchUpTargets.length > 0 && wasCutSec > 0) {
                 this._lastCatchUpPromise = this._catchUpReplayTradesToLive(catchUpTargets, wasSym, wasCutSec, queueSnap, rawSnap, futSnap).catch(() => {});
@@ -1565,18 +1750,20 @@
         play() {
             if (!this.active) { this.startSelectBar(); return; }
             if (this.playing) return;
+            const { doc } = this._getChartAndIframe();
+            if (doc) this._bindKeyboardShortcuts(doc);
             this.playing = true;
             this._renderBar();
             const scheduleNext = () => {
                 if (!this.playing || !this.active) return;
-                const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[1];
+                const plan = this._getEffectivePlaybackPlan();
                 this._playTimer = setTimeout(async () => {
                     if (!this.playing || !this.active) return;
                     if (this.subscribers.size === 0) await this._waitForSubscriber(1500);
-                    await this.advanceSteps(sp.batch || 1);
-                    if (this._queue.length < 300) this._prefetchQueue();
+                    await this.advanceSteps(plan.batch || 1);
+                    if (this._queue.length < Math.max(300, (plan.batch || 1) * 16)) this._prefetchQueue();
                     scheduleNext();
-                }, sp.intervalMs);
+                }, plan.intervalMs);
             };
             scheduleNext();
         }
@@ -1687,8 +1874,8 @@
             }
             const count = Math.min(n, this._queue.length);
             const slice = this._queue.splice(0, count);
-            for (const srcBar of slice) {
-                this._applyReplayBar(srcBar);
+            for (let i = 0; i < slice.length; i++) {
+                this._applyReplayBar(slice[i], i === slice.length - 1);
             }
             if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                 window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
@@ -1696,7 +1883,7 @@
             this._renderBar();
         }
 
-        _applyReplayBar(srcBar) {
+        _applyReplayBar(srcBar, isBatchTail = true) {
             const barMs = Number(srcBar.time);
             this.cutoffSec = Math.floor(barMs / 1000);
             const isUp = Number(srcBar.close) >= Number(srcBar.open);
@@ -1717,7 +1904,7 @@
                 }
             }
 
-            if (ui && typeof ui.onLivePriceUpdate === 'function') {
+            if (isBatchTail && ui && typeof ui.onLivePriceUpdate === 'function') {
                 const c = Number(srcBar.close);
                 ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(5)));
             }
@@ -1730,6 +1917,7 @@
                 const off = this._getAnchorOffsetMs(clean, res);
                 const bTime = bucketStartMs(barMs, res, off);
                 const prev = this._lastDeliveredBarByRes.get(key);
+                const bucketChanged = Boolean(prev && prev.time !== bTime);
                 let outBar;
                 if (prev && prev.time === bTime) {
                     outBar = {
@@ -1750,8 +1938,13 @@
                         volume: Number(srcBar.volume || 1)
                     };
                 }
+                if (bucketChanged && prev) {
+                    try { sub.onRealtimeCallback(prev); } catch (_) {}
+                }
                 this._lastDeliveredBarByRes.set(key, outBar);
-                try { sub.onRealtimeCallback(outBar); } catch (_) {}
+                if (isBatchTail || !prev) {
+                    try { sub.onRealtimeCallback(outBar); } catch (_) {}
+                }
             }
         }
 
@@ -1896,15 +2089,21 @@
                     ${startOpts.map(o => `<button type="button" class="tv-rm-item${this.startMode === o.act ? ' tv-rm-act' : ''}" data-act="${o.act}" style="${rowCss}"><span class="tv-rm-ico">${o.svg}</span><span>${o.label}</span></button>`).join('')}
                 `;
             } else if (kind === 'speed') {
+                const plan = this._getEffectivePlaybackPlan();
                 menu.innerHTML = `
                     <style>
-                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:18px; }
-                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover:not(.tv-rm-act) { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
-                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12.5px; white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12px; white-space:nowrap; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
                     </style>
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
+                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
+                        <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
+                        <span class="tv-rm-sub">${this.autoTfPace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
+                    </button>
                     ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${idx === this.speedIdx ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
                 `;
             } else if (kind === 'chart_tf') {
@@ -1959,13 +2158,18 @@
                 const ivOpts = this.getUpdateIntervalOptions();
                 menu.innerHTML = `
                     <style>
-                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
-                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
                         #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
                     </style>
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
+                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
+                        <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
+                        <span class="tv-rm-sub">${this.autoTfPace ? 'ON · Auto TF' : '1s + Auto'}</span>
+                    </button>
                     ${ivOpts.map((o) => {
                         const isCur = o.val === this.updateInterval;
                         return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-iv="${o.val}" style="${rowCss}"><span>${escHtml(o.label)}</span>${o.desc ? `<span class="tv-rm-sub">${escHtml(o.desc)}</span>` : ''}</button>`;
@@ -1975,6 +2179,14 @@
 
             document.body.appendChild(menu);
             this._menuEl = menu;
+
+            const presetBtn = menu.querySelector('#tv-rm-live-preset');
+            if (presetBtn) {
+                presetBtn.onclick = () => {
+                    this._closeMenus();
+                    this.applyLiveTickPreset(!this.autoTfPace);
+                };
+            }
 
             menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
                 btn.onclick = async () => {
@@ -2054,13 +2266,13 @@
             const muted = isDark ? '#9ca3af' : '#64748b';
 
             const defMs = this.active && this.cutoffSec > 0 ? this.cutoffSec * 1000 : (Date.now() - 30 * 86400 * 1000);
-            const dObj = new Date(defMs);
+            const dObj = toIstShiftedDate(defMs);
             const p = (n) => String(n).padStart(2, '0');
             const defIso = `${dObj.getUTCFullYear()}-${p(dObj.getUTCMonth() + 1)}-${p(dObj.getUTCDate())}T${p(dObj.getUTCHours())}:${p(dObj.getUTCMinutes())}`;
 
             const presets = [
-                ['1990', '1990-01-02T00:00'], ['2000', '2000-01-03T00:00'], ['2008', '2008-01-02T00:00'],
-                ['2015', '2015-01-02T00:00'], ['2020', '2020-03-02T00:00'],
+                ['1990', '1990-01-02T09:15'], ['2000', '2000-01-03T09:15'], ['2008', '2008-01-02T09:15'],
+                ['2015', '2015-01-02T09:15'], ['2020', '2020-03-02T09:15'],
                 ['1Y Ago', Math.floor((Date.now() - 365 * 86400 * 1000) / 1000)],
                 ['6M Ago', Math.floor((Date.now() - 180 * 86400 * 1000) / 1000)],
                 ['1M Ago', Math.floor((Date.now() - 30 * 86400 * 1000) / 1000)],
@@ -2074,7 +2286,7 @@
                     const sc = window.PaperTrading.getActiveScope(acc.id);
                     const hot = window.PaperTrading._ensureScopeHot(acc.id, sc);
                     if (hot && hot.replayCursorSec > 0) {
-                        savedCursorHtml = `<button type="button" id="tv-rd-resume" style="width:100%;padding:8px;border-radius:7px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#a78bfa;font-weight:800;font-size:12px;cursor:pointer;margin-bottom:10px;">▶ Resume "${escHtml(acc.name)}" at ${fmtUtcClock(hot.replayCursorSec * 1000)} UTC</button>`;
+                        savedCursorHtml = `<button type="button" id="tv-rd-resume" style="width:100%;padding:8px;border-radius:7px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#a78bfa;font-weight:800;font-size:12px;cursor:pointer;margin-bottom:10px;">▶ Resume "${escHtml(acc.name)}" at ${fmtIstClock(hot.replayCursorSec * 1000)}</button>`;
                     }
                 }
             } catch (_) {}
@@ -2100,11 +2312,11 @@
                 </style>
                 <div class="tv-rd-card">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid ${border};">
-                        <span style="font-weight:700;font-size:13.5px;">Jump to Date (UTC)</span>
+                        <span style="font-weight:700;font-size:13.5px;">Jump to Date (IST)</span>
                         <button type="button" id="tv-rd-x" class="tv-rd-ico" aria-label="Close"><svg width="14" height="14" viewBox="0 0 17 17" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg></button>
                     </div>
                     ${savedCursorHtml}
-                    <label style="display:block;font-size:11px;color:${muted};font-weight:600;margin-bottom:4px;">Date &amp; Time (UTC)</label>
+                    <label style="display:block;font-size:11px;color:${muted};font-weight:600;margin-bottom:4px;">Date &amp; Time (IST)</label>
                     <input id="tv-rd-input" type="datetime-local" value="${defIso}" min="1970-01-01T00:00" style="width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12.5px;margin-bottom:10px;">
                     <div style="font-size:11px;color:${muted};font-weight:600;margin-bottom:5px;">Quick Historical Presets</div>
                     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px;">
@@ -2131,7 +2343,7 @@
             m.querySelectorAll('.tv-rd-pre').forEach(b => {
                 b.onclick = async () => {
                     const item = presets[Number(b.getAttribute('data-idx'))];
-                    const sec = typeof item[1] === 'number' ? item[1] : Math.floor(Date.parse(item[1] + ':00Z') / 1000);
+                    const sec = typeof item[1] === 'number' ? item[1] : parseIstIsoToSec(item[1]);
                     m.remove();
                     await this.jumpToTimestamp(sec, true);
                 };
@@ -2139,7 +2351,7 @@
             m.querySelector('#tv-rd-go').onclick = async () => {
                 const raw = m.querySelector('#tv-rd-input').value;
                 if (!raw) return;
-                const sec = Math.floor(Date.parse(raw.endsWith('Z') ? raw : (raw + ':00Z')) / 1000);
+                const sec = parseIstIsoToSec(raw);
                 if (!Number.isFinite(sec) || sec <= 0) return;
                 m.remove();
                 await this.jumpToTimestamp(sec, true);
@@ -2157,7 +2369,7 @@
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const muted = '#787b86';
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[4];
+            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
             const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
             const sym = this.symbol || window.TradingEngine?.getActiveSymbol?.() || '';
@@ -2205,7 +2417,7 @@
             if (playBtn) {
                 playBtn.disabled = !this.active;
                 playBtn.classList.toggle('tv-rp-act', Boolean(this.playing));
-                playBtn.setAttribute('data-tooltip', this.playing ? 'Pause' : 'Play');
+                playBtn.setAttribute('data-tooltip', this.playing ? 'Pause (Space)' : 'Play (Space)');
                 const targetKind = this.playing ? 'pause' : 'play';
                 if (playBtn.getAttribute('data-icon') !== targetKind) {
                     playBtn.setAttribute('data-icon', targetKind);
@@ -2217,8 +2429,14 @@
 
             const spdBtn = this._barEl.querySelector('#tv-rp-speed');
             if (spdBtn) {
+                const plan = this._getEffectivePlaybackPlan();
                 spdBtn.classList.toggle('tv-rp-open', this.openMenu === 'speed');
-                if (spdBtn.textContent !== sp.label) spdBtn.textContent = sp.label;
+                spdBtn.classList.toggle('tv-rp-act', Boolean(this.autoTfPace));
+                const lbl = this.autoTfPace ? `⚡${plan.effectiveRate}x` : sp.label;
+                if (spdBtn.textContent !== lbl) spdBtn.textContent = lbl;
+                spdBtn.setAttribute('data-tooltip', this.autoTfPace
+                    ? `Live Tick Pace ON (${plan.baseRate}x × ${plan.tfMult.toFixed(2)} = ${plan.effectiveRate} ticks/s)`
+                    : `Replay speed (${sp.desc})`);
             }
             const ctfBtn = this._barEl.querySelector('#tv-rp-charttf');
             if (ctfBtn) {
@@ -2243,7 +2461,8 @@
                 if (showClk) {
                     clkEl.style.color = muted;
                     const effSec = resolutionToSec(this._getEffectiveStepTf());
-                    clkEl.textContent = fmtUtcClock(this.cutoffSec * 1000, effSec < 60);
+                    clkEl.textContent = fmtIstClock(this.cutoffSec * 1000, effSec < 60);
+                    clkEl.setAttribute('data-tooltip', 'Jump to Date (IST)');
                 }
             }
         }
@@ -2332,7 +2551,7 @@
                     <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" style="min-width:34px;padding:0 4px;">
                         ${SVG.realtime}
                     </button>
-                    <button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (UTC)" style="display:none;margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;"></button>
+                    <button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (IST)" style="display:none;margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;"></button>
                 </div>
                 <div style="display:flex;align-items:center;height:100%;border-left:1px solid ${border};padding:0 2px;flex-shrink:0;">
                     <button type="button" id="tv-rp-exit" class="tv-rp-b apply-common-tooltip" data-tooltip="Exit Bar Replay" style="min-width:34px;padding:0 6px;color:${muted};">${SVG.close}</button>

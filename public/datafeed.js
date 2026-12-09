@@ -724,8 +724,9 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         }
         let returnBars = dedupedBars;
         let hitLimit = false;
+        const _inReplayCut = Boolean(window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo));
 
-        if (window.BarLimitManager && symbolInfo) {
+        if (!_inReplayCut && window.BarLimitManager && symbolInfo) {
             const maxBarsLimit = window.BarLimitManager.getLimit();
             const genKey = getBarLimitCacheKey(symbolInfo, resolution);
             const currentLoaded = window.BarLimitManager.getBarCount(genKey);
@@ -1764,7 +1765,7 @@ const Datafeed = {
         if (!window._barsCache) window._barsCache = {};
 
         // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
-        if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length > 0) {
+        if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length >= 15) {
             let cachedBars = window._barsCache[generalCacheKey];
             const maxAllowedTime = Date.now() + 300000;
             cachedBars = cachedBars.filter(b => b.time && b.time <= maxAllowedTime && !isNaN(b.close));
@@ -2176,7 +2177,7 @@ const Datafeed = {
                         let returnBars = validBars;
                         let hitLimit = false;
 
-                        if (window.BarLimitManager) {
+                        if (!_isReplaying && window.BarLimitManager) {
                             if (firstDataRequest) {
                                 if (returnBars.length > maxBarsLimit) {
                                     returnBars = returnBars.slice(returnBars.length - maxBarsLimit);
