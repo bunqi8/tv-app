@@ -2038,11 +2038,12 @@
                 .oci-details summary::-webkit-details-marker { display: none; }
                 .oci-details[open] summary { color: var(--oci-accent); }
                 #tv-oci-ip-alert-banner {
-                    position: fixed;
-                    bottom: 40px;
-                    right: 12px;
-                    z-index: 2147483647;
-                    max-width: calc(100vw - 24px);
+                    position: absolute;
+                    bottom: 34px;
+                    right: 76px;
+                    z-index: 18;
+                    width: fit-content;
+                    max-width: calc(100% - 88px);
                     box-sizing: border-box;
                     display: none;
                     align-items: center;
@@ -2055,6 +2056,11 @@
                     color: var(--oci-text);
                     font-size: 11px;
                     box-shadow: 0 6px 20px rgba(19, 23, 34, 0.12);
+                    pointer-events: auto;
+                }
+                #tv-oci-ip-alert-banner.oci-ban-behind {
+                    z-index: 0;
+                    opacity: 0.72;
                 }
                 .oci-ban-msg {
                     display: flex;
@@ -2080,8 +2086,11 @@
                         transform: none;
                     }
                     #tv-oci-ip-alert-banner {
+                        left: 8px;
+                        right: 8px;
+                        bottom: 30px;
                         width: fit-content;
-                        max-width: 100%;
+                        max-width: calc(100% - 16px);
                         flex-direction: row;
                         flex-wrap: wrap;
                         align-items: center;
@@ -2150,7 +2159,8 @@
 
             const banner = document.createElement('div');
             banner.id = 'tv-oci-ip-alert-banner';
-            document.body.appendChild(banner);
+            const chartHost = document.getElementById('tv_chart_container') || document.body;
+            chartHost.appendChild(banner);
             this.banner = banner;
 
             document.addEventListener('click', () => {
@@ -2381,6 +2391,11 @@
                     const scriptLabel = targetsInfo.mode === 'strict' ? 'Copy Strict Script' : 'Copy CIDR Script';
                     const isIpChanged = evalRes.allowed === false;
                     const bSig = `${themeAttr}|${this.state.lastIp}|${targetsInfo.targetSig}|${scriptLabel}|${isIpChanged ? 'ipchg' : 'rulesync'}`;
+                    const chartHost = document.getElementById('tv_chart_container') || document.body;
+                    if (this.banner.parentElement !== chartHost) {
+                        chartHost.appendChild(this.banner);
+                    }
+                    this.banner.style.position = chartHost.id === 'tv_chart_container' ? 'absolute' : 'fixed';
                     this.banner.style.display = 'flex';
                     if (bSig !== this._lastBannerSig) {
                         this._lastBannerSig = bSig;
@@ -2396,13 +2411,9 @@
                                 ${activeScriptTextMode ? `<button id="tv-oci-ban-copy-script" type="button" class="oci-btn-primary">${scriptLabel}</button>` : ''}
                                 <button id="tv-oci-ban-synced" type="button" class="oci-btn-flat">Mark Synced</button>
                                 <button id="tv-oci-ban-open" type="button" class="oci-btn-link">Open</button>
-                                <button id="tv-oci-ban-layer" type="button" title="Send behind open windows after reading" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;padding:2px 4px;line-height:1;display:inline-flex;align-items:center;"></button>
                                 <button id="tv-oci-ban-close" type="button" aria-label="Dismiss" style="background:none;border:none;color:var(--oci-muted);cursor:pointer;font-size:13px;padding:0 2px;">✕</button>
                             </div>
                         `;
-                        if (window.TVNotify && typeof window.TVNotify.placeBanner === 'function') {
-                            window.TVNotify.placeBanner(this.banner, 'oci:' + bSig, this.banner.querySelector('#tv-oci-ban-layer'));
-                        }
                         const banCopy = this.banner.querySelector('#tv-oci-ban-copy-script');
                         if (banCopy) banCopy.onclick = () => this._copyText(activeScriptTextMode, targetsInfo.mode === 'strict' ? 'OCI Strict Script' : 'OCI CIDR Script');
                         this.banner.querySelector('#tv-oci-ban-synced').onclick = () => this.markCloudSynced(targetsInfo);
@@ -2412,8 +2423,6 @@
                             this._saveState();
                             this.render();
                         };
-                    } else if (window.TVNotify && typeof window.TVNotify.placeBanner === 'function') {
-                        window.TVNotify.placeBanner(this.banner, 'oci:' + bSig, this.banner.querySelector('#tv-oci-ban-layer'));
                     }
                 }
             }

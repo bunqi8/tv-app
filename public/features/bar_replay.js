@@ -107,11 +107,13 @@
         return `${days[d.getDay()]} ${p(d.getDate())} ${months[d.getMonth()]} '${String(d.getFullYear()).slice(-2)}  ${p(d.getHours())}:${p(d.getMinutes())}`;
     }
 
-    function fmtUtcClock(ms) {
+    function fmtUtcClock(ms, withSec = false) {
         if (!(ms > 0)) return 'Select bar';
         const d = new Date(ms);
         const p = (n) => String(n).padStart(2, '0');
-        return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+        const sec = d.getUTCSeconds();
+        const showSec = Boolean(withSec || sec !== 0);
+        return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${showSec ? `:${p(sec)}` : ''}`;
     }
 
     class BarReplayController {
@@ -138,6 +140,12 @@
             this._pendingScrollSec = 0;
             this._queue = [];
             this._queueFetchedToSec = 0;
+            this._rawForwardBars = [];
+            this._rawForwardSourceRes = '';
+            this._rawForwardTargetRes = '';
+            this._rawForwardCursorIdx = 0;
+            this._rawForwardSubIdx = 0;
+            this._rawForwardLastSec = 0;
             this._prefetchPromise = null;
             this._internalBypass = false;
             this._playTimer = null;
@@ -168,6 +176,9 @@
                 },
                 getCutoffSec() {
                     return self.cutoffSec || 0;
+                },
+                convertBarsForChartTf(bars, targetRes, cutSec) {
+                    return self.convertBarsForChartTf(bars, targetRes, cutSec);
                 },
                 getPreloadedPastBars(symbolInfo, resolution, fromSec, toSec) {
                     if (!self.active || !(self.cutoffSec > 0)) return null;
@@ -407,6 +418,10 @@
                 this._preloadedPastChartBars = [];
                 this._preloadedFutureChartBars = [];
                 this._queue = [];
+                this._rawForwardBars = [];
+                this._rawForwardCursorIdx = 0;
+                this._rawForwardSubIdx = 0;
+                this._rawForwardLastSec = 0;
                 this._queueFetchedToSec = this.cutoffSec;
                 this._prefetchPromise = null;
                 this._lastDeliveredBarByRes.clear();
@@ -828,6 +843,10 @@
             this.panelOpen = true;
             this.cutoffSec = cutSec;
             this._queue = [];
+            this._rawForwardBars = [];
+            this._rawForwardCursorIdx = 0;
+            this._rawForwardSubIdx = 0;
+            this._rawForwardLastSec = 0;
             this._queueFetchedToSec = cutSec;
             this._prefetchPromise = null;
             this._lastDeliveredBarByRes.clear();
@@ -962,11 +981,22 @@
             this._closeMenus();
             const wasSym = this.symbol;
             const wasRes = this.chartRes;
+            const wasCutSec = Number(this.cutoffSec || 0);
+            const queueSnap = (this._queue || []).slice();
+            const rawSnap = (this._rawForwardBars || []).slice(this._rawForwardCursorIdx || 0);
+            const futSnap = (this._preloadedFutureChartBars || []).slice();
+            const catchUpTargets = (window.PaperTrading && typeof window.PaperTrading.getReplayCatchUpTargets === 'function')
+                ? window.PaperTrading.getReplayCatchUpTargets()
+                : [];
             const restoreBars = (this._preloadedAllChartBars || []).slice();
             this.active = false;
             this.panelOpen = false;
             this.cutoffSec = 0;
             this._queue = [];
+            this._rawForwardBars = [];
+            this._rawForwardCursorIdx = 0;
+            this._rawForwardSubIdx = 0;
+            this._rawForwardLastSec = 0;
             this._preloadedPastChartBars = [];
             this._preloadedFutureChartBars = [];
             this._prefetchPromise = null;
@@ -991,6 +1021,117 @@
             this._resetChartForReplay(chart, false);
             this._notifyTradingStateChanged();
             window.FyersAPI?.showToast?.('Returned to real-time chart', 'info');
+
+            if (catchUpTargets.length > 0 && wasCutSec > 0) {
+                this._lastCatchUpPromise = this._catchUpReplayTradesToLive(catchUpTargets, wasSym, wasCutSec, queueSnap, rawSnap, futSnap).catch(() => {});
+            }
+        }
+
+        async _fetchForwardRangeDirect(symStr, tf, fromSec, toSec) {
+            const clean = cleanSymName(symStr);
+            const symUp = String(symStr || '').toUpperCase();
+            const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? (window.TradingEngine.getMarketType(symStr) === 'indian')
+                : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
+            if (!isIndian) {
+                const acc = window.MT5API?.getActiveAccount?.();
+                if (!acc || !window.MT5API?.isConnected) return [];
+                if (typeof window.MT5API.fetchBars === 'function') {
+                    try {
+                        const bars = await window.MT5API.fetchBars(clean, tf, fromSec, toSec, 2000, acc.id);
+                        if (Array.isArray(bars) && bars.length > 0) return bars;
+                    } catch (_) {}
+                }
+            }
+            if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+                const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
+                const symInfo = (sub && sub.symbolInfo) || { name: symStr || clean, ticker: symStr || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                try {
+                    const fetched = await Promise.race([
+                        new Promise((resolve) => {
+                            window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: toSec, countBack: 1500, firstDataRequest: false, _tvReplayBypass: true },
+                                (bars) => resolve(bars || []),
+                                () => resolve([])
+                            ).catch(() => resolve([]));
+                        }),
+                        new Promise(r => setTimeout(() => r([]), 4500))
+                    ]);
+                    if (Array.isArray(fetched) && fetched.length > 0) return fetched;
+                } catch (_) {}
+            }
+            return [];
+        }
+
+        async _catchUpReplayTradesToLive(targets, wasSym, wasCutSec, queueSnap, rawSnap, futSnap) {
+            const pt = window.PaperTrading;
+            if (!pt || typeof pt.evaluateBarOnScope !== 'function') return;
+            const nowSec = Math.floor(Date.now() / 1000);
+            let totalFills = 0;
+            let totalCloses = 0;
+            let remainingOpen = 0;
+            const wasClean = cleanSymName(wasSym);
+
+            for (const tgt of targets) {
+                const startSec = Math.max(Number(tgt.cursorSec || 0), Number(wasCutSec || 0));
+                if (!(startSec > 0) || startSec >= nowSec) continue;
+                for (const sym of tgt.symbols) {
+                    const cSym = cleanSymName(sym);
+                    let bars = [];
+                    const map = new Map();
+                    if (cSym === wasClean) {
+                        const pushArr = (arr) => {
+                            if (!Array.isArray(arr)) return;
+                            for (const b of arr) {
+                                if (!b) continue;
+                                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                                if (bt > startSec * 1000 && bt <= nowSec * 1000 && !map.has(bt)) {
+                                    map.set(bt, { ...b, time: bt });
+                                }
+                            }
+                        };
+                        pushArr(rawSnap);
+                        pushArr(futSnap);
+                        if (map.size === 0) pushArr(queueSnap);
+                        bars = Array.from(map.values()).sort((a, b) => a.time - b.time);
+                    }
+                    // Evaluate already-captured local/future bars synchronously first (0ms latency)
+                    for (const b of bars) {
+                        const r = pt.evaluateBarOnScope(tgt.accountId, tgt.scope, sym, b, { deferPersist: true, updateCursor: false });
+                        totalFills += Number(r.fills || 0);
+                        totalCloses += Number(r.closes || 0);
+                    }
+                    const lastMs = bars.length ? bars[bars.length - 1].time : startSec * 1000;
+                    if (Math.floor(lastMs / 1000) < nowSec - 90) {
+                        const tail = await this._fetchForwardRangeDirect(sym, '1', Math.floor(lastMs / 1000), nowSec);
+                        const tailBars = [];
+                        for (const b of tail) {
+                            const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                            if (bt > lastMs && bt <= nowSec * 1000 && !map.has(bt)) {
+                                map.set(bt, { ...b, time: bt });
+                                tailBars.push({ ...b, time: bt });
+                            }
+                        }
+                        tailBars.sort((a, b) => a.time - b.time);
+                        for (const b of tailBars) {
+                            const r = pt.evaluateBarOnScope(tgt.accountId, tgt.scope, sym, b, { deferPersist: true, updateCursor: false });
+                            totalFills += Number(r.fills || 0);
+                            totalCloses += Number(r.closes || 0);
+                        }
+                    }
+                }
+                pt.flushScopeAfterCatchUp?.(tgt.accountId, tgt.scope);
+                const hot = pt._ensureScopeHot?.(tgt.accountId, tgt.scope);
+                if (hot) remainingOpen += (hot.positions?.length || 0) + (hot.orders?.length || 0);
+            }
+            this._notifyTradingStateChanged();
+            if (totalFills > 0 || totalCloses > 0) {
+                window.FyersAPI?.showToast?.(
+                    `Replay catch-up to live: ${totalFills} filled, ${totalCloses} SL/TP settled${remainingOpen > 0 ? ` · ${remainingOpen} continuing live` : ''}`,
+                    'success'
+                );
+            } else if (remainingOpen > 0) {
+                window.FyersAPI?.showToast?.(`Replay trades (${remainingOpen}) continuing live on real-time chart`, 'info');
+            }
         }
 
         _notifyTradingStateChanged() {
@@ -1009,26 +1150,201 @@
         // =========================================================
         // 3. Promise-Safe Smallest-TF Prefetch & Playback
         // =========================================================
+        _getEffectiveStepTf() {
+            return (this.updateInterval && this.updateInterval !== 'auto')
+                ? String(this.updateInterval)
+                : String(this.chartRes || '60');
+        }
+
+        _buildSubBarsForParent(parentBar, srcSec, targetTf, targetSec, afterMs, startSubIdx, maxEmit, ignoreQueue = false) {
+            const t0 = Number(parentBar.time);
+            const o = Number(parentBar.open);
+            const h = Number(parentBar.high);
+            const l = Number(parentBar.low);
+            const c = Number(parentBar.close);
+            const v = Math.max(1, Number(parentBar.volume || 1));
+            const isTickTf = String(targetTf).toUpperCase().endsWith('T');
+            let N;
+            let stepMs;
+            if (isTickTf) {
+                const tickMult = Math.max(1, parseInt(targetTf, 10) || 1);
+                N = Math.max(4, Math.min(240, Math.round(Math.min(srcSec, 60) * (tickMult >= 100 ? 0.5 : 2))));
+                stepMs = Math.max(1, Math.floor((srcSec * 1000) / N));
+            } else {
+                stepMs = Math.max(1000, Math.round(targetSec * 1000));
+                N = Math.max(2, Math.floor((srcSec * 1000) / stepMs));
+            }
+            const out = [];
+            const isUp = c >= o;
+            const k1 = Math.max(1, Math.floor(N * 0.24));
+            const k2 = Math.max(k1 + 1, Math.floor(N * 0.72));
+            const w1 = isUp ? l : h;
+            const w2 = isUp ? h : l;
+            const span = Math.max(0, h - l);
+            const priceAtIdx = (idx) => {
+                if (idx <= 0) return o;
+                if (idx === k1) return w1;
+                if (idx === k2) return w2;
+                if (idx >= N - 1) return c;
+                let base;
+                if (idx < k1) base = o + (w1 - o) * (idx / k1);
+                else if (idx < k2) base = w1 + (w2 - w1) * ((idx - k1) / (k2 - k1));
+                else base = w2 + (c - w2) * ((idx - k2) / Math.max(1, (N - 1 - k2)));
+                const ripple = Math.sin((idx * 1.73 + (t0 % 997) * 0.13) * 2.1) * span * 0.055;
+                return Math.max(l, Math.min(h, base + ripple));
+            };
+            const lastQueueMs = (!ignoreQueue && this._queue.length) ? Number(this._queue[this._queue.length - 1].time) : afterMs;
+            let prevCursorMs = lastQueueMs;
+            let prevPx = startSubIdx > 0 ? priceAtIdx(startSubIdx - 1) : o;
+            let idx = Math.max(0, startSubIdx);
+            const volPerStep = Math.max(1, Math.round(v / N));
+            while (idx < N && out.length < maxEmit) {
+                const tRaw = t0 + idx * stepMs;
+                if (tRaw > afterMs && tRaw > prevCursorMs) {
+                    const nextPx = priceAtIdx(idx);
+                    const subO = prevPx;
+                    const subC = nextPx;
+                    out.push({
+                        time: tRaw,
+                        open: subO,
+                        high: Math.max(subO, subC),
+                        low: Math.min(subO, subC),
+                        close: subC,
+                        volume: volPerStep
+                    });
+                    prevCursorMs = tRaw;
+                    prevPx = subC;
+                } else {
+                    prevPx = priceAtIdx(idx);
+                }
+                idx++;
+            }
+            return { bars: out, nextSubIdx: idx, finishedParent: idx >= N };
+        }
+
+        _drainRawSourceToQueue(targetBatch = 420) {
+            if (!Array.isArray(this._rawForwardBars) || this._rawForwardCursorIdx >= this._rawForwardBars.length) return 0;
+            const effTf = this._getEffectiveStepTf();
+            const targetSec = resolutionToSec(effTf);
+            const srcRes = this._rawForwardSourceRes || this.sourceRes || this.chartRes;
+            const srcSec = Math.max(1, resolutionToSec(srcRes));
+            const afterMs = this._queue.length
+                ? Number(this._queue[this._queue.length - 1].time)
+                : (this.cutoffSec * 1000);
+            let added = 0;
+
+            if (targetSec >= srcSec && !String(effTf).toUpperCase().endsWith('T')) {
+                while (this._rawForwardCursorIdx < this._rawForwardBars.length && added < targetBatch) {
+                    const b = this._rawForwardBars[this._rawForwardCursorIdx++];
+                    if (!b) continue;
+                    const bt = Number(b.time);
+                    if (bt > afterMs && (!this._queue.length || bt > Number(this._queue[this._queue.length - 1].time))) {
+                        this._queue.push(b);
+                        added++;
+                    }
+                    this._rawForwardLastSec = Math.max(this._rawForwardLastSec || 0, Math.floor(bt / 1000));
+                }
+                return added;
+            }
+
+            while (this._rawForwardCursorIdx < this._rawForwardBars.length && added < targetBatch) {
+                const parent = this._rawForwardBars[this._rawForwardCursorIdx];
+                if (!parent) { this._rawForwardCursorIdx++; this._rawForwardSubIdx = 0; continue; }
+                const need = targetBatch - added;
+                const chunk = this._buildSubBarsForParent(parent, srcSec, effTf, targetSec, afterMs, this._rawForwardSubIdx || 0, need);
+                for (const sb of chunk.bars) {
+                    this._queue.push(sb);
+                    added++;
+                }
+                this._rawForwardLastSec = Math.max(this._rawForwardLastSec || 0, Math.floor((Number(parent.time) + srcSec * 1000) / 1000));
+                if (chunk.finishedParent) {
+                    this._rawForwardCursorIdx++;
+                    this._rawForwardSubIdx = 0;
+                } else {
+                    this._rawForwardSubIdx = chunk.nextSubIdx;
+                    break;
+                }
+            }
+            return added;
+        }
+
+        convertBarsForChartTf(srcBars, targetRes, cutSec = 0) {
+            if (!Array.isArray(srcBars) || !srcBars.length) return [];
+            const cutMs = cutSec > 0 ? cutSec * 1000 : Infinity;
+            const cleanBars = srcBars
+                .map(b => b ? ({ time: Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close), volume: Number(b.volume || 1) }) : null)
+                .filter(b => b && Number.isFinite(b.time) && b.time <= cutMs && Number.isFinite(b.close))
+                .sort((a, b) => a.time - b.time);
+            if (!cleanBars.length) return [];
+            let diffs = [];
+            for (let i = 1; i < Math.min(cleanBars.length, 30); i++) {
+                const d = Math.floor((cleanBars[i].time - cleanBars[i - 1].time) / 1000);
+                if (d > 0) diffs.push(d);
+            }
+            const srcSec = diffs.length ? Math.min(...diffs) : 60;
+            const targetSec = resolutionToSec(targetRes);
+            if (targetSec >= srcSec) {
+                const map = new Map();
+                for (const b of cleanBars) {
+                    const bt = bucketStartMs(b.time, targetRes, 0);
+                    if (bt > cutMs) continue;
+                    const prev = map.get(bt);
+                    if (!prev) map.set(bt, { time: bt, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
+                    else {
+                        prev.high = Math.max(prev.high, b.high);
+                        prev.low = Math.min(prev.low, b.low);
+                        prev.close = b.close;
+                        prev.volume += b.volume;
+                    }
+                }
+                return Array.from(map.values()).sort((a, b) => a.time - b.time);
+            }
+            const tailParents = cleanBars.slice(-Math.max(4, Math.ceil(360 / Math.max(2, Math.round(srcSec / Math.max(0.25, targetSec))))));
+            const out = [];
+            for (const p of tailParents) {
+                const sub = this._buildSubBarsForParent(p, srcSec, targetRes, targetSec, 0, 0, 600, true);
+                for (const sb of sub.bars) {
+                    if (sb.time <= cutMs) out.push(sb);
+                }
+            }
+            return out.slice(-500);
+        }
+
         _prefetchQueue() {
             if (!this.active) return Promise.resolve();
             if (this._prefetchPromise) return this._prefetchPromise;
             if (this._queue.length >= 600) return Promise.resolve();
 
+            if (this._drainRawSourceToQueue(420) > 0 && this._queue.length >= 240) {
+                return Promise.resolve();
+            }
+
             this._prefetchPromise = (async () => {
                 try {
-                    const startSec = Math.max(this.cutoffSec, this._queueFetchedToSec || this.cutoffSec);
+                    const startSec = Math.max(this.cutoffSec, this._rawForwardLastSec || 0, this._queueFetchedToSec || this.cutoffSec);
                     const nowSec = Math.floor(Date.now() / 1000) + 300;
                     if (startSec >= nowSec) return;
 
                     const clean = cleanSymName(this.symbol);
-                    const bars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
-                    if (Array.isArray(bars) && bars.length > 0) {
-                        const lastSeen = this._queue.length ? this._queue[this._queue.length - 1].time : (this.cutoffSec * 1000);
-                        const fresh = bars.filter(b => b && Number(b.time) > lastSeen);
-                        for (const fb of fresh) this._queue.push(fb);
-                        const lastMs = Number(bars[bars.length - 1].time);
-                        const minStepSec = resolutionToSec(this.updateInterval !== 'auto' ? this.updateInterval : this.chartRes) < 60 ? 1 : 60;
-                        this._queueFetchedToSec = Math.max(startSec + minStepSec, Math.floor(lastMs / 1000) + 1);
+                    const rawBars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
+                    if (Array.isArray(rawBars) && rawBars.length > 0) {
+                        const srcRes = this.sourceRes || this.chartRes;
+                        const srcSpanMs = Math.max(1000, resolutionToSec(srcRes) * 1000);
+                        const overlapStartMs = startSec * 1000;
+                        const relevant = rawBars
+                            .filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs)
+                            .sort((a, b) => Number(a.time) - Number(b.time));
+                        if (relevant.length > 0) {
+                            this._rawForwardBars = relevant;
+                            this._rawForwardSourceRes = srcRes;
+                            this._rawForwardTargetRes = this._getEffectiveStepTf();
+                            this._rawForwardCursorIdx = 0;
+                            this._rawForwardSubIdx = 0;
+                            const lastRawMs = Number(relevant[relevant.length - 1].time);
+                            this._rawForwardLastSec = Math.floor((lastRawMs + srcSpanMs) / 1000);
+                            this._queueFetchedToSec = Math.max(startSec + 1, this._rawForwardLastSec);
+                            this._drainRawSourceToQueue(420);
+                        }
                     } else {
                         const chartStep = resolutionToSec(this.chartRes);
                         this._queueFetchedToSec = Math.min(nowSec, startSec + Math.max(86400 * 3, chartStep * 120));
@@ -1044,28 +1360,39 @@
 
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
             const chartSec = resolutionToSec(this.chartRes);
-            const effTf = (this.updateInterval && this.updateInterval !== 'auto')
-                ? String(this.updateInterval)
-                : String(this.chartRes || '60');
+            const effTf = this._getEffectiveStepTf();
             const effSec = resolutionToSec(effTf);
             const isAtChartTf = (effSec >= chartSec || effTf === String(this.chartRes));
-            // When Auto or same-as-chart TF is active, play directly at chart TF;
-            // only fall back to finer/chart TFs if a chosen lower TF is unavailable.
-            const autoTfs = isAtChartTf
-                ? [String(this.chartRes)]
-                : [effTf, String(this.chartRes)];
-            const candidateTfs = Array.from(new Set(autoTfs));
+            const symUp = String(this.symbol || '').toUpperCase();
+            const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? (window.TradingEngine.getMarketType(this.symbol) === 'indian')
+                : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
 
-            // Instant captured future chart bars when playing at current chart resolution
+            let candidateTfs;
+            if (isAtChartTf) {
+                candidateTfs = [String(this.chartRes)];
+            } else if (isIndian) {
+                // Fyers /history supports >=5S & 1m..1D cleanly; if user chose 1S or 1T, fetch finest supported ('5S' or '1') and subdivide streaming to 1S
+                const finePref = effSec < 60 ? ['1', '5S', '15S', String(this.chartRes)] : [effTf, '1', String(this.chartRes)];
+                candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
+            } else {
+                const finePref = effSec < 60
+                    ? [effTf, '1S', '5S', '15S', '1', String(this.chartRes)]
+                    : [effTf, '1', String(this.chartRes)];
+                candidateTfs = Array.from(new Set(finePref));
+            }
+
+            // Instant captured future chart bars ONLY when playing at chart TF directly (when sub-chart updateInterval is active, try finer TF first!)
             if (isAtChartTf && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
-                const rem = this._preloadedFutureChartBars.filter(b => Number(b.time) > fromSec * 1000);
+                const srcSpanMs = Math.max(1000, chartSec * 1000);
+                const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + srcSpanMs) > fromSec * 1000);
                 if (rem.length > 0) {
                     this.sourceRes = String(this.chartRes);
                     return rem;
                 }
             }
 
-            // 1. Archival Parquet chunks via MT5ParquetIndex (supports 1m back to 1990 when enabled)
+            // 1. Archival Parquet chunks via MT5ParquetIndex
             if (window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
                 const acc = window.MT5API?.getActiveAccount?.();
                 const srv = (acc && acc.server) ? acc.server : 'MT5';
@@ -1074,9 +1401,10 @@
                     if (tfSec > chartSec && tf !== String(this.chartRes)) continue;
                     const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 4000));
                     try {
-                        const res = await window.MT5ParquetIndex.queryBars(srv, clean, tf, fromSec, winTo, 12000, false);
+                        const res = await window.MT5ParquetIndex.queryBars(srv, clean, tf, Math.max(0, fromSec - Math.round(tfSec)), winTo, 12000, false);
                         if (res && Array.isArray(res.bars) && res.bars.length > 0) {
-                            const filtered = res.bars.filter(b => Number(b.time) > fromSec * 1000);
+                            const spanMs = Math.max(1000, tfSec * 1000);
+                            const filtered = res.bars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                             if (filtered.length > 0) {
                                 this.sourceRes = tf;
                                 return filtered;
@@ -1086,11 +1414,7 @@
                 }
             }
 
-            // 2. Direct MT5 Bridge forward slice (small bounded winTo ensures count=1500 starts cleanly at fromSec!)
-            const symUp = String(this.symbol || '').toUpperCase();
-            const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
-                ? (window.TradingEngine.getMarketType(this.symbol) === 'indian')
-                : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
+            // 2. Direct MT5 Bridge forward slice
             if (!isIndian && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
                 const acc = window.MT5API.getActiveAccount?.();
                 const accId = acc ? acc.id : null;
@@ -1101,9 +1425,10 @@
                         const effFetchSec = Math.max(1, tfSec);
                         const winTo = Math.min(nowSec, fromSec + Math.round(effFetchSec * 1200));
                         try {
-                            const rawBars = await window.MT5API.fetchBars(clean, tf, fromSec, winTo, 1500, accId);
+                            const rawBars = await window.MT5API.fetchBars(clean, tf, Math.max(0, fromSec - Math.round(effFetchSec)), winTo, 1500, accId);
                             if (Array.isArray(rawBars) && rawBars.length > 0) {
-                                const filtered = rawBars.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                                const spanMs = Math.max(1000, effFetchSec * 1000);
+                                const filtered = rawBars.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                                 if (filtered.length > 0) {
                                     this.sourceRes = tf;
                                     return filtered;
@@ -1114,56 +1439,43 @@
                 }
             }
 
-            // 2b. If '1T'/'<N>T' ticks were chosen offline/without live ticks endpoint, synthesize micro-ticks smoothly from finer OHLC bars
-            const expandBarsToTicks = (srcList) => {
-                if (!String(effTf).toUpperCase().endsWith('T') || String(this.sourceRes || '').toUpperCase().endsWith('T')) return srcList;
-                const spanMs = Math.max(1000, resolutionToSec(this.sourceRes || this.chartRes) * 1000);
-                const tickBars = [];
-                let prevMs = fromSec * 1000;
-                for (const b of srcList) {
-                    const t0 = Number(b.time);
-                    const up = Number(b.close) >= Number(b.open);
-                    const seq = up ? [b.open, b.low, b.high, b.close] : [b.open, b.high, b.low, b.close];
-                    const step = Math.max(1, Math.floor(spanMs / seq.length));
-                    for (let i = 0; i < seq.length; i++) {
-                        const px = Number(seq[i]);
-                        if (!Number.isFinite(px)) continue;
-                        const t = Math.max(prevMs + 1, t0 + i * step);
-                        prevMs = t;
-                        tickBars.push({ time: t, open: px, high: px, low: px, close: px, volume: Math.max(1, Math.round((Number(b.volume || 4)) / seq.length)) });
-                    }
-                }
-                return tickBars;
-            };
-
-            // 3. Instant captured future chart bars if fine-TF broker isn't connected (0ms offline playback),
-            //    or Datafeed/Fyers historical fetch with per-call bypass token
-            if (window.FyersAPI?.token && isIndian && window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+            // 3. Fyers / Datafeed bypass fetch — tries fine TF first (e.g. '1' when chartRes is '15'/'60' or '1S' updateInterval selected)
+            if (window.Datafeed && typeof window.Datafeed.getBars === 'function' && (window.FyersAPI?.token || !isAtChartTf)) {
                 const sub = Array.from(this.subscribers.values())[0];
                 const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
-                const tf = String(this.chartRes || '60');
-                const winTo = Math.min(nowSec, fromSec + resolutionToSec(tf) * 800);
-                const fetched = await new Promise((resolve) => {
-                    const done = (b) => resolve(b || []);
-                    window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
-                        (bars) => done(bars),
-                        () => done([])
-                    ).catch(() => done([]));
-                });
-                if (fetched.length > 0) {
-                    const filtered = fetched.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
-                    if (filtered.length > 0) {
-                        this.sourceRes = tf;
-                        return filtered;
+                const tryTfs = isIndian ? candidateTfs : [effSec < 60 ? '1' : effTf, String(this.chartRes || '60')];
+                for (const tf of Array.from(new Set(tryTfs))) {
+                    const tfSec = Math.max(1, resolutionToSec(tf));
+                    if (!isIndian && tfSec < 60) continue;
+                    const winFrom = Math.max(0, fromSec - Math.round(tfSec));
+                    const winTo = Math.min(nowSec, fromSec + tfSec * 800);
+                    const fetched = await Promise.race([
+                        new Promise((resolve) => {
+                            window.Datafeed.getBars(symInfo, tf, { from: winFrom, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
+                                (bars) => resolve(bars || []),
+                                () => resolve([])
+                            ).catch(() => resolve([]));
+                        }),
+                        new Promise(r => setTimeout(() => r([]), 4500))
+                    ]);
+                    if (fetched.length > 0) {
+                        const spanMs = Math.max(1000, tfSec * 1000);
+                        const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                        if (filtered.length > 0) {
+                            this.sourceRes = tf;
+                            return filtered;
+                        }
                     }
                 }
             }
 
+            // 4. Guaranteed instant fallback: captured future chart bars (streaming-subdivided cleanly when effSec < chartSec!)
             if (this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
-                const rem = this._preloadedFutureChartBars.filter(b => Number(b.time) > fromSec * 1000);
+                const spanMs = Math.max(1000, chartSec * 1000);
+                const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
                     this.sourceRes = String(this.chartRes);
-                    return expandBarsToTicks(rem);
+                    return rem;
                 }
             }
 
@@ -1171,19 +1483,23 @@
                 const sub = Array.from(this.subscribers.values())[0];
                 const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
                 const tf = String(this.chartRes || '60');
-                const winTo = Math.min(nowSec, fromSec + Math.max(1, resolutionToSec(tf)) * 800);
-                const fetched = await new Promise((resolve) => {
-                    const done = (b) => resolve(b || []);
-                    window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
-                        (bars) => done(bars),
-                        () => done([])
-                    ).catch(() => done([]));
-                });
+                const tfSec = Math.max(1, resolutionToSec(tf));
+                const winTo = Math.min(nowSec, fromSec + tfSec * 800);
+                const fetched = await Promise.race([
+                    new Promise((resolve) => {
+                        window.Datafeed.getBars(symInfo, tf, { from: Math.max(0, fromSec - tfSec), to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
+                            (bars) => resolve(bars || []),
+                            () => resolve([])
+                        ).catch(() => resolve([]));
+                    }),
+                    new Promise(r => setTimeout(() => r([]), 4500))
+                ]);
                 if (fetched.length > 0) {
-                    const filtered = fetched.filter(b => b && Number(b.time) > fromSec * 1000).sort((a, b) => a.time - b.time);
+                    const spanMs = Math.max(1000, tfSec * 1000);
+                    const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                     if (filtered.length > 0) {
                         this.sourceRes = tf;
-                        return expandBarsToTicks(filtered);
+                        return filtered;
                     }
                 }
             }
@@ -1646,6 +1962,10 @@
                         this.updateInterval = iv;
                         if (this.active) {
                             this._queue = [];
+                            this._rawForwardBars = [];
+                            this._rawForwardCursorIdx = 0;
+                            this._rawForwardSubIdx = 0;
+                            this._rawForwardLastSec = 0;
                             this._queueFetchedToSec = this.cutoffSec;
                             this._prefetchQueue();
                         }
@@ -1846,7 +2166,8 @@
                 clkEl.style.display = showClk ? 'inline-flex' : 'none';
                 if (showClk) {
                     clkEl.style.color = muted;
-                    clkEl.textContent = fmtUtcClock(this.cutoffSec * 1000);
+                    const effSec = resolutionToSec(this._getEffectiveStepTf());
+                    clkEl.textContent = fmtUtcClock(this.cutoffSec * 1000, effSec < 60);
                 }
             }
         }

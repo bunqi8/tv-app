@@ -878,6 +878,89 @@
     // =========================================================
     // Permissions, Ticker Whitelist & Strict Broker+Server Binding
     // =========================================================
+    engine._formatChartTfLabel = function (res) {
+        const s = String(res || '').toUpperCase().trim();
+        if (!s) return '';
+        if (s === 'D' || s === '1D') return '1D';
+        if (s === 'W' || s === '1W') return '1W';
+        if (s === 'M' || s === '1M') return '1M';
+        if (s.endsWith('T')) return `${Math.max(1, parseInt(s, 10) || 1)}T`;
+        if (s.endsWith('S')) return `${Math.max(1, parseInt(s, 10) || 1)}s`;
+        const m = parseInt(s, 10);
+        if (!isNaN(m) && m >= 60 && m % 60 === 0) return `${m / 60}h`;
+        if (!isNaN(m) && m > 0) return `${m}m`;
+        return s;
+    };
+
+    engine.getChartDefaultsContext = function (symbol = null, opts = {}) {
+        const curFeed = this.getUnderlyingFeedContext(symbol);
+        const rawSym = curFeed.rawSymbol || '';
+        const symClean = curFeed.symbol || '';
+        const rb = window.TVBarReplay;
+        const isReplay = Boolean(opts.isReplay ?? (rb && ((typeof rb.isActive === 'function' && rb.isActive()) || rb.panelOpen)));
+        let rawRes = '';
+        try {
+            if (isReplay && rb && rb.chartRes) rawRes = String(rb.chartRes);
+            else if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                rawRes = String(window.tvWidget.activeChart()?.resolution?.() || '');
+            } else if (rb && rb.chartRes) {
+                rawRes = String(rb.chartRes);
+            }
+        } catch (_) {}
+        const tfLabel = this._formatChartTfLabel(rawRes);
+        const supportedCors = ['USD', 'INR', 'EUR', 'GBP', 'JPY'];
+        let defCurrency = opts.defaultCurrency ? String(opts.defaultCurrency).toUpperCase() : '';
+        if (!defCurrency) {
+            if (curFeed.brokerKey === 'fyers') defCurrency = 'INR';
+            else {
+                const mAcc = window.MT5API && typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+                const mCur = String((mAcc && mAcc.currency) || '').toUpperCase().trim();
+                defCurrency = supportedCors.includes(mCur) ? mCur : 'USD';
+            }
+        }
+        let defLeverage = Number(opts.defaultLeverage || 0);
+        if (!(defLeverage > 0)) {
+            const mAcc = curFeed.brokerKey === 'mt5' && window.MT5API && typeof window.MT5API.getActiveAccount === 'function' ? window.MT5API.getActiveAccount() : null;
+            if (mAcc && Number(mAcc.leverage) > 0) defLeverage = Math.max(1, Math.min(2000, Number(mAcc.leverage)));
+            else defLeverage = defCurrency === 'INR' ? 5 : 100;
+        }
+        const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'forward_only');
+        return {
+            symbol: symClean,
+            rawSymbol: rawSym,
+            brokerKey: curFeed.brokerKey || 'mt5',
+            server: curFeed.server || '',
+            tfLabel,
+            rawRes,
+            currency: defCurrency,
+            leverage: defLeverage,
+            isReplay,
+            replayPermission: defPerm,
+            cutoffSec: (isReplay && rb && Number(rb.cutoffSec) > 0) ? Number(rb.cutoffSec) : 0
+        };
+    };
+
+    engine.buildDefaultAccountName = function (ctx = null) {
+        const c = ctx || this.getChartDefaultsContext();
+        const ticker = c.symbol || (c.currency === 'INR' ? 'NIFTY' : 'Paper');
+        const srvRaw = String(c.server || '').trim();
+        const srvShort = srvRaw.length > 16 ? srvRaw.slice(0, 15) + '…' : srvRaw;
+        const envTag = srvShort || (c.brokerKey === 'fyers' ? 'FYERS' : 'MT5');
+        let base;
+        if (c.isReplay) {
+            base = `${ticker}${c.tfLabel ? ' ' + c.tfLabel : ''} Replay · ${srvShort || c.currency}`;
+        } else {
+            base = `${ticker}${c.tfLabel ? ' ' + c.tfLabel : ''} · ${envTag} (${c.currency})`;
+        }
+        const existing = new Set((this._meta?.accounts || []).map(a => String(a.name || '').trim().toLowerCase()));
+        if (!existing.has(base.toLowerCase())) return base;
+        for (let n = 2; n < 100; n++) {
+            const cand = `${base} #${n}`;
+            if (!existing.has(cand.toLowerCase())) return cand;
+        }
+        return `${base} #${Date.now() % 1000}`;
+    };
+
     engine.getUnderlyingFeedContext = function (symbol = null) {
         const ui = window.TradeUIInstance || window.TradeUI;
         const symRaw = String(symbol || (ui && ui.currentSymbol) || window.tvActiveSymbol || '').trim();
@@ -1186,31 +1269,11 @@
         };
     };
 
-    engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
-        if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
-        const acc = this.getAccountById();
-        if (!acc) return;
-        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
-        // Outside Replay, NEVER advance a replay-dedicated account off live ticks; during Replay, require replayPermission
-        if (isReplay && !this.canTradeReplay(acc.id).ok) return;
-        if (!isReplay && acc.replayPermission === 'replay_dedicated') return;
-
-        const sc = this.getActiveScope(acc.id);
-        const hot = this._ensureScopeHot(acc.id, sc);
-        const spec = this.getSymbolSpec(symbol, acc.id);
-        let adjBid = Number(bid);
-        let adjAsk = Number(ask);
-        if (spec.spreadPips > 0) {
-            const half = (spec.spreadPips * spec.pipUnit) / 2;
-            const mid = (adjBid + adjAsk) / 2;
-            adjBid = mid - half;
-            adjAsk = mid + half;
-        }
-        const cSym = cleanSym(symbol);
-        const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
+    engine._evaluateScopeTick = function (acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, opts = {}) {
         let dirty = false;
         let pnlDirty = false;
-        const { ts, iso } = this._nowIso(tickTimeMs);
+        let fills = 0;
+        let closes = 0;
 
         const nextPositions = [];
         for (const pos of (hot.positions || [])) {
@@ -1226,7 +1289,6 @@
                 pos.profit = pnl.profit;
                 pnlDirty = true;
             }
-            // TP then SL (conservative checks; evaluates both broker-visible and Stealth TP/SL targets identically to live)
             const stRule = (hot.stealthTargets && hot.stealthTargets[String(pos.ticket)]) || null;
             const effTp = (stRule && stRule.hide_tp && Number(stRule.tp) > 0) ? Number(stRule.tp) : Number(pos.tp || 0);
             const effSl = (stRule && stRule.hide_sl && Number(stRule.sl) > 0) ? Number(stRule.sl) : Number(pos.sl || 0);
@@ -1238,6 +1300,7 @@
                     pos.pips = tpPnl.pips;
                     this._finalizeClose(acc.id, sc, hot, pos, effTp, (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit', ts, iso);
                     dirty = true;
+                    closes++;
                     continue;
                 }
             }
@@ -1249,6 +1312,7 @@
                     pos.pips = slPnl.pips;
                     this._finalizeClose(acc.id, sc, hot, pos, effSl, (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss', ts, iso);
                     dirty = true;
+                    closes++;
                     continue;
                 }
             }
@@ -1283,19 +1347,123 @@
                     entryTimeframe: ord.entryTimeframe
                 });
                 dirty = true;
+                fills++;
             } else {
                 nextOrders.push(ord);
             }
         }
         hot.orders = nextOrders;
 
-        if (isReplay) {
+        if (opts.updateCursor) {
             hot.replayCursorSec = Math.floor(ts / 1000);
         }
+        return { dirty, pnlDirty, fills, closes };
+    };
 
-        if (dirty) {
+    engine.getReplayCatchUpTargets = function () {
+        const out = [];
+        for (const acc of (this._meta?.accounts || [])) {
+            if (!acc || acc.replayPermission === 'forward_only') continue;
+            const sc = acc.replayPermission === 'both_isolated' ? 'replay' : 'main';
+            const hot = this._ensureScopeHot(acc.id, sc);
+            const symSet = new Set();
+            for (const p of (hot.positions || [])) { if (p && p.symbol) symSet.add(p.symbol); }
+            for (const o of (hot.orders || [])) { if (o && o.symbol) symSet.add(o.symbol); }
+            if (symSet.size > 0) {
+                out.push({
+                    accountId: acc.id,
+                    scope: sc,
+                    accountName: acc.name,
+                    symbols: Array.from(symSet),
+                    cursorSec: Number(hot.replayCursorSec || 0)
+                });
+            }
+        }
+        return out;
+    };
+
+    engine.evaluateBarOnScope = function (accountId, scope, symbol, bar, opts = {}) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !bar) return { dirty: false, fills: 0, closes: 0 };
+        const hot = this._ensureScopeHot(acc.id, scope);
+        const spec = this.getSymbolSpec(symbol, acc.id);
+        const cSym = cleanSym(symbol);
+        const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
+        const barMs = Number(bar.time) > 1e12 ? Number(bar.time) : Number(bar.time) * 1000;
+        const { ts, iso } = this._nowIso(barMs);
+        const isUp = Number(bar.close) >= Number(bar.open);
+        const pts = isUp ? [bar.open, bar.low, bar.high, bar.close] : [bar.open, bar.high, bar.low, bar.close];
+        let totalFills = 0;
+        let totalCloses = 0;
+        let anyDirty = false;
+        let anyPnlDirty = false;
+        for (const px of pts) {
+            const p = Number(px);
+            if (!Number.isFinite(p) || p <= 0) continue;
+            let adjBid = p;
+            let adjAsk = p;
+            if (spec.spreadPips > 0) {
+                const half = (spec.spreadPips * spec.pipUnit) / 2;
+                adjBid = p - half;
+                adjAsk = p + half;
+            }
+            const r = this._evaluateScopeTick(acc, scope, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: opts.updateCursor !== false });
+            if (r.dirty) anyDirty = true;
+            if (r.pnlDirty) anyPnlDirty = true;
+            totalFills += r.fills;
+            totalCloses += r.closes;
+        }
+        if (!opts.deferPersist && (anyDirty || anyPnlDirty)) {
+            this._persistHot(hot.scopeKey, 'replay_catchup');
+        }
+        return { dirty: anyDirty, pnlDirty: anyPnlDirty, fills: totalFills, closes: totalCloses };
+    };
+
+    engine.flushScopeAfterCatchUp = function (accountId, scope) {
+        const hot = this._ensureScopeHot(accountId, scope);
+        this._persistHot(hot.scopeKey, 'replay_catchup');
+    };
+
+    engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
+        if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
+        const acc = this.getAccountById();
+        if (!acc) return;
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        if (isReplay && !this.canTradeReplay(acc.id).ok) return;
+
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const spec = this.getSymbolSpec(symbol, acc.id);
+        let adjBid = Number(bid);
+        let adjAsk = Number(ask);
+        if (spec.spreadPips > 0) {
+            const half = (spec.spreadPips * spec.pipUnit) / 2;
+            const mid = (adjBid + adjAsk) / 2;
+            adjBid = mid - half;
+            adjAsk = mid + half;
+        }
+        const cSym = cleanSym(symbol);
+        const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
+        const { ts, iso } = this._nowIso(tickTimeMs);
+
+        // Outside Replay: if replay_dedicated still has active positions/orders started in Replay, keep them running live;
+        // if both_isolated still has open Replay positions/orders in 'replay' scope, keep that replay sub-ledger running too!
+        const hasActiveOnScope = (h) => Boolean((h?.positions?.length > 0) || (h?.orders?.length > 0));
+        if (!isReplay && acc.replayPermission === 'replay_dedicated' && !hasActiveOnScope(hot)) return;
+
+        const res = this._evaluateScopeTick(acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: isReplay });
+        if (!isReplay && acc.replayPermission === 'both_isolated') {
+            const repHot = this._ensureScopeHot(acc.id, 'replay');
+            if (hasActiveOnScope(repHot)) {
+                const repRes = this._evaluateScopeTick(acc, 'replay', repHot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: false });
+                if (repRes.dirty) this._persistHot(repHot.scopeKey, 'live_replay_cont');
+                else if (repRes.pnlDirty) this._scheduleTickPersist(repHot.scopeKey);
+            }
+        }
+
+        if (res.dirty) {
             this._persistHot(hot.scopeKey, 'tick_exec');
-        } else if (pnlDirty) {
+        } else if (res.pnlDirty) {
             this._syncEngineActiveState();
             this._scheduleTickPersist(hot.scopeKey);
             try {
@@ -1851,15 +2019,16 @@
     // =========================================================
     engine.createAccount = async function (opts = {}) {
         const bindMode = opts.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker';
-        const curFeed = this.getUnderlyingFeedContext();
+        const curFeed = this.getUnderlyingFeedContext(opts.symbol || null);
+        const chartCtx = this.getChartDefaultsContext(opts.symbol || null, opts);
         const acc = createDefaultAccountMeta({
-            name: String(opts.name || `Paper #${this._meta.accounts.length + 1}`).trim(),
-            currency: String(opts.currency || 'USD').toUpperCase(),
+            name: String((opts.name && String(opts.name).trim()) || this.buildDefaultAccountName(chartCtx)).trim(),
+            currency: String(opts.currency || chartCtx.currency || 'USD').toUpperCase(),
             initialBalance: Math.max(10, Number(opts.initialBalance || 100000)),
-            leverage: Math.max(1, Number(opts.leverage || 100)),
+            leverage: Math.max(1, Number(opts.leverage || chartCtx.leverage || 100)),
             commissionPerLot: Math.max(0, Number(opts.commissionPerLot || 0)),
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
-            replayPermission: opts.replayPermission || 'forward_only',
+            replayPermission: opts.replayPermission || chartCtx.replayPermission || 'forward_only',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
             allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
             brokerBindMode: bindMode,
@@ -2383,31 +2552,37 @@
             overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
 
             const curFeed = engine.getUnderlyingFeedContext();
+            const chartCtx = isEdit ? null : engine.getChartDefaultsContext(null, opts);
             const vals = {
-                name: acc ? acc.name : `Paper Account ${engine.getAccounts().length + 1}`,
-                currency: acc ? acc.currency : (opts.defaultCurrency || 'USD'),
+                name: acc ? acc.name : (opts.defaultName || engine.buildDefaultAccountName(chartCtx)),
+                currency: acc ? acc.currency : chartCtx.currency,
                 initialBalance: acc ? acc.initialBalance : 100000,
                 balanceNow: sum ? sum.balance : 100000,
-                leverage: acc ? acc.leverage : 100,
+                leverage: acc ? acc.leverage : chartCtx.leverage,
                 commissionPerLot: acc ? (acc.commissionPerLot || 0) : 0,
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
-                replayPermission: acc ? acc.replayPermission : (opts.defaultReplayPermission || 'forward_only'),
-                tickerMode: acc ? acc.tickerMode : 'all',
-                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : '',
+                replayPermission: acc ? acc.replayPermission : chartCtx.replayPermission,
+                tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || 'all'),
+                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : (opts.defaultAllowedTickers || chartCtx?.symbol || ''),
                 brokerBindMode: acc && acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker',
                 boundBrokerKey: acc && acc.boundBrokerKey ? acc.boundBrokerKey : (curFeed.brokerKey || 'mt5'),
                 boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || '')
             };
 
+            const ctxSummary = chartCtx
+                ? `${chartCtx.symbol || 'Active Chart'}${chartCtx.tfLabel ? ` · ${chartCtx.tfLabel}` : ''} · ${(chartCtx.server || chartCtx.brokerKey || 'MT5').toUpperCase()} (${chartCtx.currency})${chartCtx.isReplay ? ' · Replay' : ''}`
+                : '';
+
             overlay.innerHTML = `
                 <div style="width:450px;max-width:100%;max-height:90vh;overflow-y:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 22px 48px rgba(0,0,0,0.45);">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid ${border};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:${ctxSummary ? '6px' : '12px'};padding-bottom:8px;border-bottom:1px solid ${border};">
                         <div style="font-weight:800;font-size:14px;display:flex;align-items:center;gap:7px;">
                             <span style="padding:2px 6px;border-radius:4px;background:#7c3aed;color:#fff;font-size:10px;">PAPER</span>
                             <span>${isEdit ? 'Manage Paper Account' : 'Create Paper Account'}</span>
                         </div>
                         <button type="button" id="tv-pm-close" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;">✕</button>
                     </div>
+                    ${ctxSummary ? `<div style="margin-bottom:10px;padding:5px 8px;border-radius:6px;background:${cardBg};border:1px solid ${border};font-size:11px;color:${muted};display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>Defaults matched to opened chart</span><strong style="color:${fg};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(ctxSummary)}</strong></div>` : ''}
 
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
                         <div style="grid-column:span 2;">
@@ -2500,7 +2675,12 @@
             overlay.querySelector('#tv-pm-cancel').onclick = () => overlay.remove();
             const tickModeSel = overlay.querySelector('#tv-pm-tickmode');
             const tickListIn = overlay.querySelector('#tv-pm-ticklist');
-            tickModeSel.onchange = () => { tickListIn.style.display = tickModeSel.value === 'whitelist' ? 'block' : 'none'; };
+            tickModeSel.onchange = () => {
+                tickListIn.style.display = tickModeSel.value === 'whitelist' ? 'block' : 'none';
+                if (tickModeSel.value === 'whitelist' && !tickListIn.value.trim() && chartCtx && chartCtx.symbol) {
+                    tickListIn.value = chartCtx.symbol;
+                }
+            };
 
             const bindModeSel = overlay.querySelector('#tv-pm-bindmode');
             const bindWrap = overlay.querySelector('#tv-pm-bindwrap');

@@ -1012,7 +1012,7 @@ const _tvAppBootOnLoad = function() {
         if (!window.__tvOciGuardStarted) {
             window.__tvOciGuardStarted = true;
             window.TVLazyLoadFeature('features/oci_ip_vault.js?v=20261207oci22', { immediate: true }).catch(() => {})
-                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261207oci25', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/oci_ip_guard.js?v=20261210oci26', { immediate: true }))
                 .then(() => { if (window.TVCommitBuildStatus?.isPopoverOpen) window.TVCommitBuildStatus.renderPopover(window.TVCommitBuildStatus.computeFrontendState()); })
                 .catch(() => {});
         }
@@ -1062,8 +1062,8 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm10', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp3', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm11', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp4', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),

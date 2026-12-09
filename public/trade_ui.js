@@ -2609,7 +2609,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return;
             }
             if (typeof window.TVLazyLoadFeature === 'function') {
-                window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm10', { immediate: true })
+                window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm11', { immediate: true })
                     .then(() => {
                         if (window.PaperAccountsUI && typeof window.PaperAccountsUI.renderAccountSwitcherModal === 'function') {
                             window.PaperAccountsUI.renderAccountSwitcherModal(this, pillEl, iframeDoc);

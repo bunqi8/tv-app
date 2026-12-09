@@ -1938,6 +1938,10 @@ const Datafeed = {
             const earliestParquetSec = (parquetRes && parquetRes.earliestSec) ? parquetRes.earliestSec : 0;
 
             if (!targetAcc && parquetBars.length === 0) {
+                if (_isReplaying && firstDataRequest && window.TVBarReplay?._preloadedAllChartBars?.length && _rb?.convertBarsForChartTf) {
+                    const conv = _rb.convertBarsForChartTf(window.TVBarReplay._preloadedAllChartBars, resolution, _rb.getCutoffSec());
+                    if (conv.length > 0) return safeHistoryCallback(conv, onHistoryCallback, resolution, symbolInfo);
+                }
                 console.warn(`[datafeed] No viable MT5 account added or connected for ${cleanSym}.`);
                 if (firstDataRequest && typeof onErrorCallback === 'function') {
                     onErrorCallback('No MT5 account connected. Please add or enable an account in Bridge settings.');
@@ -2455,11 +2459,15 @@ const Datafeed = {
             const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API && window.MT5API.isMt5Symbol(symbolInfo.name));
             if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI && window.FyersAPI.token) {
                 DFLog.info('getBars', `No Parquet data found for range. Falling back to Fyers Deep History.`);
-                let res = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, rawFrom, rawTo);
+                const isSubMin = /S$|T$/i.test(String(resolution || ''));
+                const fetchRes = (_isReplaying && isSubMin) ? '1' : resolution;
+                let res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);
                 let deepBars = Array.isArray(res) ? res : (res.data || []);
                 isEnd = res.isEnd || false;
-                
-                finalBars = alignFyersDwmTime(deepBars, resolution);
+                finalBars = alignFyersDwmTime(deepBars, fetchRes);
+                if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) {
+                    finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
+                }
             }
 
             // 5. Final Deduplication and Time Filtering
@@ -2508,6 +2516,13 @@ const Datafeed = {
                 }
             }
             
+            if (_isReplaying && firstDataRequest && window.TVBarReplay?._preloadedAllChartBars?.length && _rb?.convertBarsForChartTf) {
+                const conv = _rb.convertBarsForChartTf(window.TVBarReplay._preloadedAllChartBars, resolution, _rb.getCutoffSec());
+                if (conv.length > 0) {
+                    return safeHistoryCallback(conv, onHistoryCallback, resolution, symbolInfo);
+                }
+            }
+
             // 6. No data at all — determine whether to halt or continue pagination
             if (isEnd) {
                 return onHistoryCallback([], { noData: true });
