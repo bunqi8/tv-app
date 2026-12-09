@@ -195,6 +195,7 @@
             this._inspectQuoteTimer = null;
             this._inspectQuoteInFlight = false;
             this.mobileDetailsOpen = false;
+            this.mobileSubtabsOpen = false;
             this.expandedMobileRows = new Set();
             this._selectInteractingUntil = 0;
             this.tableRowLimits = new Map();
@@ -662,6 +663,12 @@
                     flex-shrink: 0;
                     opacity: 0.88;
                 }
+                .tv-bp-mob-sub-row {
+                    display: none;
+                }
+                .tv-bp-hist-tz-mob {
+                    display: none !important;
+                }
                 .tv-bp-hist-row {
                     cursor: pointer;
                 }
@@ -1001,16 +1008,84 @@
                         gap: 6px !important;
                     }
                     .tv-bp-subbar {
-                        padding: 3px 8px;
-                        gap: 6px;
+                        flex-direction: column;
+                        align-items: stretch;
+                        padding: 5px 8px;
+                        gap: 5px;
+                    }
+                    .tv-bp-mob-sub-row {
+                        display: flex;
+                        align-items: center;
+                        gap: 5px;
+                        width: 100%;
+                        min-width: 0;
+                    }
+                    .tv-bp-mob-sub-trigger {
+                        flex: 0 1 auto;
+                        min-width: 0;
+                        height: 26px !important;
+                        min-block-size: 26px !important;
+                        padding: 0 9px !important;
+                        font-size: 11px !important;
+                        font-weight: 700 !important;
+                        gap: 5px !important;
+                    }
+                    .tv-bp-mob-sub-trigger span {
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    }
+                    .tv-bp-mob-qtab {
+                        height: 24px !important;
+                        min-block-size: 24px !important;
+                        padding: 0 7px !important;
+                        font-size: 10.5px !important;
+                        flex-shrink: 0;
+                    }
+                    .tv-bp-subtabs {
+                        display: none;
+                    }
+                    .tv-bp-subtabs.tv-bp-mob-open {
+                        display: grid;
+                        grid-template-columns: repeat(3, minmax(0, 1fr));
+                        gap: 4px;
+                        width: 100%;
+                        overflow: visible;
+                        padding: 3px 0 2px;
                     }
                     .tv-bp-subtab {
-                        padding: 3px 8px;
+                        padding: 0 7px;
+                        height: 28px;
                         font-size: 10.5px;
+                        justify-content: flex-start;
+                        width: 100%;
+                        min-width: 0;
+                        box-sizing: border-box;
+                    }
+                    .tv-bp-subtab span {
+                        overflow: hidden;
+                        text-overflow: ellipsis;
+                        white-space: nowrap;
+                    }
+                    .tv-bp-subtools {
+                        width: 100%;
+                        margin-left: 0;
+                        justify-content: flex-start;
+                        gap: 5px;
+                    }
+                    .tv-bp-sym-filter-wrap {
+                        flex: 1 1 112px;
+                        min-width: 104px;
+                        max-width: 100%;
                     }
                     .tv-bp-filter-sym {
-                        width: 78px !important;
-                        height: 22px !important;
+                        width: 100% !important;
+                        min-width: 0 !important;
+                        height: 24px !important;
+                        font-size: 11px !important;
+                    }
+                    .tv-bp-hist-tz-mob {
+                        display: inline-flex !important;
                     }
                     .tv-bp-table.tv-bp-mob-cards,
                     .tv-bp-table.tv-bp-mob-cards tbody {
@@ -1284,6 +1359,130 @@
                         opacity: 0.65;
                         font-weight: 500;
                     }
+                    .tv-bp-hist-table,
+                    .tv-bp-hist-table tbody,
+                    .tv-bp-mob-gen-cards,
+                    .tv-bp-mob-gen-cards tbody {
+                        display: block;
+                        width: 100%;
+                    }
+                    .tv-bp-hist-table thead,
+                    .tv-bp-mob-gen-cards thead {
+                        display: none;
+                    }
+                    .tv-bp-hist-table tbody tr,
+                    .tv-bp-mob-gen-cards tbody tr {
+                        display: flex;
+                        flex-wrap: wrap;
+                        align-items: center;
+                        gap: 4px 8px;
+                        padding: 8px 10px;
+                        width: 100%;
+                        box-sizing: border-box;
+                        border-bottom: 1px solid rgba(100, 116, 139, 0.22);
+                    }
+                    .tv-bp-hist-table tbody td,
+                    .tv-bp-mob-gen-cards tbody td {
+                        border-bottom: none !important;
+                        padding: 0 !important;
+                        min-width: 0;
+                        max-width: 100%;
+                        font-size: 11px;
+                        white-space: nowrap;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="sym"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="sym"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="acct"] {
+                        order: 1;
+                        flex: 1 1 56%;
+                        min-width: 0;
+                        font-size: 11.5px;
+                        white-space: normal;
+                        line-height: 1.3;
+                        word-break: break-word;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="net"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="net"] {
+                        order: 2;
+                        margin-left: auto;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        text-align: right;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="status"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="status"] {
+                        order: 2;
+                        margin-left: auto;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="act"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="act"] {
+                        order: 3;
+                        flex-shrink: 0;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="side"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="side"] { order: 4; }
+                    .tv-bp-hist-table tbody td[data-col="prod"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="prod"] { order: 5; }
+                    .tv-bp-hist-table tbody td[data-col="qty"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="qty"] { order: 6; font-size: 11px; }
+                    .tv-bp-hist-table tbody td[data-col="qty"]::before,
+                    .tv-bp-mob-gen-cards tbody td[data-col="qty"]::before { content: 'Qty '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="open"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="avg"] { order: 7; font-size: 11px; }
+                    .tv-bp-hist-table tbody td[data-col="open"]::before { content: 'In '; opacity: 0.62; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="avg"]::before { content: 'Avg '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="close"] { order: 8; font-size: 11px; }
+                    .tv-bp-hist-table tbody td[data-col="close"]::before { content: 'Out '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="px"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="px"] { order: 7; font-size: 11px; }
+                    .tv-bp-hist-table tbody td[data-col="px"]::before,
+                    .tv-bp-mob-gen-cards tbody td[data-col="px"]::before { content: 'Px '; opacity: 0.62; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="ltp"] { order: 8; font-size: 11px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="ltp"]::before { content: 'LTP '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="val"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="val"] { order: 8; font-size: 11px; }
+                    .tv-bp-hist-table tbody td[data-col="val"]::before,
+                    .tv-bp-mob-gen-cards tbody td[data-col="val"]::before { content: 'Val '; opacity: 0.62; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="realized"] { order: 9; font-size: 10.5px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="realized"]::before { content: 'Real '; opacity: 0.62; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="unr"] { order: 10; font-size: 10.5px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="unr"]::before { content: 'Unr '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="fee"] { order: 9; font-size: 10.5px; }
+                    .tv-bp-hist-table tbody td[data-col="fee"]::before { content: 'Fee '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="swap"] { order: 10; font-size: 10.5px; }
+                    .tv-bp-hist-table tbody td[data-col="swap"]::before { content: 'Swp '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="sltp"] { order: 11; flex: 1 1 100%; font-size: 10.5px; white-space: normal; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="ord"] { order: 9; font-size: 10.5px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="msg"] { order: 11; flex: 1 1 100%; font-size: 10.5px; white-space: normal; opacity: 0.85; }
+                    .tv-bp-hist-table tbody td[data-col="time"],
+                    .tv-bp-mob-gen-cards tbody td[data-col="time"] {
+                        order: 12;
+                        flex: 1 1 100%;
+                        font-size: 10px;
+                        opacity: 0.82;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row {
+                        margin-left: 10px;
+                        width: calc(100% - 10px);
+                        border-left: 2px solid #2962ff;
+                        padding: 6px 8px;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="legid"] {
+                        order: 1;
+                        flex: 1 1 56%;
+                        padding-left: 0 !important;
+                        font-size: 10.5px;
+                        white-space: normal;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="legno"] {
+                        order: 5;
+                        font-size: 10px;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="px"] {
+                        order: 6;
+                        font-size: 11px;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="px"]::before { content: ''; }
                 }
             `;
             document.head.appendChild(style);
@@ -2160,7 +2359,20 @@
                 ? `${totalPosAll}P·${totalOrdAll}O`
                 : (totalPosAll > 0 ? String(totalPosAll) : (totalOrdAll > 0 ? `${totalOrdAll}O` : ''));
             const mt5HasAnyData = Boolean(mt5Online || totalPosAll > 0 || totalOrdAll > 0 || totalHistAll > 0);
-            const mt5Visible = Boolean(chartBrokerId === 'mt5' || mt5HasAnyData || (dock.isOpen && dock.activeTabId === 'mt5'));
+            const mt5Visible = Boolean(mt5Online || totalPosAll > 0 || totalOrdAll > 0 || totalHistAll > 0 || (dock.isOpen && dock.activeTabId === 'mt5'));
+
+            const buildMt5Identity = (acc) => {
+                if (!acc) return { tabLabel: '', fullTip: 'MT5' };
+                const nick = String(acc.nickname || '').trim();
+                const login = String(acc.login || acc.account_number || acc.id || '').trim();
+                const name = String(acc.name || '').trim();
+                const tabLabel = (nick || login).slice(0, 14);
+                const dispName = nick || name;
+                const fullTip = (login && dispName && login !== dispName)
+                    ? `#${login} (${dispName})`
+                    : (login ? `#${login}${name && name !== login ? ` (${name})` : ''}` : (dispName || 'MT5'));
+                return { tabLabel, fullTip, dispName: dispName || (login ? `MT5 #${login}` : 'MT5') };
+            };
 
             if (mt5Online) {
                 const m = this.getMt5AccountMetrics(activeAcc);
@@ -2169,7 +2381,7 @@
                 const eqText = rawEqStr.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
                 const pnlVal = useDisp ? accDisp.openPnl : m.unrealizedPnl;
                 const pnlText = (Math.abs(pnlVal) >= 0.005) ? ` (${fmtSignedMoney(pnlVal, m.currencySym)})` : '';
-                const accName = (useDisp && accDisp.accBadgeLabel) ? accDisp.accBadgeLabel : (activeAcc.nickname || `MT5 #${activeAcc.login || activeAcc.id}`).slice(0, 14);
+                const mt5Ident = buildMt5Identity(activeAcc);
                 const liveCol = Math.abs(pnlVal) >= 0.005
                     ? (pnlVal >= 0 ? '#089981' : '#f23645')
                     : theme.text;
@@ -2207,14 +2419,13 @@
                 ];
                 const fleetHint = otherActiveAccCount > 0 ? ` · Other MT5 active (${activeSummaryParts.join(', ')})` : '';
 
-                const mt5TabLabel = String(activeAcc.login || activeAcc.nickname || activeAcc.id || '').slice(0, 14);
                 dock.updateTabLiveText('mt5', {
-                    title: mt5TabLabel,
+                    title: mt5Ident.tabLabel,
                     liveText: balOnlyText,
                     openLiveText: balOnlyText,
                     closedLiveText: balOnlyText,
                     liveColor: liveCol,
-                    liveTitle: `${accName} · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | Algo OFF' : ''}`,
+                    liveTitle: `${mt5Ident.fullTip} · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | Algo OFF' : ''}`,
                     badge: mt5BadgeText,
                     otherActiveCount: otherActiveAccCount,
                     subBadge: subBadgeText,
@@ -2224,14 +2435,14 @@
                     quickJumps
                 });
             } else {
-                const mt5OffLabel = activeAcc ? String(activeAcc.login || activeAcc.nickname || activeAcc.id || '').slice(0, 14) : '';
+                const mt5OffIdent = buildMt5Identity(activeAcc);
                 dock.updateTabLiveText('mt5', {
-                    title: mt5OffLabel,
+                    title: mt5OffIdent.tabLabel,
                     liveText: mt5HasAnyData ? 'Offline' : '',
                     openLiveText: 'Offline',
                     closedLiveText: mt5HasAnyData ? 'Offline' : '',
                     liveColor: theme.muted,
-                    liveTitle: activeAcc ? 'Account Offline — click to inspect or reconnect' : 'No MT5 account added — click to connect',
+                    liveTitle: activeAcc ? `${mt5OffIdent.fullTip} · Account Offline — click to inspect or reconnect` : 'No MT5 account added — click to connect',
                     badge: mt5BadgeText,
                     otherActiveCount: otherActiveAccCount,
                     subBadge: '',
@@ -2247,8 +2458,9 @@
             const fOrdCnt = fyersSnap.orders.length;
             const fHoldCnt = Array.isArray(fyersSnap.holdings) ? fyersSnap.holdings.length : 0;
             const fTradeCnt = Array.isArray(fyersSnap.trades) ? fyersSnap.trades.length : 0;
+            const fyersOnline = Boolean(fyersSnap.connected && fyersSnap.targetAccount);
             const fyersHasData = Boolean(fPosCnt > 0 || fOrdCnt > 0 || fTradeCnt > 0 || fHoldCnt > 0);
-            const fyersVisible = Boolean(chartBrokerId === 'fyers' || (fyersSnap.connected && fyersSnap.targetAccount) || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
+            const fyersVisible = Boolean(fyersOnline || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
             if (fyersSnap.connected && fyersSnap.targetAccount) {
                 const fName = String(fyersSnap.targetAccount.fyId || fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.displayName || fyersSnap.targetAccount.name || '').slice(0, 14);
                 const fPnl = Number(fyersSnap.unrealizedPnl || 0);
@@ -2316,8 +2528,11 @@
             const paperEqTxt = `${paperEqStr}${paperPnlTxt}`;
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             const paperHistTotal = Number(paperSnap.totalHistoryCount || paperSnap.history.length || 0);
-            const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
-            const paperVisible = Boolean(isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 1 || (dock.isOpen && dock.activeTabId === 'paper'));
+            const chartBrokerOnline = (chartBrokerId === 'fyers') ? Boolean(fyersOnline || fyersHasData) : Boolean(mt5Online || totalPosAll > 0 || totalOrdAll > 0 || totalHistAll > 0);
+            const noRealBrokersVisible = !mt5Visible && !fyersVisible;
+            const showPaperFallback = Boolean(!chartBrokerOnline || noRealBrokersVisible);
+            const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0 || showPaperFallback);
+            const paperVisible = Boolean(isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 1 || (dock.isOpen && dock.activeTabId === 'paper') || showPaperFallback);
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
                 dock.setBrokerTabOrderForPaper(isTabPaper, chartBrokerId);
             }
@@ -2647,7 +2862,7 @@
                 : '';
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
-                activeSub, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
+                activeSub, this.mobileSubtabsOpen ? 1 : 0, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
                 algoStateVal, this.confirmActionKey || '', revSig, exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, fyersSig, this.getTheme().isDark
             ].join('|');
         }
@@ -4036,6 +4251,23 @@
                     : `background:${isAct ? (theme.isDark ? theme.accent : '#131722') : theme.pillBg};color:${isAct ? '#ffffff' : theme.text};`;
                 return `<button type="button" class="tv-bp-subtab" data-subtab="${t.id}" style="${alertStyle}">${this.getSubTabIconSvg(t.id)}<span>${escHtml(t.label)}</span></button>`;
             }).join('');
+            const activeTabObj = tabs.find((t) => t.id === activeSub) || tabs[0];
+            const mobQuickTabs = tabs
+                .filter((t) => t.id !== activeSub && ((t.id === 'positions' || t.id === 'orders' || t.id === 'history' || t.id === 'pnl') && (/\(\d+/.test(t.label) || t.id === 'pnl')))
+                .slice(0, 2);
+            const mobQuickHtml = mobQuickTabs.map((t) => (
+                `<button type="button" class="tv-bp-btn tv-bp-mob-qtab" data-subtab="${t.id}" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};">${this.getSubTabIconSvg(t.id)}<span>${escHtml(t.label)}</span></button>`
+            )).join('');
+            const mobSubRowHtml = `
+                <div class="tv-bp-mob-sub-row">
+                    <button type="button" class="tv-bp-btn tv-bp-mob-sub-trigger" aria-expanded="${this.mobileSubtabsOpen ? 'true' : 'false'}" style="background:${theme.isDark ? theme.accent : '#131722'};color:#fff;border-color:transparent;">
+                        ${activeTabObj ? this.getSubTabIconSvg(activeTabObj.id) : ''}
+                        <span>${escHtml(activeTabObj ? activeTabObj.label : 'Views')}</span>
+                        ${this.mobileSubtabsOpen ? BP_SVG.chevDown : BP_SVG.chevRight}
+                    </button>
+                    ${mobQuickHtml}
+                </div>
+            `;
 
             let historyControlsHtml = '';
             const clearHlBtnHtml = this._histChartHighlightIds.length > 0
@@ -4063,6 +4295,7 @@
                     ` : ''}
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
+                    <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
                     <button type="button" class="tv-bp-btn tv-bp-load-history" style="${defBtnStyle}" title="Sync latest deals from MT5">${BP_SVG.sync}<span>Sync</span></button>
                 `;
             } else if ((activeSub === 'history' || activeSub === 'ledger') && brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.queryHistoryPaged === 'function') {
@@ -4140,6 +4373,7 @@
                     ${revSwitcherHtml}
                     ${buildDateFilterHtml()}
                     ${clearHlBtnHtml}
+                    <button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch History Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button>
                     ${syncProgHtml}
                     ${syncBadgeHtml}
                     ${!hm.fullHistoryComplete && !hm.priorFyLoaded ? `<button type="button" class="tv-bp-btn tv-bp-fyers-prior-fy" ${hm.loading ? 'disabled' : ''} style="${defBtnStyle}" title="Backfill all prior Financial Years &amp; cache locally">+ Prior FY</button>` : ''}
@@ -4224,7 +4458,8 @@
 
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
-                    <div class="tv-bp-subtabs">${tabsHtml}</div>
+                    ${mobSubRowHtml}
+                    <div class="tv-bp-subtabs${this.mobileSubtabsOpen ? ' tv-bp-mob-open' : ''}">${tabsHtml}</div>
                     <div class="tv-bp-subtools">
                         ${historyControlsHtml}
                         ${showSymFilter ? `<div class="tv-bp-sym-filter-wrap">
@@ -4345,7 +4580,7 @@
                 const accRows = !accs.length
                     ? `<div style="padding:28px;text-align:center;color:${theme.muted};">No Fyers accounts linked yet. Click <strong>Manage Session</strong> above to log in.</div>`
                     : `
-                        <table class="tv-bp-table">
+                        <table class="tv-bp-table tv-bp-mob-gen-cards">
                             <thead><tr>
                                 <th style="${thStyle}">Account / User ID</th><th style="${thStyle}">App ID</th><th style="${thStyle}">API Token</th><th style="${thStyle}">Status</th><th style="${thStyle}text-align:right;">Manage</th>
                             </tr></thead>
@@ -4359,11 +4594,11 @@
                                     const hasApiTok = Boolean(a.apiAccessToken && String(a.apiAccessToken).trim());
                                     return `
                                         <tr>
-                                            <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.displayName || a.name || fyId || 'Fyers')}</strong> <span style="color:${theme.muted};font-size:11px;">(${escHtml(fyId)})</span></td>
-                                            <td style="border-bottom:1px solid ${theme.border};">${escHtml(appId || '—')}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${hasApiTok ? 'rgba(8,153,129,0.12)' : 'rgba(245,158,11,0.12)'};color:${hasApiTok ? '#089981' : '#d97706'};">${hasApiTok ? 'API v3 + WS Ready' : 'WebUI Only'}</span></td>
-                                            <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${expired ? 'rgba(242,54,69,0.12)' : 'rgba(8,153,129,0.12)'};color:${expired ? '#f23645' : '#089981'};">${expired ? 'Expired' : (isAct ? 'Active' : 'Ready')}</span></td>
-                                            <td style="border-bottom:1px solid ${theme.border};text-align:right;">
+                                            <td data-col="acct" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.displayName || a.name || fyId || 'Fyers')}</strong> <span style="color:${theme.muted};font-size:11px;">(${escHtml(fyId)})</span></td>
+                                            <td data-col="appid" style="border-bottom:1px solid ${theme.border};">${escHtml(appId || '—')}</td>
+                                            <td data-col="tok" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${hasApiTok ? 'rgba(8,153,129,0.12)' : 'rgba(245,158,11,0.12)'};color:${hasApiTok ? '#089981' : '#d97706'};">${hasApiTok ? 'API v3 + WS Ready' : 'WebUI Only'}</span></td>
+                                            <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${expired ? 'rgba(242,54,69,0.12)' : 'rgba(8,153,129,0.12)'};color:${expired ? '#f23645' : '#089981'};">${expired ? 'Expired' : (isAct ? 'Active' : 'Ready')}</span></td>
+                                            <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;">
                                                 ${!isAct ? `<button type="button" class="tv-bp-btn tv-bp-fyers-set-active" data-account="${escHtml(aid)}" style="background:${theme.accent};color:#fff;">Set Active</button>` : ''}
                                                 <button type="button" class="tv-bp-btn tv-bp-open-fyers" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Manage Session</button>
                                             </td>
@@ -4407,7 +4642,7 @@
                 const symFmtCol = (val, cur = '₹') => fmtSignedMoney(val, cur);
                 return `
                     ${errBanner}
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Segment</th><th style="${thStyle}">Product</th><th style="${thStyle}">Side</th><th style="${thStyle}">Net Qty (B/S)</th><th style="${thStyle}">Avg Price</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Realized</th><th style="${thStyle}">Unrealized</th><th style="${thStyle}">Total PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th>
                         </tr></thead>
@@ -4423,16 +4658,16 @@
                                 const tCol = Number(p.pl || 0) >= 0 ? '#089981' : '#f23645';
                                 return `
                                     <tr class="tv-bp-fyers-row" data-symbol="${escHtml(p.symbol)}" style="opacity:${isFlat ? '0.68' : '1'};">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(p.symbol)}</strong>${p.exchangeName ? ` <span style="color:${theme.muted};font-size:10.5px;">${escHtml(p.exchangeName)}</span>` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || '—')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${sideBg};color:${sideCol};">${sideLbl}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(p.netQty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(p.buyQty)}B/${escHtml(p.sellQty)}S)</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${p.netAvg > 0 ? fmtNum(p.netAvg, 2) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="pos-px-${escHtml(p.ticket)}">${p.ltp > 0 ? fmtNum(p.ltp, 2) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${rCol};">${symFmtCol(p.realized_profit)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${uCol};" data-live="fyers-pos-unr-${escHtml(p.ticket)}">${isFlat ? '—' : symFmtCol(p.unrealized_profit)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${tCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${symFmtCol(p.pl)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(p.symbol)}</strong>${p.exchangeName ? ` <span style="color:${theme.muted};font-size:10.5px;">${escHtml(p.exchangeName)}</span>` : ''}</td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(p.productType || '—')}</span></td>
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${sideBg};color:${sideCol};">${sideLbl}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(p.netQty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(p.buyQty)}B/${escHtml(p.sellQty)}S)</span></td>
+                                        <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${p.netAvg > 0 ? fmtNum(p.netAvg, 2) : '—'}</td>
+                                        <td data-col="ltp" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="pos-px-${escHtml(p.ticket)}">${p.ltp > 0 ? fmtNum(p.ltp, 2) : '—'}</td>
+                                        <td data-col="realized" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${rCol};">${symFmtCol(p.realized_profit)}</td>
+                                        <td data-col="unr" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${uCol};" data-live="fyers-pos-unr-${escHtml(p.ticket)}">${isFlat ? '—' : symFmtCol(p.unrealized_profit)}</td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${tCol};" data-live="pos-pnl-${escHtml(p.ticket)}">${symFmtCol(p.pl)}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};">${this.formatUpdatedCellHtml(p, snap, theme)}</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -4456,7 +4691,7 @@
                 };
                 return `
                     ${errBanner}
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Remarks / Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
                         </tr></thead>
@@ -4468,15 +4703,15 @@
                                     : (o.limitPrice > 0 ? fmtNum(o.limitPrice, 2) : (o.stopPrice > 0 ? `Tr ${fmtNum(o.stopPrice, 2)}` : 'Market'));
                                 return `
                                     <tr class="tv-bp-fyers-row" data-symbol="${escHtml(o.symbol)}">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode, o.status)}">${escHtml(o.status)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};max-width:220px;overflow:hidden;text-overflow:ellipsis;color:${theme.muted};font-size:11px;" title="${escHtml(o.message || '')}">${o.orderTag ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};margin-right:4px;">${escHtml(o.orderTag)}</span>` : ''}${escHtml(o.message || '—')}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.qty)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(o.filledQty)}/${escHtml(o.remainingQuantity)})</span></td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
+                                        <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
+                                        <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode, o.status)}">${escHtml(o.status)}</span></td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};max-width:220px;overflow:hidden;text-overflow:ellipsis;color:${theme.muted};font-size:11px;" title="${escHtml(o.message || '')}">${o.orderTag ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};margin-right:4px;">${escHtml(o.orderTag)}</span>` : ''}${escHtml(o.message || '—')}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -4492,7 +4727,7 @@
                 }
                 return `
                     ${errBanner}
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Trade #</th><th style="${thStyle}">Order # / Exch #</th><th style="${thStyle}">Side</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty</th><th style="${thStyle}">Trade Price</th><th style="${thStyle}">Value</th><th style="${thStyle}">Time</th>
                         </tr></thead>
@@ -4505,14 +4740,14 @@
                                 }
                                 return `
                                     <tr class="tv-bp-hist-row tv-bp-fyers-row" data-symbol="${escHtml(t.symbol)}" data-hist-idx="${idx}" title="Click to jump chart to execution candle">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(t.tradeNumber)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">#${escHtml(t.orderNumber)}${t.exchangeOrderNo ? ` · ${escHtml(t.exchangeOrderNo)}` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(t.type)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType || '—')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(t.tradedQty)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(t.tradeValue, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(t.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(t.tradeNumber)}</span></td>
+                                        <td data-col="ord" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">#${escHtml(t.orderNumber)}${t.exchangeOrderNo ? ` · ${escHtml(t.exchangeOrderNo)}` : ''}</td>
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(t.type)}</span></td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(t.productType || '—')}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(t.tradedQty)}</td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(t.tradePrice, 2)}</td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(t.tradeValue, 2)}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(t.orderDateTime || '—')}</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -4535,7 +4770,7 @@
                         <span>Current Value: <strong>₹${fmtNum(ov.total_current_value || 0)}</strong></span>
                         <span>Holdings P&amp;L: <strong style="color:${ovPlCol};">${fmtSignedMoney(ov.total_pl || 0, '₹')}</strong></span>
                     </div>
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / ISIN</th><th style="${thStyle}">Type</th><th style="${thStyle}">Qty (Rem / T1)</th><th style="${thStyle}">Avg Cost</th><th style="${thStyle}">LTP</th><th style="${thStyle}">Market Value</th><th style="${thStyle}">P&amp;L</th><th style="${thStyle}">P&amp;L %</th>
                         </tr></thead>
@@ -4544,14 +4779,14 @@
                                 const pCol = Number(h.pl || 0) >= 0 ? '#089981' : '#f23645';
                                 return `
                                     <tr class="tv-bp-fyers-row" data-symbol="${escHtml(h.symbol)}">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">${escHtml(h.isin || '')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.holdingType || 'CNC')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(h.quantity)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(h.remainingQuantity)}/${escHtml(h.t1Quantity)} T1)</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(h.costPrice, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-ltp-${escHtml(h.id)}">₹${fmtNum(h.ltp, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-val-${escHtml(h.id)}">₹${fmtNum(h.marketVal, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};" data-live="fyers-hold-pnl-${escHtml(h.id)}">${fmtSignedMoney(h.pl, '₹')}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};">${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%</td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">${escHtml(h.isin || '')}</span></td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.holdingType || 'CNC')}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(h.quantity)}</strong> <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(h.remainingQuantity)}/${escHtml(h.t1Quantity)} T1)</span></td>
+                                        <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(h.costPrice, 2)}</td>
+                                        <td data-col="ltp" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-ltp-${escHtml(h.id)}">₹${fmtNum(h.ltp, 2)}</td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;" data-live="fyers-hold-val-${escHtml(h.id)}">₹${fmtNum(h.marketVal, 2)}</td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};" data-live="fyers-hold-pnl-${escHtml(h.id)}">${fmtSignedMoney(h.pl, '₹')} (${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%)</td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;font-weight:700;color:${pCol};">${Number(h.pnlPercent || 0) >= 0 ? '+' : ''}${fmtNum(h.pnlPercent || 0, 2)}%</td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -4615,7 +4850,7 @@
                 this._renderedHistoryIsPaired = false;
                 return `
                     ${errBanner}
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Order #</th><th style="${thStyle}">Side / Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Traded/Total)</th><th style="${thStyle}">Traded / Limit Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Source / Reason</th><th style="${thStyle}">${tzHeaderBtn}</th><th style="${thStyle};text-align:right;">Chart</th>
                         </tr></thead>
@@ -4632,15 +4867,15 @@
                                 const timeStr = o.time > 0 ? this.formatHistoryTime(o.time, snap, o) : (o.orderDateTime || '—');
                                 return `
                                     <tr class="tv-bp-hist-row tv-bp-fyers-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(o.symbol)}">
-                                        <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id_fyers)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.tradedQty)}</strong> / ${escHtml(o.qty)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stStyle}">${escHtml(o.status)}</span></td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || '')}">${escHtml(o.ordSource || '—')}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeStr)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">${BP_SVG.chart}<span>Chart</span></button></td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id_fyers)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
+                                        <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.tradedQty)}</strong> / ${escHtml(o.qty)}</td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
+                                        <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stStyle}">${escHtml(o.status)}</span></td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || '')}">${escHtml(o.ordSource || '—')}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeStr)}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on Chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                     </tr>
                                 `;
                             }).join('')}
@@ -4686,7 +4921,7 @@
 
             if (usePaired) {
                 return `
-                    <table class="tv-bp-table">
+                    <table class="tv-bp-table tv-bp-hist-table tv-bp-hist-paired">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / ${isFyers ? 'Trade #' : 'Position'}</th>
                             ${showProd ? `<th style="${thStyle}">Product</th>` : ''}
@@ -4704,18 +4939,18 @@
                                     const lProf = Number(r.profit || 0);
                                     return `
                                         <tr class="tv-bp-hist-row" data-hist-idx="${rIdx}" title="Balance ledger record">
-                                            <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(r.symbol || 'BALANCE')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(r.ticket || '')}</span></td>
-                                            ${showProd ? `<td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
-                                            <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(r.type || 'BALANCE')}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
-                                            <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
-                                            <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
-                                            ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
-                                            ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
-                                            ${showComm ? `<td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
-                                            <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${lProf >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(lProf, snap.currencySym)}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(this.formatHistoryTime(r.closeTime || r.time, snap, mainLeg))}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};"></td>
+                                            <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(r.symbol || 'BALANCE')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(r.ticket || '')}</span></td>
+                                            ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
+                                            <td data-col="side" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(r.type || 'BALANCE')}</td>
+                                            <td data-col="qty" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
+                                            <td data-col="open" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
+                                            <td data-col="close" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>
+                                            ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
+                                            ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
+                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">—</td>` : ''}
+                                            <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${lProf >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(lProf, snap.currencySym)}</td>
+                                            <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(this.formatHistoryTime(r.closeTime || r.time, snap, mainLeg))}</td>
+                                            <td data-col="act" style="border-bottom:1px solid ${theme.border};"></td>
                                         </tr>
                                     `;
                                 }
@@ -4794,35 +5029,35 @@
                                     const lTimeStr = lTime > 0 ? this.formatHistoryTime(lTime, snap, lg) : (lg.orderDateTime || '—');
                                     return `
                                         <tr class="tv-bp-hist-row tv-bp-hist-leg-row" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" data-symbol="${escHtml(lg.symbol || r.symbol || '')}" title="Click to plot full order flow on chart &amp; point directly to this leg" style="cursor:pointer;background:${theme.isDark ? 'rgba(255,255,255,0.025)' : 'rgba(19,23,34,0.025)'};">
-                                            <td style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ #${escHtml(lg.tradeNumber || lg.ticket || '')}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
-                                            ${showProd ? `<td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
-                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)} <span style="color:${theme.muted};font-size:10px;">(Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)})</span></td>
-                                            ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};"></td>` : ''}
-                                            ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};"></td>` : ''}
-                                            ${showComm ? `<td style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}">${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</td>` : ''}
-                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
-                                            <td style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this leg">${BP_SVG.pin}<span>Leg</span></button></td>
+                                            <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ #${escHtml(lg.tradeNumber || lg.ticket || '')}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
+                                            ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
+                                            <td data-col="side" style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
+                                            <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
+                                            <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)} <span style="color:${theme.muted};font-size:10px;">(Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)})</span></td>
+                                            ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
+                                            ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
+                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}">${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</td>` : ''}
+                                            <td data-col="legno" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
+                                            <td data-col="time" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
+                                            <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this leg">${BP_SVG.pin}<span>Leg</span></button></td>
                                         </tr>
                                     `;
                                 }).join('') : '';
                                 const canExpandLegs = Boolean(r.isCampaign && hasLegs);
                                 return `
                                     <tr class="tv-bp-hist-row${canExpandLegs ? ' tv-bp-hist-expandable' : ''}" data-hist-idx="${rIdx}" ${canExpandLegs ? `data-camp-key="${escHtml(cKey)}"` : ''} data-symbol="${escHtml(r.symbol || '')}" title="${canExpandLegs ? 'Click row to expand/collapse legs · Click Chart to plot on chart' : 'Click Chart to plot on chart'}" style="${canExpandLegs ? 'cursor:pointer;' : ''}">
-                                        <td style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
-                                        ${showProd ? `<td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
-                                        <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.open_price ? fmtNum(r.open_price, pxDec) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
-                                        ${showSlTp ? `<td style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
-                                        ${showSwap ? `<td style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
-                                        ${showComm ? `<td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</td>` : ''}
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;" title="${escHtml(timeTip)}">${durStr && durStr !== '—' ? `<strong style="color:${theme.text};">${escHtml(durStr)}</strong> · ` : ''}${escHtml(closeStr)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
+                                        ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
+                                        <td data-col="side" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
+                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.open_price ? fmtNum(r.open_price, pxDec) : '—'}</td>
+                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
+                                        ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
+                                        ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
+                                        ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</td>` : ''}
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;" title="${escHtml(timeTip)}">${durStr && durStr !== '—' ? `<strong style="color:${theme.text};">${escHtml(durStr)}</strong> · ` : ''}${escHtml(closeStr)}</td>
+                                        <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                             <span style="display:inline-flex;align-items:center;gap:4px;">
                                                 <button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Plot trade flow on chart">${BP_SVG.chart}<span>Chart</span></button>
                                                 <button type="button" class="tv-bp-btn tv-bp-hist-inspect-btn" data-hist-idx="${rIdx}" style="width:26px;height:24px;min-block-size:24px;padding:0;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Open in P&amp;L Deep Order &amp; Fee Breakdown">${BP_SVG.inspect}</button>
@@ -4838,7 +5073,7 @@
             }
 
             return `
-                <table class="tv-bp-table">
+                <table class="tv-bp-table tv-bp-hist-table tv-bp-hist-raw">
                     <thead><tr>
                         <th style="${thStyle}">Symbol / ${isFyers ? 'Trade #' : 'Ticket'}</th>
                         ${showProd ? `<th style="${thStyle}">Product</th>` : ''}
@@ -4890,24 +5125,24 @@
                             const timeDisp = tMs > 0 ? this.formatHistoryTime(tMs, snap, h) : (h.orderDateTime || '—');
                             return `
                                 <tr class="tv-bp-hist-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(h.symbol || '')}" title="Click to jump chart to execution candle">
-                                    <td style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(h.ticket || h.tradeNumber || h.deal || '')}${h.orderNumber ? ` · Ord #${escHtml(h.orderNumber)}` : ''}</span></td>
-                                    ${showProd ? `<td style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.productType || '—')}</span></td>` : ''}
-                                    <td style="border-bottom:1px solid ${theme.border};">${sideBadge}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(qtyVal || '—')}</td>
+                                    <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(h.ticket || h.tradeNumber || h.deal || '')}${h.orderNumber ? ` · Ord #${escHtml(h.orderNumber)}` : ''}</span></td>
+                                    ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(h.productType || '—')}</span></td>` : ''}
+                                    <td data-col="side" style="border-bottom:1px solid ${theme.border};">${sideBadge}</td>
+                                    <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(qtyVal || '—')}</td>
                                     ${isFyers ? `
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(pxVal, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(valAmt, 2)}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : '₹0'}</td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(pxVal, 2)}</td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">₹${fmtNum(valAmt, 2)}</td>
+                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : '₹0'}</td>
                                     ` : `
-                                        <td style="border-bottom:1px solid ${theme.border};">${h.open_price ? fmtNum(h.open_price, 3) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};">${pxVal ? fmtNum(pxVal, 3) : '—'}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</td>
-                                        <td style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(prof, snap.currencySym)}</td>
+                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};">${h.open_price ? fmtNum(h.open_price, 3) : '—'}</td>
+                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};">${pxVal ? fmtNum(pxVal, 3) : '—'}</td>
+                                        <td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>
+                                        <td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>
+                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(prof, snap.currencySym)}</td>
                                     `}
-                                    <td style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeDisp)}</td>
-                                    <td style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on chart">${BP_SVG.chart}<span>Chart</span></button></td>
+                                    <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeDisp)}</td>
+                                    <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-chart-btn" data-hist-idx="${rIdx}" style="height:24px;min-block-size:24px;padding:0 8px;font-size:11px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Show on chart">${BP_SVG.chart}<span>Chart</span></button></td>
                                 </tr>
                             `;
                         }).join('')}
@@ -6646,7 +6881,11 @@
                 const activateSubtab = (btn) => {
                     if (!btn) return;
                     const nextSub = btn.getAttribute('data-subtab');
-                    if (!nextSub || this.subTabs[brokerKey] === nextSub) return;
+                    this.mobileSubtabsOpen = false;
+                    if (!nextSub || this.subTabs[brokerKey] === nextSub) {
+                        this.renderOrPatch(brokerKey, true);
+                        return;
+                    }
                     this.subTabs[brokerKey] = nextSub;
                     this.confirmActionKey = null;
                     this.reverseDockDraft = null;
@@ -6667,14 +6906,21 @@
                 slot.addEventListener('pointerdown', (e) => {
                     if (e.button !== undefined && e.button !== 0) return;
                     if (e.pointerType && e.pointerType !== 'mouse') return;
-                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab') : null;
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab, .tv-bp-mob-qtab') : null;
                     if (!btn || !slot.contains(btn)) return;
                     slot._tvLastSubtabDownAt = Date.now();
                     activateSubtab(btn);
                 });
                 slot.addEventListener('click', (e) => {
+                    const trig = e.target && e.target.closest ? e.target.closest('.tv-bp-mob-sub-trigger') : null;
+                    if (trig && slot.contains(trig)) {
+                        e.stopPropagation();
+                        this.mobileSubtabsOpen = !this.mobileSubtabsOpen;
+                        this.renderOrPatch(brokerKey, true);
+                        return;
+                    }
                     if (Date.now() - (slot._tvLastSubtabDownAt || 0) < 350 && e.detail > 0) return;
-                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab') : null;
+                    const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab, .tv-bp-mob-qtab') : null;
                     if (!btn || !slot.contains(btn)) return;
                     activateSubtab(btn);
                 });

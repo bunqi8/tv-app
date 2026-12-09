@@ -112,6 +112,9 @@
             this._statusObserver = null;
             this._lastLayoutSig = '';
             this._renderedOrderSig = '';
+            this._savedWasOpen = false;
+            this._bootRevealed = false;
+            this._bootRevealPromise = null;
 
             this.loadState();
             this.injectStyles();
@@ -122,11 +125,6 @@
             this.bindGlobalSyncEvents();
 
             window.__tvBottomDockActive = true;
-            this.applyInitialExistingPanels();
-            this.renderTabs(true);
-            if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
-                window.TVBrokerPanel.syncBadgesToDock();
-            }
             this.syncLayout();
         }
 
@@ -142,7 +140,9 @@
                     this.userSelectedTabId = parsed.userSelectedTabId;
                 }
                 if (typeof parsed.isOpen === 'boolean') {
-                    this.isOpen = parsed.isOpen;
+                    // Keep collapsed during initial page load; restore open state only after chart + broker settle
+                    this._savedWasOpen = parsed.isOpen;
+                    this.isOpen = false;
                 }
                 if (Number.isFinite(Number(parsed.height)) && Number(parsed.height) >= MIN_HEIGHT) {
                     this.height = Number(parsed.height);
@@ -155,7 +155,7 @@
                 localStorage.setItem(STORAGE_KEY, JSON.stringify({
                     activeTabId: this.activeTabId,
                     userSelectedTabId: this.userSelectedTabId || null,
-                    isOpen: this.isOpen,
+                    isOpen: this._bootRevealed ? Boolean(this.isOpen) : Boolean(this._savedWasOpen),
                     height: Math.round(this.height || 310)
                 }));
             } catch (_) {}
@@ -207,6 +207,11 @@
                     box-sizing: border-box;
                     font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
                     box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.06);
+                }
+                #tv-bottom-dock.tv-dock-boot-hidden {
+                    display: none !important;
+                    visibility: hidden !important;
+                    pointer-events: none !important;
                 }
                 #tv-bottom-dock.dock-fullscreen {
                     top: 0 !important;
@@ -628,6 +633,9 @@
 
             const root = document.createElement('div');
             root.id = 'tv-bottom-dock';
+            if (!this._bootRevealed) {
+                root.classList.add('tv-dock-boot-hidden');
+            }
             root.innerHTML = `
                 <div id="tv-dock-resizer" title="Drag to resize (Double-click to toggle)"></div>
                 <div id="tv-dock-notice-slot"></div>
@@ -967,7 +975,7 @@
                 id,
                 title,
                 order,
-                visible: true,
+                visible: false,
                 canDetach: false,
                 icon: icons[id] || icons.paper,
                 mount: (slot) => {
@@ -1063,7 +1071,10 @@
         getPreferredBrokerTabId() {
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             if (isTabPaper) return 'paper';
-            return this.getChartBrokerId();
+            const chartBroker = this.getChartBrokerId();
+            if (this.isTabAvailable(chartBroker)) return chartBroker;
+            if (this.tabs.has('paper')) return 'paper';
+            return chartBroker;
         }
 
         resolvePreferredTabId() {
@@ -1087,12 +1098,6 @@
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
             const chartBroker = this.getChartBrokerId();
             this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
-            const chartTab = this.tabs.get(chartBroker);
-            if (chartTab && !chartTab.visible) {
-                chartTab.visible = true;
-                this.renderTabs(false);
-                this.updateWindowButtons();
-            }
             const curPref = isTabPaper ? 'paper' : chartBroker;
             const prefChanged = (this._lastPrefBrokerId !== undefined && this._lastPrefBrokerId !== curPref);
             if (prefChanged || !this.isOpen) {
@@ -1131,34 +1136,125 @@
             return Boolean(st.container && st.container.style.display !== 'none');
         }
 
-        applyInitialExistingPanels() {
-            const st = window.StrategyTesterUI;
-            let forcedOpenStrategy = false;
-            if (st && st.container && this.hasActiveStrategy()) {
-                this.syncStrategyTab({ name: st.currentData && st.currentData.strategyName, detached: st.isDetached });
-                if (!st.isDetached && st.container.style.display !== 'none' && !st.isCollapsed) {
-                    this.activeTabId = 'strategy';
-                    this.isOpen = true;
-                    forcedOpenStrategy = true;
-                }
-            }
-            if (!forcedOpenStrategy) {
-                const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+        _waitForBrokerStatusOnBoot() {
+            if (this._bootStatusWaited) return Promise.resolve();
+            const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+            const waitForSymbol = () => new Promise((resolve) => {
+                if (this._getActiveChartSymbol() || window.__tvChartReady) { resolve(); return; }
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(t);
+                    clearInterval(iv);
+                    resolve();
+                };
+                const t = setTimeout(finish, 900);
+                const iv = setInterval(() => {
+                    if (this._getActiveChartSymbol() || window.__tvChartReady) finish();
+                }, 40);
+                window.addEventListener('tv:chartReady', finish, { once: true });
+            });
+            return waitForSymbol().then(async () => {
                 const chartBroker = this.getChartBrokerId();
-                const curPref = isTabPaper ? 'paper' : chartBroker;
-                this._lastPrefBrokerId = curPref;
-                this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
-                if (this.userSelectedTabId && ['mt5', 'fyers', 'paper'].includes(this.userSelectedTabId) && this.userSelectedTabId !== curPref) {
-                    this.userSelectedTabId = null;
+                if (chartBroker === 'mt5' && window.MT5API) {
+                    const m = window.MT5API;
+                    const hasBridgeCfg = Boolean((Array.isArray(m.endpoints) && m.endpoints.length > 0) || (Array.isArray(m.accounts) && m.accounts.length > 0));
+                    if (hasBridgeCfg && !m.isConnected) {
+                        await new Promise((resolve) => {
+                            let done = false;
+                            const finish = () => {
+                                if (done) return;
+                                done = true;
+                                clearTimeout(t);
+                                window.removeEventListener('mt5_accounts_updated', onUpd);
+                                resolve();
+                            };
+                            const onUpd = () => finish();
+                            const t = setTimeout(finish, 1100);
+                            window.addEventListener('mt5_accounts_updated', onUpd, { once: true });
+                        });
+                    }
+                } else if (chartBroker === 'fyers' && window.FyersAPI) {
+                    const f = window.FyersAPI;
+                    if (f.accountStream && f.accountStream._restorePromise) {
+                        await Promise.race([f.accountStream._restorePromise, delay(350)]).catch(() => {});
+                    }
+                    if (f._isRefreshing) {
+                        await new Promise((resolve) => {
+                            let done = false;
+                            const finish = () => {
+                                if (done) return;
+                                done = true;
+                                clearTimeout(t);
+                                window.removeEventListener('fyers_connection_status', finish);
+                                resolve();
+                            };
+                            const t = setTimeout(finish, 800);
+                            window.addEventListener('fyers_connection_status', finish, { once: true });
+                        });
+                    }
                 }
-                this.activeTabId = this.resolvePreferredTabId();
+                this._bootStatusWaited = true;
+            });
+        }
+
+        async applyInitialExistingPanels() {
+            if (this._bootRevealPromise) return await this._bootRevealPromise;
+            this._bootRevealPromise = (async () => {
+                await this._waitForBrokerStatusOnBoot();
+                if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
+                    window.TVBrokerPanel.syncBadgesToDock();
+                }
+                if (this._manualBootOverride) {
+                    this._bootRevealed = true;
+                    if (this.root) this.root.classList.remove('tv-dock-boot-hidden');
+                    this.renderTabs(false);
+                    this.updateWindowButtons();
+                    this.syncLayout();
+                    return;
+                }
+
+                const st = window.StrategyTesterUI;
+                let forcedOpenStrategy = false;
+                if (st && st.container && this.hasActiveStrategy()) {
+                    this.syncStrategyTab({ name: st.currentData && st.currentData.strategyName, detached: st.isDetached });
+                    if (!st.isDetached && st.container.style.display !== 'none' && !st.isCollapsed) {
+                        this.activeTabId = 'strategy';
+                        forcedOpenStrategy = true;
+                    }
+                }
+                if (!forcedOpenStrategy) {
+                    const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+                    const chartBroker = this.getChartBrokerId();
+                    const curPref = isTabPaper ? 'paper' : (this.isTabAvailable(chartBroker) ? chartBroker : 'paper');
+                    this._lastPrefBrokerId = curPref;
+                    this.setBrokerTabOrderForPaper(isTabPaper, chartBroker);
+                    if (this.userSelectedTabId && !this.isTabAvailable(this.userSelectedTabId)) {
+                        this.userSelectedTabId = null;
+                    }
+                    this.activeTabId = this.resolvePreferredTabId();
+                }
+
+                this._bootRevealed = true;
+                if (this.root) this.root.classList.remove('tv-dock-boot-hidden');
+                this.applyTheme();
+                this.renderTabs(true);
+
+                // Re-apply last open state only AFTER page + chart + broker status are confirmed
+                if (forcedOpenStrategy || this._savedWasOpen) {
+                    this.openTab(this.activeTabId, { autoSync: true, fromBootRestore: true });
+                } else {
+                    this.isOpen = false;
+                    this.updateWindowButtons();
+                    this.syncLayout();
+                }
+            })();
+            try {
+                return await this._bootRevealPromise;
+            } finally {
+                this._bootRevealPromise = null;
             }
-            if (this.isOpen) {
-                this.mountTab(this.activeTabId);
-            }
-            this.applyTheme();
-            this.renderTabs(false);
-            this.syncLayout();
         }
 
         getVisibleTabs() {
@@ -1507,11 +1603,21 @@
         }
 
         openTab(id, opts = {}) {
+            if (!opts || opts.fromBootRestore !== true) {
+                this._manualBootOverride = true;
+            }
+            if (!this._bootRevealed) {
+                this._bootRevealed = true;
+                if (this.root) this.root.classList.remove('tv-dock-boot-hidden');
+                if (window.TVBrokerPanel && typeof window.TVBrokerPanel.syncBadgesToDock === 'function') {
+                    window.TVBrokerPanel.syncBadgesToDock();
+                }
+            }
             const targetId = this.tabs.has(id) ? id : this.resolvePreferredTabId();
             const tab = this.tabs.get(targetId);
             if (!tab) return;
             if (!tab.visible) tab.visible = true;
-            if (!opts || opts.autoSync !== true) {
+            if (!opts || (opts.autoSync !== true && opts.fromBootRestore !== true)) {
                 this.userSelectedTabId = targetId;
                 this._inspectingUnavailableTabId = this.isTabAvailable(targetId) ? null : targetId;
             }
@@ -1766,7 +1872,7 @@
             const winH = window.innerHeight || 800;
             const rawOpenH = Math.round(this.height || 310);
             const cappedOpenH = winH <= 540 ? Math.min(rawOpenH, Math.max(STRIP_HEIGHT + 60, Math.round(winH * 0.44))) : rawOpenH;
-            const dockHeight = hideForLandscape ? 0 : (this.isFullscreen ? winH : (this.isOpen ? cappedOpenH : STRIP_HEIGHT));
+            const dockHeight = (!this._bootRevealed || hideForLandscape) ? 0 : (this.isFullscreen ? winH : (this.isOpen ? cappedOpenH : STRIP_HEIGHT));
             const hubBottom = (this.isFullscreen || hideForLandscape) ? 8 : (dockHeight + 6);
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);

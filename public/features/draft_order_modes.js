@@ -1509,6 +1509,8 @@
                                 setTimeout(() => {
                                     const tvCtxN = hookRightAxisOptimalWidths();
                                     try {
+                                        const iwN = delayMs >= 180 ? iframe.contentWindow : null;
+                                        if (iwN) iwN.dispatchEvent(new Event('resize'));
                                         if (tvCtxN && tvCtxN.w && typeof tvCtxN.w._autoResizeChart === 'function') {
                                             tvCtxN.w._autoResizeChart();
                                         }
@@ -3178,7 +3180,9 @@
         }
     }
 
-    window.TVDraftOrderModes.isCleanChartMode = () => false;
+    if (typeof window.TVDraftOrderModes.isCleanChartMode !== 'function') {
+        window.TVDraftOrderModes.isCleanChartMode = () => false;
+    }
     window.TVDraftOrderModes.hideLegendTooltip = (ui, iframeDoc, tooltipId) => {
         if (ui && ui._nativeTooltipTimer) {
             clearTimeout(ui._nativeTooltipTimer);
