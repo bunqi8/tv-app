@@ -9859,7 +9859,7 @@
                                 to_sec: boxTo,
                                 color_idx: bgColorIdx,
                                 res_sec: resSec
-                            }));
+                            }, null, { disableUndo: true }));
                         } catch (_) {}
                     }
 

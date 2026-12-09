@@ -105,10 +105,21 @@ const TRANSIENT_TRADING_TOOL_TYPES = new Set([
     'LineToolExecution'
 ]);
 
-/** Strips ephemeral broker position/order lines from saved chart layouts so ghost "position | 0" lines never accumulate across reloads. */
+function isTransientTradingSource(src) {
+    if (!src || typeof src !== 'object') return false;
+    if (TRANSIENT_TRADING_TOOL_TYPES.has(src.type)) return true;
+    if (src.type === 'Study') {
+        const sid = String(src.metaInfo?.id || src.metaInfo?.shortId || src.state?.metaInfo?.id || '');
+        const desc = String(src.metaInfo?.description || src.metaInfo?.shortDescription || src.state?.description || '');
+        if (sid.includes('Trade_Flow_Highlight') || desc === 'Trade Flow Highlight') return true;
+    }
+    return false;
+}
+
+/** Strips ephemeral broker position/order lines and Trade Flow Highlight studies from saved chart layouts so ghost overlays never accumulate across reloads. */
 function stripTransientTradingPrimitives(rawContent) {
     if (!rawContent) return { content: rawContent, changed: false };
-    if (typeof rawContent === 'string' && !rawContent.includes('LineToolPosition') && !rawContent.includes('LineToolOrder') && !rawContent.includes('LineToolExecution')) {
+    if (typeof rawContent === 'string' && !rawContent.includes('LineToolPosition') && !rawContent.includes('LineToolOrder') && !rawContent.includes('LineToolExecution') && !rawContent.includes('Trade_Flow_Highlight') && !rawContent.includes('Trade Flow Highlight')) {
         return { content: rawContent, changed: false };
     }
     try {
@@ -125,7 +136,7 @@ function stripTransientTradingPrimitives(rawContent) {
             }
             if (Array.isArray(node.sources)) {
                 const filtered = node.sources.filter((src) => {
-                    if (src && TRANSIENT_TRADING_TOOL_TYPES.has(src.type)) {
+                    if (isTransientTradingSource(src)) {
                         changed = true;
                         return false;
                     }
@@ -133,7 +144,7 @@ function stripTransientTradingPrimitives(rawContent) {
                 });
                 node.sources = filtered;
             }
-            if (typeof node.content === 'string' && node.content.includes('LineTool')) {
+            if (typeof node.content === 'string' && (node.content.includes('LineTool') || node.content.includes('Trade_Flow_Highlight') || node.content.includes('Trade Flow Highlight'))) {
                 const nested = stripTransientTradingPrimitives(node.content);
                 if (nested.changed) {
                     node.content = nested.content;
@@ -705,6 +716,15 @@ function bootWidget() {
                 }));
             } catch (_) {}
             updateUrl();
+            try {
+                const studies = typeof activeChart?.getAllStudies === 'function' ? activeChart.getAllStudies() : [];
+                const activeHl = new Set((window.TVBrokerPanel && Array.isArray(window.TVBrokerPanel._histChartHighlightIds)) ? window.TVBrokerPanel._histChartHighlightIds : []);
+                for (const st of (studies || [])) {
+                    if (st && st.name === 'Trade Flow Highlight' && !activeHl.has(st.id)) {
+                        try { activeChart.removeEntity(st.id); } catch (_) {}
+                    }
+                }
+            } catch (_) {}
             const ensureRightOffset = () => {
                 try {
                     const ts = activeChart && typeof activeChart.getTimeScale === 'function' ? activeChart.getTimeScale() : null;
@@ -744,6 +764,15 @@ function bootWidget() {
         activeChart.onSymbolChanged().subscribe(null, () => {
             if (!window.__tvChartReady) return;
             updateUrl();
+            try {
+                const studies = typeof activeChart?.getAllStudies === 'function' ? activeChart.getAllStudies() : [];
+                const activeHl = new Set((window.TVBrokerPanel && Array.isArray(window.TVBrokerPanel._histChartHighlightIds)) ? window.TVBrokerPanel._histChartHighlightIds : []);
+                for (const st of (studies || [])) {
+                    if (st && st.name === 'Trade Flow Highlight' && !activeHl.has(st.id)) {
+                        try { activeChart.removeEntity(st.id); } catch (_) {}
+                    }
+                }
+            } catch (_) {}
             if (window.__tvEnsureRightOffset) window.__tvEnsureRightOffset();
         });
         activeChart.onSymbolChanged().subscribe(null, () => {
@@ -761,6 +790,15 @@ function bootWidget() {
         activeChart.onIntervalChanged().subscribe(null, () => {
             if (!window.__tvChartReady) return;
             updateUrl();
+            try {
+                const studies = typeof activeChart?.getAllStudies === 'function' ? activeChart.getAllStudies() : [];
+                const activeHl = new Set((window.TVBrokerPanel && Array.isArray(window.TVBrokerPanel._histChartHighlightIds)) ? window.TVBrokerPanel._histChartHighlightIds : []);
+                for (const st of (studies || [])) {
+                    if (st && st.name === 'Trade Flow Highlight' && !activeHl.has(st.id)) {
+                        try { activeChart.removeEntity(st.id); } catch (_) {}
+                    }
+                }
+            } catch (_) {}
             if (window.__tvEnsureRightOffset) window.__tvEnsureRightOffset();
         });
 
@@ -1033,7 +1071,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propD'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl14'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers20', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers30')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261210fyers31')),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
