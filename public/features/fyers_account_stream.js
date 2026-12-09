@@ -83,8 +83,9 @@
         return { key, exchange: exch, def: FYERS_FEE_PROFILES[key] || FYERS_FEE_PROFILES.EQUITY_INTRADAY_NSE };
     }
 
-    function computeFyersBrokerage({ symbol = '', exchange = 0, segment = 0, productType = '', buyTurnover = 0, sellTurnover = 0, buyOrderCount = 1, sellOrderCount = 1, plan = 'standard' } = {}) {
+    function computeFyersBrokerage({ symbol = '', exchange = 0, segment = 0, productType = '', buyTurnover = 0, sellTurnover = 0, buyOrderCount = 1, sellOrderCount = 1, plan = 'standard', contractNote = false } = {}) {
         const { key, exchange: exchName, def } = classifyFyersFeeProfile({ symbol, exchange, segment, productType });
+        const r2 = (n) => Math.round(((Number(n) || 0) + 1e-12) * 100) / 100;
         const capPerOrd = plan === 'prime' ? 15 : 20;
         const bTurn = Math.max(0, Number(buyTurnover) || 0);
         const sTurn = Math.max(0, Number(sellTurnover) || 0);
@@ -93,8 +94,39 @@
 
         const brokBuy = bTurn > 0 ? Math.min(capPerOrd * (bOrdW > 0 ? bOrdW : 1), bTurn * def.brokPct) : 0;
         const brokSell = sTurn > 0 ? Math.min(capPerOrd * (sOrdW > 0 ? sOrdW : 1), sTurn * def.brokPct) : 0;
-        const brokerage = brokBuy + brokSell;
+        const rawBrok = brokBuy + brokSell;
 
+        if (contractNote) {
+            const brokerage = r2(rawBrok);
+            const exchPart = r2((bTurn * def.exchBuy) + (sTurn * def.exchSell));
+            const cmPart = r2((bTurn * def.cmBuy) + (sTurn * def.cmSell));
+            const exchTxn = r2(exchPart + cmPart);
+            const sebi = r2((bTurn + sTurn) * def.sebi);
+            const ipft = exchName === 'NSE' ? r2((bTurn + sTurn) * (def.ipft || 0)) : 0;
+            const stt = Math.round((bTurn * def.sttBuy) + (sTurn * def.sttSell));
+            const stamp = r2(bTurn * def.stampBuy);
+            const gst = r2(def.gst * (brokerage + exchTxn + sebi + ipft));
+            const total = r2(brokerage + exchTxn + gst + sebi + stt + stamp + ipft);
+            return {
+                profileKey: key,
+                exchange: exchName,
+                plan: plan === 'prime' ? 'prime' : 'standard',
+                capPerOrder: capPerOrd,
+                turnover: r2(bTurn + sTurn),
+                buyTurnover: r2(bTurn),
+                sellTurnover: r2(sTurn),
+                brokerage,
+                transaction: exchTxn,
+                stt,
+                stamp,
+                sebi,
+                ipft,
+                gst,
+                total
+            };
+        }
+
+        const brokerage = rawBrok;
         const exchTxn = (bTurn * def.exchBuy) + (sTurn * def.exchSell) + (bTurn * def.cmBuy) + (sTurn * def.cmSell);
         const sebi = (bTurn + sTurn) * def.sebi;
         const ipft = exchName === 'NSE' ? ((bTurn + sTurn) * (def.ipft || 0)) : 0;
@@ -103,7 +135,6 @@
         const gst = def.gst * (brokerage + exchTxn + sebi + ipft);
         const total = brokerage + exchTxn + gst + sebi + stt + stamp + ipft;
 
-        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
         return {
             profileKey: key,
             exchange: exchName,
@@ -1361,6 +1392,9 @@
         }
 
         async fetchProfile(opts = {}) {
+            if (this._restorePromise) {
+                try { await this._restorePromise; } catch (_) {}
+            }
             const now = Date.now();
             if (!opts.force && this.state.profile && this._profileSavedAt && (now - this._profileSavedAt) < PROFILE_CACHE_TTL_MS) {
                 return { s: 'ok', cached: true, data: this.state.profile };
@@ -1916,6 +1950,9 @@
             const isAlreadyFull = Boolean(sm.fullHistoryComplete && sm.fyKey === fyNow && !opts.forceFull);
 
             if (!opts.force && isAlreadyFull && sm.lastIncrementalDate === todayIst && sm.historySyncedAt && (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS) {
+                if (opts.includeReports !== false && !sm.reportsSyncedAt) {
+                    this.syncOfficialReports({ includeBackfill: opts.includeBackfill !== false }).catch(() => {});
+                }
                 return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
             }
 
@@ -1957,6 +1994,9 @@
                             this.state.historyMeta.priorFyLoaded = true;
                             this.state.historyMeta.fullHistoryComplete = true;
                             this._saveHistoryCache();
+                        }
+                        if (opts.includeReports !== false && (curOk || !sm.reportsSyncedAt)) {
+                            await this.syncOfficialReports({ force: Boolean(opts.force && curOk), includeBackfill: !sm.reportsSyncedAt }).catch(() => {});
                         }
                         return { success: curOk, trades: this.state.historyTrades, orders: this.state.historyOrders };
                     }
@@ -2543,7 +2583,8 @@
 
             if (active && this.hasApiAccessToken(active)) {
                 const cacheKey = this._getCacheKey(active);
-                await this._restoreFromCache(cacheKey);
+                this._restorePromise = this._restoreFromCache(cacheKey);
+                await this._restorePromise;
                 if (!this.orderWsConnected && !this.orderWsConnecting) {
                     this.connectOrderWebSocket(true);
                 }
@@ -2766,12 +2807,29 @@
                     if (!campaign || !Array.isArray(campaign.legs) || !campaign.legs.length) return null;
                     const plan = this.rateLimiter.getPlan();
                     const legs = campaign.legs;
+                    const r2 = (n) => Math.round(((Number(n) || 0) + 1e-12) * 100) / 100;
+                    const dayKeyOf = (ms) => {
+                        const t = Number(ms || 0);
+                        if (!(t > 0)) return 'unknown';
+                        return new Date(t + 19800000).toISOString().slice(0, 10);
+                    };
                     const orderGroups = new Map();
                     for (const lg of legs) {
                         const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${orderGroups.size}`);
                         let g = orderGroups.get(oid);
                         if (!g) {
-                            g = { oid, side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(), buyTurn: 0, sellTurn: 0, orderWeight: 0, ref: lg };
+                            const pxInit = Number(lg.tradePrice || lg.price || lg.close_price || 0);
+                            const isExpiryZero = /^YA\d+/i.test(oid) && pxInit === 0;
+                            g = {
+                                oid,
+                                side: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(),
+                                dayKey: dayKeyOf(lg.time || lg.updatedAtMs || 0),
+                                buyTurn: 0,
+                                sellTurn: 0,
+                                orderWeight: 0,
+                                isExpiryZero,
+                                ref: lg
+                            };
                             orderGroups.set(oid, g);
                         }
                         const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
@@ -2782,58 +2840,119 @@
                         if (g.side === 'BUY') g.buyTurn += tv;
                         else g.sellTurn += tv;
                     }
+
+                    // Aggregate orders by IST trade day (Contract Note level) so STT/CTT rounds per day & GST uses rounded bases
+                    const dayNotes = new Map();
+                    for (const g of orderGroups.values()) {
+                        let dn = dayNotes.get(g.dayKey);
+                        if (!dn) {
+                            dn = { orders: [], buyTurnFull: 0, sellTurnFull: 0, buyOrdCnt: 0, sellOrdCnt: 0, buyBrok: 0, sellBrok: 0, ref: g.ref };
+                            dayNotes.set(g.dayKey, dn);
+                        }
+                        dn.orders.push(g);
+                        if (!g.isExpiryZero) {
+                            const ordW = Math.min(1, Math.max(0.0001, g.orderWeight || 1));
+                            if (g.buyTurn > 0) {
+                                dn.buyTurnFull += g.buyTurn;
+                                dn.buyOrdCnt += ordW;
+                            }
+                            if (g.sellTurn > 0) {
+                                dn.sellTurnFull += g.sellTurn;
+                                dn.sellOrdCnt += ordW;
+                            }
+                        }
+                    }
+
                     const perOrderMap = new Map();
                     const sum = {
                         profileKey: '', exchange: '', plan, capPerOrder: plan === 'prime' ? 15 : 20,
                         turnover: 0, buyTurnover: 0, sellTurnover: 0,
                         brokerage: 0, transaction: 0, stt: 0, stamp: 0, sebi: 0, ipft: 0, gst: 0, total: 0
                     };
-                    const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-                    for (const g of orderGroups.values()) {
-                        const ref = g.ref || {};
-                        const ordW = Math.min(1, Math.max(0.0001, g.orderWeight || 1));
-                        const isSplitOrder = ordW < 0.9999;
-                        const fullBrk = computeFyersBrokerage({
+                    for (const dn of dayNotes.values()) {
+                        const ref = dn.ref || {};
+                        const dayBrk = computeFyersBrokerage({
                             symbol: campaign.symbol || ref.symbol || '',
                             exchange: ref.exchange || campaign.exchange || 0,
                             segment: ref.segment || campaign.segment || 0,
                             productType: ref.productType || campaign.productType || '',
-                            buyTurnover: isSplitOrder ? (g.buyTurn / ordW) : g.buyTurn,
-                            sellTurnover: isSplitOrder ? (g.sellTurn / ordW) : g.sellTurn,
-                            buyOrderCount: g.buyTurn > 0 ? 1 : 0,
-                            sellOrderCount: g.sellTurn > 0 ? 1 : 0,
-                            plan
+                            buyTurnover: dn.buyTurnFull,
+                            sellTurnover: dn.sellTurnFull,
+                            buyOrderCount: dn.buyOrdCnt,
+                            sellOrderCount: dn.sellOrdCnt,
+                            plan,
+                            contractNote: true
                         });
-                        const brk = isSplitOrder ? {
-                            ...fullBrk,
-                            turnover: r2(fullBrk.turnover * ordW),
-                            buyTurnover: r2(fullBrk.buyTurnover * ordW),
-                            sellTurnover: r2(fullBrk.sellTurnover * ordW),
-                            brokerage: r2(fullBrk.brokerage * ordW),
-                            transaction: r2(fullBrk.transaction * ordW),
-                            stt: r2(fullBrk.stt * ordW),
-                            stamp: r2(fullBrk.stamp * ordW),
-                            sebi: r2(fullBrk.sebi * ordW),
-                            ipft: r2(fullBrk.ipft * ordW),
-                            gst: r2(fullBrk.gst * ordW),
-                            total: r2(fullBrk.total * ordW)
-                        } : fullBrk;
-                        perOrderMap.set(g.oid, brk);
-                        if (!sum.profileKey) {
-                            sum.profileKey = brk.profileKey;
-                            sum.exchange = brk.exchange;
+                        // Compute exact per-order brokerage (so split reversal orders with _chargeWeight < 1 never double-count ₹20 cap, even when mixed with full orders on the same day)
+                        const brokCap = plan === 'prime' ? 15 : 20;
+                        const { def } = classifyFyersFeeProfile({
+                            symbol: campaign.symbol || ref.symbol || '',
+                            exchange: ref.exchange || campaign.exchange || 0,
+                            segment: ref.segment || campaign.segment || 0,
+                            productType: ref.productType || campaign.productType || ''
+                        });
+                        let exactDayBrok = 0;
+                        let hasFractionalOrder = false;
+                        for (const o of dn.orders) {
+                            if (o.isExpiryZero) continue;
+                            const oTurn = o.buyTurn + o.sellTurn;
+                            if (!(oTurn > 0)) continue;
+                            const ordW = Math.min(1, Math.max(0.0001, o.orderWeight || 1));
+                            if (ordW < 0.9999) hasFractionalOrder = true;
+                            const fullOrdTurn = oTurn / ordW;
+                            exactDayBrok += Math.min(brokCap, fullOrdTurn * def.brokPct) * ordW;
                         }
-                        sum.turnover += brk.turnover;
-                        sum.buyTurnover += brk.buyTurnover;
-                        sum.sellTurnover += brk.sellTurnover;
-                        sum.brokerage += brk.brokerage;
-                        sum.transaction += brk.transaction;
-                        sum.stt += brk.stt;
-                        sum.stamp += brk.stamp;
-                        sum.sebi += brk.sebi;
-                        sum.ipft += brk.ipft;
-                        sum.gst += brk.gst;
-                        sum.total += brk.total;
+                        if (hasFractionalOrder || exactDayBrok > 0) {
+                            const nextBrok = r2(exactDayBrok);
+                            if (Math.abs(nextBrok - dayBrk.brokerage) > 0.001) {
+                                dayBrk.brokerage = nextBrok;
+                                dayBrk.gst = r2(def.gst * (dayBrk.brokerage + dayBrk.transaction + dayBrk.sebi + dayBrk.ipft));
+                                dayBrk.total = r2(dayBrk.brokerage + dayBrk.transaction + dayBrk.gst + dayBrk.sebi + dayBrk.stt + dayBrk.stamp + dayBrk.ipft);
+                            }
+                        }
+
+                        if (!sum.profileKey) {
+                            sum.profileKey = dayBrk.profileKey;
+                            sum.exchange = dayBrk.exchange;
+                        }
+                        sum.turnover += dayBrk.turnover;
+                        sum.buyTurnover += dayBrk.buyTurnover;
+                        sum.sellTurnover += dayBrk.sellTurnover;
+                        sum.brokerage += dayBrk.brokerage;
+                        sum.transaction += dayBrk.transaction;
+                        sum.stt += dayBrk.stt;
+                        sum.stamp += dayBrk.stamp;
+                        sum.sebi += dayBrk.sebi;
+                        sum.ipft += dayBrk.ipft;
+                        sum.gst += dayBrk.gst;
+                        sum.total += dayBrk.total;
+
+                        // Distribute daily Contract Note fees proportionally to each order for leg/order breakdown UI
+                        const dayTurn = dn.orders.reduce((s, o) => s + o.buyTurn + o.sellTurn, 0);
+                        for (const o of dn.orders) {
+                            const oTurn = o.buyTurn + o.sellTurn;
+                            if (o.isExpiryZero || !(oTurn > 0)) {
+                                perOrderMap.set(o.oid, computeFyersBrokerage({ symbol: campaign.symbol || ref.symbol || '', exchange: ref.exchange || campaign.exchange || 0, segment: ref.segment || campaign.segment || 0, productType: ref.productType || campaign.productType || '', buyTurnover: 0, sellTurnover: 0, buyOrderCount: 0, sellOrderCount: 0, plan, contractNote: true }));
+                                continue;
+                            }
+                            const share = dayTurn > 0 ? (oTurn / dayTurn) : (1 / Math.max(1, dn.orders.length));
+                            const oSellShare = dn.sellTurnFull > 0 ? (o.sellTurn / dn.sellTurnFull) : 0;
+                            const oBuyShare = dn.buyTurnFull > 0 ? (o.buyTurn / dn.buyTurnFull) : 0;
+                            perOrderMap.set(o.oid, {
+                                ...dayBrk,
+                                turnover: r2(oTurn),
+                                buyTurnover: r2(o.buyTurn),
+                                sellTurnover: r2(o.sellTurn),
+                                brokerage: r2(dayBrk.brokerage * share),
+                                transaction: r2(dayBrk.transaction * share),
+                                stt: r2(dayBrk.stt * (o.sellTurn > 0 ? oSellShare : 0)),
+                                stamp: r2(dayBrk.stamp * (o.buyTurn > 0 ? oBuyShare : 0)),
+                                sebi: r2(dayBrk.sebi * share),
+                                ipft: r2(dayBrk.ipft * share),
+                                gst: r2(dayBrk.gst * share),
+                                total: r2(dayBrk.total * share)
+                            });
+                        }
                     }
                     for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
                         sum[k] = r2(sum[k]);
@@ -2896,7 +3015,8 @@
                         sellTurnover: sellTurn,
                         buyOrderCount: buyTurn > 0 ? Math.max(1, buyOrders.size) : 0,
                         sellOrderCount: sellTurn > 0 ? Math.max(1, sellOrders.size) : 0,
-                        plan
+                        plan,
+                        contractNote: true
                     });
                 },
                 onAccountStreamUpdate: (cb) => {

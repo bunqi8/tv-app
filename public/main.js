@@ -1013,10 +1013,10 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
-            window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propC'),
-            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl2'),
-            window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers10', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers9')),
+            window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propD'),
+            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl3'),
+            window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers11', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261209fyers10')),
             bottomDockPromise
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.syncTradingControls === 'function') {

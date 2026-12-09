@@ -243,8 +243,8 @@
                 const isOption = /(CE|PE)$/.test(bareSym);
                 const isDerivative = isOption || /FUT$/.test(bareSym) || Number(lastLeg.segment || 0) === 11 || Number(lastLeg.segment || 0) === 20;
                 const isPriorWindowExit = statusKind === 'open' && c.netQty < -1e-8 && !isDerivative;
-                const anyInactive = legs.some((lg) => lg.is_symbol_active === false);
-                const isExpiredContract = statusKind === 'open' && !isPriorWindowExit && anyInactive && isDerivative;
+                const anyInactive = legs.some((lg) => lg.is_symbol_active === false) || Boolean(c.hasExpirySettlement);
+                const isExpiredContract = (statusKind === 'open' && !isPriorWindowExit && anyInactive && isDerivative) || Boolean(c.hasExpirySettlement);
 
                 let gross = 0;
                 if (statusKind === 'closed') {
@@ -356,6 +356,7 @@
                 entryFillCount: 0,
                 hasFlippedSide: false,
                 hasSplitReversal: hasSplitFlag,
+                hasExpirySettlement: false,
                 orderIds: new Set(),
                 legs: []
             });
@@ -379,7 +380,13 @@
                 if (side === cur.initialSide) cur.entryFillCount += 1;
                 cur.peakQty = Math.max(cur.peakQty, Math.abs(cur.netQty));
                 const oId = String(d.orderNumber || d.order || d.ticket || '');
-                if (oId) cur.orderIds.add(oId);
+                const fillTicket = String(d.ticket || d.tradeNumber || oId || '');
+                const isExpiryAuto = fm.price === 0 && (/^YA\d+/i.test(oId) || /^YA\d+/i.test(fillTicket));
+                if (isExpiryAuto) {
+                    cur.hasExpirySettlement = true;
+                } else if (oId) {
+                    cur.orderIds.add(oId);
+                }
                 cur.legs.push(d);
                 if (Math.abs(cur.netQty) <= 1e-8) {
                     finalizeCampaign(cur, 'closed');

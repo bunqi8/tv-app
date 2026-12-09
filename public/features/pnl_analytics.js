@@ -353,7 +353,8 @@
                     sellTurnover: g.side === 'SELL' ? fullTurn : 0,
                     buyOrderCount: g.side === 'BUY' ? 1 : 0,
                     sellOrderCount: g.side === 'SELL' ? 1 : 0,
-                    plan
+                    plan,
+                    contractNote: true
                 });
                 if (ordW < 0.9999 && rawBrk) {
                     const r2 = (n) => Math.round((Number(n) || 0) * ordW * 100) / 100;
@@ -415,7 +416,8 @@
                     productType: og.ref.productType || item.productType || '',
                     buyTurnover: og.side === 'BUY' ? og.val : 0,
                     sellTurnover: og.side === 'SELL' ? og.val : 0,
-                    plan: altPlan
+                    plan: altPlan,
+                    contractNote: true
                 });
                 altTotal += rawAlt ? rawAlt.total : 0;
             }
@@ -604,8 +606,27 @@
         if (isFyers) {
             const rs = snap && snap.reportsSummary ? snap.reportsSummary : {};
             const hm = (snap && snap.historyMeta) || {};
+            const fFrom = (state && state.fromDate) || '';
+            const fTo = (state && state.toDate) || '';
+            const rawChargesRows = Array.isArray(snap && snap.historyCharges) ? snap.historyCharges : [];
+            const filtChargesRows = rawChargesRows.filter((c) => {
+                const ds = String(c.dateStr || c.date || '').trim();
+                if (!fFrom && !fTo) return true;
+                if (!ds || ds === '—') return false;
+                if (fFrom && ds < fFrom) return false;
+                if (fTo && ds > fTo) return false;
+                return true;
+            });
+            let filteredChargesTotals = null;
+            if (filtChargesRows.length > 0 || ((fFrom || fTo) && rawChargesRows.length > 0)) {
+                filteredChargesTotals = {
+                    brokerage: Math.round(filtChargesRows.reduce((s, c) => s + Number(c.brokerage || 0), 0) * 100) / 100,
+                    total: Math.round(filtChargesRows.reduce((s, c) => s + Number(c.total || 0), 0) * 100) / 100
+                };
+                filteredChargesTotals.taxes = Math.round(Math.max(0, filteredChargesTotals.total - filteredChargesTotals.brokerage) * 100) / 100;
+            }
             const hasOffReal = Boolean(rs.realised);
-            const hasOffChg = Boolean(rs.charges);
+            const hasOffChg = Boolean(filteredChargesTotals || rs.charges);
             const hasOffLed = Boolean(rs.ledger);
             const unreconCount = skippedOpen + skippedPrior + skippedExpFut;
             const unreconHints = [
@@ -614,29 +635,31 @@
                 skippedOpen > 0 ? `${skippedOpen} open inventory` : ''
             ].filter(Boolean).join(', ');
 
-            if (hasOffReal || hasOffChg || hasOffLed || unreconCount > 0) {
-                const offGross = hasOffReal ? Number(rs.realised.gross_realised_pnl || 0) : null;
-                const offChg = hasOffChg ? Number(rs.charges.grand_total || 0) : (hasOffReal ? Number(rs.realised.total_charges || 0) : null);
-                const offNet = hasOffReal
-                    ? (hasOffChg && offGross !== null ? (offGross - offChg) : Number(rs.realised.net_realised_pnl || 0))
-                    : null;
-                fyersOfficialHtml = `
-                    <div style="border:1px solid ${theme.border};border-radius:8px;padding:9px 12px;background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;">
-                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                            <strong style="color:${theme.accent};">FYERS Official Statement vs Campaign Tradebook:</strong>
-                            ${offGross !== null ? `<span>Official Gross: <strong style="color:${offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(offGross, sym)}</strong></span>` : ''}
-                            ${offChg !== null ? `<span>Exact Billed Charges: <strong style="color:#f23645;">-${sym}${fmtNum(offChg, 2)}</strong>${hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(rs.charges.total_brokerage, 2)} · Taxes ${sym}${fmtNum(rs.charges.total_taxes_and_charges, 2)})</span>` : ''}</span>` : ''}
-                            ${offNet !== null ? `<span>Official Net P&amp;L: <strong style="color:${offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(offNet, sym)}</strong></span>` : ''}
-                            ${hasOffLed ? `<span>Ledger Closing: <strong>${sym}${fmtNum(rs.ledger.closing_balance, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(rs.ledger.funds_added, 0)} / Out ${sym}${fmtNum(rs.ledger.funds_withdrawn, 0)})</span></span>` : ''}
-                            ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
-                        </div>
-                        <div style="display:flex;align-items:center;gap:6px;">
-                            ${(!hasOffReal && !hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
-                            <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
-                        </div>
+            const offGross = hasOffReal ? Number(rs.realised.gross_realised_pnl || 0) : null;
+            const effOffBrok = filteredChargesTotals ? filteredChargesTotals.brokerage : (rs.charges ? Number(rs.charges.total_brokerage || 0) : 0);
+            const effOffTaxes = filteredChargesTotals ? filteredChargesTotals.taxes : (rs.charges ? Number(rs.charges.total_taxes_and_charges || 0) : 0);
+            const offChg = filteredChargesTotals
+                ? filteredChargesTotals.total
+                : (rs.charges ? Number(rs.charges.grand_total || 0) : (hasOffReal ? Number(rs.realised.total_charges || 0) : null));
+            const offNet = hasOffReal
+                ? (hasOffChg && offGross !== null ? (offGross - offChg) : Number(rs.realised.net_realised_pnl || 0))
+                : null;
+            fyersOfficialHtml = `
+                <div style="border:1px solid ${theme.border};border-radius:8px;padding:9px 12px;background:${theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)'};display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;font-size:11px;">
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <strong style="color:${theme.accent};">FYERS Official Statement vs Campaign Tradebook:</strong>
+                        ${offGross !== null ? `<span>Official Gross: <strong style="color:${offGross >= 0 ? '#089981' : '#f23645'};">${fmtSigned(offGross, sym)}</strong></span>` : ''}
+                        ${offChg !== null ? `<span>Exact Billed Charges${(fFrom || fTo) ? ' (Range)' : ''}: <strong style="color:#f23645;">-${sym}${fmtNum(offChg, 2)}</strong>${hasOffChg ? ` <span style="color:${theme.muted};">(Brok ${sym}${fmtNum(effOffBrok, 2)} · Taxes ${sym}${fmtNum(effOffTaxes, 2)})</span>` : ''}</span>` : ''}
+                        ${offNet !== null ? `<span>Official Net P&amp;L: <strong style="color:${offNet >= 0 ? '#089981' : '#f23645'};font-size:12px;">${fmtSigned(offNet, sym)}</strong></span>` : ''}
+                        ${hasOffLed ? `<span>Ledger Closing: <strong>${sym}${fmtNum(rs.ledger.closing_balance, 2)}</strong> <span style="color:${theme.muted};">(In ${sym}${fmtNum(rs.ledger.funds_added, 0)} / Out ${sym}${fmtNum(rs.ledger.funds_withdrawn, 0)})</span></span>` : ''}
+                        ${unreconCount > 0 ? `<span style="color:#d97706;">Excluded from local 0→0 campaigns: ${escHtml(unreconHints)}</span>` : ''}
                     </div>
-                `;
-            }
+                    <div style="display:flex;align-items:center;gap:6px;">
+                        ${(!hasOffReal && !hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
+                        <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
+                    </div>
+                </div>
+            `;
         }
 
         const pfStr = agg.profitFactor === Infinity ? '∞' : (agg.profitFactor > 0 ? fmtNum(agg.profitFactor, 2) : '0.00');

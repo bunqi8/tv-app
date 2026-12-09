@@ -313,14 +313,8 @@ class FyersUI {
             this.updateButtonState();
         }, 30000);
 
-        // Auto-validate active token profile on load
-        setTimeout(() => {
-            if (window.FyersAPI && window.FyersAPI.token && !window.FyersAPI.isAccountExpired(window.FyersAPI.getActiveAccount())) {
-                window.FyersAPI.validateAndGetProfile().then(() => {
-                    this.updateButtonState();
-                }).catch(() => {});
-            }
-        }, 1500);
+        window.addEventListener('fyers_profile_updated', () => this.updateButtonState());
+        setTimeout(() => { const f = window.FyersAPI; if (f && f.token && !f.accountStream && !window.TVOnChartReady && !f.isAccountExpired(f.getActiveAccount())) f.validateAndGetProfile().then(() => this.updateButtonState()).catch(() => {}); }, 1500);
     }
 
     showModal() {

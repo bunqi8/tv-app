@@ -4061,6 +4061,8 @@
                     granularity: this.pnlGranularity || 'day',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
+                    fromDate: this.historyFromDate || '',
+                    toDate: this.historyToDate || '',
                     selectedPeriodKey: this.pnlSelectedPeriodKey || '',
                     inspectedTrade: this.pnlInspectedTrade || null
                 },
