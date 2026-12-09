@@ -2211,15 +2211,9 @@ class FyersEngine {
             high: high,
             low: low,
             close: ltp,
-            prevClose: prevClose,
-            volume: d.vol_traded_today || 0,
-            bid: d.bid_price,
-            ask: d.ask_price,
-            ch: ch,
-            chp: chp,
-            daily_open: open,
-            daily_change: chp,
-            change: chp
+            prevClose: prevClose, volume: d.vol_traded_today || 0, lastTradedQty: d.last_traded_qty || 0,
+            bid: d.bid_price, ask: d.ask_price, ch: ch, chp: chp,
+            daily_open: open, daily_change: chp, change: chp
         };
     }
 
@@ -2266,17 +2260,9 @@ class FyersEngine {
         }
 
         const barTick = {
-            time: tick.time,
-            open: tick.open,
-            high: tick.high,
-            low: tick.low,
-            close: tick.close,
-            volume: tick.volume,
-            bid: tick.bid,
-            ask: tick.ask,
-            daily_open: tick.open,
-            daily_change: tick.chp,
-            change: tick.chp
+            time: tick.time, open: tick.open, high: tick.high, low: tick.low, close: tick.close,
+            volume: tick.volume, lastTradedQty: tick.lastTradedQty || 0,
+            bid: tick.bid, ask: tick.ask, daily_open: tick.open, daily_change: tick.chp, change: tick.chp
         };
 
         const deliveredCbs = new Set();

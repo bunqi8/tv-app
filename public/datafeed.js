@@ -2899,104 +2899,81 @@ const Datafeed = {
         
         if (!window._tvSubscribers) window._tvSubscribers = new Map();
         
-        const resString = resolution ? resolution.toString() : '';
-        const sfx = resolution ? resolutionToSuffix(resolution) : '';
-        const isDWM = resString.includes('D') || resString.includes('W') || resString.includes('M') || sfx === 'D';
-        const getFyersResolutionMs = (res) => {
-            const r = String(res).toUpperCase();
-            if (r === 'D' || r === '1D') return 86400 * 1000;
-            if (r === 'W' || r === '1W') return 7 * 86400 * 1000;
-            if (r === 'M' || r === '1M') return 30 * 86400 * 1000;
-            const m = parseInt(r, 10);
-            return (!isNaN(m) && m > 0) ? m * 60 * 1000 : 5 * 60 * 1000;
-        };
-        const tfMs = getFyersResolutionMs(resolution);
-        
+        const resStr = String(resolution || ''), resUp = resStr.toUpperCase().trim();
+        const isDWM = resUp.includes('D') || resUp.includes('W') || resUp.includes('M') || resolutionToSuffix(resolution) === 'D';
+        const isDailyBar = isDWM && !resUp.includes('W') && !resUp.includes('M');
+        const tfMs = (resUp === 'D' || resUp === '1D') ? 86400000
+            : (resUp === 'W' || resUp === '1W') ? 7 * 86400000
+            : (resUp === 'M' || resUp === '1M') ? 30 * 86400000
+            : (resUp.endsWith('S') ? Math.max(1, parseInt(resUp, 10) || 1) * 1000 : ((parseInt(resUp, 10) || 5) * 60000));
         const fyersDispatcher = createAdaptiveRealtimeDispatcher(onRealtimeCallback);
+        let prevVolToday = null, prevVolDay = '';
 
         const cb = (tick) => {
-            let alignedTick = { ...tick };
             const cacheKey = `${fyersSymbol}_${resolution}`;
-            
-            // Filter real-time ticks outside the configured dataset session
-            if (window.DatasetTimingManager && typeof window.DatasetTimingManager.isBarAllowed === 'function') {
-                if (!window.DatasetTimingManager.isBarAllowed(alignedTick.time, resolution, symbolInfo)) {
-                    return;
-                }
-            }
-            
-            const rawTickTime = Number(alignedTick.time) || Date.now();
-            let barTime;
-            if (isDWM) {
-                const d = new Date(rawTickTime);
-                d.setUTCHours(0, 0, 0, 0);
-                barTime = d.getTime();
-            } else {
-                barTime = Math.floor(rawTickTime / tfMs) * tfMs;
-            }
-            
+            if (window.DatasetTimingManager?.isBarAllowed && !window.DatasetTimingManager.isBarAllowed(tick.time, resolution, symbolInfo)) return;
+            const rawMs = Number(tick.time) || Date.now();
             if (!window._tvLastBar) window._tvLastBar = {};
             let lastBar = window._tvLastBar[cacheKey];
-            
+
+            let barTime;
+            if (isDWM) {
+                if (lastBar && !isDailyBar && rawMs >= lastBar.time && rawMs < (lastBar.time + tfMs)) {
+                    barTime = lastBar.time;
+                } else {
+                    const d = new Date(rawMs);
+                    d.setUTCHours(0, 0, 0, 0);
+                    barTime = d.getTime();
+                }
+            } else if (lastBar && rawMs >= lastBar.time && (rawMs - lastBar.time) < 21600000) {
+                barTime = lastBar.time + Math.floor((rawMs - lastBar.time) / tfMs) * tfMs;
+            } else {
+                const istMs = rawMs + 19800000;
+                const anc = Math.floor(istMs / 86400000) * 86400000 + (symbolInfo.exchange === 'MCX' ? 32400000 : 33300000);
+                barTime = tfMs >= 3600000 ? (anc + Math.floor(Math.max(0, istMs - anc) / tfMs) * tfMs - 19800000) : (Math.floor(rawMs / tfMs) * tfMs);
+            }
+
+            // Intraday vol = delta(vol_traded_today) to match /data/history
+            const vT = Number(tick.volume || 0), ltq = Number(tick.lastTradedQty || 0);
+            const cDay = new Date(rawMs + 19800000).toISOString().slice(0, 10);
+            let vD = 0;
+            if (vT > 0) {
+                vD = (prevVolToday === null) ? (!lastBar ? (ltq > 0 ? ltq : vT) : 0) : ((cDay !== prevVolDay || vT < prevVolToday) ? vT : (vT - prevVolToday));
+                prevVolToday = vT; prevVolDay = cDay;
+            } else if (ltq > 0) vD = ltq;
+
+            const px = tick.close;
+            let isNewBar = false;
             if (!lastBar) {
-                lastBar = {
-                    time: barTime,
-                    open: alignedTick.close,
-                    high: alignedTick.close,
-                    low: alignedTick.close,
-                    close: alignedTick.close,
-                    volume: alignedTick.volume || 0
-                };
+                lastBar = { time: barTime, open: px, high: px, low: px, close: px, volume: isDailyBar ? vT : vD };
                 window._tvLastBar[cacheKey] = lastBar;
                 fyersDispatcher.dispatch(lastBar, true);
                 return;
             }
-            
-            // Advance to new candle if interval has moved forward
-            const isNewBar = barTime > lastBar.time;
+            isNewBar = barTime > lastBar.time;
             if (isNewBar) {
-                if (window.BarLimitManager) {
-                    const genKey = `${(symbolInfo.ticker || symbolInfo.name || '').replace(/[^A-Za-z0-9_]/g, '')}_${resolution}`;
-                    window.BarLimitManager.onLiveBarAdded(genKey);
-                }
-                lastBar = {
-                    time: barTime,
-                    open: alignedTick.close,
-                    high: alignedTick.close,
-                    low: alignedTick.close,
-                    close: alignedTick.close,
-                    volume: alignedTick.volume || 0
-                };
+                window.BarLimitManager?.onLiveBarAdded?.(`${(symbolInfo.ticker || symbolInfo.name || '').replace(/[^A-Za-z0-9_]/g, '')}_${resolution}`);
+                lastBar = { time: barTime, open: px, high: px, low: px, close: px, volume: isDailyBar ? vT : vD };
                 window._tvLastBar[cacheKey] = lastBar;
             } else {
-                // Update forming candle (never drop)
+                const pO = lastBar.open, pH = lastBar.high, pL = lastBar.low, pC = lastBar.close, pV = lastBar.volume;
                 if (isDWM) {
-                    lastBar.open = alignedTick.open || lastBar.open;
-                    lastBar.high = Math.max(lastBar.high, alignedTick.high || alignedTick.close);
-                    lastBar.low = Math.min(lastBar.low, alignedTick.low || alignedTick.close);
+                    lastBar.open = tick.open || pO;
+                    lastBar.high = Math.max(pH, tick.high || px);
+                    lastBar.low = Math.min(pL, tick.low || px);
                 } else {
-                    lastBar.high = Math.max(lastBar.high, alignedTick.close);
-                    lastBar.low = Math.min(lastBar.low, alignedTick.close);
+                    lastBar.high = Math.max(pH, px);
+                    lastBar.low = Math.min(pL, px);
                 }
-                lastBar.close = alignedTick.close;
-                lastBar.volume = alignedTick.volume || lastBar.volume;
+                lastBar.close = px;
+                lastBar.volume = isDailyBar ? (vT > 0 ? Math.max(Number(pV || 0), vT) : Number(pV || 0)) : (Number(pV || 0) + vD);
+                if (pO === lastBar.open && pH === lastBar.high && pL === lastBar.low && pC === lastBar.close && pV === lastBar.volume) return;
             }
-            
             if (window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo)) return;
-            const fLivePrice = alignedTick.close || (lastBar && lastBar.close);
-            syncGlobalLivePrice(symbolInfo, fyersSymbol, fLivePrice);
-
-            if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
-                window.TradeUIInstance.onLivePriceUpdate(fLivePrice, fyersSymbol, alignedTick.bid, alignedTick.ask, {
-                    dailyOpen: alignedTick.daily_open,
-                    dailyChange: alignedTick.change
-                });
-            }
-
-            if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
-                window.WatchlistUI.onLivePrice(fyersSymbol, fLivePrice, alignedTick.daily_open || null, alignedTick.change !== undefined ? alignedTick.change : null);
-            }
-            
+            const fPx = px || lastBar.close;
+            syncGlobalLivePrice(symbolInfo, fyersSymbol, fPx);
+            window.TradeUIInstance?.onLivePriceUpdate?.(fPx, fyersSymbol, tick.bid, tick.ask, { dailyOpen: tick.daily_open, dailyChange: tick.change });
+            window.WatchlistUI?.onLivePrice?.(fyersSymbol, fPx, tick.daily_open || null, tick.change !== undefined ? tick.change : null);
             fyersDispatcher.dispatch(lastBar, isNewBar);
         };
 

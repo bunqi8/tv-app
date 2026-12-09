@@ -28,6 +28,21 @@
     const SUB_LIST = ['orders', 'trades', 'positions', 'edis', 'pricealerts'];
     const RATE_STORAGE_KEY = 'tv_fyers_rate_usage_v1';
     const PLAN_STORAGE_KEY = 'tv_fyers_plan';
+    const ACCOUNT_CACHE_DB = 'fyers_account_cache_v1';
+    const PROFILE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;   // Profile rarely changes -> 24h cache
+    const HOLDINGS_CACHE_TTL_MS = 5 * 60 * 1000;       // Delivery holdings -> 5m cooldown between background syncs
+    const HISTORY_INC_COOLDOWN_MS = 2 * 60 * 1000;     // Incremental history check cooldown -> 2m
+
+    function todayIstKey() {
+        return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+    }
+
+    function currentFyKeyIst() {
+        const d = new Date(Date.now() + 19800000);
+        const y = d.getUTCFullYear();
+        const m = d.getUTCMonth() + 1;
+        return m >= 4 ? `FY${y}-${y + 1}` : `FY${y - 1}-${y}`;
+    }
 
     // Official fyers-web-sdk-v3 key mappers (We, Ke, Je) & status remap ($e)
     const ORDER_KEY_MAP = {
@@ -416,6 +431,202 @@
             this._lastActiveKey = '';
 
             this._listeners = new Set();
+            this._cacheDbPromise = null;
+            this._eagerHistoryTimer = null;
+            this._eagerHistoryPromise = null;
+            this._profileSavedAt = 0;
+            this._holdingsSavedAt = 0;
+            this._historySyncMeta = { fullFySyncedAt: 0, fyKey: '', lastIncrementalDate: '', historySyncedAt: 0 };
+        }
+
+        // ------------------ Persistent Local Cache (IndexedDB) ------------------
+
+        _getCacheKey(acc = null) {
+            const target = acc || (this.api && typeof this.api.getActiveAccount === 'function' ? this.api.getActiveAccount() : null);
+            const raw = (target && (target.fyId || target.fy_id || target.id)) || this.state.fyId || this.state.accountId || '';
+            return String(raw || '').trim().toUpperCase();
+        }
+
+        _openCacheDb() {
+            if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+            if (this._cacheDbPromise) return this._cacheDbPromise;
+            this._cacheDbPromise = new Promise((resolve) => {
+                try {
+                    const req = indexedDB.open(ACCOUNT_CACHE_DB, 1);
+                    req.onupgradeneeded = (e) => {
+                        const db = e.target.result;
+                        if (!db.objectStoreNames.contains('snapshots')) {
+                            db.createObjectStore('snapshots', { keyPath: 'accountKey' });
+                        }
+                        if (!db.objectStoreNames.contains('history')) {
+                            db.createObjectStore('history', { keyPath: 'accountKey' });
+                        }
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => resolve(null);
+                } catch (_) {
+                    resolve(null);
+                }
+            });
+            return this._cacheDbPromise;
+        }
+
+        async _idbGet(storeName, key) {
+            if (!key) return null;
+            const db = await this._openCacheDb();
+            if (!db) return null;
+            return await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(storeName, 'readonly');
+                    const req = tx.objectStore(storeName).get(key);
+                    req.onsuccess = () => resolve(req.result || null);
+                    req.onerror = () => resolve(null);
+                } catch (_) {
+                    resolve(null);
+                }
+            });
+        }
+
+        async _idbPut(storeName, record) {
+            if (!record || !record.accountKey) return false;
+            const db = await this._openCacheDb();
+            if (!db) return false;
+            return await new Promise((resolve) => {
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    const req = tx.objectStore(storeName).put(record);
+                    req.onsuccess = () => resolve(true);
+                    req.onerror = () => resolve(false);
+                } catch (_) {
+                    resolve(false);
+                }
+            });
+        }
+
+        _mergeById(existingList, incomingList, keyField) {
+            const map = new Map();
+            const push = (arr) => {
+                if (!Array.isArray(arr)) return;
+                for (const item of arr) {
+                    if (!item) continue;
+                    const k = String(item[keyField] || item.id || item.ticket || '');
+                    if (!k) continue;
+                    const prev = map.get(k);
+                    map.set(k, prev ? { ...prev, ...item } : item);
+                }
+            };
+            push(existingList);
+            push(incomingList);
+            return Array.from(map.values()).sort((a, b) => (b.updatedAtMs || b.time || 0) - (a.updatedAtMs || a.time || 0));
+        }
+
+        async _restoreFromCache(accountKey) {
+            if (!accountKey) return false;
+            const [snapRec, histRec] = await Promise.all([
+                this._idbGet('snapshots', accountKey),
+                this._idbGet('history', accountKey)
+            ]);
+            if (this._getCacheKey() !== accountKey) return false;
+
+            let restored = false;
+            if (snapRec) {
+                if (snapRec.profile && !this.state.profile) {
+                    this.state.profile = snapRec.profile;
+                    this._profileSavedAt = Number(snapRec.profileSavedAt || 0);
+                    restored = true;
+                }
+                if (snapRec.funds && !this.state.funds) {
+                    this.state.funds = snapRec.funds;
+                    restored = true;
+                }
+                if (Array.isArray(snapRec.holdings) && !this.state.holdings.length) {
+                    this.state.holdings = snapRec.holdings;
+                    if (snapRec.holdingsOverall) this.state.holdingsOverall = snapRec.holdingsOverall;
+                    this._holdingsSavedAt = Number(snapRec.holdingsSavedAt || 0);
+                    restored = true;
+                }
+                if (Array.isArray(snapRec.positions) && !this.state.positions.length) {
+                    this.state.positions = snapRec.positions;
+                    if (snapRec.positionsOverall) this.state.positionsOverall = snapRec.positionsOverall;
+                    restored = true;
+                }
+                if (Array.isArray(snapRec.allOrders) && !this.state.allOrders.length) {
+                    this.state.allOrders = snapRec.allOrders;
+                    this.state.orders = snapRec.allOrders.filter((o) => o.isWorking);
+                    restored = true;
+                }
+                if (Array.isArray(snapRec.trades) && !this.state.trades.length) {
+                    this.state.trades = snapRec.trades;
+                    restored = true;
+                }
+                if (snapRec.lastUpdatedMs && !this.state.lastUpdatedMs) {
+                    this.state.lastUpdatedMs = Number(snapRec.lastUpdatedMs);
+                }
+            }
+
+            if (histRec) {
+                const fyNow = currentFyKeyIst();
+                if (Array.isArray(histRec.historyTrades) && histRec.historyTrades.length) {
+                    this.state.historyTrades = this._mergeById(histRec.historyTrades, this.state.historyTrades, 'tradeNumber');
+                    restored = true;
+                }
+                if (Array.isArray(histRec.historyOrders) && histRec.historyOrders.length) {
+                    this.state.historyOrders = this._mergeById(histRec.historyOrders, this.state.historyOrders, 'id_fyers');
+                    restored = true;
+                }
+                if (this.state.historyTrades.length || this.state.historyOrders.length || histRec.fullFySyncedAt) {
+                    this.state.historyMeta.loadedOnce = true;
+                }
+                this._historySyncMeta = {
+                    fullFySyncedAt: (histRec.fyKey === fyNow) ? Number(histRec.fullFySyncedAt || 0) : 0,
+                    fyKey: histRec.fyKey || fyNow,
+                    lastIncrementalDate: String(histRec.lastIncrementalDate || ''),
+                    historySyncedAt: Number(histRec.historySyncedAt || 0)
+                };
+            }
+
+            if (restored) {
+                this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
+                this._emit('fyers_history_updated', {
+                    historyTrades: this.state.historyTrades,
+                    historyOrders: this.state.historyOrders,
+                    historyMeta: { ...this.state.historyMeta }
+                });
+            }
+            return restored;
+        }
+
+        _saveSnapshotCache() {
+            const accountKey = this._getCacheKey();
+            if (!accountKey) return;
+            this._idbPut('snapshots', {
+                accountKey,
+                profile: this.state.profile,
+                profileSavedAt: this._profileSavedAt || Date.now(),
+                funds: this.state.funds,
+                holdings: this.state.holdings,
+                holdingsOverall: this.state.holdingsOverall,
+                holdingsSavedAt: this._holdingsSavedAt || 0,
+                positions: this.state.positions,
+                positionsOverall: this.state.positionsOverall,
+                allOrders: this.state.allOrders,
+                trades: this.state.trades,
+                lastUpdatedMs: this.state.lastUpdatedMs
+            }).catch(() => {});
+        }
+
+        _saveHistoryCache() {
+            const accountKey = this._getCacheKey();
+            if (!accountKey) return;
+            this._idbPut('history', {
+                accountKey,
+                historyTrades: this.state.historyTrades,
+                historyOrders: this.state.historyOrders,
+                fyKey: this._historySyncMeta.fyKey || currentFyKeyIst(),
+                fullFySyncedAt: this._historySyncMeta.fullFySyncedAt || 0,
+                lastIncrementalDate: this._historySyncMeta.lastIncrementalDate || '',
+                historySyncedAt: this._historySyncMeta.historySyncedAt || Date.now()
+            }).catch(() => {});
         }
 
         // ------------------ Read-Only Normalizers ------------------
@@ -859,10 +1070,16 @@
             return await promise;
         }
 
-        async fetchProfile() {
+        async fetchProfile(opts = {}) {
+            const now = Date.now();
+            if (!opts.force && this.state.profile && this._profileSavedAt && (now - this._profileSavedAt) < PROFILE_CACHE_TTL_MS) {
+                return { s: 'ok', cached: true, data: this.state.profile };
+            }
             const data = await this._apiGet('/profile');
             if (data && data.s === 'ok' && data.data) {
                 this.state.profile = this.normalizeProfile(data.data);
+                this._profileSavedAt = Date.now();
+                this._saveSnapshotCache();
                 this._emit('fyers_profile_updated', { profile: this.state.profile });
             }
             return data;
@@ -925,7 +1142,11 @@
             return data;
         }
 
-        async fetchHoldings() {
+        async fetchHoldings(opts = {}) {
+            const now = Date.now();
+            if (!opts.force && this._holdingsSavedAt && (now - this._holdingsSavedAt) < HOLDINGS_CACHE_TTL_MS && this.state.holdings.length > 0) {
+                return { s: 'ok', cached: true, holdings: this.state.holdings, overall: this.state.holdingsOverall };
+            }
             const data = await this._apiGet('/holdings');
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.holdings) ? data.holdings : [];
@@ -937,8 +1158,10 @@
                     total_pl: this.state.holdings.reduce((s, h) => s + h.pl, 0),
                     pnl_perc: 0
                 };
+                this._holdingsSavedAt = Date.now();
                 this.state.lastUpdatedMs = Date.now();
                 this._syncDataWsSubscriptions();
+                this._saveSnapshotCache();
                 this._emit('fyers_holdings_updated', { holdings: this.state.holdings, overall: this.state.holdingsOverall });
             }
             return data;
@@ -967,8 +1190,15 @@
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeHistoryTrade(r));
-                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
-                this.state.historyTrades = norm;
+                this.state.historyTrades = (opts.replace || (fromDate || toDate)) && opts.merge !== true
+                    ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+                    : this._mergeById(this.state.historyTrades, norm, 'tradeNumber');
+                if (opts.merge) {
+                    // Always preserve merged FY store in IDB
+                    this._saveHistoryCache();
+                } else if (!fromDate && !toDate && pageNo === 1) {
+                    this._saveHistoryCache();
+                }
                 Object.assign(this.state.historyMeta, {
                     fromDate,
                     toDate,
@@ -995,8 +1225,14 @@
             if (data && data.s === 'ok') {
                 const rawList = Array.isArray(data.data) ? data.data : [];
                 const norm = rawList.map((r) => this.normalizeHistoryOrder(r));
-                norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
-                this.state.historyOrders = norm;
+                this.state.historyOrders = (opts.replace || (fromDate || toDate)) && opts.merge !== true
+                    ? norm.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+                    : this._mergeById(this.state.historyOrders, norm, 'id_fyers');
+                if (opts.merge) {
+                    this._saveHistoryCache();
+                } else if (!fromDate && !toDate && pageNo === 1) {
+                    this._saveHistoryCache();
+                }
                 Object.assign(this.state.historyMeta, {
                     fromDate,
                     toDate,
@@ -1022,18 +1258,24 @@
             if (!active || !this.hasApiAccessToken(active)) {
                 return { success: false, error: 'FYERS API access token required to fetch historical reports' };
             }
+            if (!opts.force && !opts.fromDate && !opts.toDate && (!opts.pageNo || Number(opts.pageNo) === 1)) {
+                return await this.syncAllHistoricalReports(opts);
+            }
             this.state.historyMeta.loading = true;
             this.state.historyMeta.error = '';
             this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
             try {
+                const callOpts = { ...opts, merge: Boolean(!opts.fromDate && !opts.toDate) };
                 const [tRes, oRes] = await Promise.all([
-                    this.fetchTradeHistory(opts),
-                    this.fetchOrderHistory(opts)
+                    this.fetchTradeHistory(callOpts),
+                    this.fetchOrderHistory(callOpts)
                 ]);
                 const ok = Boolean((tRes && tRes.s === 'ok') || (oRes && oRes.s === 'ok'));
                 if (!ok) {
                     const errMsg = (tRes && tRes.message) || (oRes && oRes.message) || 'Failed to load historical reports';
                     this.state.historyMeta.error = String(errMsg);
+                } else {
+                    this._saveHistoryCache();
                 }
                 return { success: ok, error: this.state.historyMeta.error, trades: this.state.historyTrades, orders: this.state.historyOrders };
             } finally {
@@ -1044,6 +1286,78 @@
                     historyMeta: { ...this.state.historyMeta }
                 });
             }
+        }
+
+        /**
+         * Eagerly paginate ALL current financial-year historical trades & orders into IndexedDB
+         * on first load, and only perform tiny incremental today-range syncs on subsequent loads.
+         */
+        async syncAllHistoricalReports(opts = {}) {
+            const active = this.api.getActiveAccount();
+            if (!active || !this.hasApiAccessToken(active)) {
+                return { success: false, error: 'FYERS API access token required' };
+            }
+            if (this._eagerHistoryPromise) return await this._eagerHistoryPromise;
+
+            const accountKey = this._getCacheKey(active);
+            const todayIst = todayIstKey();
+            const fyNow = currentFyKeyIst();
+            const sm = this._historySyncMeta || {};
+            const alreadyComplete = Boolean(sm.fullFySyncedAt && sm.fyKey === fyNow);
+            if (!opts.force && alreadyComplete && sm.lastIncrementalDate === todayIst && sm.historySyncedAt && (Date.now() - sm.historySyncedAt) < HISTORY_INC_COOLDOWN_MS) {
+                return { success: true, cached: true, trades: this.state.historyTrades, orders: this.state.historyOrders };
+            }
+
+            this._eagerHistoryPromise = (async () => {
+                this.state.historyMeta.loading = true;
+                this.state.historyMeta.error = '';
+                this._emit('fyers_history_updated', { historyMeta: { ...this.state.historyMeta } });
+                try {
+                    const pageSize = 100;
+                    const maxPages = 20;
+                    const fromInc = alreadyComplete && sm.lastIncrementalDate ? sm.lastIncrementalDate : '';
+                    const toInc = alreadyComplete ? todayIst : '';
+
+                    const paginate = async (fn) => {
+                        let page = 1;
+                        let complete = true;
+                        while (page <= (alreadyComplete ? 3 : maxPages)) {
+                            if (this._getCacheKey() !== accountKey) { complete = false; break; }
+                            const res = await fn({ fromDate: fromInc, toDate: toInc, pageNo: page, pageSize, merge: true });
+                            if (!res || res.s !== 'ok') { complete = false; break; }
+                            const len = Array.isArray(res.data) ? res.data.length : 0;
+                            if (len < pageSize) break;
+                            page++;
+                            await new Promise((r) => setTimeout(r, 220));
+                        }
+                        return complete;
+                    };
+
+                    const tradesOk = await paginate((o) => this.fetchTradeHistory(o));
+                    const ordersOk = await paginate((o) => this.fetchOrderHistory(o));
+
+                    if (tradesOk || ordersOk) {
+                        this._historySyncMeta = {
+                            fullFySyncedAt: (alreadyComplete || (tradesOk && ordersOk)) ? (sm.fullFySyncedAt || Date.now()) : 0,
+                            fyKey: fyNow,
+                            lastIncrementalDate: todayIst,
+                            historySyncedAt: Date.now()
+                        };
+                        this.state.historyMeta.loadedOnce = true;
+                        this._saveHistoryCache();
+                    }
+                    return { success: Boolean(tradesOk || ordersOk), trades: this.state.historyTrades, orders: this.state.historyOrders };
+                } finally {
+                    this.state.historyMeta.loading = false;
+                    this._eagerHistoryPromise = null;
+                    this._emit('fyers_history_updated', {
+                        historyTrades: this.state.historyTrades,
+                        historyOrders: this.state.historyOrders,
+                        historyMeta: { ...this.state.historyMeta }
+                    });
+                }
+            })();
+            return await this._eagerHistoryPromise;
         }
 
         async refreshAccountSnapshot(opts = {}) {
@@ -1067,10 +1381,10 @@
                         this.fetchPositions(),
                         this.fetchOrders(),
                         this.fetchTradebook(),
-                        this.fetchHoldings()
+                        this.fetchHoldings({ force: Boolean(opts.force) })
                     ];
-                    if (opts.includeProfile || !this.state.profile) {
-                        calls.push(this.fetchProfile());
+                    if (opts.force || !this.state.profile || (Date.now() - (this._profileSavedAt || 0)) >= PROFILE_CACHE_TTL_MS) {
+                        calls.push(this.fetchProfile({ force: Boolean(opts.force) }));
                     }
                     const results = await Promise.all(calls);
                     const rateLimited = results.find((r) => r && r.rateLimited);
@@ -1084,6 +1398,7 @@
                         this.state.lastRestSyncMs = Date.now();
                         this.state.lastUpdatedMs = Date.now();
                         if (!this.orderWsConnected) this.state.dataSource = 'rest';
+                        this._saveSnapshotCache();
                         this._emit('fyers_account_snapshot_updated', this.getReadOnlySnapshot());
                     } else {
                         const firstErr = results.find((r) => r && r.message);
@@ -1451,7 +1766,7 @@
 
         // ------------------ Account Lifecycle ------------------
 
-        onActiveAccountChanged(opts = {}) {
+        async onActiveAccountChanged(opts = {}) {
             const active = this.api.getActiveAccount();
             const nextKey = active ? `${active.id || active.fyId || ''}|${this.api.token || ''}` : '';
             const changed = nextKey !== this._lastActiveKey;
@@ -1459,6 +1774,13 @@
 
             if (changed) {
                 this._wsFatalAuthError = false;
+                this._profileSavedAt = 0;
+                this._holdingsSavedAt = 0;
+                this._historySyncMeta = { fullFySyncedAt: 0, fyKey: '', lastIncrementalDate: '', historySyncedAt: 0 };
+                if (this._eagerHistoryTimer) {
+                    clearTimeout(this._eagerHistoryTimer);
+                    this._eagerHistoryTimer = null;
+                }
                 this.state = {
                     accountId: active ? String(active.id || active.fyId || '') : '',
                     fyId: active ? String(active.fyId || active.fy_id || '') : '',
@@ -1483,13 +1805,22 @@
             }
 
             if (active && this.hasApiAccessToken(active)) {
+                const cacheKey = this._getCacheKey(active);
+                await this._restoreFromCache(cacheKey);
                 if (!this.orderWsConnected && !this.orderWsConnecting) {
                     this.connectOrderWebSocket(true);
                 }
                 if (changed || !this.state.lastRestSyncMs || opts.force) {
-                    this.refreshAccountSnapshot({ force: Boolean(opts.force), includeProfile: true, reason: 'account_init' }).catch(() => {});
+                    this.refreshAccountSnapshot({ force: Boolean(opts.force), reason: 'account_init' }).catch(() => {});
                 }
                 this._syncRestFallbackState();
+                // Eagerly fetch & cache all historical trades/orders into IndexedDB in background
+                if (!this._eagerHistoryTimer) {
+                    this._eagerHistoryTimer = setTimeout(() => {
+                        this._eagerHistoryTimer = null;
+                        this.syncAllHistoricalReports().catch(() => {});
+                    }, 350);
+                }
             } else {
                 this.disconnectOrderWebSocket({ manual: true });
                 this._stopRestFallback();
@@ -1622,6 +1953,20 @@
                         this.rateLimiter.triggerBackoff('data', rem);
                     }
                     return res;
+                };
+            }
+
+            // Reuse cached profile across validateAndGetProfile callers to prevent duplicate /profile API calls
+            if (typeof this.api.validateAndGetProfile === 'function' && !this.api._fyersProfCachePatched) {
+                this.api._fyersProfCachePatched = true;
+                this.api.validateAndGetProfile = async () => {
+                    const res = await this.fetchProfile();
+                    if (res && res.s === 'ok' && res.data) {
+                        this.api.profileName = res.data.name || this.api.profileName;
+                        this.api.isConnected = true;
+                        return { success: true, name: this.api.profileName };
+                    }
+                    return { success: false, msg: (res && res.message) || 'Profile check failed' };
                 };
             }
 
