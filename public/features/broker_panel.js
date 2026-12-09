@@ -6740,6 +6740,18 @@
                     }
                 };
             });
+            slot.querySelectorAll('.tv-bp-detail-csv').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    if (this.pnlInspectedTrade) this.exportCsv(brokerKey, snap, this.pnlInspectedTrade);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-pnl-export-csv').forEach((btn) => {
+                btn.onclick = (e) => {
+                    if (e) e.stopPropagation();
+                    this.exportCsv(brokerKey, snap);
+                };
+            });
             slot.querySelectorAll('.tv-bp-detail-leg-chart').forEach((btn) => {
                 btn.onclick = (e) => {
                     if (e) e.stopPropagation();
@@ -7136,55 +7148,100 @@
             }
         }
 
-        exportCsv(brokerKey, snap) {
+        buildPnlFullCsvContent(brokerKey, snap, singleTrade = null) {
+            if (!window.TVPnlAnalytics || typeof window.TVPnlAnalytics.buildFullCsvReport !== 'function') return null;
+            const pairedAll = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+            const hasSymFilter = Boolean((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim());
+            const hasDateFilter = Boolean(this.historyFromDate || this.historyToDate);
+            const rowMatchesAll = (r) => (!hasSymFilter || this.matchesSymbolFilter(r.symbol)) && (!hasDateFilter || this.matchesHistoryDateFilter(r));
+            const rows = (pairedAll || snap.history || []).filter(rowMatchesAll);
+            const serverOffSec = snap.targetAccount ? Number(snap.targetAccount.tzOffsetSec || 0) : 0;
+            const symList = this.selectedSymbols && this.selectedSymbols.size > 0
+                ? Array.from(this.selectedSymbols).join(', ')
+                : this.symbolFilter.trim();
+            return window.TVPnlAnalytics.buildFullCsvReport({
+                brokerKey,
+                rows,
+                snap,
+                state: {
+                    granularity: this.pnlGranularity || 'day',
+                    tzMode: this.historyTzMode || 'ist',
+                    serverOffSec,
+                    fromDate: this.historyFromDate || '',
+                    toDate: this.historyToDate || '',
+                    selectedPeriodKey: this.pnlSelectedPeriodKey || ''
+                },
+                formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
+                fmtDur: (ms) => (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function' ? window.TVPropAudit.fmtDuration(ms) : ''),
+                reversalMode: this.reversalMode || 'keep_flip',
+                symbolFilter: symList,
+                singleTrade
+            });
+        }
+
+        exportCsv(brokerKey, snap, singleTrade = null) {
             const rows = [];
             const sub = this.subTabs[brokerKey];
-            if (sub === 'history' && brokerKey === 'fyers' && this.fyersHistoryMode === 'orders') {
-                rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,TradedQty,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
-                (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
-            } else if (sub === 'history') {
-                const paired = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
-                if (paired && this.historyViewMode !== 'raw') {
-                    rows.push(`PositionId,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,GrossProfit,Swap,Commission,NetProfit,OpenTime(${this.getHistoryTzLabel(snap)}),CloseTime(${this.getHistoryTzLabel(snap)})`);
-                    paired.filter((r) => this.matchesSymbolFilter(r.symbol) && this.matchesHistoryDateFilter(r)).forEach((r) => rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${r.lots},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`));
-                } else {
-                    rows.push(`Ticket,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,Swap,Commission,Profit,Time(${this.getHistoryTzLabel(snap)})`);
-                    (snap.history || []).filter((h) => this.matchesSymbolFilter(h.symbol) && this.matchesHistoryDateFilter(h)).forEach((h) => {
-                        const fyBrk = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function') ? window.FyersAPI.estimateTradeCharges(h) : null;
-                        const feeVal = fyBrk ? -Number(fyBrk.total || 0) : (Number(h.commission || 0) + Number(h.fee || 0));
-                        rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
-                    });
+            let rawCsvText = null;
+            let filename = `${brokerKey}_${sub || 'positions'}.csv`;
+            if (sub === 'pnl') {
+                rawCsvText = this.buildPnlFullCsvContent(brokerKey, snap, singleTrade);
+                if (rawCsvText) {
+                    const dayTag = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
+                    filename = singleTrade
+                        ? `${brokerKey}_pnl_trade_${String(singleTrade.symbol || 'detail').replace(/[^A-Za-z0-9_-]+/g, '_')}_${dayTag}.csv`
+                        : `${brokerKey}_pnl_full_report_${dayTag}.csv`;
                 }
-            } else if (brokerKey === 'fyers') {
-                if (sub === 'orders') {
-                    const list = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
-                    rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,FilledQty,RemainingQty,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
-                    list.forEach((o) => rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.filledQty},${o.remainingQuantity},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`));
-                } else if (sub === 'trades') {
-                    rows.push('TradeNo,OrderNo,ExchOrderNo,Symbol,Type,Product,Qty,Price,Value,OrderDateTime');
-                    (snap.trades || []).forEach((t) => rows.push(`"${t.tradeNumber}","${t.orderNumber}","${t.exchangeOrderNo}","${t.symbol}","${t.type}","${t.productType}",${t.tradedQty},${t.tradePrice},${t.tradeValue},"${t.orderDateTime}"`));
-                } else if (sub === 'holdings') {
-                    rows.push('Symbol,ISIN,Type,Qty,RemainingQty,T1Qty,CostPrice,LTP,MarketValue,PnL,PnLPct');
-                    (snap.holdings || []).forEach((h) => rows.push(`"${h.symbol}","${h.isin}","${h.holdingType}",${h.quantity},${h.remainingQuantity},${h.t1Quantity},${h.costPrice},${h.ltp},${h.marketVal},${h.pl},${Number(h.pnlPercent || 0).toFixed(2)}`));
-                } else if (sub === 'ledger') {
-                    rows.push('Date,VoucherNo,Type,Description,Credit,Debit,RunningBalance');
-                    (snap.historyLedger || []).forEach((l) => rows.push(`"${l.dateStr}","${l.voucherNumber || ''}","${l.transactionType || ''}","${String(l.description || '').replace(/"/g, '""')}",${l.credit || 0},${l.debit || 0},${l.runningBalance || 0}`));
-                } else {
-                    rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
-                    snap.positions.forEach((p) => rows.push(`"${p.id}","${p.symbol}","${p.productType}","${p.type}",${p.netQty},${p.buyAvg},${p.sellAvg},${p.netAvg},${p.ltp},${p.realized_profit},${p.unrealized_profit},${p.pl}`));
-                }
-            } else if (sub === 'orders') {
-                rows.push('Ticket,Symbol,Type,Lots,Price,TP,SL,Status');
-                snap.orders.forEach((o) => rows.push(`${o.ticket || o.id},${o.symbol},${o.type},${o.lots},${o.price || o.open_price},${o.tp || ''},${o.sl || ''},${o.status || 'Working'}`));
-            } else {
-                rows.push('Ticket,Symbol,Side,Lots,OpenPrice,TP,SL,Profit');
-                snap.positions.forEach((p) => rows.push(`${p.ticket},${p.symbol},${p.type},${p.lots},${p.open_price},${p.tp || ''},${p.sl || ''},${p.profit || 0}`));
             }
-            const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            if (rawCsvText === null) {
+                if (sub === 'history' && brokerKey === 'fyers' && this.fyersHistoryMode === 'orders') {
+                    rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,TradedQty,TradedPrice,LimitPrice,Status,Source,RejectionReason,OrderDateTime');
+                    (snap.historyOrders || []).filter((o) => this.matchesSymbolFilter(o.symbol) && this.matchesHistoryDateFilter(o)).forEach((o) => rows.push(`"${o.id_fyers}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.tradedQty},${o.tradedPrice},${o.limitPrice},"${o.status}","${o.ordSource || ''}","${o.rejectionReason || ''}","${o.orderDateTime}"`));
+                } else if (sub === 'history') {
+                    const paired = brokerKey === 'paper' ? null : this.getPairedHistoryRows(brokerKey, snap);
+                    if (paired && this.historyViewMode !== 'raw') {
+                        rows.push(`PositionId,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,GrossProfit,Swap,Commission,NetProfit,OpenTime(${this.getHistoryTzLabel(snap)}),CloseTime(${this.getHistoryTzLabel(snap)})`);
+                        paired.filter((r) => this.matchesSymbolFilter(r.symbol) && this.matchesHistoryDateFilter(r)).forEach((r) => rows.push(`${r.positionId || r.ticket},"${r.symbol}",${r.type},${r.lots},${r.open_price || ''},${r.close_price || ''},${r.sl || ''},${r.tp || ''},${r.gross_profit ?? r.profit},${r.swap || 0},${r.commission || 0},${r.profit || 0},"${this.formatHistoryTime(r.openTime, snap)}","${this.formatHistoryTime(r.closeTime || r.time, snap)}"`));
+                    } else {
+                        rows.push(`Ticket,Symbol,Side,Qty,OpenPrice,ClosePrice,SL,TP,Swap,Commission,Profit,Time(${this.getHistoryTzLabel(snap)})`);
+                        (snap.history || []).filter((h) => this.matchesSymbolFilter(h.symbol) && this.matchesHistoryDateFilter(h)).forEach((h) => {
+                            const fyBrk = (brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.estimateTradeCharges === 'function') ? window.FyersAPI.estimateTradeCharges(h) : null;
+                            const feeVal = fyBrk ? -Number(fyBrk.total || 0) : (Number(h.commission || 0) + Number(h.fee || 0));
+                            rows.push(`${h.ticket || h.tradeNumber || h.deal || ''},"${h.symbol || ''}",${h.type || ''},${h.lots ?? h.tradedQty ?? h.volume ?? ''},${h.open_price || ''},${h.close_price || h.tradePrice || h.price || ''},${h.sl || ''},${h.tp || ''},${h.swap || 0},${feeVal},${h.profit || 0},"${this.formatHistoryTime(h.closeTime || h.time, snap, h)}"`);
+                        });
+                    }
+                } else if (brokerKey === 'fyers') {
+                    if (sub === 'orders') {
+                        const list = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
+                        rows.push('OrderId,ExchOrdId,Symbol,SideType,Product,Qty,FilledQty,RemainingQty,LimitPrice,StopPrice,TradedPrice,Status,OrderDateTime,Tag');
+                        list.forEach((o) => rows.push(`"${o.id}","${o.exchOrdId || ''}","${o.symbol}","${o.orderType}","${o.productType}",${o.qty},${o.filledQty},${o.remainingQuantity},${o.limitPrice},${o.stopPrice},${o.tradedPrice},"${o.status}","${o.orderDateTime}","${o.orderTag || ''}"`));
+                    } else if (sub === 'trades') {
+                        rows.push('TradeNo,OrderNo,ExchOrderNo,Symbol,Type,Product,Qty,Price,Value,OrderDateTime');
+                        (snap.trades || []).forEach((t) => rows.push(`"${t.tradeNumber}","${t.orderNumber}","${t.exchangeOrderNo}","${t.symbol}","${t.type}","${t.productType}",${t.tradedQty},${t.tradePrice},${t.tradeValue},"${t.orderDateTime}"`));
+                    } else if (sub === 'holdings') {
+                        rows.push('Symbol,ISIN,Type,Qty,RemainingQty,T1Qty,CostPrice,LTP,MarketValue,PnL,PnLPct');
+                        (snap.holdings || []).forEach((h) => rows.push(`"${h.symbol}","${h.isin}","${h.holdingType}",${h.quantity},${h.remainingQuantity},${h.t1Quantity},${h.costPrice},${h.ltp},${h.marketVal},${h.pl},${Number(h.pnlPercent || 0).toFixed(2)}`));
+                    } else if (sub === 'ledger') {
+                        rows.push('Date,VoucherNo,Type,Description,Credit,Debit,RunningBalance');
+                        (snap.historyLedger || []).forEach((l) => rows.push(`"${l.dateStr}","${l.voucherNumber || ''}","${l.transactionType || ''}","${String(l.description || '').replace(/"/g, '""')}",${l.credit || 0},${l.debit || 0},${l.runningBalance || 0}`));
+                    } else {
+                        rows.push('Id,Symbol,Product,Side,NetQty,BuyAvg,SellAvg,NetAvg,LTP,RealizedPnL,UnrealizedPnL,TotalPnL');
+                        snap.positions.forEach((p) => rows.push(`"${p.id}","${p.symbol}","${p.productType}","${p.type}",${p.netQty},${p.buyAvg},${p.sellAvg},${p.netAvg},${p.ltp},${p.realized_profit},${p.unrealized_profit},${p.pl}`));
+                    }
+                } else if (sub === 'orders') {
+                    rows.push('Ticket,Symbol,Type,Lots,Price,TP,SL,Status');
+                    snap.orders.forEach((o) => rows.push(`${o.ticket || o.id},${o.symbol},${o.type},${o.lots},${o.price || o.open_price},${o.tp || ''},${o.sl || ''},${o.status || 'Working'}`));
+                } else {
+                    rows.push('Ticket,Symbol,Side,Lots,OpenPrice,TP,SL,Profit');
+                    snap.positions.forEach((p) => rows.push(`${p.ticket},${p.symbol},${p.type},${p.lots},${p.open_price},${p.tp || ''},${p.sl || ''},${p.profit || 0}`));
+                }
+            }
+            const csvPayload = rawCsvText !== null ? rawCsvText : rows.join('\n');
+            const blob = new Blob([csvPayload], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `${brokerKey}_${this.subTabs[brokerKey] || 'positions'}.csv`;
+            a.download = filename;
             document.body.appendChild(a);
             a.click();
             a.remove();

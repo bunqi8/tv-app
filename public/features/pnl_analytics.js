@@ -456,6 +456,7 @@
                         <span style="font-size:11px;color:${theme.muted};">Gross ${fmtSigned(gross, sym)} · Charges -${sym}${fmtNum(charges, 2)} · ${escHtml(durStr)}</span>
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;">
+                        <button type="button" class="tv-bp-btn tv-bp-detail-csv" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};" title="Download this campaign's full itemized fee, order &amp; fill breakdown as CSV">⬇ Trade CSV</button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-chart" style="background:${theme.accent};color:#fff;">📈 View Campaign on Chart</button>
                         <button type="button" class="tv-bp-btn tv-bp-detail-close" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">✕ Close</button>
                     </div>
@@ -657,6 +658,7 @@
                     <div style="display:flex;align-items:center;gap:6px;">
                         ${(!hasOffReal && !hasOffChg) ? `<button type="button" class="tv-bp-btn tv-bp-fyers-sync-reports" ${hm.reportsLoading ? 'disabled' : ''} style="height:22px;padding:0 8px;background:${theme.accent};color:#fff;">${hm.reportsLoading ? 'Syncing Official Reports…' : '↻ Sync Official FYERS P&amp;L / Charges'}</button>` : ''}
                         <button type="button" class="tv-bp-btn tv-bp-fyers-open-ledger" style="height:22px;padding:0 8px;background:${theme.bg};color:${theme.text};border-color:${theme.border};">📒 Open Ledger</button>
+                        <button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:22px;padding:0 8px;background:#089981;color:#fff;" title="Export complete P&amp;L summary, periods, symbols, campaigns, itemized charges, orders &amp; fills to CSV">⬇ Export Full P&amp;L CSV</button>
                     </div>
                 </div>
             `;
@@ -772,9 +774,12 @@
                         ${symPanelHtml}
 
                         <div style="border:1px solid ${theme.border};border-radius:8px;overflow:hidden;">
-                            <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;">
+                            <div style="padding:7px 10px;background:${theme.subBg};border-bottom:1px solid ${theme.border};display:flex;align-items:center;justify-content:space-between;gap:8px;">
                                 <strong style="font-size:11.5px;">Trades ${selPeriod ? `(${escHtml(selPeriod.label)})` : '(All Filtered)'} — ${shownTrades.length}</strong>
-                                <span style="font-size:10.5px;color:${theme.muted};">Click any trade for full Order &amp; Fee Breakdown</span>
+                                <div style="display:flex;align-items:center;gap:8px;">
+                                    <span style="font-size:10.5px;color:${theme.muted};">Click any trade for full Order &amp; Fee Breakdown</span>
+                                    ${!isFyers ? `<button type="button" class="tv-bp-btn tv-bp-pnl-export-csv" style="height:21px;padding:0 8px;font-size:10.5px;background:#089981;color:#fff;" title="Export complete P&amp;L summary, periods, symbols, trades &amp; charges to CSV">⬇ Export Full CSV</button>` : ''}
+                                </div>
                             </div>
                             <div style="max-height:${tblMaxH}px;overflow-y:auto;">
                                 <table class="tv-bp-table" style="font-size:11px;">
@@ -817,10 +822,267 @@
         };
     }
 
+    function csvCell(v) {
+        if (v === null || v === undefined) return '""';
+        if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '""';
+        const s = String(v);
+        if (/^-?\d+(\.\d+)?$/.test(s)) return s;
+        const safe = /^[=+\-@]/.test(s) ? (`'${s}`) : s;
+        return `"${safe.replace(/"/g, '""')}"`;
+    }
+
+    function pushCsvRow(lines, arr) {
+        lines.push(arr.map(csvCell).join(','));
+    }
+
+    /**
+     * Generates a complete multi-section UTF-8 CSV report covering KPIs, Period Summary,
+     * Symbol Breakdown, Trade/Campaign Itemized Charges, Order-by-Order & Fill Audit,
+     * and (for FYERS) Official Day-wise Statement Charges.
+     */
+    function buildFullCsvReport({ brokerKey, rows, snap, state, formatTime, fmtDur, reversalMode = '', symbolFilter = '', singleTrade = null }) {
+        const isFyers = brokerKey === 'fyers';
+        const pxDec = isFyers ? 2 : 4;
+        const qtyDec = isFyers ? 0 : 2;
+        const gran = (state && state.granularity) || 'day';
+        const tzMode = (state && state.tzMode) || 'ist';
+        const serverOffSec = (state && state.serverOffSec) || 0;
+        const selPeriodKey = (state && state.selectedPeriodKey) || '';
+        const fFrom = (state && state.fromDate) || '';
+        const fTo = (state && state.toDate) || '';
+        const accLabel = (snap && snap.targetAccount && (snap.targetAccount.displayName || snap.targetAccount.nickname || snap.targetAccount.fyId || snap.targetAccount.id)) || brokerKey.toUpperCase();
+
+        const targetRows = singleTrade ? [singleTrade] : (rows || []);
+        const cleanItems = normalizeRowsForAnalytics(brokerKey, targetRows);
+        const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+        const selPeriod = (!singleTrade && selPeriodKey) ? agg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
+        const shownTrades = selPeriod
+            ? selPeriod.trades
+            : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+
+        const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const nFix = (v, d = 2) => Number.isFinite(Number(v)) ? Number(v).toFixed(d) : '';
+        const lines = [];
+
+        // 1. Summary & Official Reconciliation
+        pushCsvRow(lines, ['[SUMMARY & KPI OVERVIEW]']);
+        pushCsvRow(lines, ['Metric', 'Value']);
+        pushCsvRow(lines, ['Report Scope', singleTrade ? `Single Trade Inspector (${singleTrade.symbol || ''})` : 'Full P&L Analytics']);
+        pushCsvRow(lines, ['Broker', String(brokerKey || '').toUpperCase()]);
+        pushCsvRow(lines, ['Account', accLabel]);
+        if (isFyers) pushCsvRow(lines, ['Reversal Grouping Mode', reversalMode === 'split_at_zero' ? 'Split @0' : '0->0 Flip']);
+        pushCsvRow(lines, ['Granularity', gran.toUpperCase()]);
+        pushCsvRow(lines, ['Timezone', tzMode.toUpperCase()]);
+        pushCsvRow(lines, ['Date Filter', (fFrom || fTo) ? `${fFrom || 'Start'} to ${fTo || 'Today'}` : 'All Dates']);
+        if (selPeriod) pushCsvRow(lines, ['Selected Period Filter', selPeriod.label]);
+        if (symbolFilter) pushCsvRow(lines, ['Symbol Filter', symbolFilter]);
+        pushCsvRow(lines, ['Total Closed Trades', agg.totalTrades]);
+        pushCsvRow(lines, ['Winning Trades', agg.winCount]);
+        pushCsvRow(lines, ['Losing Trades', agg.lossCount]);
+        pushCsvRow(lines, ['Win Rate (%)', nFix(agg.winRate, 2)]);
+        pushCsvRow(lines, ['Profit Factor', agg.profitFactor === Infinity ? 'INF' : nFix(agg.profitFactor, 2)]);
+        pushCsvRow(lines, ['Gross P&L', nFix(agg.totalGross, 2)]);
+        pushCsvRow(lines, ['Total Charges & Swap', nFix(-agg.totalCharges, 2)]);
+        pushCsvRow(lines, ['Net P&L', nFix(agg.totalNet, 2)]);
+        pushCsvRow(lines, ['Average Win', nFix(agg.avgWin, 2)]);
+        pushCsvRow(lines, ['Average Loss', nFix(agg.avgLoss, 2)]);
+        pushCsvRow(lines, ['Max Drawdown', nFix(agg.maxDd > 0 ? -agg.maxDd : 0, 2)]);
+        if (agg.bestPeriod) pushCsvRow(lines, ['Best Period', `${agg.bestPeriod.label} (${nFix(agg.bestPeriod.net, 2)})`]);
+        if (agg.worstPeriod) pushCsvRow(lines, ['Worst Period', `${agg.worstPeriod.label} (${nFix(agg.worstPeriod.net, 2)})`]);
+
+        if (isFyers && snap && snap.reportsSummary && !singleTrade) {
+            const rs = snap.reportsSummary;
+            const rawCharges = Array.isArray(snap.historyCharges) ? snap.historyCharges : [];
+            const filtChg = rawCharges.filter((c) => {
+                const ds = String(c.dateStr || c.date || '').trim();
+                if (!fFrom && !fTo) return true;
+                if (!ds || ds === '—') return false;
+                if (fFrom && ds < fFrom) return false;
+                if (fTo && ds > fTo) return false;
+                return true;
+            });
+            if (rs.realised) {
+                pushCsvRow(lines, ['FYERS Official Gross Realised P&L', nFix(rs.realised.gross_realised_pnl, 2)]);
+                pushCsvRow(lines, ['FYERS Official Net Realised P&L', nFix(rs.realised.net_realised_pnl, 2)]);
+            }
+            if (filtChg.length > 0 || rs.charges) {
+                const cTot = filtChg.length > 0
+                    ? r2(filtChg.reduce((s, c) => s + Number(c.total || 0), 0))
+                    : Number(rs.charges.grand_total || 0);
+                const cBrok = filtChg.length > 0
+                    ? r2(filtChg.reduce((s, c) => s + Number(c.brokerage || 0), 0))
+                    : Number(rs.charges.total_brokerage || 0);
+                pushCsvRow(lines, ['FYERS Official Billed Charges', nFix(-cTot, 2)]);
+                pushCsvRow(lines, ['FYERS Official Billed Brokerage', nFix(cBrok, 2)]);
+                pushCsvRow(lines, ['FYERS Official Statutory & Taxes', nFix(Math.max(0, cTot - cBrok), 2)]);
+            }
+            if (rs.ledger) {
+                pushCsvRow(lines, ['FYERS Ledger Closing Balance', nFix(rs.ledger.closing_balance, 2)]);
+                pushCsvRow(lines, ['FYERS Ledger Opening Balance', nFix(rs.ledger.opening_balance, 2)]);
+                pushCsvRow(lines, ['FYERS Ledger Net Funds Flow', nFix(Number(rs.ledger.funds_added || 0) - Number(rs.ledger.funds_withdrawn || 0), 2)]);
+                pushCsvRow(lines, ['FYERS Ledger Actual Net Change', nFix(Number(rs.ledger.closing_balance || 0) - Number(rs.ledger.opening_balance || 0), 2)]);
+            }
+        }
+        lines.push('');
+
+        // 2. Period Breakdown
+        if (!singleTrade) {
+            pushCsvRow(lines, [`[${gran.toUpperCase()} PERIOD SUMMARY]`]);
+            pushCsvRow(lines, ['PeriodKey', 'PeriodLabel', 'Trades', 'Wins', 'Losses', 'WinRatePct', 'GrossPnl', 'Charges', 'NetPnl', 'BestTradeNet', 'WorstTradeNet']);
+            for (const b of agg.periodsDesc) {
+                const wr = b.trades.length > 0 ? (b.wins / b.trades.length) * 100 : 0;
+                pushCsvRow(lines, [
+                    b.key, b.label, b.trades.length, b.wins, b.losses, nFix(wr, 1),
+                    nFix(b.gross, 2), nFix(-b.charges, 2), nFix(b.net, 2),
+                    nFix(b.best, 2), nFix(b.worst, 2)
+                ]);
+            }
+            lines.push('');
+
+            // 3. Symbol Breakdown
+            const symMap = new Map();
+            for (const t of shownTrades) {
+                const sName = String(t.symbol || 'UNKNOWN');
+                const b = symMap.get(sName) || { symbol: sName, count: 0, wins: 0, gross: 0, charges: 0, net: 0 };
+                const net = Number(t.profit || 0);
+                const gross = Number(t.gross_profit != null ? t.gross_profit : net);
+                const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
+                b.count += 1;
+                if (net > 0 || (net === 0 && gross > 0)) b.wins += 1;
+                b.gross += gross;
+                b.charges += chg;
+                b.net += net;
+                symMap.set(sName, b);
+            }
+            const symbolRows = Array.from(symMap.values()).sort((a, b) => b.net - a.net);
+            pushCsvRow(lines, ['[SYMBOL BREAKDOWN]']);
+            pushCsvRow(lines, ['Symbol', 'Trades', 'Wins', 'WinRatePct', 'GrossPnl', 'Charges', 'NetPnl']);
+            for (const sb of symbolRows) {
+                const wr = sb.count > 0 ? (sb.wins / sb.count) * 100 : 0;
+                pushCsvRow(lines, [sb.symbol, sb.count, sb.wins, nFix(wr, 1), nFix(sb.gross, 2), nFix(-sb.charges, 2), nFix(sb.net, 2)]);
+            }
+            lines.push('');
+        }
+
+        // 4. Trades & Itemized Charges
+        pushCsvRow(lines, ['[TRADES & ITEMIZED CHARGES]']);
+        pushCsvRow(lines, [
+            'TradeOrCampaignId', 'Symbol', 'ProductType', 'Side', 'Qty', 'OrderCount', 'FillCount',
+            'ReversalStatus', 'OpenPrice', 'ClosePrice', 'PointsCaptured', 'GrossPnl',
+            'Turnover', 'Brokerage', 'ExchangeTxnCharges', 'STT_CTT', 'StampDuty', 'SEBI_Charges', 'NSE_IPFT', 'GST',
+            'Swap', 'TotalCharges', 'NetPnl', 'BreakEvenPts', 'Duration', 'OpenTime', 'CloseTime'
+        ]);
+        for (let idx = 0; idx < shownTrades.length; idx++) {
+            const t = shownTrades[idx];
+            const cid = String(t.campaignId || t.positionId || t.ticket || t.orderNumber || `C_${idx + 1}`);
+            const net = Number(t.profit || 0);
+            const gross = Number(t.gross_profit != null ? t.gross_profit : net);
+            const swap = Number(t.swap || 0);
+            const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + swap);
+            const brk = t.chargesBreakdown || null;
+            const legs = Array.isArray(t.legs) && t.legs.length ? t.legs : [t];
+            const ordGroups = buildOrderGroups(t, brokerKey, snap);
+            const ptsCaptured = Number(t.open_price) > 0 && Number(t.close_price) > 0
+                ? (String(t.type || '').toUpperCase() === 'SELL' ? (t.open_price - t.close_price) : (t.close_price - t.open_price))
+                : 0;
+            const qtyBase = Number(t.totalEntryQty || t.lots || 0);
+            const breakEven = qtyBase > 0 ? (chg / qtyBase) : 0;
+            const revTag = t.hasSplitReversal ? 'Split @0' : (t.hasReversalFlip ? '0->0 Flip' : (t.isExpiredContract ? 'Expired' : ''));
+            const oTime = formatTime ? formatTime(t.openTime || t.time, legs[0]) : '';
+            const cTime = formatTime ? formatTime(t.closeTime || t.lastFillTime || t.time, legs[legs.length - 1]) : '';
+            const dStr = fmtDur ? fmtDur(t.durationMs) : '';
+
+            pushCsvRow(lines, [
+                cid, t.symbol || '', t.productType || '', t.type || '', nFix(t.lots, qtyDec),
+                t.orderCount || ordGroups.length, legs.length, revTag,
+                Number(t.open_price) > 0 ? nFix(t.open_price, pxDec) : '',
+                Number(t.close_price) > 0 ? nFix(t.close_price, pxDec) : (t.isExpiredContract ? '0 (Expired)' : ''),
+                ptsCaptured !== 0 ? nFix(ptsCaptured, pxDec) : '',
+                nFix(gross, 2),
+                brk ? nFix(brk.turnover, 2) : '',
+                brk ? nFix(brk.brokerage, 2) : nFix(Math.abs(Number(t.commission || 0)), 2),
+                brk ? nFix(brk.transaction, 2) : '',
+                brk ? nFix(brk.stt, 2) : '',
+                brk ? nFix(brk.stamp, 2) : '',
+                brk ? nFix(brk.sebi, 2) : '',
+                brk ? nFix(brk.ipft, 2) : '',
+                brk ? nFix(brk.gst, 2) : '',
+                nFix(swap, 2), nFix(-chg, 2), nFix(net, 2),
+                nFix(breakEven, 2), dStr, oTime, cTime
+            ]);
+        }
+        lines.push('');
+
+        // 5. Order-by-Order & Fill Audit
+        pushCsvRow(lines, ['[ORDER-BY-ORDER & FILLS AUDIT]']);
+        pushCsvRow(lines, [
+            'TradeOrCampaignId', 'Symbol', 'OrderNumber', 'ExchOrdId', 'Side', 'OrderType', 'Status', 'Source',
+            'Qty', 'AvgFillPrice', 'OrderTurnover', 'Brokerage', 'ExchangeTxnCharges', 'STT_CTT', 'StampDuty',
+            'SEBI_Charges', 'GST', 'OrderTotalCharge', 'FillsCount', 'FillIds', 'FillPricesAndQtys', 'OrderTime'
+        ]);
+        for (let idx = 0; idx < shownTrades.length; idx++) {
+            const t = shownTrades[idx];
+            const cid = String(t.campaignId || t.positionId || t.ticket || t.orderNumber || `C_${idx + 1}`);
+            const ordGroups = buildOrderGroups(t, brokerKey, snap);
+            for (const og of ordGroups) {
+                const ob = og.brk;
+                const om = og.meta || {};
+                const fillIds = og.fills.map((lg) => String(lg.tradeNumber || lg.ticket || lg.deal || '')).filter(Boolean).join(' | ');
+                const fillsSummary = og.fills.map((lg) => {
+                    const q = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
+                    const p = Number(lg.tradePrice || lg.price || lg.close_price || lg.open_price || 0);
+                    return `${q}@${p}`;
+                }).join(' | ');
+                pushCsvRow(lines, [
+                    cid, t.symbol || '', og.oid, om.exchOrdId || (og.ref && og.ref.exchangeOrderNo) || '',
+                    og.side, om.orderType || (og.ref && og.ref.orderType) || '', om.status || '', om.ordSource || '',
+                    nFix(og.qty, qtyDec), nFix(og.avgPx, pxDec), nFix(og.val, 2),
+                    ob ? nFix(ob.brokerage, 2) : '',
+                    ob ? nFix(ob.transaction, 2) : '',
+                    ob ? nFix(ob.stt, 2) : '',
+                    ob ? nFix(ob.stamp, 2) : '',
+                    ob ? nFix(ob.sebi, 2) : '',
+                    ob ? nFix(ob.gst, 2) : '',
+                    nFix(-Number(og.effectiveCharge || 0), 2),
+                    og.fills.length, fillIds, fillsSummary,
+                    formatTime ? formatTime(og.time || (og.ref && og.ref.updatedAtMs), og.ref) : ''
+                ]);
+            }
+        }
+
+        // 6. FYERS Official Day-Wise Charges History
+        if (isFyers && snap && Array.isArray(snap.historyCharges) && !singleTrade) {
+            const filtChg = snap.historyCharges.filter((c) => {
+                const ds = String(c.dateStr || c.date || '').trim();
+                if (!fFrom && !fTo) return true;
+                if (!ds || ds === '—') return false;
+                if (fFrom && ds < fFrom) return false;
+                if (fTo && ds > fTo) return false;
+                return true;
+            });
+            if (filtChg.length > 0) {
+                lines.push('');
+                pushCsvRow(lines, ['[FYERS OFFICIAL DAY-WISE CHARGES STATEMENT]']);
+                pushCsvRow(lines, ['Date', 'Turnover', 'Brokerage', 'STT_CTT', 'ExchangeTxnCharges', 'SEBI', 'StampDuty', 'IPFT', 'GST', 'TotalCharges']);
+                for (const c of filtChg) {
+                    pushCsvRow(lines, [
+                        c.dateStr || c.date || '',
+                        nFix(c.turnover, 2), nFix(c.brokerage, 2), nFix(c.stt, 2),
+                        nFix(c.transactionCharges, 2), nFix(c.sebi, 2), nFix(c.stamp, 2),
+                        nFix(c.ipft, 2), nFix(c.gst, 2), nFix(c.total, 2)
+                    ]);
+                }
+            }
+        }
+
+        return '\uFEFF' + lines.join('\r\n');
+    }
+
     global.TVPnlAnalytics = {
         renderPanelHtml,
         renderDetailInspectorHtml,
         computeAggregate,
-        buildOrderGroups
+        buildOrderGroups,
+        buildFullCsvReport
     };
 })(window);
