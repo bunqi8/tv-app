@@ -9151,7 +9151,7 @@
         return 0;
     }
 
-    function _findBarIndexByExecSec(items, execSec) {
+    function _findBarSlotByExecSec(items, execSec) {
         if (!Array.isArray(items) || items.length === 0 || !(execSec > 0)) return -1;
         let lo = 0, hi = items.length - 1, best = -1;
         while (lo <= hi) {
@@ -9167,7 +9167,12 @@
                 hi = mid - 1;
             }
         }
-        return best >= 0 ? items[best].index : -1;
+        return best;
+    }
+
+    function _findBarIndexByExecSec(items, execSec) {
+        const slot = _findBarSlotByExecSec(items, execSec);
+        return slot >= 0 ? items[slot].index : -1;
     }
 
     function scheduleExecCandleMarkersSync(ui, iframeDocOverride = null) {
@@ -9178,22 +9183,54 @@
         });
     }
 
+    function _clearNativeExecShapes(ui) {
+        if (!ui || !ui._tvNativeExecShapes) return;
+        for (const entry of ui._tvNativeExecShapes.values()) {
+            if (!entry) continue;
+            entry.destroyed = true;
+            try { if (entry.shape && typeof entry.shape.remove === 'function') entry.shape.remove(); } catch (_) {}
+            entry.shape = null;
+        }
+        ui._tvNativeExecShapes.clear();
+    }
+
+    function _applyNativeExecShapeProps(ui, shape, entry) {
+        if (!shape || !entry || entry.destroyed) return;
+        try {
+            if (shape._line && shape._line._isDestroyed) return;
+            shape.setDirection(entry.dir);
+            shape.setPrice(entry.entryPx);
+            shape.setTime(entry.barTimeSec);
+            if (typeof shape.setArrowBuyColor === 'function') shape.setArrowBuyColor('#2962ff');
+            if (typeof shape.setArrowSellColor === 'function') shape.setArrowSellColor('#f23645');
+            if (typeof shape.setArrowHeight === 'function') shape.setArrowHeight(7);
+            if (typeof shape.setArrowSpacing === 'function') shape.setArrowSpacing(2);
+            if (typeof shape.setTextColor === 'function') shape.setTextColor(entry.dir === 'buy' ? '#2962ff' : '#f23645');
+            if (typeof shape.setText === 'function') shape.setText(entry.text || '');
+            if (typeof shape.setTooltip === 'function') shape.setTooltip(entry.tooltip || '');
+            if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(shape);
+        } catch (_) {}
+    }
+
     function syncExecCandleMarkers(ui, iframeDocOverride = null) {
         try {
             if (!ui) return;
             const iframeDoc = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
-            if (!iframeDoc) return;
-            const canvas = typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
-            const paneHost = canvas && canvas.parentElement;
-            if (!paneHost) return;
+            const legacyLayer = iframeDoc ? iframeDoc.getElementById('tv-exec-candle-layer') : null;
+            if (legacyLayer) legacyLayer.remove();
+            if (!ui._tvNativeExecShapes) ui._tvNativeExecShapes = new Map();
+
             const cleanHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
-            let layer = iframeDoc.getElementById('tv-exec-candle-layer');
             if (cleanHide || !ui.nativeLines || ui.nativeLines.size === 0 || !window.tvWidget) {
                 ui._tvExecCandleMarkers = [];
-                if (layer) layer.innerHTML = '';
+                _clearNativeExecShapes(ui);
                 return;
             }
             const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
+            if (!ch || typeof ch.createExecutionShape !== 'function') {
+                ui._tvExecCandleMarkers = [];
+                return;
+            }
             const cw = ch && ch._chartWidget;
             const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
             const model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
@@ -9211,7 +9248,6 @@
             const firstVal = ms && typeof ms.firstValue === 'function' ? ms.firstValue() : NaN;
             if (!items || !items.length || !ts || typeof ts.indexToCoordinate !== 'function' || !ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) {
                 ui._tvExecCandleMarkers = [];
-                if (layer) layer.innerHTML = '';
                 if (!ui._tvExecRetryTimer && (ui._tvExecRetryCount || 0) < 12) {
                     ui._tvExecRetryCount = (ui._tvExecRetryCount || 0) + 1;
                     ui._tvExecRetryTimer = setTimeout(() => {
@@ -9222,12 +9258,12 @@
                 return;
             }
             ui._tvExecRetryCount = 0;
-            const paneW = canvas.clientWidth || paneHost.clientWidth || 1200;
-            const paneH = canvas.clientHeight || paneHost.clientHeight || 600;
-            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-            const haloCol = isDark ? '#131722' : '#ffffff';
-            const cardBg = isDark ? 'rgba(30,34,45,0.92)' : 'rgba(255,255,255,0.95)';
-            const byCandle = new Map();
+
+            const canvas = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+            const paneHost = canvas && canvas.parentElement;
+            const paneW = (canvas && canvas.clientWidth) || (paneHost && paneHost.clientWidth) || 1200;
+            const paneH = (canvas && canvas.clientHeight) || (paneHost && paneHost.clientHeight) || 600;
+            const activeGroups = new Map();
 
             for (const [ticket, data] of ui.nativeLines.entries()) {
                 if (!data || data.destroyed || !data.pos) continue;
@@ -9236,84 +9272,124 @@
                 if (!(entryPx > 0)) continue;
                 const execSec = _parsePosExecSec(pos);
                 if (!(execSec > 0) || Number.isNaN(execSec)) continue;
-                const barIdx = _findBarIndexByExecSec(items, execSec);
+                const slotIdx = _findBarSlotByExecSec(items, execSec);
+                if (slotIdx < 0) continue;
+                const barItem = items[slotIdx];
+                const barIdx = barItem ? barItem.index : -1;
                 if (!Number.isFinite(barIdx) || barIdx < 0) continue;
-                const x = ts.indexToCoordinate(barIdx);
-                const y = ps.priceToCoordinate(entryPx, firstVal);
-                if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-                if (x < -12 || x > paneW + 12 || y < -12 || y > paneH + 12) continue;
-
+                const rawBarT = barItem && barItem.value ? Number(barItem.value[0]) : execSec;
+                const barTimeSec = rawBarT > 1e11 ? Math.floor(rawBarT / 1000) : Math.floor(rawBarT);
                 const isBuy = String(pos.type || 'BUY').toUpperCase().includes('BUY');
-                let grp = byCandle.get(barIdx);
+                const dir = isBuy ? 'buy' : 'sell';
+                const key = `${barTimeSec}:${dir}`;
+
+                const barHigh = barItem && barItem.value && Number.isFinite(Number(barItem.value[2])) ? Number(barItem.value[2]) : entryPx;
+                const barLow = barItem && barItem.value && Number.isFinite(Number(barItem.value[3])) ? Number(barItem.value[3]) : entryPx;
+                const x = ts.indexToCoordinate(barIdx);
+                const anchorPx = isBuy ? barLow : barHigh;
+                const yRaw = ps.priceToCoordinate(anchorPx, firstVal);
+                const yCoord = Number.isFinite(yRaw) ? (yRaw + (isBuy ? 14 : -14)) : NaN;
+
+                let grp = activeGroups.get(key);
                 if (!grp) {
                     grp = {
-                        key: `candle:${barIdx}`,
+                        key,
+                        dir,
+                        isBuy,
                         barIdx,
-                        x: Math.round(x),
-                        ys: [],
+                        barTimeSec,
+                        entryPx,
+                        x: Number.isFinite(x) ? Math.round(x) : -999,
+                        y: Number.isFinite(yCoord) ? Math.round(yCoord) : -999,
                         tickets: [],
                         adapters: [],
-                        buyCount: 0,
-                        sellCount: 0
+                        tipLines: []
                     };
-                    byCandle.set(barIdx, grp);
+                    activeGroups.set(key, grp);
                 }
-                grp.ys.push(y);
                 grp.tickets.push(ticket);
                 if (data.posLine) grp.adapters.push(data.posLine);
-                if (isBuy) grp.buyCount++;
-                else grp.sellCount++;
+                const lotsVal = Number(pos.lots || 0);
+                const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(pos.symbol) : 2;
+                grp.tipLines.push(`${dir.toUpperCase()} ${lotsVal} @ ${entryPx.toFixed(dec)} (#${ticket})`);
             }
 
+            // Drop removed or stale/destroyed native execution shapes
+            for (const [key, entry] of Array.from(ui._tvNativeExecShapes.entries())) {
+                const dead = Boolean(!entry || (!entry.shape && !entry.creating) || (entry.shape && entry.shape._line && entry.shape._line._isDestroyed));
+                if (!activeGroups.has(key) || dead) {
+                    if (entry) entry.destroyed = true;
+                    try { if (entry && entry.shape && typeof entry.shape.remove === 'function') entry.shape.remove(); } catch (_) {}
+                    ui._tvNativeExecShapes.delete(key);
+                }
+            }
+
+            // Build hit-test markers list (screen coords for click/hover consolidated Safe-Zone popup) & create/update TradingView native execution shapes
             const markers = [];
-            for (const grp of byCandle.values()) {
+            for (const grp of activeGroups.values()) {
                 const count = grp.tickets.length;
-                const avgY = grp.ys.reduce((s, v) => s + v, 0) / grp.ys.length;
-                const isMixed = grp.buyCount > 0 && grp.sellCount > 0;
-                const isBuy = grp.buyCount >= grp.sellCount;
-                const color = isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645');
-                markers.push({
-                    key: grp.key,
-                    barIdx: grp.barIdx,
-                    ticket: grp.tickets[0],
-                    leaderTicket: grp.tickets[0],
-                    tickets: grp.tickets,
-                    adapter: grp.adapters[0] || null,
-                    x: grp.x,
-                    y: Math.round(avgY),
-                    count,
-                    buyCount: grp.buyCount,
-                    sellCount: grp.sellCount,
-                    isBuy,
-                    isMixed,
-                    color
-                });
+                const labelText = count > 1 ? `×${count}` : '';
+                const tipStr = grp.tipLines.join('\n');
+                const sig = `${grp.barTimeSec}|${grp.dir}|${grp.entryPx}|${labelText}|${tipStr}`;
+                let entry = ui._tvNativeExecShapes.get(grp.key);
+                if (!entry) {
+                    entry = {
+                        key: grp.key,
+                        sig,
+                        dir: grp.dir,
+                        barTimeSec: grp.barTimeSec,
+                        barIdx: grp.barIdx,
+                        entryPx: grp.entryPx,
+                        text: labelText,
+                        tooltip: tipStr,
+                        creating: true,
+                        destroyed: false,
+                        shape: null
+                    };
+                    ui._tvNativeExecShapes.set(grp.key, entry);
+                    Promise.resolve(ch.createExecutionShape()).then((shape) => {
+                        entry.creating = false;
+                        if (!shape) return;
+                        if (entry.destroyed || ui._tvNativeExecShapes.get(grp.key) !== entry) {
+                            try { shape.remove(); } catch (_) {}
+                            return;
+                        }
+                        if (typeof ui._markLineNonPersistent === 'function') ui._markLineNonPersistent(shape);
+                        entry.shape = shape;
+                        _applyNativeExecShapeProps(ui, shape, entry);
+                    }).catch(() => {
+                        entry.creating = false;
+                    });
+                } else if (entry.sig !== sig) {
+                    entry.sig = sig;
+                    entry.barIdx = grp.barIdx;
+                    entry.entryPx = grp.entryPx;
+                    entry.text = labelText;
+                    entry.tooltip = tipStr;
+                    if (entry.shape) _applyNativeExecShapeProps(ui, entry.shape, entry);
+                }
+
+                if (grp.x >= -16 && grp.x <= paneW + 16 && grp.y >= -16 && grp.y <= paneH + 16) {
+                    markers.push({
+                        key: grp.key,
+                        barIdx: grp.barIdx,
+                        barTimeSec: grp.barTimeSec,
+                        ticket: grp.tickets[0],
+                        leaderTicket: grp.tickets[0],
+                        tickets: grp.tickets,
+                        adapter: grp.adapters[0] || null,
+                        x: grp.x,
+                        y: grp.y,
+                        count,
+                        buyCount: grp.isBuy ? count : 0,
+                        sellCount: grp.isBuy ? 0 : count,
+                        isBuy: grp.isBuy,
+                        isMixed: false,
+                        color: grp.isBuy ? '#2962ff' : '#f23645'
+                    });
+                }
             }
             ui._tvExecCandleMarkers = markers;
-            if (!layer) {
-                layer = iframeDoc.createElement('div');
-                layer.id = 'tv-exec-candle-layer';
-                layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;overflow:hidden;';
-                paneHost.appendChild(layer);
-            }
-            if (!markers.length) {
-                if (layer.childElementCount > 0) layer.innerHTML = '';
-                return;
-            }
-            const hoveredStr = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : '';
-            const hoveredClusterKey = ui._hoveredClusterKey != null ? String(ui._hoveredClusterKey) : '';
-            layer.innerHTML = markers.map((m) => {
-                const isActive = (hoveredClusterKey === m.key) || (hoveredStr && m.tickets.some(t => String(t) === hoveredStr));
-                const scale = isActive ? 'scale(1.18)' : 'scale(1)';
-                const pts = m.isBuy ? '6,1 11,10 1,10' : '1,2 11,2 6,11';
-                if (m.count === 1) {
-                    return `<span data-exec-ticket="${String(m.leaderTicket).replace(/"/g, '')}" data-exec-bar="${m.barIdx}" data-exec-count="1" style="position:absolute;left:${m.x - 6}px;top:${m.y - 6}px;width:12px;height:12px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;filter:drop-shadow(0 0 1px ${haloCol});"><svg width="12" height="12" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}" stroke="${haloCol}" stroke-width="1.3"/></svg></span>`;
-                }
-                const triSvg = m.isMixed
-                    ? `<svg width="10" height="10" viewBox="0 0 10 10"><polygon points="5,1 9,4.5 1,4.5" fill="#2962ff"/><polygon points="1,5.5 9,5.5 5,9" fill="#f23645"/></svg>`
-                    : `<svg width="9" height="9" viewBox="0 0 12 12"><polygon points="${pts}" fill="${m.color}"/></svg>`;
-                return `<span data-exec-ticket="${String(m.leaderTicket).replace(/"/g, '')}" data-exec-bar="${m.barIdx}" data-exec-count="${m.count}" style="position:absolute;left:${m.x - 16}px;top:${m.y - 9}px;height:18px;padding:0 5px;border-radius:9px;background:${cardBg};border:1.3px solid ${m.color};color:${m.color};font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:10px;font-weight:800;display:inline-flex;align-items:center;gap:2px;pointer-events:none;transform:${scale};transition:transform 0.12s ease;box-shadow:0 1px 4px rgba(0,0,0,0.22);white-space:nowrap;">${triSvg}<span>×${m.count}</span></span>`;
-            }).join('');
         } catch (_) {}
     }
 
@@ -9531,6 +9607,11 @@
                     }
                 }
             }
+            if (inst._tvNativeExecShapes) {
+                for (const ex of inst._tvNativeExecShapes.values()) {
+                    if (ex && !ex.destroyed && ex.creating) return true;
+                }
+            }
             return false;
         };
 
@@ -9539,7 +9620,7 @@
                 const ch = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
                 if (!ch || ch._tvCreateLineTracked) return;
                 ch._tvCreateLineTracked = true;
-                for (const fnName of ['createPositionLine', 'createOrderLine']) {
+                for (const fnName of ['createPositionLine', 'createOrderLine', 'createExecutionShape']) {
                     if (typeof ch[fnName] !== 'function') continue;
                     const origCreate = ch[fnName].bind(ch);
                     ch[fnName] = function () {
@@ -9585,7 +9666,24 @@
                     }
                     return;
                 }
-                return origPurge.apply(this, arguments);
+                const tempExecKeys = [];
+                try {
+                    if (this._tvNativeExecShapes && this.nativeLines) {
+                        let i = 0;
+                        for (const ex of this._tvNativeExecShapes.values()) {
+                            if (ex && !ex.destroyed && ex.shape) {
+                                const k = `__tv_exec_guard_${i++}`;
+                                tempExecKeys.push(k);
+                                this.nativeLines.set(k, { destroyed: false, posLine: ex.shape });
+                            }
+                        }
+                    }
+                    return origPurge.apply(this, arguments);
+                } finally {
+                    if (tempExecKeys.length && this.nativeLines) {
+                        for (let i = 0; i < tempExecKeys.length; i++) this.nativeLines.delete(tempExecKeys[i]);
+                    }
+                }
             };
         }
 

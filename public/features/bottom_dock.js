@@ -259,7 +259,7 @@
                 }
                 #tv-dock-tabs {
                     display: flex;
-                    align-items: flex-end;
+                    align-items: center;
                     gap: 3px;
                     overflow-x: auto;
                     overflow-y: hidden;
@@ -276,12 +276,13 @@
                     display: inline-flex;
                     align-items: center;
                     gap: 6px;
-                    height: 30px;
-                    padding: 0 12px;
+                    height: 28px;
+                    margin: 4px 1px;
+                    padding: 0 10px;
                     border: 1px solid transparent;
-                    border-bottom: none;
-                    border-radius: 6px 6px 0 0;
+                    border-radius: 6px;
                     background: transparent;
+                    color: var(--tv-dock-muted, #64748b);
                     font-size: 12px;
                     font-weight: 600;
                     cursor: pointer;
@@ -291,6 +292,31 @@
                     position: relative;
                     z-index: 2;
                     touch-action: pan-x;
+                    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease;
+                }
+                @media (hover: hover) {
+                    .tv-dock-tab-btn:not(.is-selected-open):hover {
+                        background: var(--tv-dock-hover-bg, rgba(19, 23, 34, 0.05));
+                        color: var(--tv-dock-text, #131722);
+                    }
+                }
+                .tv-dock-tab-btn:active {
+                    transform: scale(0.98);
+                }
+                .tv-dock-tab-btn.is-selected-closed {
+                    background: var(--tv-dock-selected-closed-bg, rgba(41, 98, 255, 0.08));
+                    color: var(--tv-dock-text, #131722);
+                    box-shadow: inset 0 -2px 0 var(--tv-dock-accent, #2962ff);
+                }
+                .tv-dock-tab-btn.is-selected-open {
+                    height: 32px;
+                    margin: 4px 1px 0 1px;
+                    border-radius: 7px 7px 0 0;
+                    background: var(--tv-dock-panel-bg, #ffffff);
+                    color: var(--tv-dock-accent, #2962ff);
+                    border-color: var(--tv-dock-border, #e0e3eb);
+                    border-bottom-color: transparent;
+                    box-shadow: inset 0 2px 0 var(--tv-dock-accent, #2962ff);
                 }
                 .tv-dock-tab-btn > *,
                 .tv-dock-qjump-btn > * {
@@ -299,28 +325,39 @@
                 .tv-dock-tab-live {
                     display: inline-flex;
                     align-items: center;
-                    min-width: 108px;
-                    max-width: 210px;
+                    gap: 4px;
+                    min-width: 0;
+                    max-width: 220px;
                     overflow: hidden;
                     text-overflow: ellipsis;
                     white-space: nowrap;
-                    gap: 5px;
                     font-size: 11px;
                     font-weight: 600;
                     font-variant-numeric: tabular-nums;
                     padding-left: 6px;
                     margin-left: 2px;
-                    border-left: 1px solid rgba(100, 116, 139, 0.25);
+                    border-left: 1px solid rgba(100, 116, 139, 0.22);
+                    transition: max-width 0.18s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+                }
+                .tv-dock-live-main,
+                .tv-dock-live-delta {
+                    display: inline-block;
+                    font-variant-numeric: tabular-nums;
+                    white-space: nowrap;
+                    transition: min-width 0.18s ease;
                 }
                 #tv-bottom-dock:not(.dock-open) .tv-dock-tab-live {
-                    min-width: 0;
-                    max-width: 185px;
+                    max-width: 195px;
                 }
                 .tv-dock-tab-group {
                     display: inline-flex;
                     align-items: stretch;
                     flex-shrink: 0;
                     height: 100%;
+                }
+                @keyframes tvDockQuickReveal {
+                    from { opacity: 0; transform: translateX(-4px); }
+                    to { opacity: 1; transform: translateX(0); }
                 }
                 .tv-dock-quick-jumps {
                     display: none;
@@ -329,13 +366,14 @@
                     gap: 3px;
                     padding: 0 6px;
                     margin: 0 2px;
-                    border-left: 1px solid rgba(100, 116, 139, 0.25);
-                    border-right: 1px solid rgba(100, 116, 139, 0.25);
+                    border-left: 1px solid rgba(100, 116, 139, 0.22);
+                    border-right: 1px solid rgba(100, 116, 139, 0.22);
                     flex-shrink: 0;
                 }
                 .tv-dock-tab-group.is-connected .tv-dock-quick-jumps.has-idle-items,
-                .tv-dock-tab-group.is-connected:hover .tv-dock-quick-jumps {
+                .tv-dock-tab-group.is-connected.is-hover-expanded .tv-dock-quick-jumps {
                     display: inline-flex;
+                    animation: tvDockQuickReveal 0.16s cubic-bezier(0.22, 1, 0.36, 1);
                 }
                 #tv-bottom-dock.dock-open .tv-dock-quick-jumps {
                     display: none !important;
@@ -357,14 +395,17 @@
                     font-variant-numeric: tabular-nums;
                     box-sizing: border-box;
                     touch-action: pan-x;
-                    transition: background 0.12s ease, border-color 0.12s ease;
+                    transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease;
                 }
                 .tv-dock-qjump-btn.is-idle-visible,
-                .tv-dock-tab-group.is-connected:hover .tv-dock-qjump-btn {
+                .tv-dock-tab-group.is-connected.is-hover-expanded .tv-dock-qjump-btn {
                     display: inline-flex;
                 }
                 .tv-dock-qjump-btn:hover {
                     border-color: rgba(41, 98, 255, 0.45) !important;
+                }
+                .tv-dock-qjump-btn:active {
+                    transform: scale(0.96);
                 }
                 .tv-dock-qjump-cnt {
                     font-size: 10px;
@@ -372,6 +413,7 @@
                     opacity: 0.85;
                 }
                 .tv-dock-tab-badge {
+                    position: relative;
                     font-size: 10px;
                     font-weight: 700;
                     min-width: 18px;
@@ -380,6 +422,20 @@
                     border-radius: 10px;
                     line-height: 1.3;
                     font-variant-numeric: tabular-nums;
+                    transition: background-color 0.15s ease;
+                }
+                .tv-dock-tab-badge.has-other-active {
+                    box-shadow: 0 0 0 1.5px rgba(245, 158, 11, 0.85);
+                }
+                .tv-dock-tab-badge.has-other-active::after {
+                    content: '';
+                    position: absolute;
+                    top: -2px;
+                    right: -2px;
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 50%;
+                    background: #f59e0b;
                 }
                 .tv-dock-tab-sub {
                     font-size: 9.5px;
@@ -670,6 +726,13 @@
             if (!this.root) return;
             const theme = this.getTheme();
             const strip = this.root.querySelector('#tv-dock-strip');
+            this.root.style.setProperty('--tv-dock-hover-bg', theme.hoverBg);
+            this.root.style.setProperty('--tv-dock-panel-bg', theme.panelBg);
+            this.root.style.setProperty('--tv-dock-text', theme.text);
+            this.root.style.setProperty('--tv-dock-muted', theme.textMuted);
+            this.root.style.setProperty('--tv-dock-border', theme.border);
+            this.root.style.setProperty('--tv-dock-accent', theme.accent);
+            this.root.style.setProperty('--tv-dock-selected-closed-bg', theme.isDark ? 'rgba(41, 98, 255, 0.12)' : 'rgba(41, 98, 255, 0.08)');
             this.root.style.background = theme.panelBg;
             this.root.style.borderTop = `1px solid ${theme.border}`;
             this.root.style.color = theme.text;
@@ -733,9 +796,10 @@
             }
         }
 
-        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null, connected = null } = {}) {
+        updateTabLiveText(id, { liveText = '', closedLiveText = null, openLiveText = null, liveColor = '', liveTitle = '', badge = null, subBadge = null, algoOff = null, quickJumps = null, connected = null, visible = null, otherActiveCount = null } = {}) {
             const tab = this.tabs.get(id);
             if (!tab) return;
+            const prevVisible = tab.visible;
             tab.liveText = liveText;
             if (closedLiveText !== null) tab.closedLiveText = closedLiveText;
             else if (tab.closedLiveText === undefined) tab.closedLiveText = liveText;
@@ -747,11 +811,18 @@
             if (subBadge !== null) tab.subBadge = subBadge;
             if (algoOff !== null) tab.algoOff = Boolean(algoOff);
             if (connected !== null) tab.connected = Boolean(connected);
+            if (visible !== null) tab.visible = Boolean(visible);
+            if (otherActiveCount !== null) tab.otherActiveCount = Number(otherActiveCount || 0);
             if (quickJumps !== null) {
                 tab.quickJumps = Array.isArray(quickJumps) ? quickJumps : [];
                 this._renderQuickJumpsForTab(id);
             }
-            this._patchTabButton(id);
+            if (prevVisible !== tab.visible) {
+                this.renderTabs(false);
+                this.updateWindowButtons();
+            } else {
+                this._patchTabButton(id);
+            }
         }
 
         setBrokerTabOrderForPaper(isTabPaper) {
@@ -982,7 +1053,11 @@
             const market = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
                 ? window.TradingEngine.getMarketType(activeSym)
                 : 'forex';
-            return market === 'indian' ? 'fyers' : 'mt5';
+            const pref = market === 'indian' ? 'fyers' : 'mt5';
+            const prefTab = this.tabs.get(pref);
+            if (prefTab && prefTab.visible) return pref;
+            const visible = this.getVisibleTabs();
+            return (visible[0] && visible[0].id) || pref;
         }
 
         resolvePreferredTabId() {
@@ -1088,6 +1163,12 @@
             const liveEl = document.createElement('span');
             liveEl.className = 'tv-dock-tab-live';
             liveEl.style.display = 'none';
+            const liveMainEl = document.createElement('span');
+            liveMainEl.className = 'tv-dock-live-main';
+            const liveDeltaEl = document.createElement('span');
+            liveDeltaEl.className = 'tv-dock-live-delta';
+            liveDeltaEl.style.display = 'none';
+            liveEl.append(liveMainEl, liveDeltaEl);
 
             const badgeEl = document.createElement('span');
             badgeEl.className = 'tv-dock-tab-badge';
@@ -1105,20 +1186,66 @@
             if (tab.id === 'mt5') qjumpWrap.id = 'tv-dock-quick-jumps';
             groupEl.append(btn, qjumpWrap);
 
-            btn.addEventListener('mouseenter', () => {
-                const isActive = tab.id === this.activeTabId;
-                if (!(isActive && this.isOpen)) {
-                    btn.style.background = this.getTheme().hoverBg;
+            // Reveal extra quick-jump buttons ONLY after hover & hold (~360ms), never on transient mouse pass
+            let holdOpenTimer = null;
+            let holdCloseTimer = null;
+            let lastMoveX = null;
+            let lastMoveY = null;
+            const cancelOpen = () => {
+                if (holdOpenTimer) { clearTimeout(holdOpenTimer); holdOpenTimer = null; }
+            };
+            const cancelClose = () => {
+                if (holdCloseTimer) { clearTimeout(holdCloseTimer); holdCloseTimer = null; }
+            };
+            const scheduleExpand = (delayMs = 360) => {
+                if (this.isOpen || !groupEl.classList.contains('is-connected')) return;
+                if (groupEl.classList.contains('is-hover-expanded')) return;
+                cancelOpen();
+                holdOpenTimer = setTimeout(() => {
+                    holdOpenTimer = null;
+                    if (!this.isOpen && groupEl.classList.contains('is-connected')) {
+                        groupEl.classList.add('is-hover-expanded');
+                    }
+                }, delayMs);
+            };
+            groupEl.addEventListener('pointerenter', (e) => {
+                if (e && e.pointerType === 'touch') return;
+                cancelClose();
+                lastMoveX = e ? e.clientX : null;
+                lastMoveY = e ? e.clientY : null;
+                scheduleExpand(360);
+            });
+            groupEl.addEventListener('pointermove', (e) => {
+                if (!e || e.pointerType === 'touch' || this.isOpen) return;
+                if (groupEl.classList.contains('is-hover-expanded')) return;
+                if (lastMoveX !== null && lastMoveY !== null) {
+                    const step = Math.hypot(e.clientX - lastMoveX, e.clientY - lastMoveY);
+                    if (step > 10) {
+                        scheduleExpand(340);
+                    }
+                }
+                lastMoveX = e.clientX;
+                lastMoveY = e.clientY;
+            }, { passive: true });
+            groupEl.addEventListener('pointerleave', () => {
+                cancelOpen();
+                lastMoveX = null;
+                lastMoveY = null;
+                if (groupEl.classList.contains('is-hover-expanded')) {
+                    cancelClose();
+                    holdCloseTimer = setTimeout(() => {
+                        holdCloseTimer = null;
+                        groupEl.classList.remove('is-hover-expanded');
+                    }, 180);
                 }
             });
-            btn.addEventListener('mouseleave', () => {
-                const isActive = tab.id === this.activeTabId;
-                if (!(isActive && this.isOpen)) {
-                    btn.style.background = 'transparent';
-                }
-            });
+            groupEl._tvCollapseHover = () => {
+                cancelOpen();
+                cancelClose();
+                groupEl.classList.remove('is-hover-expanded');
+            };
 
-            this.tabEls.set(tab.id, { groupEl, btn, qjumpWrap, qjumpBtns: new Map(), qjumpSig: '', titleEl, liveEl, badgeEl, subEl });
+            this.tabEls.set(tab.id, { groupEl, btn, qjumpWrap, qjumpBtns: new Map(), qjumpSig: '', titleEl, liveEl, liveMainEl, liveDeltaEl, badgeEl, subEl });
             this._patchTabButton(tab.id);
             return groupEl;
         }
@@ -1162,30 +1289,21 @@
 
             refs.btn.style.display = tab.visible ? 'inline-flex' : 'none';
             if (refs.groupEl) refs.groupEl.style.display = tab.visible ? 'inline-flex' : 'none';
+            if (this.isOpen && refs.groupEl && typeof refs.groupEl._tvCollapseHover === 'function') {
+                refs.groupEl._tvCollapseHover();
+            }
             refs.btn.classList.toggle('active', isActive);
+            refs.btn.classList.toggle('is-selected-open', Boolean(isActive && this.isOpen));
+            refs.btn.classList.toggle('is-selected-closed', Boolean(isActive && !this.isOpen));
             if (tab.liveTitle && refs.btn.title !== tab.liveTitle) {
                 refs.btn.title = tab.liveTitle;
             }
-
-            if (isActive && this.isOpen) {
-                refs.btn.style.background = theme.panelBg;
-                refs.btn.style.color = theme.accent;
-                refs.btn.style.borderColor = theme.border;
-                refs.btn.style.borderTop = `2px solid ${theme.accent}`;
-                refs.btn.style.borderBottom = 'none';
-            } else if (isActive) {
-                refs.btn.style.background = 'transparent';
-                refs.btn.style.color = theme.text;
-                refs.btn.style.borderColor = 'transparent';
-                refs.btn.style.borderTop = '2px solid transparent';
-                refs.btn.style.borderBottom = `2px solid ${theme.accent}`;
-            } else {
-                refs.btn.style.background = 'transparent';
-                refs.btn.style.color = theme.textMuted;
-                refs.btn.style.borderColor = 'transparent';
-                refs.btn.style.borderTop = '2px solid transparent';
-                refs.btn.style.borderBottom = '2px solid transparent';
-            }
+            // Clear any legacy inline visual overrides so CSS hover/active stays crisp without flicker
+            refs.btn.style.background = '';
+            refs.btn.style.color = '';
+            refs.btn.style.borderColor = '';
+            refs.btn.style.borderTop = '';
+            refs.btn.style.borderBottom = '';
 
             if (refs.titleEl.textContent !== tab.title) {
                 refs.titleEl.textContent = tab.title;
@@ -1197,31 +1315,33 @@
 
             if (activeLiveText) {
                 const parenIdx = activeLiveText.indexOf(' (');
-                if (parenIdx > 0 && activeLiveText.endsWith(')') && tab.liveColor && tab.liveColor !== theme.text && tab.liveColor !== theme.textMuted) {
-                    const mainPart = activeLiveText.slice(0, parenIdx);
-                    const deltaPart = activeLiveText.slice(parenIdx + 1);
-                    if (refs.liveEl._tvSplitText !== activeLiveText || refs.liveEl._tvSplitColor !== tab.liveColor || refs.liveEl._tvSplitBase !== theme.text) {
-                        refs.liveEl._tvSplitText = activeLiveText;
-                        refs.liveEl._tvSplitColor = tab.liveColor;
-                        refs.liveEl._tvSplitBase = theme.text;
-                        refs.liveEl.textContent = '';
-                        const baseSpan = document.createElement('span');
-                        baseSpan.style.color = theme.text;
-                        baseSpan.textContent = mainPart;
-                        const deltaSpan = document.createElement('span');
-                        deltaSpan.style.color = tab.liveColor;
-                        deltaSpan.textContent = deltaPart;
-                        refs.liveEl.appendChild(baseSpan);
-                        refs.liveEl.appendChild(deltaSpan);
-                    }
-                    refs.liveEl.style.color = theme.text;
+                const hasDelta = parenIdx > 0 && activeLiveText.endsWith(')') && tab.liveColor && tab.liveColor !== theme.text && tab.liveColor !== theme.textMuted;
+                const mainPart = hasDelta ? activeLiveText.slice(0, parenIdx) : activeLiveText;
+                const deltaPart = hasDelta ? activeLiveText.slice(parenIdx + 1) : '';
+                if (refs.liveMainEl.textContent !== mainPart) refs.liveMainEl.textContent = mainPart;
+                refs.liveMainEl.style.color = hasDelta ? theme.text : (tab.liveColor || theme.text);
+                // Quantize min-width in 2ch bands so minor P&L / digit updates never cause layout breathing
+                const mainMinCh = Math.ceil(mainPart.length / 2) * 2;
+                const mainWidthStr = mainMinCh > 0 ? `${mainMinCh}ch` : '';
+                if (refs.liveMainEl.style.minWidth !== mainWidthStr) refs.liveMainEl.style.minWidth = mainWidthStr;
+                if (deltaPart) {
+                    if (refs.liveDeltaEl.textContent !== deltaPart) refs.liveDeltaEl.textContent = deltaPart;
+                    refs.liveDeltaEl.style.color = tab.liveColor;
+                    const dMinCh = Math.ceil(deltaPart.length / 2) * 2;
+                    const dWidthStr = dMinCh > 0 ? `${dMinCh}ch` : '';
+                    if (refs.liveDeltaEl.style.minWidth !== dWidthStr) refs.liveDeltaEl.style.minWidth = dWidthStr;
+                    refs.liveDeltaEl.style.display = 'inline-block';
                 } else {
-                    refs.liveEl._tvSplitText = null;
-                    if (refs.liveEl.textContent !== activeLiveText) refs.liveEl.textContent = activeLiveText;
-                    refs.liveEl.style.color = tab.liveColor || theme.text;
+                    if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
+                    refs.liveDeltaEl.style.minWidth = '';
+                    refs.liveDeltaEl.style.display = 'none';
                 }
+                refs.liveEl.style.color = theme.text;
                 refs.liveEl.style.display = 'inline-flex';
             } else {
+                if (refs.liveMainEl.textContent !== '') refs.liveMainEl.textContent = '';
+                if (refs.liveDeltaEl.textContent !== '') refs.liveDeltaEl.textContent = '';
+                refs.liveDeltaEl.style.display = 'none';
                 refs.liveEl.style.display = 'none';
             }
 
@@ -1229,8 +1349,10 @@
                 if (refs.badgeEl.textContent !== tab.badge) refs.badgeEl.textContent = tab.badge;
                 refs.badgeEl.style.background = isActive ? theme.accent : (theme.isDark ? '#2a2e39' : '#131722');
                 refs.badgeEl.style.color = '#ffffff';
+                refs.badgeEl.classList.toggle('has-other-active', Number(tab.otherActiveCount || 0) > 0);
                 refs.badgeEl.style.display = 'inline-block';
             } else {
+                refs.badgeEl.classList.remove('has-other-active');
                 refs.badgeEl.style.display = 'none';
             }
 

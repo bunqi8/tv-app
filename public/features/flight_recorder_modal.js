@@ -666,9 +666,10 @@
             if (first && first.mem) {
                 const startMB = first.mem.usedMB;
                 const durationHours = Math.max((last.t - first.t) / 3600000, 0.05);
-                const growthMB = finalMB - startMB;
+                const growthMB = Math.round((finalMB - startMB) * 10) / 10;
+                const growthStr = `${growthMB >= 0 ? '+' : ''}${growthMB}`;
                 const rateMBPerHour = Math.round((growthMB / durationHours) * 10) / 10;
-                evidence.push(`Memory Growth: Started at ${startMB} MB, climbed to ${finalMB} MB (+${growthMB} MB at ${rateMBPerHour} MB/hour).`);
+                evidence.push(`Memory Growth: Started at ${startMB} MB, climbed to ${finalMB} MB (${growthStr} MB at ${rateMBPerHour} MB/hour).`);
                 if (pct >= 88 || finalMB > 1800 || (pct >= 80 && rateMBPerHour > 150)) isOOM = true;
             } else if (pct >= 88 || finalMB > 1800) isOOM = true;
         }

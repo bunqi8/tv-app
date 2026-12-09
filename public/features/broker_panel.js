@@ -25,13 +25,27 @@
     function fmtNum(v, dec = 2) {
         const n = Number(v);
         if (!Number.isFinite(n)) return '—';
-        return n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+        const factor = Math.pow(10, dec);
+        const rounded = Math.round(n * factor) / factor;
+        const fixedStr = rounded.toFixed(dec);
+        const dotIdx = fixedStr.indexOf('.');
+        let minDec = 0;
+        if (dotIdx >= 0) {
+            minDec = fixedStr.slice(dotIdx + 1).replace(/0+$/, '').length;
+        }
+        return rounded.toLocaleString('en-US', { minimumFractionDigits: minDec, maximumFractionDigits: minDec });
     }
 
     function fmtSignedMoney(v, sym = '$') {
         const n = Number(v || 0);
+        if (!Number.isFinite(n)) return '—';
         const sign = n > 0.004 ? '+' : (n < -0.004 ? '−' : '');
-        return `${sign}${sym}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const absRounded = Math.round(Math.abs(n) * 100) / 100;
+        if (absRounded === 0) return `${sym}0`;
+        const fixedStr = absRounded.toFixed(2);
+        const dotIdx = fixedStr.indexOf('.');
+        const minDec = dotIdx >= 0 ? fixedStr.slice(dotIdx + 1).replace(/0+$/, '').length : 0;
+        return `${sign}${sym}${absRounded.toLocaleString('en-US', { minimumFractionDigits: minDec, maximumFractionDigits: minDec })}`;
     }
 
     function fmtTimeCell(raw) {
@@ -144,6 +158,7 @@
             this.mobileDetailsOpen = false;
             this.expandedMobileRows = new Set();
             this._selectInteractingUntil = 0;
+            this.tableRowLimits = new Map();
 
             this.injectStyles();
             this.bindLiveListeners();
@@ -315,6 +330,8 @@
                     flex-direction: column;
                     gap: 0px;
                     flex-shrink: 0;
+                    min-width: 58px;
+                    transition: min-width 0.18s ease;
                 }
                 .tv-bp-kpi-lbl {
                     font-size: 9.5px;
@@ -943,6 +960,14 @@
             if (this.activeBroker === brokerKey) {
                 this.activeBroker = null;
             }
+            const slot = this.slots.get(brokerKey);
+            if (slot && slot.querySelectorAll('tbody tr').length >= 25) {
+                slot.innerHTML = '';
+                slot._liveElMap = null;
+                this.structSigByBroker.delete(brokerKey);
+            }
+            this.tableRowLimits.delete(`${brokerKey}:positions`);
+            this.tableRowLimits.delete(`${brokerKey}:orders`);
             this._syncInspectQuoteLoop();
         }
 
@@ -1175,10 +1200,20 @@
             if (isActiveTarget) {
                 if (api && Array.isArray(api.positions)) pushPos(api.positions);
                 const ui = window.TradeUIInstance;
-                if (ui && typeof ui._getAccountOpenPositions === 'function') {
-                    try { pushPos(ui._getAccountOpenPositions()); } catch (_) {}
-                } else if (ui && Array.isArray(ui.positions)) {
-                    pushPos(ui.positions);
+                const uiBrokerKey = (window.TradingEngine && ui && typeof window.TradingEngine.getActiveBrokerKey === 'function')
+                    ? window.TradingEngine.getActiveBrokerKey(ui.currentSymbol)
+                    : 'mt5';
+                if (ui && uiBrokerKey === 'mt5') {
+                    if (typeof ui._getAccountOpenPositions === 'function') {
+                        try {
+                            const uiOpen = ui._getAccountOpenPositions();
+                            const apiEmpty = api && Array.isArray(api.positions) && api.positions.length === 0;
+                            const uiEmpty = !Array.isArray(ui.positions) || ui.positions.length === 0;
+                            pushPos((apiEmpty && uiEmpty) ? uiOpen.filter((p) => p && p.account_id) : uiOpen);
+                        } catch (_) {}
+                    } else if (Array.isArray(ui.positions)) {
+                        pushPos(ui.positions);
+                    }
                 }
             }
             const positions = Array.from(posMap.values());
@@ -1581,22 +1616,55 @@
                 activeAcc.connected !== false && activeAcc.is_connected !== false
             );
 
+            const accs = this.getMt5Accounts();
+            let totalPosAll = 0;
+            let totalOrdAll = 0;
+            let totalHistAll = 0;
+            let otherActiveAccCount = 0;
+            const activeAccId = activeAcc ? String(activeAcc.id) : '';
+            const activeSummaryParts = [];
+            for (const a of accs) {
+                if (!a) continue;
+                const aid = String(a.id || '');
+                const aPos = (aid === activeAccId)
+                    ? this.getMt5AccountMetrics(a).positions.length
+                    : (Array.isArray(a.positions) ? a.positions.length : 0);
+                const aOrd = (aid === activeAccId)
+                    ? this.getMt5AccountMetrics(a).orders.length
+                    : (Array.isArray(a.orders) ? a.orders.length : 0);
+                const cachedHist = this.historyCache.get(aid);
+                const aHist = (cachedHist && cachedHist.length) || (Array.isArray(a.history) ? a.history.length : 0);
+                totalPosAll += aPos;
+                totalOrdAll += aOrd;
+                totalHistAll += aHist;
+                if (aid !== activeAccId && (aPos > 0 || aOrd > 0)) {
+                    otherActiveAccCount++;
+                    const aLbl = (a.nickname || `MT5 #${a.login || aid}`).slice(0, 14);
+                    activeSummaryParts.push(`${aLbl}: ${aPos}P/${aOrd}O`);
+                }
+            }
+
+            const mt5BadgeText = (totalPosAll > 0 && totalOrdAll > 0)
+                ? `${totalPosAll}P·${totalOrdAll}O`
+                : (totalPosAll > 0 ? String(totalPosAll) : (totalOrdAll > 0 ? `${totalOrdAll}O` : ''));
+            const mt5HasAnyData = Boolean(mt5Online || totalPosAll > 0 || totalOrdAll > 0 || totalHistAll > 0);
+            const mt5Visible = Boolean(mt5HasAnyData || (dock.isOpen && dock.activeTabId === 'mt5'));
+
             if (mt5Online) {
                 const m = this.getMt5AccountMetrics(activeAcc);
                 const useDisp = accDisp && accDisp.activeBrokerKey === 'mt5' && accDisp.balanceText;
-                const eqText = useDisp ? accDisp.balanceText : `${m.currencySym}${fmtNum(m.equity)}`;
+                const rawEqStr = useDisp ? accDisp.balanceText : `${m.currencySym}${fmtNum(m.equity)}`;
+                const eqText = rawEqStr.replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
                 const pnlVal = useDisp ? accDisp.openPnl : m.unrealizedPnl;
                 const pnlText = (Math.abs(pnlVal) >= 0.005) ? ` (${fmtSignedMoney(pnlVal, m.currencySym)})` : '';
                 const accName = (useDisp && accDisp.accBadgeLabel) ? accDisp.accBadgeLabel : (activeAcc.nickname || `MT5 #${activeAcc.login || activeAcc.id}`).slice(0, 14);
                 const liveCol = Math.abs(pnlVal) >= 0.005
                     ? (pnlVal >= 0 ? '#089981' : '#f23645')
                     : theme.text;
-                const cnt = m.positions.length + m.orders.length;
                 const inspTag = (this.inspectedMt5AccountId && String(this.inspectedMt5AccountId) !== String(activeAcc.id)) ? 'Inspecting' : '';
                 const flt = (window.TVFleetMirror && typeof window.TVFleetMirror.getDiscoveryState === 'function')
                     ? window.TVFleetMirror.getDiscoveryState()
                     : null;
-                const accs = this.getMt5Accounts();
                 const fltPending = (flt && flt.counts && flt.counts.pending) || 0;
                 const diffCnt = (flt && flt.counts && flt.counts.diff) || 0;
                 const algoOff = Boolean(activeAcc.connected !== false && activeAcc.is_connected !== false && activeAcc.trade_allowed === false);
@@ -1616,43 +1684,50 @@
                     history: m.history
                 });
                 const quickJumps = [
-                    { id: 'positions', label: 'Positions', count: m.positions.length, showWhenNonZero: true },
-                    { id: 'orders', label: 'Orders', count: m.orders.length, showWhenNonZero: true },
+                    { id: 'positions', label: 'Positions', count: totalPosAll, showWhenNonZero: true },
+                    { id: 'orders', label: 'Orders', count: totalOrdAll, showWhenNonZero: true },
                     { id: 'fleet', label: 'Fleet', count: fltPending, diffCount: diffCnt, alwaysVisible: true },
                     { id: 'all_accounts', label: 'All Accounts', count: accs.length },
                     ...(propEval ? [{ id: 'prop_rules', label: 'Rules Audit', count: null, alertLevel: propEval.overall }] : []),
                     { id: 'history', label: 'History', count: m.history.length },
                     { id: 'activity', label: 'Activity', count: null }
                 ];
+                const fleetHint = otherActiveAccCount > 0 ? ` · Other MT5 active (${activeSummaryParts.join(', ')})` : '';
 
                 dock.updateTabLiveText('mt5', {
                     liveText: balOnlyText,
                     openLiveText: balOnlyText,
                     closedLiveText: balOnlyText,
                     liveColor: liveCol,
-                    liveTitle: `Active MT5 Account: ${accName} · Equity ${eqText}${pnlText}${algoOff ? ' | ⚠ Algo Trading OFF in MT5 — open MT5 tab to enable' : ''}`,
-                    badge: cnt > 0 ? String(cnt) : '',
+                    liveTitle: `MT5: ${accName} · Equity ${eqText}${pnlText}${fleetHint}${algoOff ? ' | ⚠ Algo OFF' : ''}`,
+                    badge: mt5BadgeText,
+                    otherActiveCount: otherActiveAccCount,
                     subBadge: subBadgeText,
                     algoOff,
                     connected: true,
+                    visible: mt5Visible,
                     quickJumps
                 });
             } else {
                 dock.updateTabLiveText('mt5', {
-                    liveText: 'Offline',
+                    liveText: mt5HasAnyData ? 'Offline' : '',
                     openLiveText: 'Offline',
-                    closedLiveText: 'Offline',
+                    closedLiveText: mt5HasAnyData ? 'Offline' : '',
                     liveColor: theme.muted,
                     liveTitle: activeAcc ? 'MT5 Offline — click to inspect or reconnect' : 'No MT5 account added — click to connect',
-                    badge: '',
+                    badge: mt5BadgeText,
+                    otherActiveCount: otherActiveAccCount,
                     subBadge: '',
                     algoOff: false,
                     connected: false,
+                    visible: mt5Visible,
                     quickJumps: []
                 });
             }
 
             const fyersSnap = this.getBrokerSnapshot('fyers');
+            const fyersHasData = Boolean(fyersSnap.positions.length > 0 || fyersSnap.orders.length > 0 || fyersSnap.history.length > 0);
+            const fyersVisible = Boolean((fyersSnap.connected && fyersSnap.targetAccount) || fyersHasData || (dock.isOpen && dock.activeTabId === 'fyers'));
             if (fyersSnap.connected && fyersSnap.targetAccount) {
                 const fName = String(fyersSnap.targetAccount.fy_id || fyersSnap.targetAccount.name || 'Online').slice(0, 14);
                 const fCnt = fyersSnap.positions.length + fyersSnap.orders.length;
@@ -1670,18 +1745,22 @@
                     liveColor: '#089981',
                     liveTitle: `Fyers Online · ${fName}`,
                     badge: fCnt > 0 ? String(fCnt) : '',
+                    otherActiveCount: 0,
                     connected: true,
+                    visible: fyersVisible,
                     quickJumps: fQuickJumps
                 });
             } else {
                 dock.updateTabLiveText('fyers', {
-                    liveText: 'Offline',
+                    liveText: fyersHasData ? 'Offline' : '',
                     openLiveText: 'Offline',
-                    closedLiveText: 'Offline',
+                    closedLiveText: fyersHasData ? 'Offline' : '',
                     liveColor: theme.muted,
                     liveTitle: fyersSnap.accounts.length > 0 ? 'Fyers Offline / Token Expired — click to refresh' : 'No Fyers account added — click to connect',
                     badge: '',
+                    otherActiveCount: 0,
                     connected: false,
+                    visible: fyersVisible,
                     quickJumps: []
                 });
             }
@@ -1691,13 +1770,13 @@
             const paperPnl = Number(paperSnap.unrealizedPnl || 0);
             const pSym = paperSnap.currencySym || '$';
             const paperEqNum = Number(paperSnap.equity || 0);
-            const paperEqStr = Math.abs(paperEqNum - Math.round(paperEqNum)) < 0.005
-                ? `${pSym}${Math.round(paperEqNum).toLocaleString('en-US')}`
-                : `${pSym}${fmtNum(paperEqNum)}`;
+            const paperEqStr = `${pSym}${fmtNum(paperEqNum)}`;
             const paperPnlTxt = Math.abs(paperPnl) >= 0.005 ? ` (${fmtSignedMoney(paperPnl, pSym)})` : '';
             const paperEqTxt = `${paperEqStr}${paperPnlTxt}`;
             const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode());
+            const paperHistTotal = Number(paperSnap.totalHistoryCount || paperSnap.history.length || 0);
             const showPaperLive = Boolean(isTabPaper || dock.activeTabId === 'paper' || paperCnt > 0);
+            const paperVisible = Boolean(isTabPaper || paperCnt > 0 || paperHistTotal > 0 || paperSnap.accounts.length > 1 || (dock.isOpen && dock.activeTabId === 'paper'));
             if (typeof dock.setBrokerTabOrderForPaper === 'function') {
                 dock.setBrokerTabOrderForPaper(isTabPaper);
             }
@@ -1716,7 +1795,9 @@
                 liveColor: Math.abs(paperPnl) >= 0.005 ? (paperPnl >= 0 ? '#089981' : '#f23645') : (isTabPaper ? '#8b5cf6' : theme.text),
                 liveTitle: `Paper (${paperSnap.targetAccount?.name || 'Sim'}) · Equity ${paperEqTxt}`,
                 badge: paperCnt > 0 ? String(paperCnt) : '',
-                connected: paperSnap.accounts.length > 0,
+                otherActiveCount: 0,
+                connected: paperVisible,
+                visible: paperVisible,
                 quickJumps: paperQuickJumps
             });
 
@@ -2004,9 +2085,12 @@
                 ? Array.from((this.exitSelectedTickers.get(this.confirmActionKey) || [])).sort().join(',')
                 : '';
             const revSig = this.reverseDockDraft ? `${this.reverseDockDraft.key}:${this.reverseDockDraft.step}:${this.reverseDockDraft.revMode}:${this.reverseDockDraft.sending}:${this.reverseDockDraft.err}` : '';
+            const rowLim = (activeSub === 'positions' || activeSub === 'orders')
+                ? (this.tableRowLimits.get(`${brokerKey}:${activeSub}`) || 60)
+                : 0;
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
-                activeSub, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
+                activeSub, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
                 algoStateVal, this.confirmActionKey || '', revSig, exitSelSig, Array.from(this.exitingAccountKeys).sort().join(','), editSig, isMobDenseSig, this.getTheme().isDark
             ].join('|');
         }
@@ -3010,13 +3094,15 @@
                     ? window.TVFleetMirror.getDiscoveryState()
                     : null;
                 const densePos = this.isMobDenseRows(brokerKey, positions.length);
+                const posLimit = this.tableRowLimits.get(`${brokerKey}:positions`) || 60;
+                const shownPositions = positions.length > posLimit ? positions.slice(0, posLimit) : positions;
                 return `
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-pos${densePos ? ' tv-bp-mob-dense' : ''}">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Side</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Entry</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Live Price</th><th style="${thStyle}">Unrealized PnL</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
                         </tr></thead>
                         <tbody>
-                            ${positions.map((p) => {
+                            ${shownPositions.map((p) => {
                                 const isBuy = String(p.type || 'BUY').toUpperCase() === 'BUY';
                                 const accId = p.account_id ? String(p.account_id) : targetId;
                                 const est = brokerKey === 'mt5' ? this.estimateMt5PosLivePnl(p, accId) : { pnl: Number(p.profit || 0), livePx: Number(p.current_price || p.open_price || 0) };
@@ -3106,6 +3192,13 @@
                                     </tr>
                                 `;
                             }).join('')}
+                            ${positions.length > shownPositions.length ? `
+                                <tr><td colspan="10" style="text-align:center;padding:8px 12px;color:${theme.muted};font-size:11px;border-bottom:1px solid ${theme.border};">
+                                    Showing ${shownPositions.length} of ${positions.length} positions ·
+                                    <button type="button" class="tv-bp-btn tv-bp-show-more-rows" data-sub="positions" style="margin-left:6px;height:22px;padding:0 8px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">+60 More</button>
+                                    <button type="button" class="tv-bp-btn tv-bp-show-all-rows" data-sub="positions" style="margin-left:4px;height:22px;padding:0 8px;background:transparent;color:${theme.accent};border-color:${theme.border};">Show All (${positions.length})</button>
+                                </td></tr>
+                            ` : ''}
                         </tbody>
                     </table>
                 `;
@@ -3128,13 +3221,15 @@
                     ? window.TVFleetMirror.getDiscoveryState()
                     : null;
                 const denseOrd = this.isMobDenseRows(brokerKey, orders.length);
+                const ordLimit = this.tableRowLimits.get(`${brokerKey}:orders`) || 60;
+                const shownOrders = orders.length > ordLimit ? orders.slice(0, ordLimit) : orders;
                 return `
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-ord${denseOrd ? ' tv-bp-mob-dense' : ''}">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Type</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Price</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Status</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
                         </tr></thead>
                         <tbody>
-                            ${orders.map((o) => {
+                            ${shownOrders.map((o) => {
                                 const tid = o.ticket || o.id;
                                 const ordType = String(o.type || o.orderType || 'PENDING').toUpperCase();
                                 const isBuy = ordType.includes('BUY');
@@ -3217,6 +3312,13 @@
                                     </tr>
                                 `;
                             }).join('')}
+                            ${orders.length > shownOrders.length ? `
+                                <tr><td colspan="9" style="text-align:center;padding:8px 12px;color:${theme.muted};font-size:11px;border-bottom:1px solid ${theme.border};">
+                                    Showing ${shownOrders.length} of ${orders.length} orders ·
+                                    <button type="button" class="tv-bp-btn tv-bp-show-more-rows" data-sub="orders" style="margin-left:6px;height:22px;padding:0 8px;background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">+60 More</button>
+                                    <button type="button" class="tv-bp-btn tv-bp-show-all-rows" data-sub="orders" style="margin-left:4px;height:22px;padding:0 8px;background:transparent;color:${theme.accent};border-color:${theme.border};">Show All (${orders.length})</button>
+                                </td></tr>
+                            ` : ''}
                         </tbody>
                     </table>
                 `;
@@ -4404,6 +4506,23 @@
                 else openFrame();
             };
 
+            slot.querySelectorAll('.tv-bp-show-more-rows').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const sub = btn.getAttribute('data-sub') || 'positions';
+                    const k = `${brokerKey}:${sub}`;
+                    this.tableRowLimits.set(k, (this.tableRowLimits.get(k) || 60) + 60);
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
+            slot.querySelectorAll('.tv-bp-show-all-rows').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const sub = btn.getAttribute('data-sub') || 'positions';
+                    this.tableRowLimits.set(`${brokerKey}:${sub}`, Number.MAX_SAFE_INTEGER);
+                    this.renderOrPatch(brokerKey, true);
+                };
+            });
             // Inline confirmation arm / cancel / ticker selection / execute (zero browser popups!)
             slot.querySelectorAll('.tv-bp-confirm-arm, .tv-bp-exit-arm').forEach((btn) => {
                 btn.onclick = (e) => {
