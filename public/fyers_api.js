@@ -472,10 +472,10 @@ class FyersEngine {
     getUrlAccountKey(account = null) {
         const acc = account || this.getActiveAccount();
         if (!acc) return null;
-        const fy = String(acc.fyId || acc.fy_id || '').trim();
+        const fy = String(acc.fyId || acc.fy_id || (acc.profile && (acc.profile.fy_id || acc.profile.fyId)) || '').trim();
         if (!fy) return String(acc.id || '');
         const accs = this.getAccounts();
-        const sameFyCount = accs.filter(a => a && String(a.fyId || a.fy_id || '').trim().toUpperCase() === fy.toUpperCase()).length;
+        const sameFyCount = accs.filter(a => a && String(a.fyId || a.fy_id || (a.profile && (a.profile.fy_id || a.profile.fyId)) || '').trim().toUpperCase() === fy.toUpperCase()).length;
         return sameFyCount > 1 ? String(acc.id || fy) : fy;
     }
 

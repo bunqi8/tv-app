@@ -533,6 +533,9 @@
             if (!d.entry && !d.isExecutionFill && (d.isPrePaired || hasDistinctPairedPrices || hasDistinctPairedTimes)) {
                 const openT = Number(d.openTime || d.time || 0);
                 const closeT = Number(d.closeTime || d.time || 0);
+                const commVal = Number(d.commission || 0);
+                const netVal = Number(d.profit || 0);
+                const grossVal = d.gross_profit != null ? Number(d.gross_profit) : netVal;
                 prePairedRows.push({
                     kind: 'trade',
                     ticket: d.ticket || d.deal || '',
@@ -545,10 +548,11 @@
                     isScaledIn: false,
                     open_price: Number(d.open_price || 0),
                     close_price: Number(d.close_price || d.price || 0),
-                    gross_profit: Number(d.profit || 0),
+                    gross_profit: grossVal,
                     swap: Number(d.swap || 0),
-                    commission: Number(d.commission || 0),
-                    profit: Number(d.profit || 0),
+                    commission: commVal,
+                    profit: netVal,
+                    chargesBreakdown: d.chargesBreakdown || null,
                     openTime: openT,
                     closeTime: closeT,
                     time: closeT,

@@ -939,9 +939,9 @@
                             <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>
                         </div>
                         <div style="display:flex;flex-direction:column;gap:7px;">
-                            <button type="button" id="tv-rr-revert" style="padding:8px 10px;border-radius:7px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:#f59e0b;font-weight:800;font-size:12px;cursor:pointer;text-align:left;">Revert / Close Trades After Target Date</button>
-                            <button type="button" id="tv-rr-wipe" style="padding:8px 10px;border-radius:7px;border:1px solid #f23645;background:rgba(242,54,69,0.12);color:#f23645;font-weight:800;font-size:12px;cursor:pointer;text-align:left;">Clean Wipe Entire Replay Sub-Ledger</button>
-                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:7px;border:1px solid ${border};background:transparent;color:${fg};font-weight:700;font-size:12px;cursor:pointer;">Cancel Jump</button>
+                            <button type="button" id="tv-rr-revert" style="padding:8px 10px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Revert / Close Trades After Target Date</button>
+                            <button type="button" id="tv-rr-wipe" style="padding:8px 10px;border-radius:6px;border:1px solid #f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Clean Wipe Entire Replay Sub-Ledger</button>
+                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-weight:600;font-size:12px;cursor:pointer;transition:background-color 60ms ease,transform 60ms ease;">Cancel Jump</button>
                         </div>
                     </div>
                 `;
@@ -1222,6 +1222,32 @@
             return { bars: out, nextSubIdx: idx, finishedParent: idx >= N };
         }
 
+        _clipParentSpanSec(parentBar, nextParentBar, defaultSpanSec) {
+            const t0 = Number(parentBar && parentBar.time || 0);
+            if (!(t0 > 0)) return Math.max(1, defaultSpanSec);
+            let spanSec = Math.max(1, defaultSpanSec);
+            if (nextParentBar && Number(nextParentBar.time) > t0) {
+                const gapSec = Math.floor((Number(nextParentBar.time) - t0) / 1000);
+                if (gapSec > 0 && gapSec < spanSec) spanSec = gapSec;
+            }
+            const symU = String(this.symbol || '').toUpperCase();
+            const isIndianEq = symU.startsWith('NSE:') || symU.startsWith('BSE:') || symU.startsWith('NFO:') || symU.startsWith('BFO:') || symU.startsWith('CDS:') || symU.includes('NIFTY') || symU.includes('SENSEX') || symU.includes('BANKEX');
+            const isMcx = symU.startsWith('MCX:');
+            if ((isIndianEq || isMcx) && spanSec >= 900) {
+                const istSecOfDay = ((Math.floor((t0 + 19800000) / 1000)) % 86400 + 86400) % 86400;
+                const openSec = isMcx ? (9 * 3600) : (9 * 3600 + 15 * 60);
+                const closeSec = isMcx ? (23 * 3600 + 30 * 60) : (15 * 3600 + 30 * 60);
+                if (istSecOfDay >= openSec && istSecOfDay < closeSec) {
+                    const remOpenSec = Math.max(1, closeSec - istSecOfDay);
+                    if (remOpenSec < spanSec) spanSec = remOpenSec;
+                } else if (spanSec >= 86400) {
+                    // Daily bar anchored at midnight/09:15 covers at most one exchange session
+                    spanSec = closeSec - openSec;
+                }
+            }
+            return Math.max(1, spanSec);
+        }
+
         _drainRawSourceToQueue(targetBatch = 420) {
             if (!Array.isArray(this._rawForwardBars) || this._rawForwardCursorIdx >= this._rawForwardBars.length) return 0;
             const effTf = this._getEffectiveStepTf();
@@ -1250,13 +1276,15 @@
             while (this._rawForwardCursorIdx < this._rawForwardBars.length && added < targetBatch) {
                 const parent = this._rawForwardBars[this._rawForwardCursorIdx];
                 if (!parent) { this._rawForwardCursorIdx++; this._rawForwardSubIdx = 0; continue; }
+                const nextParent = this._rawForwardBars[this._rawForwardCursorIdx + 1] || null;
+                const activeSpanSec = this._clipParentSpanSec(parent, nextParent, srcSec);
                 const need = targetBatch - added;
-                const chunk = this._buildSubBarsForParent(parent, srcSec, effTf, targetSec, afterMs, this._rawForwardSubIdx || 0, need);
+                const chunk = this._buildSubBarsForParent(parent, activeSpanSec, effTf, targetSec, afterMs, this._rawForwardSubIdx || 0, need);
                 for (const sb of chunk.bars) {
                     this._queue.push(sb);
                     added++;
                 }
-                this._rawForwardLastSec = Math.max(this._rawForwardLastSec || 0, Math.floor((Number(parent.time) + srcSec * 1000) / 1000));
+                this._rawForwardLastSec = Math.max(this._rawForwardLastSec || 0, Math.floor((Number(parent.time) + activeSpanSec * 1000) / 1000));
                 if (chunk.finishedParent) {
                     this._rawForwardCursorIdx++;
                     this._rawForwardSubIdx = 0;
@@ -1321,19 +1349,19 @@
 
             this._prefetchPromise = (async () => {
                 try {
-                    const startSec = Math.max(this.cutoffSec, this._rawForwardLastSec || 0, this._queueFetchedToSec || this.cutoffSec);
                     const nowSec = Math.floor(Date.now() / 1000) + 300;
-                    if (startSec >= nowSec) return;
-
+                    let startSec = Math.max(this.cutoffSec, this._rawForwardLastSec || 0, this._queueFetchedToSec || this.cutoffSec);
                     const clean = cleanSymName(this.symbol);
-                    const rawBars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
-                    if (Array.isArray(rawBars) && rawBars.length > 0) {
+                    const chartStep = resolutionToSec(this.chartRes);
+                    // Skip cleanly across multi-day market-closed / weekend / holiday windows without overshooting the next trading open
+                    for (let hop = 0; hop < 10 && startSec < nowSec; hop++) {
+                        const rawBars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
                         const srcRes = this.sourceRes || this.chartRes;
                         const srcSpanMs = Math.max(1000, resolutionToSec(srcRes) * 1000);
                         const overlapStartMs = startSec * 1000;
-                        const relevant = rawBars
-                            .filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs)
-                            .sort((a, b) => Number(a.time) - Number(b.time));
+                        const relevant = Array.isArray(rawBars)
+                            ? rawBars.filter(b => b && (Number(b.time) + srcSpanMs) > overlapStartMs).sort((a, b) => Number(a.time) - Number(b.time))
+                            : [];
                         if (relevant.length > 0) {
                             this._rawForwardBars = relevant;
                             this._rawForwardSourceRes = srcRes;
@@ -1344,10 +1372,12 @@
                             this._rawForwardLastSec = Math.floor((lastRawMs + srcSpanMs) / 1000);
                             this._queueFetchedToSec = Math.max(startSec + 1, this._rawForwardLastSec);
                             this._drainRawSourceToQueue(420);
+                            if (this._queue.length > 0) break;
+                            startSec = Math.max(startSec + 60, this._queueFetchedToSec);
+                        } else {
+                            startSec = Math.min(nowSec, startSec + Math.max(86400, chartStep * 60));
+                            this._queueFetchedToSec = startSec;
                         }
-                    } else {
-                        const chartStep = resolutionToSec(this.chartRes);
-                        this._queueFetchedToSec = Math.min(nowSec, startSec + Math.max(86400 * 3, chartStep * 120));
                     }
                 } catch (err) {
                     console.warn('[TVBarReplay] prefetch error:', err);
@@ -1448,7 +1478,8 @@
                     const tfSec = Math.max(1, resolutionToSec(tf));
                     if (!isIndian && tfSec < 60) continue;
                     const winFrom = Math.max(0, fromSec - Math.round(tfSec));
-                    const winTo = Math.min(nowSec, fromSec + tfSec * 800);
+                    // Span at least 5 days ahead so 17.75h overnight closes & 3-day holiday/weekend gaps always catch the next session open
+                    const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 800));
                     const fetched = await Promise.race([
                         new Promise((resolve) => {
                             window.Datafeed.getBars(symInfo, tf, { from: winFrom, to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
@@ -1484,7 +1515,7 @@
                 const symInfo = (sub && sub.symbolInfo) || { name: this.symbol || clean, ticker: this.symbol || clean };
                 const tf = String(this.chartRes || '60');
                 const tfSec = Math.max(1, resolutionToSec(tf));
-                const winTo = Math.min(nowSec, fromSec + tfSec * 800);
+                const winTo = Math.min(nowSec, fromSec + Math.max(86400 * 5, tfSec * 800));
                 const fetched = await Promise.race([
                     new Promise((resolve) => {
                         window.Datafeed.getBars(symInfo, tf, { from: Math.max(0, fromSec - tfSec), to: winTo, countBack: 800, firstDataRequest: false, _tvReplayBypass: true },
@@ -1872,13 +1903,13 @@
                     <style>
                         #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:12px; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act) { background:${hoverBg}; }
-                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:#7c3aed; color:#ffffff; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:#2962ff; color:#ffffff; }
                         #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11px; white-space:nowrap; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.84); }
                     </style>
                     <div style="padding:4px 10px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
                         <span style="font-size:11px;font-weight:600;letter-spacing:0.4px;color:${muted};">PAPER REPLAY ACCOUNTS</span>
-                        <span style="font-size:10px;font-weight:600;color:#8b5cf6;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(symShort)}</span>
+                        <span style="font-size:10px;font-weight:600;color:#2962ff;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(symShort)}</span>
                     </div>
                     ${eligible.length === 0 ? `<div style="padding:8px 10px;font-size:12px;color:${muted};line-height:1.4;">No existing Paper account qualifies for <b>${escHtml(symShort)}</b> in Replay. Create one below.</div>` : ''}
                     ${eligible.map((acc) => {
@@ -1890,7 +1921,7 @@
                     }).join('')}
                     ${hiddenCount > 0 ? `<div style="padding:4px 10px 2px;font-size:10.5px;color:${muted};">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden by Replay / symbol criteria</div>` : ''}
                     <div style="height:1px;background:${border};margin:6px 4px;"></div>
-                    <button type="button" class="tv-rm-item" data-pact="new_paper" style="${rowCss}color:#8b5cf6;font-weight:600;"><span>+ New Paper Account</span><span class="tv-rm-sub">Replay</span></button>
+                    <button type="button" class="tv-rm-item" data-pact="new_paper" style="${rowCss}color:#2962ff;font-weight:600;"><span>+ New Paper Account</span><span class="tv-rm-sub">Replay</span></button>
                     ${isPaper ? `<button type="button" class="tv-rm-item" data-pact="exit_paper" style="${rowCss}color:#f23645;font-weight:600;"><span>Exit Paper Mode</span><span class="tv-rm-sub">Live</span></button>` : ''}
                 `;
             } else if (kind === 'interval') {
@@ -2021,22 +2052,36 @@
             m.id = 'tv-replay-date-modal';
             m.style.cssText = 'position:fixed;inset:0;z-index:100096;background:rgba(0,0,0,0.55);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
             m.onclick = (e) => { if (e.target === m) m.remove(); };
+            const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+            const activeBg = isDark ? '#363a45' : '#e0e3eb';
             m.innerHTML = `
-                <div style="width:390px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:15px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
+                <style>
+                    #tv-replay-date-modal * { box-sizing:border-box; }
+                    #tv-replay-date-modal .tv-rd-card { width:400px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:10px;padding:14px 16px;box-shadow:0 16px 40px rgba(0,0,0,0.36); }
+                    #tv-replay-date-modal .tv-rd-b { display:inline-flex;align-items:center;justify-content:center;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-family:inherit;cursor:pointer;transition:background-color 60ms ease,border-color 60ms ease,transform 60ms ease; }
+                    #tv-replay-date-modal .tv-rd-b:hover { background:${hoverBg}; }
+                    #tv-replay-date-modal .tv-rd-b:active { background:${activeBg};transform:scale(0.97); }
+                    #tv-replay-date-modal .tv-rd-pri { background:#2962ff;border-color:#2962ff;color:#fff;font-weight:700; }
+                    #tv-replay-date-modal .tv-rd-pri:hover { background:#1e53e5;border-color:#1e53e5; }
+                    #tv-replay-date-modal .tv-rd-ico { all:unset;box-sizing:border-box;width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:${muted};cursor:pointer;transition:background-color 60ms ease,color 60ms ease,transform 60ms ease; }
+                    #tv-replay-date-modal .tv-rd-ico:hover { background:${hoverBg};color:${fg}; }
+                    #tv-replay-date-modal .tv-rd-ico:active { transform:scale(0.94); }
+                </style>
+                <div class="tv-rd-card">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid ${border};">
-                        <span style="font-weight:800;font-size:13.5px;">Jump to Date (UTC)</span>
-                        <button type="button" id="tv-rd-x" style="background:none;border:none;color:${muted};font-size:15px;cursor:pointer;">✕</button>
+                        <span style="font-weight:700;font-size:13.5px;">Jump to Date (UTC)</span>
+                        <button type="button" id="tv-rd-x" class="tv-rd-ico" aria-label="Close"><svg width="14" height="14" viewBox="0 0 17 17" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg></button>
                     </div>
                     ${savedCursorHtml}
-                    <label style="display:block;font-size:10.5px;color:${muted};font-weight:700;margin-bottom:4px;">Date & Time (UTC)</label>
-                    <input id="tv-rd-input" type="datetime-local" value="${defIso}" min="1970-01-01T00:00" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:7px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12.5px;margin-bottom:10px;">
-                    <div style="font-size:10.5px;color:${muted};font-weight:700;margin-bottom:5px;">Quick Historical Presets</div>
+                    <label style="display:block;font-size:11px;color:${muted};font-weight:600;margin-bottom:4px;">Date &amp; Time (UTC)</label>
+                    <input id="tv-rd-input" type="datetime-local" value="${defIso}" min="1970-01-01T00:00" style="width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12.5px;margin-bottom:10px;">
+                    <div style="font-size:11px;color:${muted};font-weight:600;margin-bottom:5px;">Quick Historical Presets</div>
                     <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px;">
-                        ${presets.map(([lbl], idx) => `<button type="button" class="tv-rd-pre" data-idx="${idx}" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;">${lbl}</button>`).join('')}
+                        ${presets.map(([lbl], idx) => `<button type="button" class="tv-rd-pre tv-rd-b" data-idx="${idx}" style="height:26px;padding:0 9px;background:${cardBg};font-size:11px;font-weight:600;">${lbl}</button>`).join('')}
                     </div>
                     <div style="display:flex;justify-content:flex-end;gap:8px;">
-                        <button type="button" id="tv-rd-cancel" style="padding:7px 12px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-size:12px;font-weight:700;cursor:pointer;">Cancel</button>
-                        <button type="button" id="tv-rd-go" style="padding:7px 14px;border-radius:6px;border:none;background:#2962ff;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">Start Replay</button>
+                        <button type="button" id="tv-rd-cancel" class="tv-rd-b" style="height:32px;padding:0 12px;font-size:12px;font-weight:600;">Cancel</button>
+                        <button type="button" id="tv-rd-go" class="tv-rd-b tv-rd-pri" style="height:32px;padding:0 14px;font-size:12px;">Start Replay</button>
                     </div>
                 </div>
             `;

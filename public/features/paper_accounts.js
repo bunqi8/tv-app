@@ -375,6 +375,7 @@
             initialBalance: 100000,
             leverage: 100,
             commissionPerLot: 0,
+            feeMode: 'custom_lot', // 'custom_lot' | 'fyers_standard' | 'fyers_prime'
             spreadPips: 0,
             replayPermission: 'forward_only', // 'forward_only' | 'replay_dedicated' | 'both_isolated'
             tickerMode: 'all', // 'all' | 'whitelist'
@@ -925,6 +926,7 @@
             else defLeverage = defCurrency === 'INR' ? 5 : 100;
         }
         const defPerm = opts.defaultReplayPermission || (isReplay ? 'replay_dedicated' : 'forward_only');
+        const defFeeMode = opts.defaultFeeMode || ((curFeed.brokerKey === 'fyers' || defCurrency === 'INR') ? 'fyers_standard' : 'custom_lot');
         return {
             symbol: symClean,
             rawSymbol: rawSym,
@@ -934,6 +936,7 @@
             rawRes,
             currency: defCurrency,
             leverage: defLeverage,
+            feeMode: defFeeMode,
             isReplay,
             replayPermission: defPerm,
             cutoffSec: (isReplay && rb && Number(rb.cutoffSec) > 0) ? Number(rb.cutoffSec) : 0
@@ -972,7 +975,7 @@
         let available = false;
         if (brokerKey === 'fyers') {
             const fAcc = window.FyersAPI && typeof window.FyersAPI.getActiveAccount === 'function' ? window.FyersAPI.getActiveAccount() : null;
-            server = String((fAcc && (fAcc.broker_server || fAcc.id || fAcc.name)) || (prefix || 'FYERS')).trim();
+            server = String((fAcc && (fAcc.broker_server || fAcc.fyId || fAcc.fy_id || (fAcc.profile && (fAcc.profile.fy_id || fAcc.profile.fyId)) || fAcc.nickname || fAcc.name || (!String(fAcc.id || '').startsWith('acc_') ? fAcc.id : ''))) || (prefix || 'FYERS')).trim();
             available = Boolean(window.FyersAPI && (window.FyersAPI.isConnected || fAcc));
         } else {
             const m = window.MT5API;
@@ -1478,10 +1481,92 @@
         }
     };
 
+    engine._computeFyersTradeCharges = function ({ symbol = '', rawSymbol = '', qty = 1, openPrice = 0, closePrice = 0, side = 'BUY', plan = 'standard', ts = Date.now(), isExit = false } = {}) {
+        const symForCalc = String(rawSymbol || symbol || '').trim();
+        const prefSym = symForCalc.includes(':') ? symForCalc : (window.TradingEngine?.getMarketType?.(symForCalc) === 'indian' ? `NSE:${symForCalc}` : symForCalc);
+        const turnOpen = Math.max(0, Number(qty || 0) * Number(openPrice || 0));
+        const turnClose = Math.max(0, Number(qty || 0) * Number(closePrice || 0));
+        const isBuyEntry = String(side || 'BUY').toUpperCase() !== 'SELL';
+        const buyTurnover = isExit ? (isBuyEntry ? turnOpen : turnClose) : (isBuyEntry ? turnOpen : 0);
+        const sellTurnover = isExit ? (isBuyEntry ? turnClose : turnOpen) : (isBuyEntry ? 0 : turnOpen);
+        const buyOrderCount = isExit ? 1 : (isBuyEntry ? 1 : 0);
+        const sellOrderCount = isExit ? 1 : (isBuyEntry ? 0 : 1);
+        const tradeDate = new Date(Number(ts || Date.now()) + 19800000).toISOString().slice(0, 10);
+        if (window.FyersAPI && typeof window.FyersAPI.calculateBrokerage === 'function') {
+            return window.FyersAPI.calculateBrokerage({
+                symbol: prefSym,
+                productType: 'INTRADAY',
+                buyTurnover,
+                sellTurnover,
+                buyOrderCount,
+                sellOrderCount,
+                plan: plan === 'prime' ? 'prime' : 'standard',
+                contractNote: true,
+                tradeDate
+            });
+        }
+        if (typeof window.TVLazyLoadFeature === 'function') {
+            try { window.TVLazyLoadFeature('features/fyers_account_stream.js'); } catch (_) {}
+        }
+        // Lightweight synchronous fallback matching Fyers official rates when FyersAccountStream hasn't mounted yet
+        const symU = prefSym.toUpperCase();
+        const bare = symU.includes(':') ? symU.split(':').pop() : symU;
+        const exch = symU.startsWith('MCX:') ? 'MCX' : (symU.startsWith('BSE:') ? 'BSE' : 'NSE');
+        const isOpt = /(CE|PE)$/.test(bare);
+        const isFut = /FUT$/.test(bare);
+        const r2 = (n) => Math.round(((Number(n) || 0) + 1e-12) * 100) / 100;
+        const cap = plan === 'prime' ? 15 : 20;
+        const pct = (isOpt || isFut) ? (isOpt ? 100 : 0.0003) : 0.0003;
+        const bBrok = (buyTurnover > 0 && buyOrderCount > 0) ? Math.min(cap * buyOrderCount, buyTurnover * pct) : 0;
+        const sBrok = (sellTurnover > 0 && sellOrderCount > 0) ? Math.min(cap * sellOrderCount, sellTurnover * pct) : 0;
+        const brokerage = r2(bBrok + sBrok);
+        const exchRate = exch === 'MCX' ? (isOpt ? 0.000918 : 0.000039) : (isOpt ? 0.0004403 : (isFut ? 0.0000223 : 0.0000307));
+        const transaction = r2((buyTurnover + sellTurnover) * exchRate);
+        const sttRate = isOpt ? (exch === 'MCX' ? 0.0005 : 0.0015) : (isFut ? (exch === 'MCX' ? 0.0001 : 0.0002) : 0.00025);
+        const stt = Math.round(sellTurnover * sttRate);
+        const stampRate = (isOpt || exch === 'MCX') ? (isOpt ? 0.00003 : 0.00002) : (isFut ? 0.00002 : 0.00003);
+        const stamp = r2(buyTurnover * stampRate);
+        const sebi = r2((buyTurnover + sellTurnover) * 0.000001);
+        const ipft = 0;
+        const gst = r2(0.18 * (brokerage + transaction + sebi + ipft));
+        const total = r2(brokerage + transaction + stt + stamp + sebi + ipft + gst);
+        return {
+            profileKey: `${exch}_${isOpt ? 'OPT' : (isFut ? 'FUT' : 'EQ')}`,
+            exchange: exch,
+            plan: plan === 'prime' ? 'prime' : 'standard',
+            turnover: r2(buyTurnover + sellTurnover),
+            buyTurnover: r2(buyTurnover),
+            sellTurnover: r2(sellTurnover),
+            brokerage, transaction, stt, stamp, sebi, ipft, gst, total
+        };
+    };
+
     engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe }) {
+        const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
         const feedCtx = this.getUnderlyingFeedContext(symbol);
-        const comm = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
+        const feeMode = String((acc && acc.feeMode) || 'custom_lot');
+        const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+        let entryCharges = null;
+        let comm = 0;
+        let posCommission = 0;
+        if (usesFyersFees) {
+            entryCharges = this._computeFyersTradeCharges({
+                symbol,
+                rawSymbol: feedCtx.rawSymbol || symbol,
+                qty: Number(lots || 0) * Number(spec.contractSize || 1),
+                openPrice: Number(price || 0),
+                side: type,
+                plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
+                ts,
+                isExit: false
+            });
+            comm = Number(entryCharges?.total || 0);
+            posCommission = comm > 0 ? -comm : 0;
+        } else {
+            comm = Math.round(Number(lots || 0) * Number(spec.commissionPerLot || 0) * 100) / 100;
+            posCommission = comm;
+        }
         if (comm > 0) {
             hot.balance = Math.round((Number(hot.balance) - comm) * 100) / 100;
         }
@@ -1495,15 +1580,19 @@
             account_id: accountId,
             scope,
             symbol: cleanSym(symbol),
+            rawSymbol: feedCtx.rawSymbol || symbol,
             type: String(type || 'BUY').toUpperCase(),
             lots: Number(lots),
+            contractSize: Number(spec.contractSize || 1),
             open_price: Number(price),
             current_price: Number(price),
             sl: Number(sl || 0),
             tp: Number(tp || 0),
             profit: 0,
             pips: 0,
-            commission: comm,
+            commission: posCommission,
+            entryCharges,
+            feeMode,
             margin: this._computeMargin(symbol, lots, price, spec),
             feedBroker: feedCtx.brokerKey,
             feedServer: feedCtx.server,
@@ -1515,14 +1604,52 @@
         };
         hot.positions = hot.positions || [];
         hot.positions.unshift(pos);
+        if (usesFyersFees && comm > 0) {
+            dbStore.addLedger({
+                accountId,
+                scope,
+                ts,
+                time: iso,
+                kind: 'trade_charges',
+                amount: -comm,
+                balanceAfter: hot.balance,
+                note: `Entry Charges ${pos.type} ${pos.lots} ${pos.symbol} #${pos.ticket} (Brok + Taxes)`
+            }).catch(() => {});
+        }
         return pos;
     };
 
     engine._finalizeClose = function (accountId, scope, hot, pos, exitPrice, reason, ts, iso) {
         if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
         if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
-        const pnl = Number(pos.profit || 0);
-        hot.balance = Math.round((Number(hot.balance || 0) + pnl) * 100) / 100;
+        const acc = this.getAccountById(accountId);
+        const grossPnl = Number(pos.profit || 0);
+        const feeMode = String(pos.feeMode || (acc && acc.feeMode) || 'custom_lot');
+        const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+        let totalCharges = null;
+        let rowCommission = pos.commission || 0;
+        let rowProfit = grossPnl;
+        let exitComm = 0;
+        if (usesFyersFees) {
+            const spec = this.getSymbolSpec(pos.symbol, accountId);
+            totalCharges = this._computeFyersTradeCharges({
+                symbol: pos.symbol,
+                rawSymbol: pos.rawSymbol || pos.symbol,
+                qty: Number(pos.lots || 0) * Number(pos.contractSize || spec.contractSize || 1),
+                openPrice: Number(pos.open_price || 0),
+                closePrice: Number(exitPrice || 0),
+                side: pos.type,
+                plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
+                ts,
+                isExit: true
+            });
+            const rtTotal = Number(totalCharges?.total || 0);
+            const entryPaid = Number(pos.entryCharges?.total || Math.abs(Math.min(0, Number(pos.commission || 0))) || 0);
+            exitComm = Math.round((rtTotal - entryPaid) * 100) / 100;
+            rowCommission = rtTotal > 0 ? -rtTotal : 0;
+            rowProfit = Math.round((grossPnl - rtTotal) * 100) / 100;
+        }
+        hot.balance = Math.round((Number(hot.balance || 0) + grossPnl - exitComm) * 100) / 100;
         const row = {
             accountId,
             scope,
@@ -1536,8 +1663,10 @@
             open_ts: pos.open_ts || Date.parse(pos.open_time) || ts,
             close_time: iso,
             close_ts: ts,
-            profit: pnl,
-            commission: pos.commission || 0,
+            gross_profit: grossPnl,
+            profit: rowProfit,
+            commission: rowCommission,
+            chargesBreakdown: totalCharges,
             pips: pos.pips || 0,
             reason: reason || 'Closed',
             comment: pos.comment || ''
@@ -1549,16 +1678,40 @@
         dbStore.addHistory(row).then(() => {
             dbStore.computeStats(accountId, scope).then(st => this._statsCache.set(hot.scopeKey, st));
         }).catch(() => {});
-        dbStore.addLedger({
-            accountId,
-            scope,
-            ts,
-            time: iso,
-            kind: 'trade_pnl',
-            amount: pnl,
-            balanceAfter: hot.balance,
-            note: `${row.type} ${row.lots} ${row.symbol} #${row.ticket} (${reason})`
-        }).catch(() => {});
+        if (usesFyersFees && Math.abs(exitComm) >= 0.005) {
+            const balBeforeExitFee = Math.round((hot.balance + exitComm) * 100) / 100;
+            dbStore.addLedger({
+                accountId,
+                scope,
+                ts,
+                time: iso,
+                kind: 'trade_pnl',
+                amount: grossPnl,
+                balanceAfter: balBeforeExitFee,
+                note: `${row.type} ${row.lots} ${row.symbol} #${row.ticket} (${reason})`
+            }).catch(() => {});
+            dbStore.addLedger({
+                accountId,
+                scope,
+                ts: ts + 1,
+                time: iso,
+                kind: 'trade_charges',
+                amount: -exitComm,
+                balanceAfter: hot.balance,
+                note: `Exit Charges ${row.type} ${row.lots} ${row.symbol} #${row.ticket} (Brok + STT/CTT + GST)`
+            }).catch(() => {});
+        } else {
+            dbStore.addLedger({
+                accountId,
+                scope,
+                ts,
+                time: iso,
+                kind: 'trade_pnl',
+                amount: grossPnl,
+                balanceAfter: hot.balance,
+                note: `${row.type} ${row.lots} ${row.symbol} #${row.ticket} (${reason})`
+            }).catch(() => {});
+        }
     };
 
     engine.placeOrder = function (params = {}) {
@@ -2027,6 +2180,7 @@
             initialBalance: Math.max(10, Number(opts.initialBalance || 100000)),
             leverage: Math.max(1, Number(opts.leverage || chartCtx.leverage || 100)),
             commissionPerLot: Math.max(0, Number(opts.commissionPerLot || 0)),
+            feeMode: opts.feeMode || chartCtx.feeMode || 'custom_lot',
             spreadPips: Math.max(0, Number(opts.spreadPips || 0)),
             replayPermission: opts.replayPermission || chartCtx.replayPermission || 'forward_only',
             tickerMode: opts.tickerMode === 'whitelist' ? 'whitelist' : 'all',
@@ -2074,6 +2228,7 @@
         if (patch.initialBalance != null && Number(patch.initialBalance) > 0) acc.initialBalance = Number(patch.initialBalance);
         if (patch.leverage != null && Number(patch.leverage) >= 1) acc.leverage = Number(patch.leverage);
         if (patch.commissionPerLot != null) acc.commissionPerLot = Math.max(0, Number(patch.commissionPerLot));
+        if (patch.feeMode != null) acc.feeMode = String(patch.feeMode || 'custom_lot');
         if (patch.spreadPips != null) acc.spreadPips = Math.max(0, Number(patch.spreadPips));
         if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
         if (patch.tickerMode != null) acc.tickerMode = patch.tickerMode === 'whitelist' ? 'whitelist' : 'all';
@@ -2441,40 +2596,52 @@
                 const bindBadge = acc.brokerBindMode === 'strict_broker_server'
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml(acc.boundServer || acc.boundBrokerKey || 'STRICT')}</span>`
                     : '';
-                const rowBorder = isCur ? '#8b5cf6' : border;
-                const rowBg = isCur ? (isDark ? 'rgba(139,92,246,0.18)' : 'rgba(139,92,246,0.09)') : cardBg;
+                const feeBadge = acc.feeMode === 'fyers_prime'
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(41,98,255,0.14);color:#2962ff;font-size:9px;font-weight:700;">FYERS Prime</span>`
+                    : (acc.feeMode === 'fyers_standard'
+                        ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(41,98,255,0.14);color:#2962ff;font-size:9px;font-weight:700;">FYERS Fees</span>`
+                        : '');
+                const rowBorder = isCur ? '#2962ff' : border;
+                const rowBg = isCur ? (isDark ? 'rgba(41,98,255,0.14)' : 'rgba(41,98,255,0.08)') : cardBg;
                 const warnTxt = !symOk ? (engine.canTradeSymbol(cleanSym, acc.id).reason || `Restricts ${escHtml(cleanSym)}`) : (!repOk ? 'No Replay Perm' : `${acc.leverage}:1 · ${acc.currency}`);
                 return `
-                    <div class="tv-paper-sw-row" data-paper-id="${escHtml(acc.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin-bottom:4px;border-radius:7px;border:1px solid ${rowBorder};background:${rowBg};cursor:pointer;opacity:${symOk ? '1' : '0.68'};">
+                    <div class="tv-paper-sw-row" data-paper-id="${escHtml(acc.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin-bottom:4px;border-radius:6px;border:1px solid ${rowBorder};background:${rowBg};cursor:pointer;opacity:${symOk ? '1' : '0.68'};transition:background-color 60ms ease,border-color 60ms ease;">
                         <div style="min-width:0;">
-                            <div style="display:flex;align-items:center;gap:5px;font-weight:800;font-size:11px;">
-                                <span style="width:7px;height:7px;border-radius:50%;background:${isCur ? '#8b5cf6' : '#64748b'};flex-shrink:0;"></span>
+                            <div style="display:flex;align-items:center;gap:5px;font-weight:700;font-size:11px;flex-wrap:wrap;">
+                                <span style="width:7px;height:7px;border-radius:50%;background:${isCur ? '#2962ff' : '#787b86'};flex-shrink:0;"></span>
                                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(acc.name)}</span>
-                                ${isCur ? '<span style="padding:1px 5px;border-radius:3px;background:#7c3aed;color:#fff;font-size:8.5px;font-weight:800;">TAB ACTIVE</span>' : ''}
-                                ${permBadge}${tickBadge}${bindBadge}
+                                ${isCur ? '<span style="padding:1px 5px;border-radius:3px;background:#2962ff;color:#fff;font-size:8.5px;font-weight:700;">TAB ACTIVE</span>' : ''}
+                                ${permBadge}${feeBadge}${tickBadge}${bindBadge}
                             </div>
                             <div style="font-size:9.5px;color:${symOk && repOk ? muted : '#f59e0b'};margin-top:2px;">${warnTxt}</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-                            <div style="text-align:right;font-weight:800;font-size:11px;font-variant-numeric:tabular-nums;">${fmtMoney(sum.equity, acc.currency)}</div>
-                            <button type="button" class="tv-paper-sw-edit" data-paper-id="${escHtml(acc.id)}" title="Edit / Clean / Reset" style="height:22px;padding:0 6px;border-radius:4px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;cursor:pointer;">⚙</button>
+                            <div style="text-align:right;font-weight:700;font-size:11px;font-variant-numeric:tabular-nums;">${fmtMoney(sum.equity, acc.currency)}</div>
+                            <button type="button" class="tv-paper-sw-edit tv-pm-btn" data-paper-id="${escHtml(acc.id)}" title="Edit / Clean / Reset" style="height:24px;min-width:24px;padding:0 6px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:11px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">⚙</button>
                         </div>
                     </div>
                 `;
             }).join('');
 
             return `
-                <div id="tv-acc-sw-paper-box" style="margin-bottom:8px;padding:8px;border-radius:8px;border:1px solid ${isTabPaper ? '#7c3aed' : border};background:${isTabPaper ? (isDark ? 'rgba(124,58,237,0.12)' : 'rgba(124,58,237,0.06)') : cardBg};">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                <style>
+                    #tv-acc-sw-paper-box .tv-pm-btn { transition: background-color 60ms ease, border-color 60ms ease, color 60ms ease, transform 60ms ease; }
+                    #tv-acc-sw-paper-box .tv-pm-btn:hover { background:${isDark ? '#2a2e39' : '#f0f3fa'} !important; }
+                    #tv-acc-sw-paper-box .tv-pm-btn:active { transform:scale(0.97); }
+                    #tv-acc-sw-paper-box .tv-pm-pri:hover { background:#1e53e5 !important; border-color:#1e53e5 !important; }
+                    #tv-acc-sw-paper-box .tv-paper-sw-row:hover { background:${isDark ? '#2a2e39' : '#f0f3fa'} !important; }
+                </style>
+                <div id="tv-acc-sw-paper-box" style="margin-bottom:8px;padding:8px;border-radius:8px;border:1px solid ${isTabPaper ? '#2962ff' : border};background:${isTabPaper ? (isDark ? 'rgba(41,98,255,0.10)' : 'rgba(41,98,255,0.05)') : cardBg};">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;flex-wrap:wrap;">
                         <div style="display:flex;align-items:center;gap:6px;">
-                            <span style="padding:1px 5px;border-radius:4px;background:#7c3aed;color:#fff;font-size:9px;font-weight:900;letter-spacing:0.3px;">PAPER</span>
-                            <span style="font-weight:800;font-size:11px;">This Tab Execution</span>
+                            <span style="padding:1px 5px;border-radius:4px;background:#7c3aed;color:#fff;font-size:9px;font-weight:800;letter-spacing:0.3px;">PAPER</span>
+                            <span style="font-weight:700;font-size:11px;">This Tab Execution</span>
                         </div>
                         <div style="display:flex;align-items:center;gap:5px;">
                             ${isTabPaper
-                                ? `<button id="tv-paper-sw-exit" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid #10b981;background:rgba(16,185,129,0.14);color:#10b981;font-size:10px;font-weight:800;cursor:pointer;">Switch Tab to Live</button>`
-                                : `<button id="tv-paper-sw-enter" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid #7c3aed;background:#7c3aed;color:#fff;font-size:10px;font-weight:800;cursor:pointer;">Use Paper Here</button>`}
-                            <button id="tv-paper-sw-add" type="button" title="New Paper Account" style="padding:3px 7px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10px;font-weight:700;cursor:pointer;">+ New</button>
+                                ? `<button id="tv-paper-sw-exit" class="tv-pm-btn" type="button" style="padding:4px 8px;border-radius:5px;border:1px solid #089981;background:rgba(8,153,129,0.14);color:#089981;font-size:10.5px;font-weight:700;cursor:pointer;">Switch Tab to Live</button>`
+                                : `<button id="tv-paper-sw-enter" class="tv-pm-btn tv-pm-pri" type="button" style="padding:4px 8px;border-radius:5px;border:1px solid #2962ff;background:#2962ff;color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;">Use Paper Here</button>`}
+                            <button id="tv-paper-sw-add" class="tv-pm-btn" type="button" title="New Paper Account" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10.5px;font-weight:600;cursor:pointer;">+ New</button>
                         </div>
                     </div>
                     ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">No Paper account matches Replay criteria for ${escHtml(cleanSym)}. Click <strong>+ New</strong> to create one.</div>`}
@@ -2544,11 +2711,13 @@
             const border = isDark ? '#2a2e39' : '#d1d5db';
             const fg = isDark ? '#e5e7eb' : '#131722';
             const muted = isDark ? '#9ca3af' : '#64748b';
+            const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+            const activeBg = isDark ? '#363a45' : '#e0e3eb';
             const sum = isEdit ? engine.getAccountSummary(acc.id) : null;
 
             const overlay = document.createElement('div');
             overlay.id = 'tv-paper-account-modal';
-            overlay.style.cssText = 'position:fixed;inset:0;z-index:100095;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:100095;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:8px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;';
             overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
 
             const curFeed = engine.getUnderlyingFeedContext();
@@ -2560,6 +2729,7 @@
                 balanceNow: sum ? sum.balance : 100000,
                 leverage: acc ? acc.leverage : chartCtx.leverage,
                 commissionPerLot: acc ? (acc.commissionPerLot || 0) : 0,
+                feeMode: (acc && acc.feeMode) ? acc.feeMode : (chartCtx ? chartCtx.feeMode : 'custom_lot'),
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
                 replayPermission: acc ? acc.replayPermission : chartCtx.replayPermission,
                 tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || 'all'),
@@ -2574,98 +2744,184 @@
                 : '';
 
             overlay.innerHTML = `
-                <div style="width:450px;max-width:100%;max-height:90vh;overflow-y:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 22px 48px rgba(0,0,0,0.45);">
-                    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:${ctxSummary ? '6px' : '12px'};padding-bottom:8px;border-bottom:1px solid ${border};">
-                        <div style="font-weight:800;font-size:14px;display:flex;align-items:center;gap:7px;">
-                            <span style="padding:2px 6px;border-radius:4px;background:#7c3aed;color:#fff;font-size:10px;">PAPER</span>
+                <style>
+                    #tv-paper-account-modal * { box-sizing:border-box; }
+                    #tv-paper-account-modal .tv-pm-card {
+                        width:460px; max-width:calc(100vw - 16px); max-height:calc(100dvh - 16px);
+                        display:flex; flex-direction:column; overflow:hidden;
+                        background:${bg}; color:${fg}; border:1px solid ${border}; border-radius:10px;
+                        box-shadow:0 16px 40px rgba(0,0,0,0.36);
+                    }
+                    #tv-paper-account-modal .tv-pm-hdr {
+                        display:flex; align-items:center; justify-content:space-between; gap:8px;
+                        padding:12px 16px; border-bottom:1px solid ${border}; flex-shrink:0;
+                    }
+                    #tv-paper-account-modal .tv-pm-body {
+                        padding:12px 16px; overflow-y:auto; overscroll-behavior:contain; flex:1 1 auto;
+                    }
+                    #tv-paper-account-modal .tv-pm-ftr {
+                        display:flex; justify-content:flex-end; align-items:center; gap:8px;
+                        padding:10px 16px; border-top:1px solid ${border}; background:${bg}; flex-shrink:0;
+                    }
+                    #tv-paper-account-modal .tv-pm-grid {
+                        display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:12px;
+                    }
+                    #tv-paper-account-modal .tv-pm-span2 { grid-column:span 2; }
+                    #tv-paper-account-modal .tv-pm-lbl {
+                        display:block; font-size:11px; color:${muted}; margin-bottom:4px; font-weight:600;
+                    }
+                    #tv-paper-account-modal .tv-pm-ctrl {
+                        width:100%; height:34px; padding:0 10px; border-radius:6px;
+                        border:1px solid ${border}; background:${cardBg}; color:${fg}; font-size:12.5px;
+                        font-family:inherit; outline:none; transition:border-color 80ms ease, box-shadow 80ms ease;
+                    }
+                    #tv-paper-account-modal .tv-pm-ctrl:focus {
+                        border-color:#2962ff; box-shadow:0 0 0 2px rgba(41,98,255,0.18);
+                    }
+                    #tv-paper-account-modal .tv-pm-b {
+                        position:relative; z-index:0; display:inline-flex; align-items:center; justify-content:center; gap:5px;
+                        height:32px; padding:0 12px; border-radius:6px; border:1px solid ${border};
+                        background:transparent; color:${fg}; font-family:inherit; font-size:12.5px; font-weight:600;
+                        cursor:pointer; white-space:nowrap; user-select:none;
+                        transition:background-color 60ms ease, border-color 60ms ease, color 60ms ease, transform 60ms ease;
+                    }
+                    #tv-paper-account-modal .tv-pm-b:hover { background:${hoverBg}; }
+                    #tv-paper-account-modal .tv-pm-b:active { background:${activeBg}; transform:scale(0.98); }
+                    #tv-paper-account-modal .tv-pm-ico {
+                        all:unset; box-sizing:border-box; width:28px; height:28px; border-radius:6px;
+                        display:inline-flex; align-items:center; justify-content:center; cursor:pointer; color:${muted};
+                        transition:background-color 60ms ease, color 60ms ease, transform 60ms ease;
+                    }
+                    #tv-paper-account-modal .tv-pm-ico:hover { background:${hoverBg}; color:${fg}; }
+                    #tv-paper-account-modal .tv-pm-ico:active { background:${activeBg}; transform:scale(0.94); }
+                    #tv-paper-account-modal .tv-pm-pri {
+                        background:#2962ff; border-color:#2962ff; color:#ffffff;
+                    }
+                    #tv-paper-account-modal .tv-pm-pri:hover { background:#1e53e5; border-color:#1e53e5; }
+                    #tv-paper-account-modal .tv-pm-pri:active { background:#1848cc; transform:scale(0.98); }
+                    #tv-paper-account-modal .tv-pm-ctx {
+                        margin-bottom:10px; padding:6px 10px; border-radius:6px; background:${cardBg}; border:1px solid ${border};
+                        font-size:11px; color:${muted}; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+                    }
+                    @media (max-width: 540px) {
+                        #tv-paper-account-modal .tv-pm-card { width:100%; max-height:calc(100dvh - 14px); }
+                        #tv-paper-account-modal .tv-pm-hdr { padding:10px 12px; }
+                        #tv-paper-account-modal .tv-pm-body { padding:10px 12px; }
+                        #tv-paper-account-modal .tv-pm-ftr { padding:9px 12px; }
+                        #tv-paper-account-modal .tv-pm-ftr .tv-pm-b { flex:1; height:36px; }
+                        #tv-paper-account-modal .tv-pm-grid { grid-template-columns:1fr; gap:8px; }
+                        #tv-paper-account-modal .tv-pm-span2 { grid-column:span 1; }
+                        #tv-paper-account-modal .tv-pm-ctrl { height:36px; font-size:13px; }
+                    }
+                </style>
+                <div class="tv-pm-card">
+                    <div class="tv-pm-hdr">
+                        <div style="font-weight:700;font-size:14px;display:flex;align-items:center;gap:7px;">
+                            <span style="padding:2px 6px;border-radius:4px;background:#7c3aed;color:#fff;font-size:10px;font-weight:700;">PAPER</span>
                             <span>${isEdit ? 'Manage Paper Account' : 'Create Paper Account'}</span>
                         </div>
-                        <button type="button" id="tv-pm-close" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;">✕</button>
+                        <button type="button" id="tv-pm-close" class="tv-pm-ico" aria-label="Close" title="Close">
+                            <svg width="14" height="14" viewBox="0 0 17 17" fill="currentColor"><path d="m.58 1.42.82-.82 15 15-.82.82z"></path><path d="m.58 15.58 15-15 .82.82-15 15z"></path></svg>
+                        </button>
                     </div>
-                    ${ctxSummary ? `<div style="margin-bottom:10px;padding:5px 8px;border-radius:6px;background:${cardBg};border:1px solid ${border};font-size:11px;color:${muted};display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>Defaults matched to opened chart</span><strong style="color:${fg};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(ctxSummary)}</strong></div>` : ''}
-
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12px;">
-                        <div style="grid-column:span 2;">
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Account Name</label>
-                            <input id="tv-pm-name" type="text" value="${escHtml(vals.name)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                        </div>
-                        <div>
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Currency</label>
-                            <select id="tv-pm-cur" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                                ${['USD', 'INR', 'EUR', 'GBP', 'JPY'].map(c => `<option value="${c}" ${vals.currency === c ? 'selected' : ''}>${c}</option>`).join('')}
-                            </select>
-                        </div>
-                        <div>
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">${isEdit ? 'Reset Default Balance' : 'Starting Balance'}</label>
-                            <input id="tv-pm-initbal" type="number" min="10" step="100" value="${vals.initialBalance}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                        </div>
-                        <div>
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Leverage (e.g. 100 = 1:100)</label>
-                            <input id="tv-pm-lev" type="number" min="1" max="2000" value="${vals.leverage}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                        </div>
-                        <div>
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Comm / Lot · Synthetic Spread (pips)</label>
-                            <div style="display:flex;gap:6px;">
-                                <input id="tv-pm-comm" type="number" min="0" step="0.5" value="${vals.commissionPerLot}" title="Commission per lot" style="width:50%;box-sizing:border-box;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                                <input id="tv-pm-spread" type="number" min="0" step="0.1" value="${vals.spreadPips}" title="Fixed Spread Pips (0 = chart spread)" style="width:50%;box-sizing:border-box;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
+                    <div class="tv-pm-body">
+                        ${ctxSummary ? `<div class="tv-pm-ctx"><span>Defaults matched to chart</span><strong style="color:${fg};word-break:break-word;">${escHtml(ctxSummary)}</strong></div>` : ''}
+                        <div class="tv-pm-grid">
+                            <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Account Name</label>
+                                <input id="tv-pm-name" class="tv-pm-ctrl" type="text" value="${escHtml(vals.name)}">
                             </div>
-                        </div>
-
-                        <div style="grid-column:span 2;">
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Bar Replay Trading Permission</label>
-                            <select id="tv-pm-replay" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                                <option value="forward_only" ${vals.replayPermission === 'forward_only' ? 'selected' : ''}>Forward Live-Market Only (Replay Trading Blocked)</option>
-                                <option value="replay_dedicated" ${vals.replayPermission === 'replay_dedicated' ? 'selected' : ''}>Replay Dedicated Backtest (Main Ledger = Replay)</option>
-                                <option value="both_isolated" ${vals.replayPermission === 'both_isolated' ? 'selected' : ''}>Both — Live + Isolated Replay Sub-Ledger</option>
-                            </select>
-                        </div>
-
-                        <div style="grid-column:span 2;">
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Tradable Ticker Restriction</label>
-                            <select id="tv-pm-tickmode" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;margin-bottom:6px;">
-                                <option value="all" ${vals.tickerMode === 'all' ? 'selected' : ''}>Any / All Tickers Allowed</option>
-                                <option value="whitelist" ${vals.tickerMode === 'whitelist' ? 'selected' : ''}>Specific Tickers Only (comma-separated, * wildcards supported)</option>
-                            </select>
-                            <input id="tv-pm-ticklist" type="text" placeholder="e.g. XAUUSD, EURUSD, NSE:*" value="${escHtml(vals.allowedTickers)}" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;display:${vals.tickerMode === 'whitelist' ? 'block' : 'none'};">
-                        </div>
-
-                        <div style="grid-column:span 2;">
-                            <label style="display:block;font-size:10.5px;color:${muted};margin-bottom:3px;font-weight:700;">Broker & Server Scope Binding (e.g. XAUUSD on Broker A vs Broker B)</label>
-                            <select id="tv-pm-bindmode" style="width:100%;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;margin-bottom:6px;">
-                                <option value="any_broker" ${vals.brokerBindMode === 'any_broker' ? 'selected' : ''}>Any Broker Feed (Shared Across Brokers for Matching Ticker)</option>
-                                <option value="strict_broker_server" ${vals.brokerBindMode === 'strict_broker_server' ? 'selected' : ''}>Strict Broker + Server Bound (Isolate Orders/Execution by Feed Server)</option>
-                            </select>
-                            <div id="tv-pm-bindwrap" style="display:${vals.brokerBindMode === 'strict_broker_server' ? 'flex' : 'none'};gap:6px;align-items:center;">
-                                <select id="tv-pm-bindbroker" style="width:92px;padding:7px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                                    <option value="mt5" ${vals.boundBrokerKey === 'mt5' ? 'selected' : ''}>MT5</option>
-                                    <option value="fyers" ${vals.boundBrokerKey === 'fyers' ? 'selected' : ''}>Fyers</option>
+                            <div>
+                                <label class="tv-pm-lbl">Currency</label>
+                                <select id="tv-pm-cur" class="tv-pm-ctrl">
+                                    ${['USD', 'INR', 'EUR', 'GBP', 'JPY'].map(c => `<option value="${c}" ${vals.currency === c ? 'selected' : ''}>${c}</option>`).join('')}
                                 </select>
-                                <input id="tv-pm-bindserver" type="text" placeholder="Broker server (e.g. Exness-MT5Real)" value="${escHtml(vals.boundServer)}" style="flex:1;min-width:0;box-sizing:border-box;padding:7px 9px;border-radius:6px;border:1px solid ${border};background:${cardBg};color:${fg};font-size:12px;">
-                                <button type="button" id="tv-pm-bindcap" title="Capture current chart feed server" style="padding:7px 8px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">Current</button>
+                            </div>
+                            <div>
+                                <label class="tv-pm-lbl">${isEdit ? 'Reset Default Balance' : 'Starting Balance'}</label>
+                                <input id="tv-pm-initbal" class="tv-pm-ctrl" type="number" min="10" step="100" value="${vals.initialBalance}">
+                            </div>
+                            <div>
+                                <label class="tv-pm-lbl">Leverage (e.g. 5 = 1:5, 100 = 1:100)</label>
+                                <input id="tv-pm-lev" class="tv-pm-ctrl" type="number" min="1" max="2000" value="${vals.leverage}">
+                            </div>
+                            <div>
+                                <label class="tv-pm-lbl">Synthetic Spread (pips · 0 = chart)</label>
+                                <input id="tv-pm-spread" class="tv-pm-ctrl" type="number" min="0" step="0.1" value="${vals.spreadPips}" title="Fixed Spread Pips (0 = chart spread)">
+                            </div>
+
+                            <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Brokerage &amp; Taxes Structure</label>
+                                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                                    <select id="tv-pm-feemode" class="tv-pm-ctrl" style="flex:1 1 210px;">
+                                        <option value="custom_lot" ${vals.feeMode === 'custom_lot' ? 'selected' : ''}>Custom Per Lot (${vals.currency === 'INR' ? '₹' : '$'}/lot)</option>
+                                        <option value="fyers_standard" ${vals.feeMode === 'fyers_standard' ? 'selected' : ''}>FYERS Official Standard (NSE/BSE/MCX · ₹20 cap)</option>
+                                        <option value="fyers_prime" ${vals.feeMode === 'fyers_prime' ? 'selected' : ''}>FYERS Official Prime (NSE/BSE/MCX · ₹15 cap)</option>
+                                    </select>
+                                    <div id="tv-pm-comm-wrap" style="display:${vals.feeMode === 'custom_lot' ? 'flex' : 'none'};align-items:center;gap:5px;flex:0 0 120px;">
+                                        <input id="tv-pm-comm" class="tv-pm-ctrl" type="number" min="0" step="0.5" value="${vals.commissionPerLot}" title="Commission per lot" placeholder="0 / lot">
+                                    </div>
+                                </div>
+                                <div id="tv-pm-fyers-fee-note" style="display:${vals.feeMode !== 'custom_lot' ? 'block' : 'none'};margin-top:5px;padding:6px 8px;border-radius:6px;background:${cardBg};border:1px solid ${border};font-size:11px;color:${muted};line-height:1.35;">
+                                    Uses the exact same FYERS Official Calculator (Brokerage + STT/CTT + Exch Txn + SEBI + Stamp + 18% GST) as live Fyers P&amp;L &amp; History.
+                                </div>
+                            </div>
+
+                            <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Bar Replay Trading Permission</label>
+                                <select id="tv-pm-replay" class="tv-pm-ctrl">
+                                    <option value="forward_only" ${vals.replayPermission === 'forward_only' ? 'selected' : ''}>Forward Live-Market Only (Replay Trading Blocked)</option>
+                                    <option value="replay_dedicated" ${vals.replayPermission === 'replay_dedicated' ? 'selected' : ''}>Replay Dedicated Backtest (Main Ledger = Replay)</option>
+                                    <option value="both_isolated" ${vals.replayPermission === 'both_isolated' ? 'selected' : ''}>Both — Live + Isolated Replay Sub-Ledger</option>
+                                </select>
+                            </div>
+
+                            <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Tradable Ticker Restriction</label>
+                                <select id="tv-pm-tickmode" class="tv-pm-ctrl" style="margin-bottom:6px;">
+                                    <option value="all" ${vals.tickerMode === 'all' ? 'selected' : ''}>Any / All Tickers Allowed</option>
+                                    <option value="whitelist" ${vals.tickerMode === 'whitelist' ? 'selected' : ''}>Specific Tickers Only (comma-separated, * wildcards supported)</option>
+                                </select>
+                                <input id="tv-pm-ticklist" class="tv-pm-ctrl" type="text" placeholder="e.g. XAUUSD, EURUSD, NSE:*" value="${escHtml(vals.allowedTickers)}" style="display:${vals.tickerMode === 'whitelist' ? 'block' : 'none'};">
+                            </div>
+
+                            <div class="tv-pm-span2">
+                                <label class="tv-pm-lbl">Broker &amp; Server Scope Binding</label>
+                                <select id="tv-pm-bindmode" class="tv-pm-ctrl" style="margin-bottom:6px;">
+                                    <option value="any_broker" ${vals.brokerBindMode === 'any_broker' ? 'selected' : ''}>Any Broker Feed (Shared Across Brokers for Matching Ticker)</option>
+                                    <option value="strict_broker_server" ${vals.brokerBindMode === 'strict_broker_server' ? 'selected' : ''}>Strict Broker + Server Bound (Isolate Orders/Execution by Feed Server)</option>
+                                </select>
+                                <div id="tv-pm-bindwrap" style="display:${vals.brokerBindMode === 'strict_broker_server' ? 'flex' : 'none'};gap:6px;align-items:center;flex-wrap:wrap;">
+                                    <select id="tv-pm-bindbroker" class="tv-pm-ctrl" style="width:92px;flex:0 0 92px;">
+                                        <option value="mt5" ${vals.boundBrokerKey === 'mt5' ? 'selected' : ''}>MT5</option>
+                                        <option value="fyers" ${vals.boundBrokerKey === 'fyers' ? 'selected' : ''}>Fyers</option>
+                                    </select>
+                                    <input id="tv-pm-bindserver" class="tv-pm-ctrl" type="text" placeholder="Broker server / ID (e.g. YA11841)" value="${escHtml(vals.boundServer)}" style="flex:1 1 140px;min-width:0;">
+                                    <button type="button" id="tv-pm-bindcap" class="tv-pm-b" title="Capture current chart feed server" style="height:34px;padding:0 10px;font-size:11.5px;">Current</button>
+                                </div>
                             </div>
                         </div>
+
+                        ${isEdit ? `
+                            <div style="margin-top:12px;padding:10px;border-radius:8px;border:1px solid ${border};background:${cardBg};">
+                                <div style="font-size:11.5px;font-weight:700;margin-bottom:8px;">Balance Adjustments &amp; Maintenance (Current: ${fmtMoney(vals.balanceNow, vals.currency)})</div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+                                    <input id="tv-pm-amt" class="tv-pm-ctrl" type="number" step="100" placeholder="Amount" style="flex:1 1 100px;min-width:95px;background:${bg};">
+                                    <button type="button" id="tv-pm-dep" class="tv-pm-b" style="border-color:#089981;color:#089981;font-size:11.5px;">+ Add</button>
+                                    <button type="button" id="tv-pm-wdr" class="tv-pm-b" style="border-color:#f59e0b;color:#f59e0b;font-size:11.5px;">− Remove</button>
+                                    <button type="button" id="tv-pm-setbal" class="tv-pm-b" style="border-color:#2962ff;color:#2962ff;font-size:11.5px;">Set Exact</button>
+                                </div>
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                                    <button type="button" id="tv-pm-reset" class="tv-pm-b" style="background:${bg};font-size:11.5px;">↺ Reset Balance</button>
+                                    <button type="button" id="tv-pm-wipe" class="tv-pm-b" style="border-color:#f59e0b;color:#f59e0b;font-size:11.5px;">Clean Wipe History</button>
+                                    ${engine.getAccounts().length > 1 ? `<button type="button" id="tv-pm-del" class="tv-pm-b" style="border-color:#f23645;color:#f23645;font-size:11.5px;margin-left:auto;">Delete Account</button>` : ''}
+                                </div>
+                            </div>
+                        ` : ''}
                     </div>
-
-                    ${isEdit ? `
-                        <div style="margin-top:12px;padding:10px;border-radius:8px;border:1px solid ${border};background:${cardBg};">
-                            <div style="font-size:11px;font-weight:800;margin-bottom:7px;">Balance Adjustments & Maintenance (Current: ${fmtMoney(vals.balanceNow, vals.currency)})</div>
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-                                <input id="tv-pm-amt" type="number" step="100" placeholder="Amount" style="flex:1;min-width:95px;padding:6px 8px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:12px;">
-                                <button type="button" id="tv-pm-dep" style="padding:6px 9px;border-radius:6px;border:1px solid #10b981;background:rgba(16,185,129,0.14);color:#10b981;font-size:11px;font-weight:800;cursor:pointer;">+ Add</button>
-                                <button type="button" id="tv-pm-wdr" style="padding:6px 9px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:#f59e0b;font-size:11px;font-weight:800;cursor:pointer;">− Remove</button>
-                                <button type="button" id="tv-pm-setbal" style="padding:6px 9px;border-radius:6px;border:1px solid #2962ff;background:rgba(41,98,255,0.14);color:#60a5fa;font-size:11px;font-weight:800;cursor:pointer;">Set Exact</button>
-                            </div>
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                <button type="button" id="tv-pm-reset" style="padding:6px 9px;border-radius:6px;border:1px solid ${border};background:${bg};color:${fg};font-size:11px;font-weight:700;cursor:pointer;">↺ Reset Balance</button>
-                                <button type="button" id="tv-pm-wipe" style="padding:6px 9px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-size:11px;font-weight:800;cursor:pointer;">🧹 Clean Wipe All History</button>
-                                ${engine.getAccounts().length > 1 ? `<button type="button" id="tv-pm-del" style="padding:6px 9px;border-radius:6px;border:1px solid #f23645;background:rgba(242,54,69,0.14);color:#f23645;font-size:11px;font-weight:800;cursor:pointer;margin-left:auto;">🗑 Delete Account</button>` : ''}
-                            </div>
-                        </div>
-                    ` : ''}
-
-                    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
-                        <button type="button" id="tv-pm-cancel" style="padding:7px 14px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-size:12px;font-weight:700;cursor:pointer;">Cancel</button>
-                        <button type="button" id="tv-pm-save" style="padding:7px 16px;border-radius:6px;border:none;background:#7c3aed;color:#fff;font-size:12px;font-weight:800;cursor:pointer;">${isEdit ? 'Save Changes' : 'Create & Switch Tab'}</button>
+                    <div class="tv-pm-ftr">
+                        <button type="button" id="tv-pm-cancel" class="tv-pm-b">Cancel</button>
+                        <button type="button" id="tv-pm-save" class="tv-pm-b tv-pm-pri">${isEdit ? 'Save Changes' : 'Create & Switch Tab'}</button>
                     </div>
                 </div>
             `;
@@ -2673,6 +2929,24 @@
             document.body.appendChild(overlay);
             overlay.querySelector('#tv-pm-close').onclick = () => overlay.remove();
             overlay.querySelector('#tv-pm-cancel').onclick = () => overlay.remove();
+            const feeModeSel = overlay.querySelector('#tv-pm-feemode');
+            const commWrap = overlay.querySelector('#tv-pm-comm-wrap');
+            const fyersFeeNote = overlay.querySelector('#tv-pm-fyers-fee-note');
+            const curSel = overlay.querySelector('#tv-pm-cur');
+            const syncFeeModeUi = () => {
+                const isCust = feeModeSel.value === 'custom_lot';
+                commWrap.style.display = isCust ? 'flex' : 'none';
+                fyersFeeNote.style.display = isCust ? 'none' : 'block';
+            };
+            feeModeSel.onchange = syncFeeModeUi;
+            if (!isEdit && curSel) {
+                curSel.onchange = () => {
+                    if (curSel.value === 'INR' && feeModeSel.value === 'custom_lot') {
+                        feeModeSel.value = 'fyers_standard';
+                        syncFeeModeUi();
+                    }
+                };
+            }
             const tickModeSel = overlay.querySelector('#tv-pm-tickmode');
             const tickListIn = overlay.querySelector('#tv-pm-ticklist');
             tickModeSel.onchange = () => {
@@ -2707,6 +2981,7 @@
                     currency: overlay.querySelector('#tv-pm-cur').value,
                     initialBalance: Number(overlay.querySelector('#tv-pm-initbal').value || 100000),
                     leverage: Number(overlay.querySelector('#tv-pm-lev').value || 100),
+                    feeMode: feeModeSel.value,
                     commissionPerLot: Number(overlay.querySelector('#tv-pm-comm').value || 0),
                     spreadPips: Number(overlay.querySelector('#tv-pm-spread').value || 0),
                     replayPermission: overlay.querySelector('#tv-pm-replay').value,

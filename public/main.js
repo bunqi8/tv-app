@@ -1066,13 +1066,13 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm11', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp4', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm12', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp5', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261207sha1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui4', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
-            window.TVLazyLoadFeature('features/prop_audit.js?v=20261209propD'),
+            window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propE'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261209pnl14'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261209fyers20', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261210fyers31')),
