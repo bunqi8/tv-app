@@ -3879,11 +3879,12 @@
                 if (tl > 1e-6) takeFromPos(p, tl);
             }
         }
-        // 2. Pinned order overrides (ordered oldest-first within list order)
-        const pinnedSet = new Set((pinnedTickets || []).map(Number).filter(Number.isFinite));
-        if (pinnedSet.size > 0 && rem > 1e-6) {
-            for (const p of list) {
-                if (pinnedSet.has(Number(p.ticket))) takeFromPos(p, rem);
+        // 2. Pinned order overrides in exact user-specified priority order
+        if (Array.isArray(pinnedTickets) && pinnedTickets.length > 0 && rem > 1e-6) {
+            const posByT = new Map(list.map(p => [Number(p.ticket), p]));
+            for (const pt of pinnedTickets) {
+                const p = posByT.get(Number(pt));
+                if (p) takeFromPos(p, rem);
             }
         }
         // 3. Remaining pool FIFO oldest-first

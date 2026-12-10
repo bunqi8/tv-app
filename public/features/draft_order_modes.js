@@ -4847,7 +4847,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
                     <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
-                    <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty')}</span>
+                    <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:4px;">
                     ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:18px;padding:0 5px;border:1px solid ${roleCol}55;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
