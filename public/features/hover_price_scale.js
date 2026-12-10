@@ -547,6 +547,14 @@
                 const stSl = !entry.pendingSlCancel ? ui._resolveStealthTriggerLineInfo(posLike, 'sl') : null;
                 if (stSl) pushPx(stSl.price);
             }
+            if (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function') {
+                const mts = window.TradingEngine.getMergedTargets(posLike.symbol || ui.currentSymbol) || [];
+                for (const mt of mts) {
+                    if (mt && Array.isArray(mt.tickets) && mt.tickets.some(x => String(x) === String(posLike.ticket))) {
+                        pushPx(mt.price);
+                    }
+                }
+            }
         }
         return prices;
     }
@@ -2785,8 +2793,17 @@
             const sr = ui && typeof ui._getStealthRuleForPos === 'function' ? ui._getStealthRuleForPos(p) : null;
             return Boolean(sr && (field === 'tp' ? sr.hide_tp : sr.hide_sl));
         };
-        const effTp = Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'tp') : p.tp)) || 0);
-        const effSl = Number((d && d.pendingSlPrice != null ? d.pendingSlPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'sl') : p.sl)) || 0);
+        const rawTp = Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'tp') : p.tp)) || 0);
+        const rawSl = Number((d && d.pendingSlPrice != null ? d.pendingSlPrice : (ui && ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'sl') : p.sl)) || 0);
+        const symMts = (p && p.ticket != null && window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(p.symbol || ui?.currentSymbol) || [])
+            : [];
+        const mtTpObj = symMts.find(mt => mt && mt.role !== 'sl' && Array.isArray(mt.tickets) && mt.tickets.some(t => String(t) === String(p.ticket))) || null;
+        const mtSlObj = symMts.find(mt => mt && mt.role === 'sl' && Array.isArray(mt.tickets) && mt.tickets.some(t => String(t) === String(p.ticket))) || null;
+        const effTp = rawTp > 0 ? rawTp : Number(mtTpObj?.price || 0);
+        const effSl = rawSl > 0 ? rawSl : Number(mtSlObj?.price || 0);
+        const isMergedTp = rawTp <= 0 && Boolean(mtTpObj && effTp > 0);
+        const isMergedSl = rawSl <= 0 && Boolean(mtSlObj && effSl > 0);
         const dynRule = ui && typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(p) : null;
         const effDyn = Number((d && d.pendingDynSlPrice != null ? d.pendingDynSlPrice : (dynRule && dynRule.trigger_price)) || 0);
         const hasDyn = Boolean(effDyn > 0 || (dynRule && dynRule.enabled !== false));
@@ -2808,10 +2825,14 @@
         }
         const chips = [];
         if (effTp > 0) {
-            chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(8,153,129,0.18)' : 'rgba(8,153,129,0.11)'};color:#089981;">${effTp.toFixed(dec)}${tpHid ? stealthMark : ''}</span>`);
+            const tpPre = isMergedTp ? '<span style="font-size:8.5px;opacity:0.85;">MT</span>' : '';
+            const tpTit = isMergedTp ? ` title="Merged TP across ${mtTpObj.tickets.length} orders"` : '';
+            chips.push(`<span${tpTit} style="${chipBase}background:${isDark ? 'rgba(8,153,129,0.18)' : 'rgba(8,153,129,0.11)'};color:#089981;${isMergedTp ? 'border:1px solid rgba(124,58,237,0.42);' : ''}">${tpPre}${effTp.toFixed(dec)}${tpHid ? stealthMark : ''}</span>`);
         }
         if (effSl > 0) {
-            chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(249,115,22,0.18)' : 'rgba(249,115,22,0.11)'};color:#f97316;">${effSl.toFixed(dec)}${slHid ? stealthMark : ''}</span>`);
+            const slPre = isMergedSl ? '<span style="font-size:8.5px;opacity:0.85;">MT</span>' : '';
+            const slTit = isMergedSl ? ` title="Merged SL across ${mtSlObj.tickets.length} orders"` : '';
+            chips.push(`<span${slTit} style="${chipBase}background:${isDark ? 'rgba(249,115,22,0.18)' : 'rgba(249,115,22,0.11)'};color:#f97316;${isMergedSl ? 'border:1px solid rgba(124,58,237,0.42);' : ''}">${slPre}${effSl.toFixed(dec)}${slHid ? stealthMark : ''}</span>`);
         }
         if (hasDyn) {
             chips.push(`<span style="${chipBase}background:${isDark ? 'rgba(139,92,246,0.20)' : 'rgba(139,92,246,0.12)'};color:#8b5cf6;">&#9889;${effDyn > 0 ? effDyn.toFixed(dec) : ''}${dynHid ? stealthMark : ''}</span>`);
@@ -10039,7 +10060,9 @@
                         data.tpLine._tvGlowMode = tpGlowMode || null;
                         data.tpLine._tvMixedBuySell = (tpClusterL && tpClusterL.isMixed && !isolateExists) ? tpClusterL.mixedMeta : null;
                         data.tpLine._tvHideAxisLabel = Boolean(hiddenByHover || tpPeer || dimByExpCluster || tpOverlap || tpOp <= 0.01);
-                        if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
+                        if (data.isMergedTargetEntry && typeof data._applyMergedTargetProps === 'function') {
+                            data._applyMergedTargetProps();
+                        } else if (data.pos && typeof ui.applyTpOrderProperties === 'function') {
                             ui.applyTpOrderProperties(data.tpLine, data.pos, data);
                         } else if (data.isPendingOrderData && data.ord && typeof ui.applyPendingTargetLineProperties === 'function') {
                             ui.applyPendingTargetLineProperties(data.tpLine, data.ord, data, 'tp');
@@ -10054,7 +10077,9 @@
                         data.slLine._tvGlowMode = slGlowMode || null;
                         data.slLine._tvMixedBuySell = (slClusterL && slClusterL.isMixed && !isolateExists) ? slClusterL.mixedMeta : null;
                         data.slLine._tvHideAxisLabel = Boolean(hiddenByHover || slPeer || dimByExpCluster || slOverlap || slOp <= 0.01);
-                        if (data.pos && typeof ui.applySlOrderProperties === 'function') {
+                        if (data.isMergedTargetEntry && typeof data._applyMergedTargetProps === 'function') {
+                            data._applyMergedTargetProps();
+                        } else if (data.pos && typeof ui.applySlOrderProperties === 'function') {
                             ui.applySlOrderProperties(data.slLine, data.pos, data);
                         } else if (data.isPendingOrderData && data.ord && typeof ui.applyPendingTargetLineProperties === 'function') {
                             ui.applyPendingTargetLineProperties(data.slLine, data.ord, data, 'sl');

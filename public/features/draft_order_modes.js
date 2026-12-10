@@ -4862,6 +4862,7 @@
         const btnX = pop.querySelector('#tv-hm-x');
         const pickBtns = Array.from(pop.querySelectorAll('.tv-hm-pick'));
         const closePopover = () => hideHybridMergePopover(ui);
+        let userEditedPrice = false;
 
         const setPicked = (pxVal, activeBtn = null) => {
             if (priceIn) priceIn.value = String(pxVal);
@@ -4873,8 +4874,35 @@
             });
         };
 
+        if (priceIn) {
+            priceIn.oninput = () => {
+                userEditedPrice = true;
+                pickBtns.forEach((b) => {
+                    const match = Number(b.getAttribute('data-px')) === Number(priceIn.value);
+                    b.style.borderColor = match ? '#7c3aed' : border;
+                    b.style.background = match ? 'rgba(124,58,237,0.14)' : cardBg;
+                    b.style.color = match ? '#7c3aed' : text;
+                });
+            };
+            priceIn.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    btnOk?.click?.();
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    closePopover();
+                }
+            };
+        }
+        pop.onkeydown = (ev) => { if (ev) ev.stopPropagation(); };
+
         pickBtns.forEach((b) => {
-            b.onclick = () => setPicked(Number(b.getAttribute('data-px')), b);
+            b.onclick = () => {
+                userEditedPrice = false;
+                setPicked(Number(b.getAttribute('data-px')), b);
+            };
         });
 
         pop.querySelectorAll('.tv-hm-chk').forEach((chk) => {
@@ -4893,7 +4921,9 @@
                         avgBtn.setAttribute('data-px', String(avgPx));
                         avgBtn.textContent = `Avg ${avgPx.toFixed(dec)}`;
                     }
-                    setPicked(avgPx, avgBtn);
+                    if (!userEditedPrice) {
+                        setPicked(avgPx, avgBtn);
+                    }
                 }
             };
         });
@@ -4970,7 +5000,10 @@
         }
         if (!chart || activeMts.length === 0) return;
 
-        const symPos = Array.isArray(ui.positions) ? ui.positions : [];
+        const engineSymPos = (window.TradingEngine && window.TradingEngine.getActiveBrokerKey?.(ui.currentSymbol) === 'paper' && window.PaperTrading)
+            ? (typeof window.PaperTrading.getPositionsForChart === 'function' ? window.PaperTrading.getPositionsForChart(ui.currentSymbol) : window.PaperTrading.getPositions())
+            : (Array.isArray(ui.positions) ? ui.positions : []);
+        const symPos = (Array.isArray(engineSymPos) && engineSymPos.length) ? engineSymPos : (Array.isArray(ui.positions) ? ui.positions : []);
         for (const mt of activeMts) {
             const mtKey = `mt_${mt.id}`;
             const isTp = mt.role !== 'sl';
@@ -5016,6 +5049,8 @@
                 const tip = `Merged ${mt.role.toUpperCase()} (${mt.tickets.length} tickets · ${mt.lots} lots) — Closes as 1 order · Drag to move`;
                 if (!data.configured) {
                     data.configured = true;
+                    if (isTp) data.tpConfigured = true;
+                    else data.slConfigured = true;
                     lineObj
                         .setDirection(mt.side === 'BUY' ? 'sell' : 'buy')
                         .setLineStyle(1)
@@ -5049,6 +5084,7 @@
                     ui._patchLineOrderIdCanvasRenderer?.(lineObj, mtKey, null, mt.role);
                 }
             };
+            data._applyMergedTargetProps = () => applyMtProps(data[lineRoleProp]);
 
             const existingLine = data[lineRoleProp];
             if (!existingLine && !data.creating) {

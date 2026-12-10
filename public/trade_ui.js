@@ -12913,29 +12913,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     } catch (_) {}
                 };
 
-                for (const data of this.nativeLines.values()) {
+                for (const [, data] of this._getAllChartGroupEntries()) {
                     if (!data || data.destroyed) continue;
-                    collectAdapter(data.posLine);
-                    collectAdapter(data.tpLine);
-                    collectAdapter(data.slLine);
-                    collectAdapter(data.dynSlLine);
-                    collectAdapter(data.projTpLine);
-                    collectAdapter(data.tpArmLine);
-                    collectAdapter(data.slArmLine);
-                    collectAdapter(data.tpDecoyLine);
-                    collectAdapter(data.slDecoyLine);
-                    collectAdapter(data.dynSlDecoyLine);
-                }
-                for (const data of this.nativeOrderLines.values()) {
-                    if (!data || data.destroyed) continue;
-                    collectAdapter(data.line);
-                    collectAdapter(data.tpLine);
-                    collectAdapter(data.slLine);
-                    collectAdapter(data.dynSlLine);
-                    collectAdapter(data.projTpLine);
-                    collectAdapter(data.tpDecoyLine);
-                    collectAdapter(data.slDecoyLine);
-                    collectAdapter(data.dynSlDecoyLine);
+                    for (const k of ['posLine', 'line', 'tpLine', 'slLine', 'dynSlLine', 'projTpLine', 'tpArmLine', 'slArmLine', 'tpDecoyLine', 'slDecoyLine', 'dynSlDecoyLine']) {
+                        collectAdapter(data[k]);
+                    }
                 }
                 if (this._hoverPreview && this._hoverPreview.line) {
                     collectAdapter(this._hoverPreview.line);
