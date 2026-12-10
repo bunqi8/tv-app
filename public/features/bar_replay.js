@@ -162,6 +162,20 @@
             this._capturedCacheEntries = new Map();
             this._liveLastSecBeforeReplay = 0;
             this._pendingScrollSec = 0;
+            this._cutViewportGen = 0;
+            this._cutViewportTimers = [];
+            this._userMovedViewport = false;
+            this._userGestureCleanup = null;
+            this._didInitialCutScroll = false;
+
+            this._tradeReplayCtx = null;
+            this._tradeReplayStudyId = null;
+            this._tradeReplayStudyRes = '';
+            this._tradeReplayLineIds = [];
+            this._tradeReplayLegIds = new Map();
+            this._tradeReplayEntryDrawn = false;
+            this._tradeReplayExitDrawn = false;
+            this._tradeReplaySlTpEndSec = 0;
             this._queue = [];
             this._queueFetchedToSec = 0;
             this._rawForwardBars = [];
@@ -215,51 +229,14 @@
                     if (!Array.isArray(arr) || arr.length < 15) return null;
                     const cutMs = self.cutoffSec * 1000;
                     const filtered = arr.filter(b => b && b.time <= cutMs);
-                    return filtered.length >= 15 ? filtered : null;
+                    if (filtered.length >= 15) {
+                        setTimeout(() => self._onCutDeliveredInternal(symbolInfo, resolution, filtered), 25);
+                        return filtered;
+                    }
+                    return null;
                 },
                 onCutBarsDelivered(symbolInfo, resolution, bars) {
-                    if (!Array.isArray(bars) || !bars.length) return;
-                    const last = bars[bars.length - 1];
-                    const clean = cleanSymName(symbolInfo?.name || self.symbol);
-                    const key = `${clean}_${resolution}`;
-                    const stepMs = resolutionToSec(resolution) * 1000;
-                    // Scroll chart smoothly to delivered replay cutoff after async history finishes loading
-                    if (self._pendingScrollSec > 0 && String(resolution || '') === String(self.chartRes || '')) {
-                        const targetCut = self._pendingScrollSec;
-                        self._pendingScrollSec = 0;
-                        const { chart } = self._getChartAndIframe();
-                        if (chart && typeof chart.setVisibleRange === 'function') {
-                            const barSec = Math.max(1, resolutionToSec(self.chartRes));
-                            const lastSec = Number(last.time) > 1e12 ? Math.floor(Number(last.time) / 1000) : Math.floor(Number(last.time));
-                            const anchorSec = Math.min(targetCut, lastSec > 0 ? lastSec : targetCut);
-                            const from = Math.max(0, anchorSec - barSec * 120);
-                            const to = anchorSec + barSec * 10;
-                            setTimeout(() => { if (!self.active) return; try { Promise.resolve(chart.setVisibleRange({ from, to })).catch(() => {}); } catch (_) {} }, 60);
-                        }
-                    }
-                    // Also check live chart series last bar for exact TradingView session anchor (:05, :15, etc.)
-                    let anchorTimeMs = Number(last.time);
-                    try {
-                        const ui = window.TradeUIInstance;
-                        const { chart } = self._getChartAndIframe();
-                        const coll = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart) : null;
-                        const bl = coll && coll.barsList;
-                        if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
-                            const v = bl._items[bl._end - 1]?.value;
-                            if (Array.isArray(v) && Number(v[0]) > 0) {
-                                const tRaw = Number(v[0]);
-                                anchorTimeMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
-                            }
-                        }
-                    } catch (_) {}
-                    if (stepMs > 0 && stepMs < 86400000) {
-                        self._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
-                    }
-                    self._lastDeliveredBarByRes.set(key, {
-                        time: Number(last.time), open: Number(last.open),
-                        high: Number(last.high), low: Number(last.low),
-                        close: Number(last.close), volume: Number(last.volume || 1)
-                    });
+                    self._onCutDeliveredInternal(symbolInfo, resolution, bars);
                 },
                 onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) {
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
@@ -572,6 +549,13 @@
             if (this.active) {
                 this._prefetchQueue();
                 this._notifyTradingStateChanged();
+                if (this._tradeReplayCtx) {
+                    this._resetTradeReplayShapes(true);
+                    setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 180);
+                }
+                if (this.cutoffSec > 0) {
+                    this._scheduleCutViewportAlign(this.cutoffSec);
+                }
                 if (wasPlaying) this.play();
             }
             this._renderBar();
@@ -703,6 +687,7 @@
         // =========================================================
         startSelectBar() {
             this.stopSelectBar();
+            this.clearTradeReplayContext(true);
             const { chart, doc } = this._getChartAndIframe();
             if (!chart || !doc) return;
             this.startMode = 'bar';
@@ -950,7 +935,348 @@
         // =========================================================
         // 2. Cut History & Reset Chart Cleanly
         // =========================================================
-        async jumpToTimestamp(targetSec, scrollRange = true) {
+        _clearCutViewportTimers() {
+            if (Array.isArray(this._cutViewportTimers)) {
+                for (const id of this._cutViewportTimers) clearTimeout(id);
+                this._cutViewportTimers = [];
+            }
+            if (this._userGestureCleanup) {
+                try { this._userGestureCleanup(); } catch (_) {}
+                this._userGestureCleanup = null;
+            }
+        }
+
+        _onCutDeliveredInternal(symbolInfo, resolution, bars) {
+            if (!Array.isArray(bars) || !bars.length) return;
+            const last = bars[bars.length - 1];
+            const clean = cleanSymName(symbolInfo?.name || this.symbol);
+            const key = `${clean}_${resolution}`;
+            const stepMs = resolutionToSec(resolution) * 1000;
+            if (this._pendingScrollSec > 0 && String(resolution || '') === String(this.chartRes || '')) {
+                const targetCut = this._pendingScrollSec;
+                this._pendingScrollSec = 0;
+                const lastSec = Number(last.time) > 1e12 ? Math.floor(Number(last.time) / 1000) : Math.floor(Number(last.time));
+                const anchorSec = Math.min(targetCut, lastSec > 0 ? lastSec : targetCut);
+                setTimeout(() => this._ensureReplayCutViewport(anchorSec, this._cutViewportGen, true), 45);
+            }
+            let anchorTimeMs = Number(last.time);
+            try {
+                const ui = window.TradeUIInstance;
+                const { chart } = this._getChartAndIframe();
+                const coll = ui && chart && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart) : null;
+                const bl = coll && coll.barsList;
+                if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
+                    const v = bl._items[bl._end - 1]?.value;
+                    if (Array.isArray(v) && Number(v[0]) > 0) {
+                        const tRaw = Number(v[0]);
+                        anchorTimeMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                    }
+                }
+            } catch (_) {}
+            if (stepMs > 0 && stepMs < 86400000) {
+                this._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
+            }
+            this._lastDeliveredBarByRes.set(key, {
+                time: Number(last.time), open: Number(last.open),
+                high: Number(last.high), low: Number(last.low),
+                close: Number(last.close), volume: Number(last.volume || 1)
+            });
+            if (this.active && this._tradeReplayCtx && String(resolution || '') === String(this.chartRes || '')) {
+                setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 55);
+            }
+        }
+
+        _ensureReplayCutViewport(targetCut, gen, forceSet = false) {
+            if (!this.active || gen !== this._cutViewportGen || this._userMovedViewport) return false;
+            const { chart } = this._getChartAndIframe();
+            if (!chart || typeof chart.setVisibleRange !== 'function') return false;
+            const st = this._getLiveSeriesBarState();
+            if (!(st.size > 0)) return false;
+
+            const barSec = Math.max(1, resolutionToSec(this.chartRes));
+            const cut = Number(targetCut || this.cutoffSec || 0);
+            const anchorSec = st.lastSec > 0 ? (cut > 0 ? Math.min(cut, st.lastSec) : st.lastSec) : cut;
+            if (!(anchorSec > 0)) return false;
+
+            // Check whether current visible range already cleanly frames anchorSec on the right side
+            try {
+                if (this._didInitialCutScroll && !forceSet && typeof chart.getVisibleRange === 'function') {
+                    const vr = chart.getVisibleRange();
+                    if (vr && Number.isFinite(Number(vr.from)) && Number.isFinite(Number(vr.to))) {
+                        const vFrom = Number(vr.from);
+                        const vTo = Number(vr.to);
+                        if (anchorSec >= vFrom + barSec * 4 && anchorSec <= vTo + barSec * 2 && vTo <= anchorSec + barSec * 45) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (_) {}
+
+            let fromSec = 0;
+            try {
+                const ui = window.TradeUIInstance;
+                const coll = ui && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart) : null;
+                const bl = coll && coll.barsList;
+                if (bl && Array.isArray(bl._items) && (bl._end - bl._start) >= 12) {
+                    const lookIdx = Math.max(bl._start, bl._end - 75);
+                    const rawT = Number(bl._items[lookIdx]?.value?.[0] || 0);
+                    const tSec = rawT > 1e12 ? Math.floor(rawT / 1000) : Math.floor(rawT);
+                    if (tSec > 0 && tSec < anchorSec) {
+                        fromSec = Math.min(tSec, anchorSec - barSec * 12);
+                    }
+                }
+            } catch (_) {}
+            if (!(fromSec > 0)) {
+                fromSec = Math.max(0, anchorSec - barSec * 80);
+            }
+            const toSec = anchorSec + barSec * 12;
+            try {
+                Promise.resolve(chart.setVisibleRange({ from: fromSec, to: toSec })).catch(() => {});
+                this._didInitialCutScroll = true;
+            } catch (_) {}
+            return false;
+        }
+
+        _scheduleCutViewportAlign(targetCut) {
+            this._clearCutViewportTimers();
+            this._cutViewportGen = (this._cutViewportGen || 0) + 1;
+            const gen = this._cutViewportGen;
+            this._userMovedViewport = false;
+            this._didInitialCutScroll = false;
+
+            const { doc } = this._getChartAndIframe();
+            if (doc) {
+                const cancelAutoAlign = () => { this._userMovedViewport = true; };
+                doc.addEventListener('wheel', cancelAutoAlign, { passive: true, once: true, capture: true });
+                doc.addEventListener('pointerdown', cancelAutoAlign, { passive: true, once: true, capture: true });
+                this._userGestureCleanup = () => {
+                    doc.removeEventListener('wheel', cancelAutoAlign, true);
+                    doc.removeEventListener('pointerdown', cancelAutoAlign, true);
+                };
+            }
+
+            const delays = [90, 260, 560, 980];
+            for (let i = 0; i < delays.length; i++) {
+                const tid = setTimeout(() => {
+                    if (!this.active || gen !== this._cutViewportGen) return;
+                    this._ensureReplayCutViewport(targetCut, gen, i === 0);
+                    if (this._tradeReplayCtx) this._syncTradeReplayVisuals();
+                }, delays[i]);
+                this._cutViewportTimers.push(tid);
+            }
+        }
+
+        _removeEntitySafe(chart, id) {
+            if (!chart || !id || typeof chart.removeEntity !== 'function') return;
+            try { chart.removeEntity(id, { disableUndo: true }); } catch (_) {}
+        }
+
+        _resetTradeReplayShapes(keepCtx = true) {
+            const { chart } = this._getChartAndIframe();
+            if (this._tradeReplayStudyId) {
+                const p = this._tradeReplayStudyId;
+                this._tradeReplayStudyId = null;
+                Promise.resolve(p).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+            }
+            this._tradeReplayStudyRes = '';
+            if (Array.isArray(this._tradeReplayLineIds) && this._tradeReplayLineIds.length) {
+                const ids = this._tradeReplayLineIds.splice(0);
+                for (const p of ids) Promise.resolve(p).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+            }
+            if (this._tradeReplayLegIds && this._tradeReplayLegIds.size > 0) {
+                for (const p of this._tradeReplayLegIds.values()) {
+                    Promise.resolve(p).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+                }
+                this._tradeReplayLegIds.clear();
+            }
+            this._tradeReplayEntryDrawn = false;
+            this._tradeReplayExitDrawn = false;
+            this._tradeReplaySlTpEndSec = 0;
+            if (!keepCtx) {
+                this._tradeReplayCtx = null;
+                try { window.TVBrokerPanel?.clearHistoryChartHighlight?.(); } catch (_) {}
+            }
+        }
+
+        clearTradeReplayContext(clearShapes = true) {
+            if (clearShapes) this._resetTradeReplayShapes(false);
+            else this._tradeReplayCtx = null;
+        }
+
+        _syncTradeReplayVisuals() {
+            const ctx = this._tradeReplayCtx;
+            if (!this.active || !ctx) return;
+            const { chart } = this._getChartAndIframe();
+            if (!chart) return;
+            const st = this._getLiveSeriesBarState();
+            if (!(st.size > 0)) return;
+
+            const cutSec = Number(this.cutoffSec || 0);
+            const resStr = String(this.chartRes || '5');
+            const resSec = Math.max(1, resolutionToSec(resStr));
+            const endTarget = Number(ctx.endSec > ctx.openSec ? ctx.endSec : ctx.openSec);
+            const halfPad = endTarget === ctx.openSec ? Math.max(30, Math.floor(resSec * 0.6)) : 0;
+            const boxFrom = Math.max(1, Number(ctx.openSec || cutSec) - halfPad);
+            const boxTo = Math.max(boxFrom, endTarget + halfPad);
+            const tlCol = ctx.isOpenInventory ? '#2962ff' : (ctx.isWin ? '#089981' : '#f23645');
+            const bgColorIdx = ctx.isOpenInventory ? 2 : (ctx.isWin ? 0 : 1);
+
+            // 1. Shaded Trade Flow Highlight background study (candles reveal progressively as cutoffSec advances)
+            if (typeof chart.createStudy === 'function' && (!this._tradeReplayStudyId || this._tradeReplayStudyRes !== resStr)) {
+                if (this._tradeReplayStudyId) {
+                    const oldStudy = this._tradeReplayStudyId;
+                    this._tradeReplayStudyId = null;
+                    Promise.resolve(oldStudy).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+                }
+                this._tradeReplayStudyRes = resStr;
+                try {
+                    const studyPromise = chart.createStudy('Trade Flow Highlight', true, false, {
+                        from_sec: boxFrom,
+                        to_sec: boxTo,
+                        color_idx: bgColorIdx,
+                        res_sec: resSec
+                    }, null, { disableUndo: true });
+                    this._tradeReplayStudyId = studyPromise;
+                } catch (_) {}
+            }
+
+            // Rewind cleanup: if cutoffSec stepped/jumped back before openSec or endSec, strip stale exit/entry lines
+            if (this._tradeReplayExitDrawn && ctx.endSec > 0 && cutSec < ctx.endSec) {
+                for (const p of this._tradeReplayLineIds.splice(0)) {
+                    Promise.resolve(p).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+                }
+                this._tradeReplayEntryDrawn = false;
+                this._tradeReplayExitDrawn = false;
+                this._tradeReplaySlTpEndSec = 0;
+                ctx.completed = false;
+            } else if (this._tradeReplayEntryDrawn && cutSec < ctx.openSec) {
+                for (const p of this._tradeReplayLineIds.splice(0)) {
+                    Promise.resolve(p).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+                }
+                this._tradeReplayEntryDrawn = false;
+                this._tradeReplayExitDrawn = false;
+                this._tradeReplaySlTpEndSec = 0;
+            }
+
+            // 2. Entry vertical line (appears right on the entry candle)
+            if (!this._tradeReplayEntryDrawn && ctx.openSec > 0 && cutSec >= ctx.openSec && typeof chart.createShape === 'function') {
+                this._tradeReplayEntryDrawn = true;
+                try {
+                    this._tradeReplayLineIds.push(chart.createShape({ time: ctx.openSec }, {
+                        shape: 'vertical_line',
+                        lock: true,
+                        disableSelection: true,
+                        disableSave: true,
+                        disableUndo: true,
+                        overrides: { linecolor: '#2962ff', linewidth: 1, linestyle: 2 }
+                    }));
+                } catch (_) {}
+            }
+
+            // 3. SL / TP guide lines once entry has triggered; finalized when exit candle lands
+            const slTpEnd = (ctx.endSec > 0 && cutSec >= ctx.endSec)
+                ? boxTo
+                : Math.max(ctx.openSec + resSec * 4, ctx.endSec || (cutSec + resSec * 4));
+            if (ctx.openSec > 0 && cutSec >= ctx.openSec && !(this._tradeReplaySlTpEndSec > 0) && typeof chart.createMultipointShape === 'function') {
+                this._tradeReplaySlTpEndSec = slTpEnd;
+                if (Number(ctx.sl) > 0) {
+                    try {
+                        this._tradeReplayLineIds.push(chart.createMultipointShape([
+                            { time: boxFrom, price: Number(ctx.sl) },
+                            { time: slTpEnd, price: Number(ctx.sl) }
+                        ], {
+                            shape: 'trend_line',
+                            lock: true,
+                            disableSelection: true,
+                            disableSave: true,
+                            disableUndo: true,
+                            overrides: { linecolor: '#f23645', linewidth: 1, linestyle: 2 }
+                        }));
+                    } catch (_) {}
+                }
+                if (Number(ctx.tp) > 0) {
+                    try {
+                        this._tradeReplayLineIds.push(chart.createMultipointShape([
+                            { time: boxFrom, price: Number(ctx.tp) },
+                            { time: slTpEnd, price: Number(ctx.tp) }
+                        ], {
+                            shape: 'trend_line',
+                            lock: true,
+                            disableSelection: true,
+                            disableSave: true,
+                            disableUndo: true,
+                            overrides: { linecolor: '#089981', linewidth: 1, linestyle: 2 }
+                        }));
+                    } catch (_) {}
+                }
+            }
+
+            // 4. Final Exit vertical line + P&L trajectory trend_line when final exit candle arrives
+            if (!this._tradeReplayExitDrawn && ctx.endSec > 0 && cutSec >= ctx.endSec) {
+                this._tradeReplayExitDrawn = true;
+                if (ctx.endSec > ctx.openSec && typeof chart.createShape === 'function') {
+                    try {
+                        this._tradeReplayLineIds.push(chart.createShape({ time: ctx.endSec }, {
+                            shape: 'vertical_line',
+                            lock: true,
+                            disableSelection: true,
+                            disableSave: true,
+                            disableUndo: true,
+                            overrides: { linecolor: tlCol, linewidth: 1, linestyle: 2 }
+                        }));
+                    } catch (_) {}
+                }
+                if (!ctx.isOpenInventory && ctx.openPrice > 0 && ctx.closePrice > 0 && typeof chart.createMultipointShape === 'function') {
+                    try {
+                        this._tradeReplayLineIds.push(chart.createMultipointShape([
+                            { time: ctx.openSec, price: ctx.openPrice },
+                            { time: ctx.endSec, price: ctx.closePrice }
+                        ], {
+                            shape: 'trend_line',
+                            lock: true,
+                            disableSelection: true,
+                            disableSave: true,
+                            disableUndo: true,
+                            overrides: { linecolor: tlCol, linewidth: 2, linestyle: 2 }
+                        }));
+                    } catch (_) {}
+                }
+            }
+
+            // 5. Progressive real-time leg arrows: appear when leg.sec <= cutSec; remove if rewound
+            const legs = Array.isArray(ctx.legs) ? ctx.legs : [];
+            for (let i = 0; i < legs.length; i++) {
+                const lg = legs[i];
+                if (!lg || !(lg.sec > 0) || !(lg.px > 0)) continue;
+                const shouldShow = Number(lg.sec) <= cutSec;
+                const existing = this._tradeReplayLegIds.get(i);
+                if (shouldShow && !existing && typeof chart.createShape === 'function') {
+                    const col = lg.side === 'BUY' ? '#089981' : '#f23645';
+                    try {
+                        const sp = chart.createShape({ time: lg.sec, price: lg.px }, {
+                            shape: lg.side === 'BUY' ? 'arrow_up' : 'arrow_down',
+                            text: lg.label || lg.shortLabel || lg.side,
+                            lock: true,
+                            disableSelection: true,
+                            disableSave: true,
+                            disableUndo: true,
+                            overrides: { color: col, arrowColor: col, fontsize: 11, bold: true }
+                        });
+                        this._tradeReplayLegIds.set(i, sp);
+                    } catch (_) {}
+                } else if (!shouldShow && existing) {
+                    this._tradeReplayLegIds.delete(i);
+                    Promise.resolve(existing).then((id) => this._removeEntitySafe(chart, id)).catch(() => {});
+                }
+            }
+
+            // 6. Sync companion Trade Replay overlay HUD if available
+            try {
+                window.TVBrokerPanel?._syncTradeReplayOverlay?.(ctx, cutSec, Boolean(ctx.completed));
+            } catch (_) {}
+        }
+
+        async jumpToTimestamp(targetSec, scrollRange = true, tradeCtx = undefined) {
             const cutSec = Math.floor(Number(targetSec || 0));
             if (!(cutSec > 0)) return false;
 
@@ -965,6 +1291,21 @@
 
             this.pause();
             this._closeMenus();
+            if (tradeCtx !== undefined) {
+                this._resetTradeReplayShapes(false);
+                if (tradeCtx) {
+                    this._tradeReplayCtx = {
+                        ...tradeCtx,
+                        startCutSec: cutSec,
+                        completed: Boolean(tradeCtx.endSec > 0 && cutSec >= tradeCtx.endSec)
+                    };
+                }
+            } else if (this._tradeReplayCtx) {
+                if (this._tradeReplayCtx.endSec > 0 && cutSec < this._tradeReplayCtx.endSec) {
+                    this._tradeReplayCtx.completed = false;
+                }
+            }
+
             const { chart } = this._getChartAndIframe();
             if (chart) {
                 try {
@@ -1011,6 +1352,7 @@
 
         async jumpToFirstAvailable() {
             this.startMode = 'first';
+            this.clearTradeReplayContext(true);
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
             const clean = cleanSymName(this.symbol);
@@ -1045,6 +1387,7 @@
 
         async jumpToRandomBar() {
             this.startMode = 'random';
+            this.clearTradeReplayContext(true);
             const { chart } = this._getChartAndIframe();
             if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
             const list = this._preloadedAllChartBars;
@@ -1104,16 +1447,24 @@
             }
         }
 
-        _resetChartForReplay(chart, scrollRange = false) {
+        _resetChartForReplay(chart, scrollRange = false, expectedSym = '') {
             this._pendingScrollSec = (scrollRange && this.cutoffSec > 0) ? this.cutoffSec : 0;
+            const guardSym = cleanSymName(expectedSym || this.symbol || '');
             // 1. Call onResetCacheNeededCallback (_tvResetCache) to purge TradingView's internal chartApi bar cache
             // 2. Call chart.resetData() so mainSeries clears future candles & immediately re-requests getBars + subscribeBars cleanly
-            try { if (typeof window._tvResetCache === "function") window._tvResetCache(); if (chart && typeof chart.resetData === "function") setTimeout(() => { try { chart.resetData(); } catch(_) {} }, 20); } catch (_) {}
-            if (scrollRange && chart && typeof chart.setVisibleRange === 'function' && this.cutoffSec > 0) {
-                const barSec = resolutionToSec(this.chartRes);
-                const from = Math.max(0, this.cutoffSec - barSec * 120);
-                const to = this.cutoffSec + barSec * 10;
-                setTimeout(() => { if (!this.active) return; try { Promise.resolve(chart.setVisibleRange({ from, to })).catch(() => {}); } catch (_) {} }, 380);
+            try {
+                if (typeof window._tvResetCache === "function") window._tvResetCache();
+                if (chart && typeof chart.resetData === "function") {
+                    setTimeout(() => {
+                        try {
+                            if (guardSym && typeof chart.symbol === 'function' && cleanSymName(chart.symbol()) !== guardSym) return;
+                            chart.resetData();
+                        } catch(_) {}
+                    }, 20);
+                }
+            } catch (_) {}
+            if (scrollRange && this.cutoffSec > 0) {
+                this._scheduleCutViewportAlign(this.cutoffSec);
             }
         }
 
@@ -1121,6 +1472,9 @@
             this.pause();
             this.stopSelectBar();
             this._closeMenus();
+            this._clearCutViewportTimers();
+            this._cutViewportGen = (this._cutViewportGen || 0) + 1;
+            this.clearTradeReplayContext(true);
             const { chart } = this._getChartAndIframe();
             const wasSym = this.symbol;
             let liveChartRes = String(this.chartRes || '60');
@@ -1170,7 +1524,7 @@
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
 
-            this._resetChartForReplay(chart, false);
+            this._resetChartForReplay(chart, false, wasSym);
             this._notifyTradingStateChanged();
             window.FyersAPI?.showToast?.('Returned to real-time chart', 'info');
 
@@ -1180,6 +1534,7 @@
                 if (this.active) return;
                 const { chart: curChart } = this._getChartAndIframe();
                 if (!curChart) return;
+                if (wasSym && typeof curChart.symbol === 'function' && cleanSymName(curChart.symbol()) !== cleanSymName(wasSym)) return;
                 const st = this._getLiveSeriesBarState();
                 const targetTailSec = st.lastSec || wasLiveLastSec || (restoreBars.length ? Math.floor(restoreBars[restoreBars.length - 1].time / 1000) : 0);
                 if (st.size === 0 && attempt === 0) {
@@ -1188,7 +1543,7 @@
                         if (!window._barsCache) window._barsCache = {};
                         window._barsCache[`${cleanSymName(wasSym)}_${wasRes}`] = restoreBars.slice();
                     }
-                    this._resetChartForReplay(curChart, false);
+                    this._resetChartForReplay(curChart, false, wasSym);
                     setTimeout(() => ensureLiveViewport(1), 900);
                     return;
                 }
@@ -1872,13 +2227,33 @@
                 );
                 return;
             }
-            const count = Math.min(n, this._queue.length);
+            let count = Math.min(n, this._queue.length);
+            const tCtx = this._tradeReplayCtx;
+            if (tCtx && !tCtx.completed && tCtx.endSec > 0) {
+                for (let k = 0; k < count; k++) {
+                    const barSec = Math.floor(Number(this._queue[k].time) / 1000);
+                    if (barSec >= tCtx.endSec) {
+                        count = k + 1;
+                        break;
+                    }
+                }
+            }
             const slice = this._queue.splice(0, count);
             for (let i = 0; i < slice.length; i++) {
                 this._applyReplayBar(slice[i], i === slice.length - 1);
             }
             if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                 window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
+            }
+            if (tCtx) {
+                const hitEndNow = !tCtx.completed && tCtx.endSec > 0 && this.cutoffSec >= tCtx.endSec;
+                if (hitEndNow) tCtx.completed = true;
+                this._syncTradeReplayVisuals();
+                if (hitEndNow) {
+                    this.pause();
+                    window.FyersAPI?.showToast?.('Trade replay finished — paused at exit', 'info');
+                    return;
+                }
             }
             this._renderBar();
         }
