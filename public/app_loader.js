@@ -15,11 +15,11 @@
     { src: 'flight_recorder.js?v=20261209cdn2' },
     { src: 'bar_limit_ui.js?v=20261209tip1' },
     { src: 'mt5_parquet.js?v=20261209tk1' },
-    { src: 'datafeed.js?v=20261210rp5' },
+    { src: 'datafeed.js?v=20261210rp6' },
     { src: 'cache.js?v=20261207fastboot3' },
     { src: 'script_repo_manager.js?v=20261207fastboot4' },
     { src: 'custom_indicators.js?v=20261210tfh1' },
-    { src: 'fyers_api.js?v=20261210fyers5' },
+    { src: 'fyers_api.js?v=20261210fyers6' },
     { src: 'mt5_api.js?v=20261210fyers4' },
     { src: 'main.js?v=20261210fyers5' }
   ];
@@ -38,7 +38,7 @@
     { src: 'paper_trading.js?v=20261209p1' },
     { src: 'trade_manager.js?v=20261210fyers2' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261210fyers3' },
+    { src: 'trade_ui.js?v=20261210fyers4' },
     { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {

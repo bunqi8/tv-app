@@ -704,10 +704,12 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         }
     } else {
         const lastBar = dedupedBars[dedupedBars.length - 1];
-        if (lastBar && lastBar.close != null) {
+        const _inReplayCut = Boolean(window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo));
+        if (!_inReplayCut && !(window._tvReplayBypassDepth > 0) && lastBar && lastBar.close != null) {
             if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
             const p = Number(lastBar.close);
             window._tvCurrentLastPrice = p;
+            window._tvCurrentLastPriceSym = symbolInfo?.name || '';
             if (symbolInfo) {
                 if (symbolInfo.name) {
                     window._tvLatestMarketPrice[symbolInfo.name.toUpperCase()] = p;
@@ -724,7 +726,6 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
         }
         let returnBars = dedupedBars;
         let hitLimit = false;
-        const _inReplayCut = Boolean(window.TVBarReplayBridge?.isCuttingHistory?.(symbolInfo));
 
         if (!_inReplayCut && window.BarLimitManager && symbolInfo) {
             const maxBarsLimit = window.BarLimitManager.getLimit();
@@ -1022,6 +1023,7 @@ function syncGlobalLivePrice(symbolInfo, cleanSym, price) {
     if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
     const p = Number(price);
     window._tvCurrentLastPrice = p;
+    window._tvCurrentLastPriceSym = (symbolInfo && symbolInfo.name) || cleanSym || '';
     if (cleanSym) window._tvLatestMarketPrice[cleanSym] = p;
     if (symbolInfo) {
         if (symbolInfo.name) {
@@ -2478,10 +2480,11 @@ const Datafeed = {
                     if (!currentLastBar || batchLastBar.time > currentLastBar.time) {
                         window._tvLastBar[cacheKey] = { ...batchLastBar };
                     }
-                    if (batchLastBar && batchLastBar.close != null) {
+                    if (!periodParams?._tvReplayBypass && !(window._tvReplayBypassDepth > 0) && batchLastBar && batchLastBar.close != null) {
                         if (!window._tvLatestMarketPrice) window._tvLatestMarketPrice = {};
                         const p = Number(batchLastBar.close);
                         window._tvCurrentLastPrice = p;
+                        window._tvCurrentLastPriceSym = symbolInfo?.name || '';
                         if (symbolInfo && symbolInfo.name) {
                             window._tvLatestMarketPrice[symbolInfo.name.toUpperCase()] = p;
                             const cleanName = symbolInfo.name.replace(/^[A-Z0-9_-]+:/, '').toUpperCase();

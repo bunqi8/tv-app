@@ -1460,6 +1460,7 @@
 
     engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
         if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
+        if (window.TVBarReplay && window.TVBarReplay._isCatchingUp) return;
         const acc = this.getAccountById();
         if (!acc) return;
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
@@ -1605,8 +1606,10 @@
         if (!hot) return;
         if (!Array.isArray(hot.orderLog)) hot.orderLog = [];
         const oid = String(ordEv.id || ordEv.ticket || '');
+        const ordEvTs = Number(ordEv.ts || Date.now());
         const rec = {
             id: oid,
+            id_fyers: String(ordEv.id_fyers || oid),
             ticket: Number(ordEv.ticket || oid) || oid,
             account_id: hot.accountId,
             symbol: ordEv.rawSymbol || ordEv.symbol,
@@ -1615,6 +1618,7 @@
             productType: ordEv.productType || 'INTRADAY',
             qty: Number(ordEv.qty || 0),
             filledQty: Number(ordEv.filledQty || 0),
+            tradedQty: Number(ordEv.tradedQty ?? ordEv.filledQty ?? 0),
             remainingQuantity: Number(ordEv.remainingQuantity || 0),
             limitPrice: Number(ordEv.limitPrice || 0),
             stopPrice: Number(ordEv.stopPrice || 0),
@@ -1622,10 +1626,12 @@
             statusCode: Number(ordEv.statusCode != null ? ordEv.statusCode : 6),
             status: ordEv.status || 'Pending',
             message: ordEv.message || '',
+            ordSource: ordEv.ordSource || ordEv.orderTag || (hot.scope === 'replay' ? 'Paper Replay' : 'Paper'),
             orderTag: ordEv.orderTag || (hot.scope === 'replay' ? 'Paper Replay' : 'Paper'),
-            ts: Number(ordEv.ts || Date.now()),
-            orderDateTime: ordEv.orderDateTime || new Date(Number(ordEv.ts || Date.now())).toISOString(),
-            update_ts: Number(ordEv.ts || Date.now())
+            ts: ordEvTs,
+            time: ordEvTs,
+            orderDateTime: ordEv.orderDateTime || new Date(ordEvTs).toISOString(),
+            update_ts: ordEvTs
         };
         const idx = hot.orderLog.findIndex(x => String(x.id) === oid);
         if (idx >= 0) hot.orderLog[idx] = rec;
@@ -2213,8 +2219,12 @@
         const ui = window.TradeUIInstance || window.TradeUI;
         const uiMatchesSym = Boolean(ui && cleanSym(ui.currentSymbol) === cSym);
         const symQuote = this._lastQuotesBySym && this._lastQuotesBySym[cSym];
-        const liveAsk = Number((symQuote && symQuote.ask) || (uiMatchesSym && ui.currentAsk) || targetPx || (ui && ui.currentAsk) || 1);
-        const liveBid = Number((symQuote && symQuote.bid) || (uiMatchesSym && ui.currentBid) || targetPx || (ui && ui.currentBid) || 1);
+        const liveAsk = isReplay
+            ? Number((uiMatchesSym && ui.currentAsk) || (symQuote && symQuote.ask) || targetPx || (ui && ui.currentAsk) || 1)
+            : Number((symQuote && symQuote.ask) || (uiMatchesSym && ui.currentAsk) || targetPx || (ui && ui.currentAsk) || 1);
+        const liveBid = isReplay
+            ? Number((uiMatchesSym && ui.currentBid) || (symQuote && symQuote.bid) || targetPx || (ui && ui.currentBid) || 1)
+            : Number((symQuote && symQuote.bid) || (uiMatchesSym && ui.currentBid) || targetPx || (ui && ui.currentBid) || 1);
         const feedCtx = this.getUnderlyingFeedContext(cSym);
 
         const applyStealthOnPlace = (placedTicket, placedSym) => {

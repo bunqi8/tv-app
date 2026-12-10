@@ -981,8 +981,28 @@
                 high: Number(last.high), low: Number(last.low),
                 close: Number(last.close), volume: Number(last.volume || 1)
             });
-            if (this.active && this._tradeReplayCtx && String(resolution || '') === String(this.chartRes || '')) {
-                setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 55);
+            if (this.active && String(resolution || '') === String(this.chartRes || '')) {
+                try {
+                    const ui = window.TradeUIInstance;
+                    const lastPx = Number(last.close || 0);
+                    if (lastPx > 0) {
+                        const spread = (ui && typeof ui._computeSyntheticSpread === 'function')
+                            ? ui._computeSyntheticSpread(lastPx, this.symbol)
+                            : 0.0;
+                        const isInd = ui && typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
+                        const askPx = Number((lastPx + spread).toFixed(isInd ? 2 : 5));
+                        if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
+                            window.PaperTrading.onPriceTick(this.symbol, lastPx, askPx, Number(this.cutoffSec || 0) * 1000 || Number(last.time));
+                        }
+                        if (ui && typeof ui.onLivePriceUpdate === 'function') {
+                            ui._hasBrokerBidAsk = false;
+                            ui.onLivePriceUpdate(lastPx, this.symbol, lastPx, askPx, { _fromReplay: true });
+                        }
+                    }
+                } catch (_) {}
+                if (this._tradeReplayCtx) {
+                    setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 55);
+                }
             }
         }
 
@@ -1524,8 +1544,20 @@
             if (this._barEl) this._barEl.style.display = 'none';
             this._updateHeaderBtnState();
 
+            if (catchUpTargets.length > 0 && wasCutSec > 0) this._isCatchingUp = true;
             this._resetChartForReplay(chart, false, wasSym);
             this._notifyTradingStateChanged();
+            if (!this._isCatchingUp) {
+                try {
+                    const ui = window.TradeUIInstance;
+                    if (ui) {
+                        ui._hasBrokerBidAsk = false;
+                        ui.lastLiveCandlePrice = null;
+                        ui.syncPricesWithChart?.();
+                        ui.updatePrices?.();
+                    }
+                } catch (_) {}
+            }
             window.FyersAPI?.showToast?.('Returned to real-time chart', 'info');
 
             // Ensure viewport scrolls cleanly back to latest live bars and never lands on "No data here"
@@ -1587,6 +1619,7 @@
                 const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
                 const symInfo = (sub && sub.symbolInfo) || { name: symStr || clean, ticker: symStr || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
                 try {
+                    window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
                     const fetched = await Promise.race([
                         new Promise((resolve) => {
                             window.Datafeed.getBars(symInfo, tf, { from: fromSec, to: toSec, countBack: 1500, firstDataRequest: false, _tvReplayBypass: true },
@@ -1597,80 +1630,96 @@
                         new Promise(r => setTimeout(() => r([]), 4500))
                     ]);
                     if (Array.isArray(fetched) && fetched.length > 0) return fetched;
-                } catch (_) {}
+                } catch (_) {} finally {
+                    window._tvReplayBypassDepth = Math.max(0, (window._tvReplayBypassDepth || 1) - 1);
+                }
             }
             return [];
         }
 
         async _catchUpReplayTradesToLive(targets, wasSym, wasCutSec, queueSnap, rawSnap, futSnap) {
-            const pt = window.PaperTrading;
-            if (!pt || typeof pt.evaluateBarOnScope !== 'function') return;
-            const nowSec = Math.floor(Date.now() / 1000);
-            let totalFills = 0;
-            let totalCloses = 0;
-            let remainingOpen = 0;
-            const wasClean = cleanSymName(wasSym);
+            this._isCatchingUp = true;
+            try {
+                const pt = window.PaperTrading;
+                if (!pt || typeof pt.evaluateBarOnScope !== 'function') return;
+                const nowSec = Math.floor(Date.now() / 1000);
+                let totalFills = 0;
+                let totalCloses = 0;
+                let remainingOpen = 0;
+                const wasClean = cleanSymName(wasSym);
 
-            for (const tgt of targets) {
-                const startSec = Math.max(Number(tgt.cursorSec || 0), Number(wasCutSec || 0));
-                if (!(startSec > 0) || startSec >= nowSec) continue;
-                for (const sym of tgt.symbols) {
-                    const cSym = cleanSymName(sym);
-                    let bars = [];
-                    const map = new Map();
-                    if (cSym === wasClean) {
-                        const pushArr = (arr) => {
-                            if (!Array.isArray(arr)) return;
-                            for (const b of arr) {
-                                if (!b) continue;
-                                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
-                                if (bt > startSec * 1000 && bt <= nowSec * 1000 && !map.has(bt)) {
-                                    map.set(bt, { ...b, time: bt });
+                for (const tgt of targets) {
+                    const startSec = Math.max(Number(tgt.cursorSec || 0), Number(wasCutSec || 0));
+                    if (!(startSec > 0) || startSec >= nowSec) continue;
+                    for (const sym of tgt.symbols) {
+                        const cSym = cleanSymName(sym);
+                        let bars = [];
+                        const map = new Map();
+                        if (cSym === wasClean) {
+                            const pushArr = (arr) => {
+                                if (!Array.isArray(arr)) return;
+                                for (const b of arr) {
+                                    if (!b) continue;
+                                    const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                                    if (bt > startSec * 1000 && bt <= nowSec * 1000 && !map.has(bt)) {
+                                        map.set(bt, { ...b, time: bt });
+                                    }
                                 }
-                            }
-                        };
-                        pushArr(rawSnap);
-                        pushArr(futSnap);
-                        if (map.size === 0) pushArr(queueSnap);
-                        bars = Array.from(map.values()).sort((a, b) => a.time - b.time);
-                    }
-                    // Evaluate already-captured local/future bars synchronously first (0ms latency)
-                    for (const b of bars) {
-                        const r = pt.evaluateBarOnScope(tgt.accountId, tgt.scope, sym, b, { deferPersist: true, updateCursor: false });
-                        totalFills += Number(r.fills || 0);
-                        totalCloses += Number(r.closes || 0);
-                    }
-                    const lastMs = bars.length ? bars[bars.length - 1].time : startSec * 1000;
-                    if (Math.floor(lastMs / 1000) < nowSec - 90) {
-                        const tail = await this._fetchForwardRangeDirect(sym, '1', Math.floor(lastMs / 1000), nowSec);
-                        const tailBars = [];
-                        for (const b of tail) {
-                            const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
-                            if (bt > lastMs && bt <= nowSec * 1000 && !map.has(bt)) {
-                                map.set(bt, { ...b, time: bt });
-                                tailBars.push({ ...b, time: bt });
-                            }
+                            };
+                            pushArr(rawSnap);
+                            pushArr(futSnap);
+                            if (map.size === 0) pushArr(queueSnap);
+                            bars = Array.from(map.values()).sort((a, b) => a.time - b.time);
                         }
-                        tailBars.sort((a, b) => a.time - b.time);
-                        for (const b of tailBars) {
+                        // Evaluate already-captured local/future bars synchronously first (0ms latency)
+                        for (const b of bars) {
                             const r = pt.evaluateBarOnScope(tgt.accountId, tgt.scope, sym, b, { deferPersist: true, updateCursor: false });
                             totalFills += Number(r.fills || 0);
                             totalCloses += Number(r.closes || 0);
                         }
+                        const lastMs = bars.length ? bars[bars.length - 1].time : startSec * 1000;
+                        if (Math.floor(lastMs / 1000) < nowSec - 90) {
+                            const tail = await this._fetchForwardRangeDirect(sym, '1', Math.floor(lastMs / 1000), nowSec);
+                            const tailBars = [];
+                            for (const b of tail) {
+                                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                                if (bt > lastMs && bt <= nowSec * 1000 && !map.has(bt)) {
+                                    map.set(bt, { ...b, time: bt });
+                                    tailBars.push({ ...b, time: bt });
+                                }
+                            }
+                            tailBars.sort((a, b) => a.time - b.time);
+                            for (const b of tailBars) {
+                                const r = pt.evaluateBarOnScope(tgt.accountId, tgt.scope, sym, b, { deferPersist: true, updateCursor: false });
+                                totalFills += Number(r.fills || 0);
+                                totalCloses += Number(r.closes || 0);
+                            }
+                        }
                     }
+                    pt.flushScopeAfterCatchUp?.(tgt.accountId, tgt.scope);
+                    const hot = pt._ensureScopeHot?.(tgt.accountId, tgt.scope);
+                    if (hot) remainingOpen += (hot.positions?.length || 0) + (hot.orders?.length || 0);
                 }
-                pt.flushScopeAfterCatchUp?.(tgt.accountId, tgt.scope);
-                const hot = pt._ensureScopeHot?.(tgt.accountId, tgt.scope);
-                if (hot) remainingOpen += (hot.positions?.length || 0) + (hot.orders?.length || 0);
-            }
-            this._notifyTradingStateChanged();
-            if (totalFills > 0 || totalCloses > 0) {
-                window.FyersAPI?.showToast?.(
-                    `Replay catch-up to live: ${totalFills} filled, ${totalCloses} SL/TP settled${remainingOpen > 0 ? ` · ${remainingOpen} continuing live` : ''}`,
-                    'success'
-                );
-            } else if (remainingOpen > 0) {
-                window.FyersAPI?.showToast?.(`Replay trades (${remainingOpen}) continuing live on real-time chart`, 'info');
+                this._notifyTradingStateChanged();
+                if (totalFills > 0 || totalCloses > 0) {
+                    window.FyersAPI?.showToast?.(
+                        `Replay catch-up to live: ${totalFills} filled, ${totalCloses} SL/TP settled${remainingOpen > 0 ? ` · ${remainingOpen} continuing live` : ''}`,
+                        'success'
+                    );
+                } else if (remainingOpen > 0) {
+                    window.FyersAPI?.showToast?.(`Replay trades (${remainingOpen}) continuing live on real-time chart`, 'info');
+                }
+            } finally {
+                this._isCatchingUp = false;
+                try {
+                    const ui = window.TradeUIInstance;
+                    if (ui) {
+                        ui._hasBrokerBidAsk = false;
+                        ui.lastLiveCandlePrice = null;
+                        ui.syncPricesWithChart?.();
+                        ui.updatePrices?.();
+                    }
+                } catch (_) {}
             }
         }
 
@@ -1930,6 +1979,8 @@
         }
 
         async _fetchDatafeedBarsWithRetry(symInfo, tf, winFrom, winTo, countBack = 800) {
+            window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
+            try {
             let lastErr = '';
             for (let attempt = 0; attempt < 3; attempt++) {
                 const res = await Promise.race([
@@ -1956,6 +2007,9 @@
                 if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
             }
             return { bars: [], hadError: true, errMsg: lastErr };
+            } finally {
+                window._tvReplayBypassDepth = Math.max(0, (window._tvReplayBypassDepth || 1) - 1);
+            }
         }
 
         async _fetchFinestForwardBars(clean, fromSec, nowSec) {
@@ -2274,14 +2328,16 @@
             for (const px of pts) {
                 const numPx = Number(px);
                 if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
-                    const halfS = spread / 2;
-                    window.PaperTrading.onPriceTick(this.symbol, numPx - halfS, numPx + halfS, barMs);
+                    const isInd = ui && typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
+                    const askPx = Number((numPx + spread).toFixed(isInd ? 2 : 5));
+                    window.PaperTrading.onPriceTick(this.symbol, numPx, askPx, barMs);
                 }
             }
 
             if (isBatchTail && ui && typeof ui.onLivePriceUpdate === 'function') {
                 const c = Number(srcBar.close);
-                ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(5)));
+                const isInd = typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
+                ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
             }
 
             for (const sub of this.subscribers.values()) {

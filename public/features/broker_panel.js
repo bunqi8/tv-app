@@ -332,11 +332,13 @@
                     display: flex;
                     align-items: center;
                     justify-content: space-between;
-                    gap: 10px;
-                    padding: 5px 14px;
+                    gap: 8px;
+                    padding: 5px 12px;
                     min-block-size: 38px;
                     flex-wrap: nowrap;
                     box-sizing: border-box;
+                    width: 100%;
+                    overflow: hidden;
                 }
                 .tv-bp-acc-group {
                     display: flex;
@@ -349,7 +351,7 @@
                 .tv-bp-toolbar {
                     display: flex;
                     align-items: center;
-                    gap: 6px;
+                    gap: 4px;
                     flex-shrink: 0;
                     flex-wrap: nowrap;
                 }
@@ -362,9 +364,9 @@
                 .tv-bp-select-wrap {
                     display: inline-flex;
                     align-items: center;
-                    gap: 7px;
+                    gap: 6px;
                     height: 28px;
-                    padding: 0 9px;
+                    padding: 0 8px;
                     border-radius: 6px;
                     border: 1px solid #cbd5e1;
                     font-weight: 600;
@@ -377,8 +379,8 @@
                     font-size: 12px;
                     font-weight: 600;
                     cursor: pointer;
-                    width: clamp(168px, 19vw, 235px);
-                    max-width: clamp(168px, 19vw, 235px);
+                    width: clamp(138px, 14vw, 190px);
+                    max-width: clamp(138px, 14vw, 190px);
                     text-overflow: ellipsis;
                 }
                 .tv-bp-btn {
@@ -601,8 +603,8 @@
                 .tv-bp-kpis {
                     display: flex;
                     align-items: center;
-                    gap: 12px;
-                    padding: 0 4px 0 10px;
+                    gap: 9px;
+                    padding: 0 8px;
                     flex: 1 1 0;
                     min-width: 0;
                     overflow-x: auto;
@@ -616,7 +618,15 @@
                     flex-direction: column;
                     gap: 0px;
                     flex-shrink: 0;
-                    min-width: 72px;
+                    min-width: 70px;
+                }
+                @media (min-width: 721px) and (max-width: 1240px) {
+                    .tv-bp-hdr-bar { flex-wrap: wrap; row-gap: 4px; }
+                    .tv-bp-kpis { flex: 1 0 100%; order: 3; border-left: none !important; border-top: 1px solid var(--bp-br, #e0e3eb); padding: 4px 2px 0; }
+                }
+                @media (min-width: 721px) and (max-width: 1480px) {
+                    .tv-bp-hdr-bar:has(.tv-bp-paper-badge) { flex-wrap: wrap; row-gap: 4px; }
+                    .tv-bp-hdr-bar:has(.tv-bp-paper-badge) .tv-bp-kpis { flex: 1 0 100%; order: 3; border-left: none !important; border-top: 1px solid var(--bp-br, #e0e3eb); padding: 4px 2px 0; }
                 }
                 .tv-bp-kpi-lbl {
                     font-size: 9.5px;
@@ -4181,15 +4191,15 @@
                 return `
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Balance</span><span class="tv-bp-kpi-val" data-live="balance">${snap.currencySym}${fmtNum(snap.balance)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Equity</span><span class="tv-bp-kpi-val" data-live="equity">${snap.currencySym}${fmtNum(snap.equity)}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Unrealized PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">U.PnL</span><span class="tv-bp-kpi-val" data-live="upnl" style="color:${pnlColor};">${fmtSignedMoney(snap.unrealizedPnl, snap.currencySym)}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin</span><span class="tv-bp-kpi-val" data-live="margin">${snap.currencySym}${fmtNum(snap.margin)}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free Margin</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Margin Lvl</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Free</span><span class="tv-bp-kpi-val" data-live="freemargin">${snap.currencySym}${fmtNum(snap.freeMargin)}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Mgn%</span><span class="tv-bp-kpi-val" data-live="marginpct">${snap.margin > 0 ? `${fmtNum(snap.marginPct, 1)}%` : '∞'}</span></div>
                         <span class="tv-bp-sep" style="background:${theme.border};height:18px;"></span>
                         ${brokerKey === 'mt5' ? `<div class="tv-bp-kpi" title="Sum of deposits & balance credits"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Deposit</span><span class="tv-bp-kpi-val" data-live="hist-deposit">${ht && ht.hasHistory ? `${snap.currencySym}${fmtNum(ht.deposit)}` : '—'}</span></div>` : ''}
-                        <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Total Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
+                        <div class="tv-bp-kpi" title="${escHtml(htTip)}"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Profit</span><span class="tv-bp-kpi-val" data-live="hist-profit" style="color:${htProfCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.netProfit, snap.currencySym) : '—'}</span></div>
                         <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Swap</span><span class="tv-bp-kpi-val" data-live="hist-swap" style="color:${htSwpCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.swap, snap.currencySym) : '—'}</span></div>
-                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Commission</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
+                        <div class="tv-bp-kpi"><span class="tv-bp-kpi-lbl" style="color:${theme.muted};">Comm</span><span class="tv-bp-kpi-val" data-live="hist-comm" style="color:${htComCol};">${ht && ht.hasHistory ? fmtSignedMoney(ht.commission, snap.currencySym) : '—'}</span></div>
                 `;
             })();
             const kpisStripHtml = `<div class="tv-bp-kpis" style="border-left:1px solid ${theme.border};">${kpisInnerHtml}</div>`;
@@ -5093,10 +5103,10 @@
                     ? (paperIsFyers
                         ? [
                             { id: 'positions', label: `Positions (${snap.positions.length})` },
-                            { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})` },
-                            { id: 'trades', label: `Trades (${(snap.trades || []).length})` },
+                            { id: 'orders', label: `Orders (${snap.orders.length})`, tip: "Pending working Limit/Stop orders — toggle \"All Orders\" inside for today's executed orders" },
+                            { id: 'trades', label: `Trades (${(snap.trades || []).length})`, tip: "Today's individual execution fills (/tradebook)" },
                             { id: 'all_accounts', label: `Accounts (${snap.accounts.length})` },
-                            { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length}${(snap.historyOrders && snap.historyOrders.length) ? `/${snap.historyOrders.length}` : ''})` },
+                            { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
                             { id: 'pnl', label: 'P&L' },
                             { id: 'ledger', label: 'Ledger' },
                             { id: 'activity', label: 'Activity' }
@@ -5112,10 +5122,10 @@
                         ])
                     : [
                         { id: 'positions', label: `Positions (${snap.positions.length})`, tip: "Today's open & squared-off net positions (/positions)" },
-                        { id: 'orders', label: `Orders (${snap.orders.length}${(snap.allOrders && snap.allOrders.length > snap.orders.length) ? `/${snap.allOrders.length}` : ''})`, tip: "Today's placed orders (/orders) — 1 row per placed order" },
+                        { id: 'orders', label: `Orders (${snap.orders.length})`, tip: "Pending Limit/Stop orders (/orders) — toggle \"Show All Today's Orders\" inside to include filled/cancelled" },
                         { id: 'trades', label: `Trades (${(snap.trades || []).length})`, tip: "Today's individual execution fills (/tradebook) — a single order may split into multiple fills" },
                         { id: 'holdings', label: `Holdings (${(snap.holdings || []).length})` },
-                        { id: 'history', label: `History (${snap.history ? snap.history.length : (snap.historyTrades || []).length}${(snap.historyOrders && snap.historyOrders.length) ? `/${snap.historyOrders.length}` : ''})` },
+                        { id: 'history', label: `History (${snap.history ? snap.history.length : (snap.historyTrades || []).length})` },
                         { id: 'pnl', label: 'P&L' },
                         { id: 'ledger', label: `Ledger${(snap.historyLedger && snap.historyLedger.length) ? ` (${snap.historyLedger.length})` : ''}` },
                         { id: 'all_accounts', label: `Accounts (${snap.accounts.length})` },
@@ -5807,16 +5817,20 @@
                                 const pxStr = o.tradedPrice > 0
                                     ? `${curSym}${fmtNum(o.tradedPrice, 2)}${o.limitPrice > 0 && o.limitPrice !== o.tradedPrice ? ` (Lmt ${curSym}${fmtNum(o.limitPrice, 2)})` : ''}`
                                     : (o.limitPrice > 0 ? `Lmt ${curSym}${fmtNum(o.limitPrice, 2)}` : '—');
-                                const timeStr = o.time > 0 ? this.formatHistoryTime(o.time, snap, o) : (o.orderDateTime || '—');
+                                const ordIdStr = o.id_fyers || o.id || o.ticket || '';
+                                const tradedQtyVal = (o.tradedQty != null && o.tradedQty !== '') ? o.tradedQty : (o.filledQty != null ? o.filledQty : 0);
+                                const rawTimeVal = o.time || o.ts || o.orderDateTime || 0;
+                                const timeStr = rawTimeVal ? this.formatHistoryTime(rawTimeVal, snap, o) : '—';
+                                const ordSrcStr = o.ordSource || o.orderTag || '—';
                                 return `
                                     <tr class="tv-bp-hist-row tv-bp-fyers-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(o.symbol)}">
-                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(o.id_fyers)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
+                                        <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:10.5px;">#${escHtml(ordIdStr)}</span>${o.exchOrdId ? `<div style="color:${theme.muted};font-size:10px;">Exch #${escHtml(o.exchOrdId)}</div>` : ''}</td>
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(o.orderType)}</span></td>
                                         <td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(o.productType || '—')}</span></td>
-                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(o.tradedQty)}</strong> / ${escHtml(o.qty)}</td>
+                                        <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><strong>${escHtml(tradedQtyVal)}</strong> / ${escHtml(o.qty)}</td>
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stStyle}">${escHtml(o.status)}</span></td>
-                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || '')}">${escHtml(o.ordSource || '—')}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${escHtml(o.rejectionReason || o.message || '')}">${escHtml(ordSrcStr)}${o.rejectionReason ? ` · ${escHtml(o.rejectionReason)}` : ''}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeStr)}</td>
                                         <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                             <span style="display:inline-flex;align-items:center;gap:4px;">
@@ -6535,8 +6549,8 @@
                                         <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(pxStr)}</td>
                                         <td data-col="avg" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${o.tradedPrice > 0 ? fmtNum(o.tradedPrice, 2) : '—'}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="${stBadge(o.statusCode)}">${escHtml(o.status)}</span></td>
-                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderTag || o.message || '—')}</td>
-                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderDateTime || '—')}</td>
+                                        <td data-col="msg" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;">${escHtml(o.orderTag || o.ordSource || o.message || '—')}</td>
+                                        <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(this.formatHistoryTime(o.time || o.ts || o.orderDateTime, snap, o))}</td>
                                     </tr>
                                 `;
                             }).join('')}

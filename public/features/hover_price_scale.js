@@ -1665,9 +1665,10 @@
         if (!ui || !subj || !ui._getActiveClusterBundle) return null;
         const b = ui._getActiveClusterBundle(subj.ticket, role);
         if (!b) return null;
+        const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         if (role === 'pos') {
             const tpnl = Number(b.totalPnl || 0);
-            return `×${b.count} ${tpnl >= 0 ? '+' : '-'}$${Math.abs(tpnl).toFixed(2)}`;
+            return `×${b.count} ${tpnl >= 0 ? '+' : '-'}${cSym}${Math.abs(tpnl).toFixed(2)}`;
         }
         if (role === 'tp' || role === 'sl') {
             const tot = sumClusterTargetPnl(ui, b, role, overridePx);
@@ -1685,7 +1686,7 @@
                 }
                 icon = anyGap ? ' ⚠️' : (anyHid ? ' 🥷' : (anyArm ? ' 🛡️' : ''));
             }
-            return `×${b.count}${icon} ${sign}$${Math.abs(tot).toFixed(2)}`;
+            return `×${b.count}${icon} ${sign}${cSym}${Math.abs(tot).toFixed(2)}`;
         }
         if (role === 'dyn') {
             const rule = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(subj) : null;
@@ -1697,14 +1698,15 @@
                 const dr = mp && ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(mp) : null;
                 return Boolean((dr && dr.stealth) || (mp && ui._getTargetStealthMode && ui._getTargetStealthMode(mp, 'sl') === 'hidden'));
             });
-        return `×${b.count} ⚡${anyHid ? '🥷' : ''}${tfLbl} ${(tot > 0.004 ? '+' : '-')}$${Math.abs(tot).toFixed(2)}`;
+        return `×${b.count} ⚡${anyHid ? '🥷' : ''}${tfLbl} ${(tot > 0.004 ? '+' : '-')}${cSym}${Math.abs(tot).toFixed(2)}`;
         }
         return null;
     }
 
     function fmtCompactTgt(ui, subj, field, pnl, isOrd = false, ruleOverride = null) {
+        const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
-        const val = `${sign}$${Math.abs(pnl).toFixed(2)}`;
+        const val = `${sign}${cSym}${Math.abs(pnl).toFixed(2)}`;
         if (field === 'dyn') {
             const r = ruleOverride || (ui && ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(subj) : null);
             const sm = ui && ui._getTargetStealthMode ? ui._getTargetStealthMode(subj, 'sl') : 'mt5';
@@ -2229,9 +2231,10 @@
             const sign = estPnl >= 0 ? '+' : '-';
             const col = role === 'tp' ? '#089981' : (estPnl > 0.004 ? '#089981' : '#f23645');
             const kindPrefix = role === 'dyn' ? '⚡' : '';
+            const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
             return {
                 sub: `${kindPrefix}${px > 0 ? px.toFixed(dec) : ''}`,
-                val: `${sign}$${Math.abs(estPnl).toFixed(2)}`,
+                val: `${sign}${cSym}${Math.abs(estPnl).toFixed(2)}`,
                 valCol: col,
             };
         }
@@ -2239,9 +2242,10 @@
         const isPend = Boolean((mem && mem.isPending) || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
         const mPnl = isPend ? 0 : _getLivePosPnl(ui, p);
         const ordTypeTxt = (d && d.ord && String(d.ord.type || d.ord.orderType || 'LIMIT').toUpperCase().replace(/_/g, ' ')) || 'LIMIT';
+        const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         return {
             sub: `${mPx > 0 ? mPx.toFixed(dec) : ''}`,
-            val: isPend ? ordTypeTxt : `${mPnl >= 0 ? '+' : '-'}$${Math.abs(mPnl).toFixed(2)}`,
+            val: isPend ? ordTypeTxt : `${mPnl >= 0 ? '+' : '-'}${cSym}${Math.abs(mPnl).toFixed(2)}`,
             valCol: isPend ? ((mem && mem.isBuy != null) ? (mem.isBuy ? '#2962ff' : '#f23645') : bundle.accent) : (mPnl >= 0 ? '#089981' : '#f23645'),
         };
     }

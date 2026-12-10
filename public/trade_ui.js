@@ -931,6 +931,8 @@
         }
 
         onLivePriceUpdate(price, symbol = null, bid = null, ask = null, meta = null) {
+            const isReplay = Boolean(window.TVBarReplay && (window.TVBarReplay.isActive?.() || window.TVBarReplay._isCatchingUp)), isFromReplay = Boolean(meta?._fromReplay);
+            if (isReplay && !isFromReplay && (!symbol || this._isMatchingSymbol(symbol))) return;
             if (meta && (symbol || this.currentSymbol)) {
                 this._recordSymbolDailyMeta(symbol || this.currentSymbol, meta);
             }
@@ -942,25 +944,33 @@
 
             if (symbol && !this._isMatchingSymbol(symbol)) {
                 // Sync active symbol immediately if chart just switched before the 2s poller ran
-                this.detectSymbolChange();
-                if (!this._isMatchingSymbol(symbol)) {
+                if (!isReplay) this.detectSymbolChange();
+                if (isReplay || !this._isMatchingSymbol(symbol)) {
                     // Inactive/secondary series: route SL/TP only under its own symbol, never overwrite active UI quotes
-                    if (window.PaperTrading) {
-                        window.PaperTrading.onPriceTick(symbol, nextBid, nextAsk);
-                    }
+                    if (window.PaperTrading) window.PaperTrading.onPriceTick(symbol, nextBid, nextAsk);
                     return;
                 }
             }
 
             this.lastLiveCandlePrice = num;
-            if (hasValidBrokerQuotes) {
-                this._hasBrokerBidAsk = true;
-            }
+            if (isFromReplay) this._hasBrokerBidAsk = false;
+            else if (hasValidBrokerQuotes) this._hasBrokerBidAsk = true;
             this._scheduleDocumentTitleUpdate();
             this._applyTickAndExecute(nextBid, nextAsk);
         }
 
         getChartPrice() {
+            // Priority 0: In Bar Replay mode, read active replay series last candle close
+            try {
+                if (window.TVBarReplay?.isActive?.() && window.tvWidget) {
+                    const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart?.();
+                    const barsList = ch && this._getChartActiveBarsCollection(ch)?.barsList;
+                    const lb = Array.isArray(barsList) && barsList[barsList.length - 1];
+                    const c = Number(lb && (lb.close ?? lb.value?.[3]));
+                    if (Number.isFinite(c) && c > 0) return (this.lastLiveCandlePrice = c);
+                }
+            } catch (_) {}
+
             // Priority 1: Verified live candle price (from datafeed / broker)
             if (this.lastLiveCandlePrice && !isNaN(this.lastLiveCandlePrice) && this.lastLiveCandlePrice > 0) {
                 return this.lastLiveCandlePrice;
@@ -979,9 +989,8 @@
                     return this.lastLiveCandlePrice;
                 }
             }
-            if (window._tvCurrentLastPrice && !isNaN(window._tvCurrentLastPrice) && window._tvCurrentLastPrice > 0) {
-                this.lastLiveCandlePrice = window._tvCurrentLastPrice;
-                return this.lastLiveCandlePrice;
+            if (window._tvCurrentLastPrice > 0 && (!window._tvCurrentLastPriceSym || this._isMatchingSymbol(window._tvCurrentLastPriceSym))) {
+                return (this.lastLiveCandlePrice = window._tvCurrentLastPrice);
             }
 
             // Priority 3: Check datafeed's _tvLastBar cache
@@ -1997,6 +2006,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
             }
 
+            this._hideOrderHoverPreview();
             widget.setAttribute('data-connected', String(isBrokerConnected));
             widget.setAttribute('data-trade-enabled', String(tradeAvail.enabled));
             widget.setAttribute('data-trade-reason', String(tradeAvail.reason || ''));
@@ -4409,7 +4419,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.getLivePosPnl === 'function')
                 ? window.TVHoverPriceScale.getLivePosPnl(this, pos)
                 : Number(pos.profit || 0.0);
-            const pnlStr = `${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
+            const pnlStr = this._fmtPnl(pnl, true);
             if (!this._isCardHoveredOrActive(pos.ticket)) return pnlStr;
             const isEd = this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(pos.ticket);
             const prot = isEd ? '' : this._getOrderProtectionTag(pos);
@@ -5126,8 +5136,20 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (pAcc.currency) currency = String(pAcc.currency);
                 }
             }
-            const currencySym = currency === 'INR' ? '₹' : '$';
+            const _symMap = { INR: '₹', EUR: '€', GBP: '£', JPY: '¥', USD: '$' };
+            const currencySym = _symMap[String(currency || 'USD').toUpperCase()] || '$';
             return { balance, equity, currency, currencySym };
+        }
+
+        _getCurrencySymbol() {
+            try { return (this._getAccountBalanceContext && this._getAccountBalanceContext().currencySym) || '$'; } catch (_) { return '$'; }
+        }
+        _fmtPnl(pnl, zeroPlus = false) {
+            const n = Number(pnl || 0);
+            return `${(zeroPlus ? n >= 0 : n > 0.004) ? '+' : '-'}${this._getCurrencySymbol()}${Math.abs(n).toFixed(2)}`;
+        }
+        _fmtSafetySlText(posLike, price, prefix = '') {
+            return `${this._getOrderTicketTag(posLike)}${prefix}Safety SL ${this._fmtPnl(this._estimatePositionPnlAtPrice(posLike, price))}`;
         }
 
         _normalizeCleanSymbol(sym) {
@@ -5443,7 +5465,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const cl = this._fmtClusterLabel(pos, 'tp', tpPrice);
             if (cl) return cl;
             const pnl = this._estimatePositionPnlAtPrice(pos, tpPrice);
-            const val = `${pnl >= 0 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
+            const val = this._fmtPnl(pnl, true);
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
                 return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'tp', pnl) || val;
             }
@@ -5455,7 +5477,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const cl = this._fmtClusterLabel(pos, 'sl', slPrice);
             if (cl) return cl;
             const pnl = this._estimatePositionPnlAtPrice(pos, slPrice);
-            const val = `${pnl > 0.004 ? '+' : '-'}$${Math.abs(pnl).toFixed(2)}`;
+            const val = this._fmtPnl(pnl);
             const mode = this._getTargetStealthMode(pos, 'sl');
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
                 return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'sl', pnl) || `${mode === 'gapped' ? '⚠️ ' : ''}${val}`;
@@ -5673,13 +5695,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const clDyn = (!pend && pos) ? this._fmtClusterLabel(pos, 'dyn', overridePrice != null ? price : null) : null;
             if (clDyn) return clDyn;
             const pnl = price > 0 ? this._estimatePositionPnlAtPrice(pos, price) : 0;
-            const sign = pnl > 0.004 ? '+' : '-';
+            const pnlStr = this._fmtPnl(pnl);
             if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'dyn', pnl, false, rule) || `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'dyn', pnl, false, rule) || pnlStr;
             }
             if (isAwaiting && !pend) {
                 const isTpSynced = this._isBrokerTpManagedByDynSl(pos, rule) || Boolean(rule && Number(rule.broker_tp_synced) > 0);
-                return `${this._getOrderTicketTag(pos)}⚡ ${isTpSynced ? 'TP' : 'Wait'} ${tfLabel} ${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return `${this._getOrderTicketTag(pos)}⚡ ${isTpSynced ? 'TP' : 'Wait'} ${tfLabel} ${pnlStr}`;
             }
             const effExitMode = pend ? pend.dynExitMode : (rule && rule.exit_mode);
             const effExitPreset = pend ? pend.dynExitPreset : (rule && rule.exit_preset);
@@ -5693,7 +5715,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 : (effExitPreset === 'initial_trigger' ? trigLbl : 'Px')))))
                 : 'Mkt';
             const routeTag = effExitMode === 'specific_price' ? `→${exitTag}` : '';
-            return `${this._getOrderTicketTag(pos)}⚡ ${tfLabel}${routeTag} ${sign}$${Math.abs(pnl).toFixed(2)}`;
+            return `${this._getOrderTicketTag(pos)}⚡ ${tfLabel}${routeTag} ${pnlStr}`;
         }
 
         _formatTargetDragText(pos, data, targetType, targetPrice) {
@@ -6827,8 +6849,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     `<div style="position:absolute;left:0;right:0;top:${yPx}px;height:0;border-top:${lineStyle} rgba(${baseRgb},${lineAlpha});pointer-events:none;"></div>`
                 );
                 if (showLabelMults.has(item.mult)) {
-                    const pnlSign = item.estPnl >= 0 ? '+' : '-';
-                    const pnlStr = `${pnlSign}$${Math.abs(item.estPnl).toFixed(2)}`;
+                    const pnlStr = this._fmtPnl(item.estPnl, true);
                     const priceStr = item.price.toFixed(decimals);
                     const chipTop = Math.max(2, Math.min(Math.round(ctx.paneHeight - 21), yPx - 10));
                     const activeBorder = item.isNear ? `rgba(${baseRgb}, 1)` : `rgba(${baseRgb}, 0.65)`;
@@ -7441,8 +7462,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                     this._removeTargetDecoyLine(data, 'sl');
                                 }
                                 if (data.slLine) {
-                                    const sPnl = this._estimatePositionPnlAtPrice(curPos, autoHard);
-                                    const sTxt = `${this._getOrderTicketTag(curPos)}Safety SL ${(sPnl > 0.004 ? '+' : '-')}$${Math.abs(sPnl).toFixed(2)}`;
+                                    const sTxt = this._fmtSafetySlText(curPos, autoHard);
                                     data.lastSl = autoHard;
                                     data.lastSlText = sTxt;
                                     try { data.slLine.setPrice(autoHard); data.slLine.setText(sTxt); } catch (_) {}
@@ -7450,9 +7470,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             }
                         }
                         if (effExitMode === 'specific_price' && effPreset === 'initial_trigger' && data.projTpLine) {
-                            const pPnl = this._estimatePositionPnlAtPrice(curPos, nextPrice);
                             const pTag = (isPendDyn ? activePend.dynWickTrail !== false : true) ? 'Init' : 'Trig';
-                            const pTxt = `${this._getOrderTicketTag(curPos)}⟶ Proj TP (${pTag}) ${(pPnl > 0.004 ? '+' : '-')}$${Math.abs(pPnl).toFixed(2)}`;
+                            const pTxt = `${this._getOrderTicketTag(curPos)}⟶ Proj TP (${pTag}) ${this._fmtPnl(this._estimatePositionPnlAtPrice(curPos, nextPrice))}`;
                             data.lastProjTp = nextPrice;
                             data.lastProjTpText = pTxt;
                             try { data.projTpLine.setPrice(nextPrice); data.projTpLine.setText(pTxt); } catch (_) {}
@@ -7475,7 +7494,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (hIn) hIn.value = nextPrice.toFixed(activePend.decimals || this._getSymbolDecimals(curPos.symbol));
                         }
                         const txt = isEditingDynSafetyHard
-                            ? `${this._getOrderTicketTag(curPos)}Safety SL ${(this._estimatePositionPnlAtPrice(curPos, nextPrice) > 0.004 ? '+' : '-')}$${Math.abs(this._estimatePositionPnlAtPrice(curPos, nextPrice)).toFixed(2)}`
+                            ? this._fmtSafetySlText(curPos, nextPrice)
                             : this._formatTargetDragText(curPos, data, 'sl', nextPrice);
                         if (data.lastSlText !== txt) {
                             data.lastSlText = txt;
@@ -7635,8 +7654,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const posLike = this._asPositionLikeForOrd(ord, overrides);
             const pnl = this._estimatePositionPnlAtPrice(posLike, price);
             const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
+            const pnlStr = this._fmtPnl(pnl, field === 'tp');
             if (!this._isCardHoveredOrActive(ord && ord.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, ord, field, pnl, true) || `${sign}$${Math.abs(pnl).toFixed(2)}`;
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, ord, field, pnl, true) || pnlStr;
             }
             const mode = this._getPendingOrderTargetMode(ord, field);
             const kindLbl = field === 'tp' ? 'TP' : 'SL';
@@ -7644,7 +7664,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const tag = this._getOrderTicketTag(posLike);
             const rr = this._computeRRGuideTargets(posLike, data || {}, field, price);
             const rrSuffix = (rr && Number.isFinite(rr.liveRatio) && rr.liveRatio > 0) ? ` (${rr.liveRatio.toFixed(1)}x)` : '';
-            return `${tag}${prefix} ${sign}$${Math.abs(pnl).toFixed(2)}${rrSuffix}`;
+            return `${tag}${prefix} ${pnlStr}${rrSuffix}`;
         }
 
         _onPendingTargetLineMoving(data, fallbackOrd, targetType, lineObj) {
@@ -7689,7 +7709,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         const ordPosLikeDyn = this._asPositionLikeForOrd(curOrd);
                         const txt = isEditingDynSafetyHard
-                            ? `${this._getOrderTicketTag(ordPosLikeDyn)}${activePend.dynStealth ? '🥷 Hid ' : ''}Safety SL ${(this._estimatePositionPnlAtPrice(ordPosLikeDyn, nextPrice) > 0.004 ? '+' : '-')}$${Math.abs(this._estimatePositionPnlAtPrice(ordPosLikeDyn, nextPrice)).toFixed(2)}`
+                            ? this._fmtSafetySlText(ordPosLikeDyn, nextPrice, activePend.dynStealth ? '🥷 Hid ' : '')
                             : this._formatPendingTargetText(curOrd, 'sl', nextPrice, data);
                         if (data.lastSlText !== txt) {
                             data.lastSlText = txt;
@@ -7878,7 +7898,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.pendingSlPrice = nextPrice;
                 if (lineObj && !data.destroyed) {
                     const pnl = this._estimatePositionPnlAtPrice(curPosLike, nextPrice);
-                    const sTxt = `${this._getOrderTicketTag(curPosLike)}${curPend.dynStealth ? '🥷 Hid ' : ''}Safety SL ${(pnl > 0.004 ? '+' : '-')}$${Math.abs(pnl).toFixed(2)}`;
+                    const sTxt = this._fmtSafetySlText(curPosLike, nextPrice, curPend.dynStealth ? '🥷 Hid ' : '');
                     data.lastSl = nextPrice;
                     data.lastSlText = sTxt;
                     try { lineObj.setText(sTxt); } catch (_) {}
@@ -9297,7 +9317,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.pendingSlPrice = nextPrice;
                 if (lineObj && !data.destroyed) {
                     const pnl = this._estimatePositionPnlAtPrice(curPos, nextPrice);
-                    const sTxt = `${this._getOrderTicketTag(curPos)}Safety SL ${(pnl > 0.004 ? '+' : '-')}$${Math.abs(pnl).toFixed(2)}`;
+                    const sTxt = this._fmtSafetySlText(curPos, nextPrice);
                     data.lastSl = nextPrice;
                     data.lastSlText = sTxt;
                     try { lineObj.setText(sTxt); } catch (_) {}
@@ -11990,7 +12010,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const slText = data.pendingSlCancel
                 ? 'SL Remove?'
                 : (isEditingDynSafety
-                    ? `${this._getOrderTicketTag(pos)}${slStealthTag}Safety SL ${(dynSafetyPnl > 0.004 ? '+' : '-')}$${Math.abs(dynSafetyPnl).toFixed(2)}`
+                    ? this._fmtSafetySlText(pos, slPrice, slStealthTag)
                     : this._formatSlText(pos, slPrice));
 
             if (!data.slConfigured) {
@@ -12164,7 +12184,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const projPrice = Number(projInfo.price || 0);
             const pnl = projPrice > 0 ? this._estimatePositionPnlAtPrice(pos, projPrice) : 0;
             const sign = pnl > 0.004 ? '+' : '-';
-            const projText = `${this._getOrderTicketTag(pos)}⟶ Proj TP (${projInfo.tag}) ${sign}$${Math.abs(pnl).toFixed(2)}`;
+            const projText = `${this._getOrderTicketTag(pos)}⟶ Proj TP (${projInfo.tag}) ${this._fmtPnl(pnl)}`;
 
             if (!data.projTpConfigured) {
                 data.projTpConfigured = true;
@@ -12673,7 +12693,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const targetText = (isTp ? data.pendingTpCancel : data.pendingSlCancel)
                 ? (isTp ? 'TP Remove?' : 'SL Remove?')
                 : (isEditingDynSafety
-                    ? `${this._getOrderTicketTag(ordPosLike)}${safetyStealthTag}Safety SL ${(dynSafetyPnl > 0.004 ? '+' : '-')}$${Math.abs(dynSafetyPnl).toFixed(2)}`
+                    ? this._fmtSafetySlText(ordPosLike, targetPrice, safetyStealthTag)
                     : this._formatPendingTargetText(ord, field, targetPrice, data));
 
             const cfgKey = isTp ? 'tpConfigured' : 'slConfigured';
@@ -12929,12 +12949,15 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const chart = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
                 if (!chart || typeof chart.createOrderLine !== 'function' || !this.isChartReadyForTradingPrimitives(chart)) return;
 
+                try { this.syncPricesWithChart(); } catch (_) {}
                 const vals = this._resolveHoverPreviewValues(spec);
                 if (!vals) return;
 
-                if (this._hoverPreview && this._hoverPreview.line && !this._hoverPreview.creating) {
+                if (this._hoverPreview) {
                     this._hoverPreview.spec = { ...spec, side: vals.side, orderType: vals.mode };
-                    this._updateOrderHoverPreview();
+                    if (this._hoverPreview.line && !this._hoverPreview.creating) {
+                        this._updateOrderHoverPreview();
+                    }
                     return;
                 }
 
@@ -12950,6 +12973,15 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     lastDir: null
                 };
                 this._hoverPreview = state;
+                if (!this._hoverPreviewGuardTmr) {
+                    this._hoverPreviewGuardTmr = setInterval(() => {
+                        if (!this._hoverPreview) { clearInterval(this._hoverPreviewGuardTmr); this._hoverPreviewGuardTmr = null; return; }
+                        try {
+                            const doc = (document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe'))?.contentDocument || document;
+                            if (!doc.querySelector('#tv-custom-trade-widget .tv-dom-btn:hover')) this._hideOrderHoverPreview();
+                        } catch (_) {}
+                    }, 250);
+                }
 
                 chart.createOrderLine().then(line => {
                     if (!line) return;
@@ -13001,6 +13033,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _hideOrderHoverPreview() {
             this._hoverPreviewEpoch++;
+            if (this._hoverPreviewGuardTmr) {
+                clearInterval(this._hoverPreviewGuardTmr);
+                this._hoverPreviewGuardTmr = null;
+            }
             if (this._hoverPreview && this._hoverPreview.line) {
                 try { this._hoverPreview.line.remove(); } catch (_) {}
             }
@@ -13055,6 +13091,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         openDraftOrderLine(side = 'BUY', initialPrice = null, overrides = null) {
             if (!this._ensureLiveBrokerReady()) return;
+            this._hideOrderHoverPreview();
             const ov = (overrides && typeof overrides === 'object') ? overrides : {};
             const dec = this._getSymbolDecimals(this.currentSymbol);
             const px = (Number(initialPrice) > 0)
@@ -16471,13 +16508,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid ${theme.border}; padding-bottom: 12px;">
                         <div>
                             <span style="font-size: 13px; font-weight: 700; color: ${theme.text};">Account Funding & Equity History</span>
-                            <span style="font-size: 11px; color: ${theme.textMuted}; margin-left: 8px;">Active balance: $${Number(acc.balance || 0).toLocaleString()}</span>
+                            <span style="font-size: 11px; color: ${theme.textMuted}; margin-left: 8px;">Active balance: ${this._getCurrencySymbol()}${Number(acc.balance || 0).toLocaleString()}</span>
                         </div>
                         ${isPaper ? `
                             <div style="display: flex; gap: 8px;">
-                                <input type="number" id="tv-bottom-deposit-in" placeholder="Deposit Amount ($)" style="border: 1px solid ${theme.border}; border-radius: 4px; padding: 4px 8px; font-size: 11px; width: 140px; outline: none;">
+                                <input type="number" id="tv-bottom-deposit-in" placeholder="Deposit Amount (${this._getCurrencySymbol()})" style="border: 1px solid ${theme.border}; border-radius: 4px; padding: 4px 8px; font-size: 11px; width: 140px; outline: none;">
                                 <button type="button" id="tv-bottom-deposit-btn" style="background: #2962ff; color: #fff; border: none; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;">Deposit</button>
-                                <button type="button" id="tv-bottom-reset-btn" style="background: #f0f3fa; color: #f23645; border: 1px solid ${theme.border}; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;">Reset $100k</button>
+                                <button type="button" id="tv-bottom-reset-btn" style="background: #f0f3fa; color: #f23645; border: 1px solid ${theme.border}; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;">Reset ${this._getCurrencySymbol()}100k</button>
                             </div>
                         ` : ''}
                     </div>
@@ -16602,33 +16639,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const grossLoss = Math.abs(losingTrades.reduce((sum, h) => sum + h.profit, 0));
             const profitFactor = grossLoss > 0 ? (grossProfit / grossLoss).toFixed(2) : (grossProfit > 0 ? '∞' : '1.00');
             const netProfit = grossProfit - grossLoss;
-
-            return `
-                <div style="padding: 16px; display: flex; flex-direction: column; gap: 16px;">
-                    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px;">
-                        <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px;">
-                            <span style="font-size: 11px; color: ${theme.textMuted};">Win Rate</span>
-                            <div style="font-size: 18px; font-weight: 800; color: #089981; margin-top: 4px;">${winRate}%</div>
-                            <span style="font-size: 10px; color: ${theme.textMuted};">${winningTrades.length} win / ${losingTrades.length} loss</span>
-                        </div>
-                        <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px;">
-                            <span style="font-size: 11px; color: ${theme.textMuted};">Profit Factor</span>
-                            <div style="font-size: 18px; font-weight: 800; color: #2962ff; margin-top: 4px;">${profitFactor}</div>
-                            <span style="font-size: 10px; color: ${theme.textMuted};">Gross: +$${grossProfit.toFixed(2)}</span>
-                        </div>
-                        <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px;">
-                            <span style="font-size: 11px; color: ${theme.textMuted};">Net Realized PnL</span>
-                            <div style="font-size: 18px; font-weight: 800; color: ${netProfit >= 0 ? '#089981' : '#f23645'}; margin-top: 4px;">${netProfit >= 0 ? '+' : ''}$${netProfit.toFixed(2)}</div>
-                            <span style="font-size: 10px; color: ${theme.textMuted};">${totalTrades} total closed</span>
-                        </div>
-                        <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px;">
-                            <span style="font-size: 11px; color: ${theme.textMuted};">Max Drawdown</span>
-                            <div style="font-size: 18px; font-weight: 800; color: #131722; margin-top: 4px;">0.08%</div>
-                            <span style="font-size: 10px; color: ${theme.textMuted};">Peak equity: $${Number(acc.equity || 100000).toLocaleString()}</span>
-                        </div>
-                    </div>
-                </div>
-            `;
+            const cs = this._getCurrencySymbol();
+            const cardSt = `background:${theme.cardBg};border:1px solid ${theme.border};border-radius:8px;padding:12px`;
+            const lblSt = `font-size:11px;color:${theme.textMuted}`;
+            const subSt = `font-size:10px;color:${theme.textMuted}`;
+            const cards = [
+                ['Win Rate', `${winRate}%`, '#089981', `${winningTrades.length} win / ${losingTrades.length} loss`],
+                ['Profit Factor', profitFactor, '#2962ff', `Gross: +${cs}${grossProfit.toFixed(2)}`],
+                ['Net Realized PnL', `${netProfit >= 0 ? '+' : ''}${cs}${netProfit.toFixed(2)}`, netProfit >= 0 ? '#089981' : '#f23645', `${totalTrades} total closed`],
+                ['Max Drawdown', '0.08%', '#131722', `Peak equity: ${cs}${Number(acc.equity || 100000).toLocaleString()}`]
+            ];
+            return `<div style="padding:16px;display:flex;flex-direction:column;gap:16px"><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px">${cards.map(([t, v, c, s]) => `<div style="${cardSt}"><span style="${lblSt}">${t}</span><div style="font-size:18px;font-weight:800;color:${c};margin-top:4px">${v}</div><span style="${subSt}">${s}</span></div>`).join('')}</div></div>`;
         }
 
         bindBottomTradingPanelEvents(panel) {
@@ -16770,7 +16791,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         const cur = window.PaperTrading.state.balance || 100000;
                         window.PaperTrading.setBalance(cur + amt);
                         depIn.value = '';
-                        this.logActivity('Account Deposit', `Deposited $${amt.toLocaleString()} into Paper Trading`);
+                        this.logActivity('Account Deposit', `Deposited ${this._getCurrencySymbol()}${amt.toLocaleString()} into Paper Trading`);
                         this.renderBottomTradingPanel();
                     }
                 };
@@ -17786,11 +17807,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         syncPricesWithChart() {
-            if (this._hasBrokerBidAsk) return;
+            const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+            if (!isReplay && this._hasBrokerBidAsk) return;
             const isMt5Live = Boolean(window.MT5API && window.MT5API.isConnected && window.MT5API.isMt5Symbol(this.currentSymbol));
-            if (isMt5Live) return;
+            if (!isReplay && isMt5Live) return;
             const chartP = this.getChartPrice();
             if (chartP) {
+                if (isReplay) {
+                    this._hasBrokerBidAsk = false;
+                    this.lastLiveCandlePrice = chartP;
+                }
                 const isInd = this._isIndianSymbol(this.currentSymbol);
                 const spreadStep = isInd ? (chartP < 20 ? 0.05 : this._computeSyntheticSpread(chartP)) : this._computeSyntheticSpread(chartP);
                 this.currentBid = chartP;

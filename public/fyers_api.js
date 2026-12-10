@@ -2354,8 +2354,8 @@ class FyersEngine {
             }
         }
 
-        // 4. Dispatch to TradeUI
-        if (window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
+        // 4. Dispatch to TradeUI (suppressed while Bar Replay is active so live WS never pollutes replay Bid/Ask)
+        if (!(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) && window.TradeUIInstance && typeof window.TradeUIInstance.onLivePriceUpdate === 'function') {
             window.TradeUIInstance.onLivePriceUpdate(tick.close, symbol, tick.bid, tick.ask, {
                 dailyOpen: tick.open,
                 dailyChange: tick.chp
