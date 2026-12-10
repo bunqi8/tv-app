@@ -1813,7 +1813,7 @@
         return sum;
     }
 
-    function queueClusterActionConfirm(ui, bundle, nextPrice = 0, lineObj = null) {
+    function queueClusterActionConfirm(ui, bundle, nextPrice = 0, lineObj = null, opts = {}) {
         if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return;
         const role = String(bundle.role || 'pos');
         const leadMem = bundle.members.find(m => String(m.ticket) === String(bundle.leaderTicket)) || bundle.members[0];
@@ -1825,29 +1825,84 @@
             clearTimeout(ui._confirmAutoHideTimer);
             ui._confirmAutoHideTimer = null;
         }
-        const key = `cluster:${bundle.key}:${nextPrice}`;
-        if (ui._pendingTargetConfirm && ui._pendingTargetConfirm.key === key && ui._pendingTargetConfirm.status === 'idle') {
-            ui._dismissTargetConfirmBar({ revert: nextPrice > 0 });
+        const dec = ui._getSymbolDecimals(curSubj.symbol || ui.currentSymbol);
+        const roundedNext = nextPrice > 0 ? ui._roundTargetPrice(nextPrice, curSubj.symbol) : 0;
+        const key = `cluster:${bundle.key}:${roundedNext}`;
+        const curPend = ui._pendingTargetConfirm;
+        if (curPend && curPend.key === key && curPend.status === 'idle' && !(opts && opts.forceOpen)) {
+            ui._dismissTargetConfirmBar({ revert: roundedNext > 0 });
             return;
         }
-        if (ui._pendingTargetConfirm && ui._pendingTargetConfirm.key !== key && ui._pendingTargetConfirm.status === 'idle') {
-            ui._dismissTargetConfirmBar({ revert: true });
+        const sameTargetClusterEdit = Boolean(
+            curPend
+            && curPend.status === 'idle'
+            && curPend.clusterBundle
+            && String(curPend.ticket) === String(curSubj.ticket)
+            && (curPend.field === role || (role === 'dyn' && curPend.field === 'dyn_sl'))
+            && (role === 'tp' || role === 'sl' || role === 'dyn')
+            && roundedNext > 0
+        );
+        if (curPend && curPend.key !== key && curPend.status === 'idle') {
+            ui._dismissTargetConfirmBar({ revert: !sameTargetClusterEdit });
         }
         stopDragPriceRange(ui);
 
-        const dec = ui._getSymbolDecimals(curSubj.symbol || ui.currentSymbol);
-        const roundedNext = nextPrice > 0 ? ui._roundTargetPrice(nextPrice, curSubj.symbol) : 0;
         let actionType = 'close_position';
         let prevPrice = Number(curSubj.open_price || 0);
         if (role === 'pos' && bundle.isPending) {
             actionType = 'cancel_order';
         } else if (role === 'tp' || role === 'sl') {
             actionType = 'modify_target';
-            prevPrice = ui._getEffectiveTargetPrice(curSubj, role) || 0;
+            prevPrice = (curPend && sameTargetClusterEdit && Number.isFinite(curPend.prevPrice))
+                ? curPend.prevPrice
+                : (ui._getEffectiveTargetPrice(curSubj, role) || 0);
         } else if (role === 'dyn') {
             actionType = 'modify_dyn_sl';
             const r = ui._getDynamicSlRuleForPos(curSubj);
-            prevPrice = r ? Number(r.trigger_price || 0) : 0;
+            prevPrice = (curPend && sameTargetClusterEdit && Number.isFinite(curPend.prevPrice))
+                ? curPend.prevPrice
+                : (r ? Number(r.trigger_price || 0) : 0);
+        }
+
+        if (d && roundedNext > 0) {
+            if (role === 'tp') {
+                d.pendingTpCancel = false;
+                d.pendingTpPrice = roundedNext;
+            } else if (role === 'sl') {
+                d.pendingSlCancel = false;
+                d.pendingSlPrice = roundedNext;
+            } else if (role === 'dyn') {
+                d.pendingDynSlCancel = false;
+                d.pendingDynSlPrice = roundedNext;
+            }
+        }
+
+        const resolvedLine = (role === 'tp' && d && d.tpLine) ? d.tpLine
+            : ((role === 'sl' && d && d.slLine) ? d.slLine
+                : ((role === 'dyn' && d && d.dynSlLine) ? d.dynSlLine
+                    : (lineObj || (role === 'pos' ? bundle.leaderAdapter : null) || null)));
+
+        let dynExtras = {};
+        if (role === 'dyn' && roundedNext > 0 && d) {
+            const dynRule = typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(curSubj) : null;
+            const defTf = typeof ui._getDefaultDynamicSlTimeframe === 'function' ? ui._getDefaultDynamicSlTimeframe(curSubj) : { timeframe: 'M15', source: 'chart' };
+            const initDynStealth = typeof ui._resolveInitialPendingStealth === 'function' ? ui._resolveInitialPendingStealth(curSubj, 'sl') : false;
+            const hardLocked = typeof ui._isCustomHardSlLocked === 'function' ? ui._isCustomHardSlLocked(curSubj) : false;
+            const resolvedHard = typeof ui._resolveSafetyHardSlForDyn === 'function'
+                ? ui._resolveSafetyHardSlForDyn(curSubj, roundedNext, { _hardSlUserEdited: hardLocked })
+                : (typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(curSubj, 'sl') : 0);
+            dynExtras = {
+                slMode: 'dyn',
+                dynStealth: initDynStealth,
+                dynTf: (dynRule && dynRule.timeframe) ? dynRule.timeframe : defTf.timeframe,
+                dynTfSource: defTf.source,
+                dynExitMode: (dynRule && dynRule.exit_mode) ? dynRule.exit_mode : 'market',
+                dynExitPreset: (dynRule && dynRule.exit_preset) ? dynRule.exit_preset : 'last_candle_close',
+                dynExitPrice: (dynRule && dynRule.exit_price) ? Number(dynRule.exit_price) : 0,
+                dynWickTrail: dynRule ? (dynRule.wick_trail !== false) : true,
+                dynHardSl: resolvedHard,
+                _hardSlUserEdited: hardLocked,
+            };
         }
 
         ui._pendingTargetConfirm = {
@@ -1858,18 +1913,82 @@
             data: d,
             ord: d && d.ord ? d.ord : null,
             fallbackPos: curSubj,
-            lineObj: lineObj || bundle.leaderAdapter || null,
+            lineObj: resolvedLine,
             clusterBundle: bundle,
             isTpEdit: role === 'tp',
             field: role === 'dyn' ? 'dyn_sl' : role,
             prevPrice,
             nextPrice: roundedNext,
-            mode: 'confirm',
+            mode: (opts && opts.mode) ? opts.mode : 'confirm',
             status: 'idle',
             statusText: '',
-            decimals: dec
+            decimals: dec,
+            ...dynExtras
         };
+        if (role === 'dyn' && roundedNext > 0 && typeof ui._syncDynSlConfirmChartLines === 'function') {
+            ui._syncDynSlConfirmChartLines(ui._pendingTargetConfirm);
+        }
         ui._renderTargetConfirmBar();
+    }
+
+    function triggerSeedClusterTarget(ui, bundle, field) {
+        if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return false;
+        if (field !== 'tp' && field !== 'sl' && field !== 'dyn_sl') return false;
+        const leadMem = bundle.members.find(m => String(m.ticket) === String(bundle.leaderTicket)) || bundle.members[0];
+        const d = leadMem && leadMem.data;
+        const subj = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (leadMem && leadMem.pos));
+        if (!subj || !d) return false;
+
+        let sumPx = 0, cntPx = 0;
+        for (const m of bundle.members) {
+            const mp = (m && m.data && (m.data.pos || (m.data.ord && ui._asPositionLikeForOrd(m.data.ord)))) || (m && m.pos) || {};
+            const px = Number(mp.open_price || mp.price || 0);
+            if (px > 0) { sumPx += px; cntPx++; }
+        }
+        const entryAvg = cntPx > 0 ? (sumPx / cntPx) : Number(subj.open_price || subj.price || 0);
+        const effTp = typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(subj, 'tp') || 0) : Number(subj.tp || 0);
+        const effSl = typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(subj, 'sl') || 0) : Number(subj.sl || 0);
+        const entryLine = d.posLine || d.line || bundle.leaderAdapter || null;
+
+        let seededPx = 0;
+        if (field === 'dyn_sl') {
+            const curRule = typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(subj) : null;
+            seededPx = Number((curRule && curRule.trigger_price) || 0) || effSl;
+            if (!(seededPx > 0) && typeof ui._computeQuickSeedPendingTargetPrice === 'function') {
+                seededPx = ui._computeQuickSeedPendingTargetPrice(subj, 'sl', entryAvg, effTp, entryLine);
+            }
+        } else {
+            const curVal = field === 'tp' ? effTp : effSl;
+            seededPx = curVal > 0
+                ? curVal
+                : (typeof ui._computeQuickSeedPendingTargetPrice === 'function'
+                    ? ui._computeQuickSeedPendingTargetPrice(subj, field, entryAvg, field === 'tp' ? effSl : effTp, entryLine)
+                    : 0);
+        }
+        if (!(seededPx > 0)) return false;
+
+        hideDesktopClusterPicker(ui);
+        hideMobileOrderHud(ui);
+        ui._touchHoverPinned = false;
+        ui._hoveredOrderTicket = null;
+        if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+
+        const roleKey = field === 'dyn_sl' ? 'dyn' : field;
+        const scoped = { ...bundle, role: roleKey, key: `${bundle.key}:${roleKey}` };
+        if (field === 'tp') {
+            d.pendingTpCancel = false;
+            d.pendingTpPrice = seededPx;
+        } else if (field === 'sl') {
+            d.pendingSlCancel = false;
+            d.pendingSlPrice = seededPx;
+        } else {
+            d.pendingDynSlCancel = false;
+            d.pendingDynSlPrice = seededPx;
+        }
+        if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+        const tgtLine = field === 'tp' ? d.tpLine : (field === 'sl' ? d.slLine : d.dynSlLine);
+        queueClusterActionConfirm(ui, scoped, seededPx, tgtLine || null, { mode: 'edit', forceOpen: true });
+        return true;
     }
 
     async function executeClusterConfirm(ui, pending) {
@@ -1916,13 +2035,34 @@
                             ticket: mp.ticket,
                             account_id: mp.account_id,
                             symbol: mp.symbol,
-                            trigger_price: rounded
+                            trigger_price: rounded,
+                            ...(pending.dynTf ? { timeframe: pending.dynTf } : {}),
+                            ...(pending.dynExitMode ? { exit_mode: pending.dynExitMode } : {}),
+                            ...(pending.dynExitPreset ? { exit_preset: pending.dynExitPreset } : {}),
+                            ...(pending.dynExitPrice > 0 ? { exit_price: pending.dynExitPrice } : {}),
+                            ...(pending.dynWickTrail !== undefined ? { wick_trail: Boolean(pending.dynWickTrail) } : {}),
+                            ...(pending.dynStealth !== undefined ? { stealth: Boolean(pending.dynStealth) } : {})
                         });
                     }
                 }
                 return null;
             });
             await Promise.allSettled(tasks);
+            for (const m of bundle.members) {
+                if (m && m.data) {
+                    m.data.pendingTpPrice = null;
+                    m.data.pendingSlPrice = null;
+                    m.data.pendingDynSlPrice = null;
+                    m.data.pendingTpCancel = false;
+                    m.data.pendingSlCancel = false;
+                    m.data.pendingDynSlCancel = false;
+                }
+            }
+            if (pending.data) {
+                pending.data.pendingTpPrice = null;
+                pending.data.pendingSlPrice = null;
+                pending.data.pendingDynSlPrice = null;
+            }
             if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Update', `×${bundle.count} ${role.toUpperCase()}`);
             if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
             if (window.MT5API && typeof window.MT5API.fetchFleetMirrorSnapshot === 'function') {
@@ -2889,6 +3029,17 @@
         const mergeBtnHtml = showMergeBtn
             ? `<button id="tv-cp-merge" type="button" title="Merge clustered ${mergeRole.toUpperCase()} targets into one fee-saving exit order" style="height:18px;padding:0 5px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;">Merge ${mergeRole.toUpperCase()}</button>`
             : '';
+        const canBatchSeedTargets = Boolean(!bundle.isMixed && !bundle.isUniversal && (bundle.role === 'pos' || bundle.role === 'ord') && !bundle.hasMixedTypes && bundle.count >= 2);
+        const batchSeedHtml = canBatchSeedTargets
+            ? `<div id="tv-cp-seedbar" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:2px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10px;">
+                <span style="color:${mutedCol};font-weight:700;white-space:nowrap;">Set all &#215;${bundle.count} (or drag P line):</span>
+                <span style="display:inline-flex;align-items:center;gap:4px;">
+                    <button type="button" class="tv-cp-seed-btn" data-seed="sl" style="height:18px;padding:0 6px;border:1px solid #f9731655;border-radius:3px;background:rgba(249,115,22,0.10);color:#f97316;font-size:10px;font-weight:800;cursor:pointer;">+SL</button>
+                    <button type="button" class="tv-cp-seed-btn" data-seed="tp" style="height:18px;padding:0 6px;border:1px solid #08998155;border-radius:3px;background:rgba(8,153,129,0.10);color:#089981;font-size:10px;font-weight:800;cursor:pointer;">+TP</button>
+                    <button type="button" class="tv-cp-seed-btn" data-seed="dyn_sl" style="height:18px;padding:0 6px;border:1px solid #8b5cf655;border-radius:3px;background:rgba(139,92,246,0.10);color:#8b5cf6;font-size:10px;font-weight:800;cursor:pointer;">&#9889; +Dyn</button>
+                </span>
+            </div>`
+            : '';
 
         const prevLeft = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.left)) ? ui._clusterPickerLockPos.left : -9999;
         const prevTop = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.top)) ? ui._clusterPickerLockPos.top : -9999;
@@ -2926,6 +3077,7 @@
                     <button id="tv-cp-dismiss" type="button" title="Close popup (Esc)" aria-label="Close popup" style="width:18px;height:18px;padding:0;border:none;border-radius:3px;background:transparent;color:${mutedCol};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${(window.TVOrderUI && window.TVOrderUI.ICONS.close) || '&#10005;'}</button>
                 </span>
             </div>
+            ${batchSeedHtml}
             ${extraBarHtml}
             <div id="tv-cp-list" style="display:flex;flex-direction:column;gap:3px;max-height:224px;overflow-y:auto;overscroll-behavior:contain;">${rowsHtml}</div>
         `;
@@ -3038,6 +3190,12 @@
             }
         };
         bindFooterControls();
+        picker.querySelectorAll('.tv-cp-seed-btn').forEach((sb) => {
+            sb.onclick = () => {
+                const field = sb.getAttribute('data-seed');
+                triggerSeedClusterTarget(ui, bundle, field);
+            };
+        });
         picker.querySelectorAll('.tv-cp-tab').forEach((tb) => {
             tb.onclick = () => {
                 const nextFilter = tb.getAttribute('data-filter') || 'all';
@@ -6286,6 +6444,15 @@
             ? `${mobCloseVerb}${mobSuffix} &#215;${mobActionBundle.count}`
             : `${mobCloseVerb} &#215;${bundle.count}`;
 
+        const canMobBatchSeed = Boolean(!bundle.isMixed && !bundle.isUniversal && (bundle.role === 'pos' || bundle.role === 'ord') && !bundle.hasMixedTypes && bundle.count >= 2);
+        const mobBatchSeedHtml = canMobBatchSeed
+            ? `<div style="display:flex;align-items:center;gap:6px;padding:6px 10px 4px;border-top:1px solid ${hairCol};">
+                <button type="button" class="tv-mob-cluster-seed" data-seed="sl" style="flex:1 1 0;min-height:36px;border:1px solid #f9731655;border-radius:8px;background:rgba(249,115,22,0.10);color:#f97316;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">+SL &#215;${bundle.count}</button>
+                <button type="button" class="tv-mob-cluster-seed" data-seed="tp" style="flex:1 1 0;min-height:36px;border:1px solid #08998155;border-radius:8px;background:rgba(8,153,129,0.10);color:#089981;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">+TP &#215;${bundle.count}</button>
+                <button type="button" class="tv-mob-cluster-seed" data-seed="dyn_sl" style="flex:1 1 0;min-height:36px;border:1px solid #8b5cf655;border-radius:8px;background:rgba(139,92,246,0.10);color:#8b5cf6;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">&#9889; +Dyn</button>
+            </div>`
+            : '';
+
         hud.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
@@ -6293,17 +6460,24 @@
                         ${mobBadgeHtml}
                         <span style="font-size:12.5px;font-weight:800;color:${totPnlCol};font-variant-numeric:tabular-nums;">${totPnlStr}</span>
                     </div>
-                    <span style="color:${mutedCol};font-size:11px;">${bundle.isUniversal ? 'All active &amp; pending orders · Tap any order to manage' : 'Tap an order to edit, or unpack all onto chart'}</span>
+                    <span style="color:${mutedCol};font-size:11px;">${bundle.isUniversal ? 'All active &amp; pending orders · Tap any order to manage' : 'Tap an order to edit, or set TP/SL across group'}</span>
                 </div>
                 <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss cluster summary" style="width:44px;height:44px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">&#10005;</button>
             </div>
             ${mobTabsHtml}
             <div id="tv-mob-cluster-list" style="display:flex;flex-direction:column;max-height:min(36vh, 210px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">${rowsHtml}</div>
+            ${mobBatchSeedHtml}
             <div id="tv-mob-cluster-footer" style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
                 ${bundle.isUniversal ? '' : `<button id="tv-mob-cluster-unpack" type="button" style="flex:1.25 1 0;min-height:44px;border:none;border-radius:10px;background:${sideColor};color:#ffffff;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">Unpack &#215;${bundle.count}</button>`}
                 <button id="tv-mob-cluster-closeall" type="button" style="flex:1 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">${mobCloseBtnText}</button>
             </div>
         `;
+
+        hud.querySelectorAll('.tv-mob-cluster-seed').forEach((sb) => {
+            sb.onclick = () => {
+                triggerSeedClusterTarget(ui, bundle, sb.getAttribute('data-seed'));
+            };
+        });
 
         hud.querySelectorAll('.tv-mob-cluster-tab').forEach((tb) => {
             tb.onclick = () => {
@@ -9639,6 +9813,64 @@
         }
     }
 
+    function formatActiveClusterTargetText(ui, pos, data, targetType, targetPrice) {
+        if (!ui || !pos) return null;
+        const sess = ui._posDragSession;
+        const pend = ui._pendingTargetConfirm;
+        const b = (sess && sess.clusterBundle && String(sess.pos?.ticket) === String(pos.ticket) && sess.clusterBundle)
+            || (pend && pend.clusterBundle && String(pend.ticket) === String(pos.ticket)
+                && (pend.field === targetType || (targetType === 'tp' && pend.isTpEdit))
+                && pend.clusterBundle)
+            || null;
+        if (!b) return null;
+        return formatClusterDragPreview(ui, { pos, data, clusterBundle: b }, targetType, targetPrice);
+    }
+
+    function resolvePosLineDragHit(ui, visiblePosEntries, targetPaneState, localX, localY) {
+        if (!ui || !Array.isArray(visiblePosEntries) || !visiblePosEntries.length) return null;
+        for (const data of visiblePosEntries) {
+            const m = ui._getLineCanvasHitMetrics(data.posLine);
+            if (!m || !m.cache) continue;
+            if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
+            const c = m.cache;
+            if (localY >= c.top - 5 && localY <= c.bottom + 5
+                && Number.isFinite(c.left) && Number.isFinite(c.right)
+                && localX >= c.left - 6 && localX <= c.right + 6
+                && !ui._isPointInCardActionButtons(c, localX)) {
+                return data;
+            }
+        }
+        if (typeof ui._getAllChartGroupEntries === 'function') {
+            for (const [, gData] of ui._getAllChartGroupEntries()) {
+                if (!gData || gData.destroyed) continue;
+                for (const ad of [gData.tpLine, gData.slLine, gData.dynSlLine, gData.line]) {
+                    if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                    const am = ui._getLineCanvasHitMetrics(ad);
+                    if (!am || (targetPaneState && am.pane && targetPaneState !== am.pane)) continue;
+                    const ac = am.cache;
+                    if (ac && Number.isFinite(ac.top) && Number.isFinite(ac.bottom) && localY >= ac.top - 5 && localY <= ac.bottom + 5
+                        && Number.isFinite(ac.left) && Number.isFinite(ac.right) && localX >= ac.left - 6 && localX <= ac.right + 6) {
+                        return null;
+                    }
+                    if (Number.isFinite(am.y) && Math.abs(localY - am.y) <= 4.5) return null;
+                }
+            }
+        }
+        let bestBare = null;
+        let bestDist = 4.5;
+        for (const data of visiblePosEntries) {
+            const m = ui._getLineCanvasHitMetrics(data.posLine);
+            if (!m || !Number.isFinite(m.y)) continue;
+            if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
+            const d = Math.abs(localY - m.y);
+            if (d <= bestDist) {
+                bestDist = d;
+                bestBare = data;
+            }
+        }
+        return bestBare;
+    }
+
     function formatClusterDragPreview(ui, session, targetType, rounded) {
         if (!ui || !session || !session.clusterBundle) return null;
         const b = session.clusterBundle;
@@ -9648,8 +9880,10 @@
             return `×${b.count} ${above ? 'Buy TP / Sell SL' : 'Buy SL / Sell TP'}`;
         }
         const tot = sumClusterTargetPnl(ui, b, targetType, rounded);
-        const sign = (targetType === 'tp' ? tot >= 0 : tot > 0.004) ? '+' : '-';
-        return `×${b.count} ${targetType.toUpperCase()} ${sign}$${Math.abs(tot).toFixed(2)}`;
+        const pnlStr = typeof ui._fmtPnl === 'function'
+            ? ui._fmtPnl(tot, true)
+            : `${(targetType === 'tp' ? tot >= 0 : tot > 0.004) ? '+' : '-'}$${Math.abs(tot).toFixed(2)}`;
+        return `×${b.count} ${targetType.toUpperCase()} ${pnlStr}`;
     }
 
     function finishClusterDragSession(ui, session, targetType, targetPrice) {
@@ -9657,14 +9891,27 @@
         const b = session.clusterBundle;
         const activeLine = targetType === 'tp' ? session.data.tpLine : session.data.slLine;
         const entryAvg = Number(session.clusterAvgPrice || session.pos.open_price || 0);
-        // Revert single-leader preview branch first so cluster confirm builds cleanly from source truth
-        if (typeof ui._revertBranchDuringPosDrag === 'function') {
-            ui._revertBranchDuringPosDrag(session, targetType);
-        }
         if (!b.isMixed) {
             const scoped = { ...b, role: targetType, key: `${b.key}:${targetType}` };
-            queueClusterActionConfirm(ui, scoped, targetPrice, activeLine || session.data.posLine);
+            if (targetType === 'tp') {
+                session.data.pendingTpCancel = false;
+                session.data.pendingTpPrice = targetPrice;
+            } else if (targetType === 'sl') {
+                session.data.pendingSlCancel = false;
+                session.data.pendingSlPrice = targetPrice;
+            }
+            if (activeLine) {
+                const previewTxt = formatClusterDragPreview(ui, session, targetType, targetPrice);
+                if (previewTxt) {
+                    try { activeLine.setText(previewTxt); } catch (_) {}
+                }
+            }
+            queueClusterActionConfirm(ui, scoped, targetPrice, activeLine || null, { forceOpen: true });
             return true;
+        }
+        // Mixed Buy/Sell cluster: revert single-leader preview branch while user picks Buy vs Sell action
+        if (typeof ui._revertBranchDuringPosDrag === 'function') {
+            ui._revertBranchDuringPosDrag(session, targetType);
         }
         const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(session.pos.symbol || ui.currentSymbol) : 2;
         const isAbove = targetPrice >= entryAvg;
@@ -11244,6 +11491,9 @@
         updateLivePendingConfirmBar,
         enhanceHoverProjection,
         triggerSeedPendingTarget,
+        triggerSeedClusterTarget,
+        formatActiveClusterTargetText,
+        resolvePosLineDragHit,
     };
     function ensurePaneDrawOrderPatched(ui) {
         try {

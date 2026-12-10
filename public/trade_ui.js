@@ -2859,7 +2859,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const paneWidgets = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
                 let targetPaneState = null;
                 if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
-                    const matchedPane = paneWidgets.find(pw => (pw._canvas === e.target) || (typeof pw.canvas === 'function' && pw.canvas() === e.target));
+                    const matchedPane = paneWidgets.find(pw => pw && (
+                        typeof pw.hasCanvas === 'function'
+                            ? pw.hasCanvas(e.target)
+                            : ((pw._canvas === e.target)
+                                || (typeof pw.canvas === 'function' && pw.canvas() === e.target)
+                                || (pw._topCanvasBinding && pw._topCanvasBinding.canvasElement === e.target)
+                                || (pw._canvasBinding && pw._canvasBinding.canvasElement === e.target))
+                    ));
                     if (!matchedPane) return;
                     targetPaneState = matchedPane._state || null;
                 }
@@ -2893,36 +2900,38 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     }
                 }
 
-                for (const data of visiblePosEntries) {
-                    const m = this._getLineCanvasHitMetrics(data.posLine);
-                    if (!m || !m.cache) continue;
-                    if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
-                    const c = m.cache;
-                    if (localY < c.top - 5 || localY > c.bottom + 5) continue;
-
-                    // Allow drag from the position badge body/qty/slot while leaving Trash/Reverse buttons untouched
-                    if (!Number.isFinite(c.left) || !Number.isFinite(c.right) || localX < c.left - 6 || localX > c.right + 6 || this._isPointInCardActionButtons(c, localX)) continue;
-
-                    // Prevent TradingView canvas from starting a chart-pan session on position badge mousedown
+                let hitData = window.TVHoverPriceScale?.resolvePosLineDragHit
+                    ? window.TVHoverPriceScale.resolvePosLineDragHit(this, visiblePosEntries, targetPaneState, localX, localY)
+                    : null;
+                if (!hitData && !window.TVHoverPriceScale?.resolvePosLineDragHit) {
+                    hitData = visiblePosEntries.find((data) => {
+                        const m = this._getLineCanvasHitMetrics(data.posLine);
+                        if (!m || !m.cache || (targetPaneState && m.pane && targetPaneState !== m.pane)) return false;
+                        const c = m.cache;
+                        return localY >= c.top - 5 && localY <= c.bottom + 5 && Number.isFinite(c.left) && Number.isFinite(c.right)
+                            && localX >= c.left - 6 && localX <= c.right + 6 && !this._isPointInCardActionButtons(c, localX);
+                    }) || null;
+                }
+                if (hitData) {
+                    // Prevent TradingView canvas from starting a chart-pan session on position badge / p-line mousedown
                     try {
                         e.stopPropagation();
                         if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
                     } catch (_) {}
 
                     this._posDragSession = {
-                        data,
-                        pos: data.pos,
+                        data: hitData,
+                        pos: hitData.pos,
                         canvas: e.target,
                         startClientX: e.clientX,
                         startClientY: e.clientY,
-                        startTargetTp: Number(data.pos.tp || 0),
-                        startTargetSl: Number(data.pos.sl || 0),
+                        startTargetTp: Number(hitData.pos.tp || 0),
+                        startTargetSl: Number(hitData.pos.sl || 0),
                         activeTargetType: null,
                         activated: false,
                         latestPrice: 0
                     };
                     window.TVHoverPriceScale?.initClusterDragSession?.(this, this._posDragSession);
-                    return;
                 }
             } catch (_) {}
         }
@@ -2994,8 +3003,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const rounded = this._roundTargetPrice(rawPrice, curPos.symbol);
             if (!(rounded > 0)) return;
 
-            const entryPrice = Number(curPos.open_price || 0);
-            const isBuy = String(curPos.type || 'BUY').toUpperCase() === 'BUY';
+            const isMixedCluster = Boolean(session.clusterBundle && session.clusterBundle.isMixed && session.clusterAvgPrice > 0);
+            const entryPrice = isMixedCluster ? Number(session.clusterAvgPrice) : Number(curPos.open_price || 0);
+            const isBuy = isMixedCluster ? true : (String(curPos.type || 'BUY').toUpperCase() === 'BUY');
             if (rounded === this._roundTargetPrice(entryPrice, curPos.symbol)) return;
 
             const nextType = isBuy
@@ -3010,13 +3020,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             session.latestPrice = rounded;
 
             const data = session.data;
-            const curLineObj = nextType === 'tp' ? data.tpLine : data.slLine;
             if (nextType === 'tp') {
                 if (session.startTargetTp > 0 && rounded !== session.startTargetTp) {
                     this._ensureTargetDecoyLine(data, curPos, 'tp');
                 }
                 data.pendingTpCancel = false;
                 data.pendingTpPrice = rounded;
+                if (!data.tpLine && !data.creatingTp) {
+                    this._isDraggingTargetLine = false;
+                    this._draggingTargetTicket = null;
+                    this.syncNativeChartLines();
+                    this._isDraggingTargetLine = true;
+                }
                 if (data.tpLine) {
                     data.lastTp = rounded;
                     const txt = window.TVHoverPriceScale?.formatClusterDragPreview?.(this, session, 'tp', rounded) || this._formatTargetDragText(curPos, data, 'tp', rounded);
@@ -3025,11 +3040,6 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         data.tpLine.setPrice(rounded);
                         data.tpLine.setText(txt);
                     } catch (_) {}
-                } else if (!data.creatingTp) {
-                    this._isDraggingTargetLine = false;
-            this._draggingTargetTicket = null;
-                    this.syncNativeChartLines();
-                    this._isDraggingTargetLine = true;
                 }
             } else {
                 if (session.startTargetSl > 0 && rounded !== session.startTargetSl) {
@@ -3037,6 +3047,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
                 data.pendingSlCancel = false;
                 data.pendingSlPrice = rounded;
+                if (!data.slLine && !data.creatingSl) {
+                    this._isDraggingTargetLine = false;
+                    this._draggingTargetTicket = null;
+                    this.syncNativeChartLines();
+                    this._isDraggingTargetLine = true;
+                }
                 if (data.slLine) {
                     data.lastSl = rounded;
                     const txt = window.TVHoverPriceScale?.formatClusterDragPreview?.(this, session, 'sl', rounded) || this._formatTargetDragText(curPos, data, 'sl', rounded);
@@ -3045,13 +3061,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         data.slLine.setPrice(rounded);
                         data.slLine.setText(txt);
                     } catch (_) {}
-                } else if (!data.creatingSl) {
-                    this._isDraggingTargetLine = false;
-            this._draggingTargetTicket = null;
-                    this.syncNativeChartLines();
-                    this._isDraggingTargetLine = true;
                 }
             }
+            const curLineObj = nextType === 'tp' ? data.tpLine : data.slLine;
             this._renderRRGuides(data, curPos, nextType, rounded, { lineObj: curLineObj || data.posLine, clickable: false });
         }
 
@@ -4494,7 +4506,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
         _sumClusterTargetPnl(b, r, px = null) { return window.TVHoverPriceScale?.sumClusterTargetPnl?.(this, b, r, px) || 0; }
         _fmtClusterLabel(pos, r, px = null) { return window.TVHoverPriceScale?.formatClusterLabel?.(this, pos, r, px) || null; }
-        _handleClusterAction(t, r, px, l) { const b = this._getActiveClusterBundle(t, r); if (!b) return false; window.TVHoverPriceScale?.queueClusterActionConfirm?.(this, b, px, l); return true; }
+        _handleClusterAction(t, r, px, l) {
+            const pend = this._pendingTargetConfirm;
+            const b = this._getActiveClusterBundle(t, r)
+                || (pend && pend.clusterBundle && String(pend.ticket) === String(t) && String(pend.field) === String(r) ? pend.clusterBundle : null);
+            if (!b) return false;
+            window.TVHoverPriceScale?.queueClusterActionConfirm?.(this, b, px, l);
+            return true;
+        }
         _fmtClusterQty(b, lots, isBuy) { return (b && window.TVHoverPriceScale?.formatClusterQty) ? window.TVHoverPriceScale.formatClusterQty(b) : this._formatCardQuantity(lots, isBuy); }
         _formatCardQuantity(lots, isBuy) {
             const raw = Number(lots);
@@ -5790,8 +5809,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _formatTargetDragText(pos, data, targetType, targetPrice) {
-            const base = targetType === 'tp' ? this._formatTpText(pos, targetPrice) : this._formatSlText(pos, targetPrice);
+            const clTxt = window.TVHoverPriceScale?.formatActiveClusterTargetText?.(this, pos, data, targetType, targetPrice);
             const rr = this._computeRRGuideTargets(pos, data, targetType, targetPrice);
+            const base = clTxt || (targetType === 'tp' ? this._formatTpText(pos, targetPrice) : this._formatSlText(pos, targetPrice));
             if (rr && Number.isFinite(rr.liveRatio) && rr.liveRatio > 0) {
                 return `${base} (${rr.liveRatio.toFixed(1)}x)`;
             }
@@ -11907,7 +11927,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const tpPrice = data.pendingTpCancel
                 ? effLiveTp
                 : (data.pendingTpPrice != null ? Number(data.pendingTpPrice) : effLiveTp);
-            const tpText = data.pendingTpCancel ? 'TP Remove?' : this._formatTpText(pos, tpPrice);
+            const tpText = data.pendingTpCancel
+                ? 'TP Remove?'
+                : (window.TVHoverPriceScale?.formatActiveClusterTargetText?.(this, pos, data, 'tp', tpPrice) || this._formatTpText(pos, tpPrice));
 
             if (!data.tpConfigured) {
                 data.tpConfigured = true;
@@ -11982,7 +12004,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastTpLots = tpQtyText;
                 tpLine.setQuantity(tpQtyText);
             }
-            if (this._pendingTargetConfirm && !this._isDraggingTargetLine && this._pendingTargetConfirm.ticket === pos.ticket && this._pendingTargetConfirm.isTpEdit && !this._pendingTargetConfirm.lineObj) {
+            if (this._pendingTargetConfirm && !this._isDraggingTargetLine && String(this._pendingTargetConfirm.ticket) === String(pos.ticket) && this._pendingTargetConfirm.isTpEdit && (!this._pendingTargetConfirm.lineObj || this._pendingTargetConfirm.lineObj === data.posLine)) {
                 this._pendingTargetConfirm.lineObj = tpLine;
                 const bar = document.getElementById('tv-target-confirm-bar');
                 if (bar) this._positionTargetConfirmBar(bar, this._pendingTargetConfirm);
@@ -12020,7 +12042,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 ? 'SL Remove?'
                 : (isEditingDynSafety
                     ? this._fmtSafetySlText(pos, slPrice, slStealthTag)
-                    : this._formatSlText(pos, slPrice));
+                    : (window.TVHoverPriceScale?.formatActiveClusterTargetText?.(this, pos, data, 'sl', slPrice) || this._formatSlText(pos, slPrice)));
 
             if (!data.slConfigured) {
                 data.slConfigured = true;
@@ -12094,7 +12116,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastSlLots = slQtyText;
                 slLine.setQuantity(slQtyText);
             }
-            if (this._pendingTargetConfirm && !this._isDraggingTargetLine && this._pendingTargetConfirm.ticket === pos.ticket && !this._pendingTargetConfirm.isTpEdit && this._pendingTargetConfirm.actionType === 'modify_target' && !this._pendingTargetConfirm.lineObj) {
+            if (this._pendingTargetConfirm && !this._isDraggingTargetLine && String(this._pendingTargetConfirm.ticket) === String(pos.ticket) && !this._pendingTargetConfirm.isTpEdit && this._pendingTargetConfirm.actionType === 'modify_target' && (!this._pendingTargetConfirm.lineObj || this._pendingTargetConfirm.lineObj === data.posLine)) {
                 this._pendingTargetConfirm.lineObj = slLine;
                 const bar = document.getElementById('tv-target-confirm-bar');
                 if (bar) this._positionTargetConfirmBar(bar, this._pendingTargetConfirm);
