@@ -7784,7 +7784,7 @@
             ? 16
             : Math.max(40, Math.min(Number(pending._inCardBarW || 0) + Number(pending._inCardActW || 0) - 10, wantSlotPx > 0 ? wantSlotPx - 12 : 40));
         const slotAllowed = !(isLeftCard && isDestructiveSlot);
-        const appliedSlotReady = slotAllowed && (isDestructiveSlot || Boolean(pending._shiftLineObj && !(wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12)));
+        const appliedSlotReady = slotAllowed && !(pending._shiftLineObj && wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12);
         const hasSlot = Boolean(
             slotAllowed &&
             editTargetVisible &&
@@ -7956,17 +7956,19 @@
             const minLeft = coords.minLeft || 6;
             const winRight = Math.max(coords.viewRight || 0, window.innerWidth || 1200) - 6;
             setIf(actionsEl, 'width', 'auto');
-            if (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0) {
-                const shiftHm = (pending._shiftLineObj && ui._getLineCanvasHitMetrics) ? ui._getLineCanvasHitMetrics(pending._shiftLineObj) : null;
-                const sc = shiftHm && shiftHm.cache;
-                const closeWEst = (sc && Number.isFinite(sc._uiCloseW)) ? sc._uiCloseW : 22;
+            const shiftHm = (!isLeftCard && hasBadge && Number(pending._shiftRightPx || 0) > 0 && pending._shiftLineObj && ui._getLineCanvasHitMetrics)
+                ? ui._getLineCanvasHitMetrics(pending._shiftLineObj)
+                : null;
+            const sc = shiftHm && shiftHm.cache;
+            const scSlotW = (sc && Number.isFinite(sc._uiSlotLeft) && Number.isFinite(sc._uiSlotRight))
+                ? (sc._uiSlotRight - sc._uiSlotLeft)
+                : 0;
+            if (!isLeftCard && hasBadge && sc && scSlotW >= actW - 2) {
                 const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
-                const paneOffX = (sc && Number.isFinite(coords.badgeLeft) && Number.isFinite(sc.left))
+                const paneOffX = (Number.isFinite(coords.badgeLeft) && Number.isFinite(sc.left))
                     ? (coords.badgeLeft - sc.left)
                     : 0;
-                const actLeft = (sc && Number.isFinite(sc._uiSlotLeft))
-                    ? Math.max(minLeft, Math.round(paneOffX + sc._uiSlotLeft + 4))
-                    : Math.max(minLeft, Math.round(coords.badgeRight - closeWEst - actW));
+                const actLeft = Math.max(minLeft, Math.round(paneOffX + sc._uiSlotLeft + 4));
                 setIf(actionsEl, 'top', `${actTop}px`);
                 setIf(actionsEl, 'left', `${actLeft}px`);
                 setIf(actionsEl, 'height', cardH);
@@ -7980,7 +7982,11 @@
                 return true;
             }
             const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
-            const actLeft = hasBadge ? Math.round(Math.min(winRight - actW, coords.badgeRight + 4)) : coords.left;
+            const actLeft = hasBadge
+                ? (!isLeftCard
+                    ? Math.round((coords.badgeLeft - actW - 4 >= minLeft) ? (coords.badgeLeft - actW - 4) : Math.min(winRight - actW, coords.badgeRight + 4))
+                    : Math.round((coords.badgeRight + 4 <= winRight - actW) ? (coords.badgeRight + 4) : Math.max(minLeft, coords.badgeLeft - actW - 4)))
+                : coords.left;
             setIf(actionsEl, 'top', `${actTop}px`);
             setIf(actionsEl, 'left', `${actLeft}px`);
             setIf(actionsEl, 'height', hPx);
