@@ -332,7 +332,7 @@
             const sideU = String(params?.type || params?.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
             if (this.isHybridMode(sym) && !(params && (params.reduceOnly || params._internalBypass))) {
                 const lock = await this.getHybridDirectionalLockAsync(sym);
-                if (lock && lock.lockedSide === sideU) {
+                if (lock && (lock.lockedSide === sideU || lock.lockedSide === 'BOTH')) {
                     try { window.TradeUIInstance?.showToast?.(lock.reason, 'error'); } catch (_) {}
                     return { success: false, blocked: true, code: 'HYBRID_DIRECTION_LOCK', error: lock.reason };
                 }
@@ -581,8 +581,41 @@
             const def = key === 'fyers' ? 'fyers' : (key === 'mt5' ? 'mt5' : 'hybrid');
             const next = this.normalizeExecutionMode(mode, def);
             if (key === 'paper' && window.PaperTrading && typeof window.PaperTrading.setExecutionMode === 'function') {
-                await window.PaperTrading.setExecutionMode(next, accountId);
+                const res = await window.PaperTrading.setExecutionMode(next, accountId);
+                if (res && res.success === false) return res;
             } else {
+                if (next === 'hybrid' && this.getBrokerExecutionMode(key) !== 'hybrid') {
+                    const adapter = this.adapters[key] || this.getActiveAdapter();
+                    const ui = window.TradeUIInstance || window.TradeUI;
+                    const [posList, ordList] = await Promise.all([
+                        adapter && typeof adapter.getPositions === 'function' ? adapter.getPositions().catch(() => ui?.positions || []) : (ui?.positions || []),
+                        adapter && typeof adapter.getOrders === 'function' ? adapter.getOrders().catch(() => ui?.orders || []) : (ui?.orders || [])
+                    ]);
+                    const sidesBySym = new Map();
+                    const track = (sym, side) => {
+                        const c = this._cleanSymKey(sym || '');
+                        if (!c) return;
+                        let s = sidesBySym.get(c);
+                        if (!s) { s = new Set(); sidesBySym.set(c, s); }
+                        s.add(side);
+                    };
+                    for (const p of (posList || [])) {
+                        if (p && Math.abs(Number(p.lots || p.netQty || 0)) > 1e-6) track(p.symbol, String(p.type || '').toUpperCase() === 'SELL' ? 'SELL' : 'BUY');
+                    }
+                    for (const o of (ordList || [])) {
+                        if (o && !o.reduceOnly && Number(o.lots || 0) > 1e-6) track(o.symbol, String(o.type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY');
+                    }
+                    const mixedSymbols = Array.from(sidesBySym.entries()).filter(([, s]) => s.has('BUY') && s.has('SELL')).map(([sym]) => sym);
+                    if (mixedSymbols.length > 0) {
+                        return {
+                            success: false,
+                            blocked: true,
+                            code: 'HYBRID_MIXED_CLEANUP_REQUIRED',
+                            mixedSymbols,
+                            error: `Clean up mixed BUY & SELL positions/orders on ${mixedSymbols.join(', ')} before switching to Hybrid 1-Way Mode.`
+                        };
+                    }
+                }
                 try { localStorage.setItem(`tv_exec_mode_${key}`, next); } catch (_) {}
             }
             this.notifyPositionListeners();
@@ -610,9 +643,25 @@
             const cSym = this._cleanSymKey(symbol);
             const openPos = (positions || []).filter(p => p && this._cleanSymKey(p.symbol) === cSym && Math.abs(Number(p.lots || p.netQty || 0)) > 1e-6);
             const openPend = (orders || []).filter(o => o && !o.reduceOnly && this._cleanSymKey(o.symbol) === cSym && Number(o.lots || 0) > 1e-6);
-            let activeSide = null;
-            if (openPos.length > 0) activeSide = String(openPos[0].type || '').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
-            else if (openPend.length > 0) activeSide = String(openPend[0].type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
+            let hasBuy = false, hasSell = false;
+            for (const p of openPos) {
+                if (String(p.type || '').toUpperCase() === 'SELL') hasSell = true;
+                else hasBuy = true;
+            }
+            for (const o of openPend) {
+                if (String(o.type || '').toUpperCase().startsWith('SELL')) hasSell = true;
+                else hasBuy = true;
+            }
+            if (hasBuy && hasSell) {
+                return {
+                    lockedSide: 'BOTH',
+                    activeSide: 'MIXED',
+                    openCount: openPos.length,
+                    pendingCount: openPend.length,
+                    reason: `Hybrid 1-Way Mode: Clean up mixed BUY & SELL exposure on ${cSym} to 0 before placing new orders.`
+                };
+            }
+            const activeSide = hasBuy ? 'BUY' : (hasSell ? 'SELL' : null);
             if (!activeSide) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
             const lockedSide = activeSide === 'BUY' ? 'SELL' : 'BUY';
             return {

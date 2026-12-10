@@ -10222,7 +10222,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         syncInputsToPending();
                         const nextSide = String(this._draftPendingOrder.type || 'BUY').toUpperCase().includes('BUY') ? 'SELL' : 'BUY';
                         const dirLock = window.TradingEngine?.getHybridDirectionalLock?.(sym);
-                        if (dirLock && dirLock.lockedSide === nextSide) {
+                        if (dirLock && (dirLock.lockedSide === nextSide || dirLock.lockedSide === 'BOTH')) {
                             window.FyersAPI?.showToast?.(dirLock.reason, 'warning');
                             return;
                         }
@@ -12979,7 +12979,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!this._ensureLiveBrokerReady()) return;
             const _sideChk = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
             const _dirLock = window.TradingEngine?.getHybridDirectionalLock?.(this.currentSymbol);
-            if (_dirLock && _dirLock.lockedSide === _sideChk) {
+            if (_dirLock && (_dirLock.lockedSide === _sideChk || _dirLock.lockedSide === 'BOTH')) {
                 window.FyersAPI?.showToast?.(_dirLock.reason, 'warning');
                 return;
             }
@@ -16594,7 +16594,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!this._ensureLiveBrokerReady()) return;
             const sideChk = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
             const dirLock = window.TradingEngine?.getHybridDirectionalLock?.(this.currentSymbol);
-            if (dirLock && dirLock.lockedSide === sideChk) {
+            if (dirLock && (dirLock.lockedSide === sideChk || dirLock.lockedSide === 'BOTH')) {
                 window.FyersAPI?.showToast?.(dirLock.reason, 'warning');
                 return;
             }
@@ -16629,7 +16629,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!this._ensureLiveBrokerReady()) return;
             const sideU = String(side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
             const dirLock = window.TradingEngine?.getHybridDirectionalLock?.(this.currentSymbol);
-            if (dirLock && dirLock.lockedSide === sideU) {
+            if (dirLock && (dirLock.lockedSide === sideU || dirLock.lockedSide === 'BOTH')) {
                 window.FyersAPI?.showToast?.(dirLock.reason, 'warning');
                 return;
             }

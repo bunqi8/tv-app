@@ -2076,10 +2076,49 @@
         return 'hybrid';
     };
 
+    engine.checkCanSwitchToHybrid = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: false, mixedSymbols: [], error: 'Account not found' };
+        const mixedSet = new Set();
+        for (const sc of ['main', 'replay']) {
+            const hot = this._ensureScopeHot(acc.id, sc);
+            const sidesBySym = new Map();
+            const addSide = (sym, side) => {
+                const c = cleanSym(sym || '');
+                if (!c) return;
+                let s = sidesBySym.get(c);
+                if (!s) { s = new Set(); sidesBySym.set(c, s); }
+                s.add(side);
+            };
+            for (const p of (hot.positions || [])) {
+                if (p && Number(p.lots || 0) > 1e-6) addSide(p.symbol, String(p.type || '').toUpperCase() === 'SELL' ? 'SELL' : 'BUY');
+            }
+            for (const o of (hot.orders || [])) {
+                if (o && !o.reduceOnly && Number(o.lots || 0) > 1e-6) addSide(o.symbol, String(o.type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY');
+            }
+            for (const [symKey, s] of sidesBySym.entries()) {
+                if (s.has('BUY') && s.has('SELL')) mixedSet.add(symKey);
+            }
+        }
+        const mixedSymbols = Array.from(mixedSet);
+        if (mixedSymbols.length > 0) {
+            return {
+                ok: false,
+                mixedSymbols,
+                error: `Clean up mixed BUY & SELL positions/orders on ${mixedSymbols.join(', ')} before switching to Hybrid 1-Way Mode.`
+            };
+        }
+        return { ok: true, mixedSymbols: [], error: '' };
+    };
+
     engine.setExecutionMode = async function (mode, accountId = null) {
         const next = this.normalizeExecutionMode(mode, 'hybrid');
         const acc = this.getAccountById(accountId);
         if (!acc) return { success: false, error: 'Account not found' };
+        if (next === 'hybrid' && acc.executionMode !== 'hybrid') {
+            const chk = this.checkCanSwitchToHybrid(acc.id);
+            if (!chk.ok) return { success: false, blocked: true, code: 'HYBRID_MIXED_CLEANUP_REQUIRED', mixedSymbols: chk.mixedSymbols, error: chk.error };
+        }
         return this.updateAccount(acc.id, { executionMode: next });
     };
 
@@ -2095,9 +2134,25 @@
         const matchSymFeed = (item) => item && cleanSym(item.symbol) === cSym && (!strictFeed || this._itemMatchesChartFeed(acc, item, strictFeed));
         const openPos = (hot.positions || []).filter(p => matchSymFeed(p) && Number(p.lots || 0) > 1e-6);
         const openPend = (hot.orders || []).filter(o => matchSymFeed(o) && !o.reduceOnly && Number(o.lots || 0) > 1e-6);
-        let activeSide = null;
-        if (openPos.length > 0) activeSide = String(openPos[0].type || '').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
-        else if (openPend.length > 0) activeSide = String(openPend[0].type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
+        let hasBuy = false, hasSell = false;
+        for (const p of openPos) {
+            if (String(p.type || '').toUpperCase() === 'SELL') hasSell = true;
+            else hasBuy = true;
+        }
+        for (const o of openPend) {
+            if (String(o.type || '').toUpperCase().startsWith('SELL')) hasSell = true;
+            else hasBuy = true;
+        }
+        if (hasBuy && hasSell) {
+            return {
+                lockedSide: 'BOTH',
+                activeSide: 'MIXED',
+                openCount: openPos.length,
+                pendingCount: openPend.length,
+                reason: `Hybrid 1-Way Mode: Clean up mixed BUY & SELL exposure on ${cSym} to 0 before placing new orders.`
+            };
+        }
+        const activeSide = hasBuy ? 'BUY' : (hasSell ? 'SELL' : null);
         if (!activeSide) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
         const lockedSide = activeSide === 'BUY' ? 'SELL' : 'BUY';
         return {
@@ -3715,7 +3770,14 @@
         if (patch.leverage != null && Number(patch.leverage) >= 1) acc.leverage = Number(patch.leverage);
         if (patch.commissionPerLot != null) acc.commissionPerLot = Math.max(0, Number(patch.commissionPerLot));
         if (patch.feeMode != null) acc.feeMode = String(patch.feeMode || 'custom_lot');
-        if (patch.executionMode != null) acc.executionMode = this.normalizeExecutionMode(patch.executionMode, acc.executionMode || 'hybrid');
+        if (patch.executionMode != null) {
+            const reqMode = this.normalizeExecutionMode(patch.executionMode, acc.executionMode || 'hybrid');
+            if (reqMode === 'hybrid' && acc.executionMode !== 'hybrid') {
+                const chk = this.checkCanSwitchToHybrid(acc.id);
+                if (!chk.ok) return { success: false, blocked: true, code: 'HYBRID_MIXED_CLEANUP_REQUIRED', mixedSymbols: chk.mixedSymbols, error: chk.error };
+            }
+            acc.executionMode = reqMode;
+        }
         if (patch.spreadPips != null) acc.spreadPips = Math.max(0, Number(patch.spreadPips));
         if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
         if (patch.tickerMode != null) acc.tickerMode = patch.tickerMode === 'whitelist' ? 'whitelist' : 'all';
@@ -4525,6 +4587,10 @@
                 let savedAcc = null;
                 if (isEdit) {
                     const upd = await engine.updateAccount(acc.id, payload);
+                    if (upd && upd.success === false) {
+                        window.FyersAPI?.showToast?.(upd.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        return;
+                    }
                     savedAcc = upd && upd.account ? upd.account : engine.getAccountById(acc.id);
                     window.FyersAPI?.showToast?.(`Saved "${payload.name}"`, 'success');
                 } else {

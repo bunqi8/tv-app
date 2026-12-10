@@ -8409,7 +8409,12 @@
                     e.stopPropagation();
                     const bKey = brokerExecBtn.getAttribute('data-broker') || brokerKey;
                     const nextM = brokerExecBtn.getAttribute('data-next-mode') || cycleExecMode(window.TradingEngine.getBrokerExecutionMode(bKey));
-                    await window.TradingEngine.setBrokerExecutionMode(nextM, bKey);
+                    const res = await window.TradingEngine.setBrokerExecutionMode(nextM, bKey);
+                    if (res && res.success === false) {
+                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        this.renderOrPatch(bKey, true);
+                        return;
+                    }
                     window.FyersAPI?.showToast?.(`${bKey.toUpperCase()} Execution Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
                     this.renderOrPatch(bKey, true);
                     this.syncBadgesToDock();
@@ -8422,7 +8427,12 @@
                     e.stopPropagation();
                     const curM = window.PaperTrading.getExecutionMode(targetPaperId);
                     const nextM = execModeBtn.getAttribute('data-next-mode') || cycleExecMode(curM);
-                    await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
+                    const res = await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
+                    if (res && res.success === false) {
+                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        this.renderOrPatch('paper', true);
+                        return;
+                    }
                     window.FyersAPI?.showToast?.(`Paper Accounting Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
@@ -8436,7 +8446,10 @@
                     if (!aid || !window.PaperTrading || typeof window.PaperTrading.setExecutionMode !== 'function') return;
                     const curM = window.PaperTrading.getExecutionMode(aid);
                     const nextM = cycleExecMode(curM);
-                    await window.PaperTrading.setExecutionMode(nextM, aid);
+                    const res = await window.PaperTrading.setExecutionMode(nextM, aid);
+                    if (res && res.success === false) {
+                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                    }
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
                 };

@@ -4296,7 +4296,7 @@
             if (!doc) return;
             doc.querySelectorAll('.tv-dom-action-btn[data-side], #tv-dom-btn-buy-mkt, #tv-dom-btn-sell-mkt').forEach((btn) => {
                 const side = String(btn.getAttribute('data-side') || (btn.id === 'tv-dom-btn-sell-mkt' ? 'SELL' : 'BUY')).toUpperCase();
-                const isSideLocked = Boolean(lockedSide && side === lockedSide);
+                const isSideLocked = Boolean(lockedSide && (side === lockedSide || lockedSide === 'BOTH'));
                 btn.dataset.tvHybridLocked = isSideLocked ? '1' : '0';
                 if (isSideLocked) {
                     btn.disabled = true;
