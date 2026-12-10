@@ -2631,10 +2631,15 @@
             const freeMargin = Number(summary.freeMargin != null ? summary.freeMargin : Math.max(0, equity - margin));
             const curCode = String((targetMeta && targetMeta.currency) || summary.currency || 'USD').toUpperCase();
             const currencySym = curCode === 'INR' ? '₹' : (curCode === 'EUR' ? '€' : (curCode === 'GBP' ? '£' : (curCode === 'JPY' ? '¥' : '$')));
+            const curChartSym = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || window.tvActiveSymbol || '';
+            const chartPendingConflict = (pt && typeof pt.getSameChartPendingConflict === 'function' && curChartSym)
+                ? pt.getSameChartPendingConflict(curChartSym, targetId)
+                : { hasConflict: false };
             return {
                 brokerKey: 'paper',
                 paperUiStyle: execMode,
                 executionMode: execMode,
+                chartPendingConflict,
                 connected: true,
                 accounts: mappedAccounts,
                 targetAccount,
@@ -4126,8 +4131,13 @@
                 const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
                     ? `<button type="button" class="tv-bp-btn ${snap.paperScope === 'replay' ? 'tv-bp-btn-soft-accent' : 'tv-bp-btn-ghost'} tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger"><span>${snap.paperScope === 'replay' ? 'Replay Ledger' : 'Live Ledger'}</span></button>`
                     : '';
+                const pConf = snap.chartPendingConflict;
+                const conflictBadgeHtml = (pConf && pConf.hasConflict)
+                    ? `<button type="button" class="tv-bp-btn tv-bp-paper-conflict-tag" title="${escHtml(pConf.reason || '')}" style="background:rgba(245,158,11,0.14);color:#f59e0b;border:1px solid rgba(245,158,11,0.42);"><span>⚠ ${escHtml(pConf.symbol || '')} Pending${!pConf.otherTabLive && pConf.canTakeOver ? ' · Resume' : ''}</span></button>`
+                    : '';
                 controlsRight = `
                     <span class="tv-bp-tag tv-bp-tag-paper"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>PAPER</span></span>
+                    ${conflictBadgeHtml}
                     <button type="button" class="tv-bp-btn ${paperMode === 'fyers' ? 'tv-bp-btn-primary' : 'tv-bp-btn-ghost'} tv-bp-paper-execmode" data-next-mode="${paperMode === 'fyers' ? 'mt5' : 'fyers'}" title="${paperMode === 'fyers' ? 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to MT5 Hedging' : 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting'}">${BP_SVG.layers}<span>${paperMode === 'fyers' ? 'FYERS Net' : 'MT5 Hedge'}</span></button>
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : 'Use Tab Here'}</span></button>
                     ${scopeBtnHtml}
@@ -8322,6 +8332,19 @@
             const targetPaperId = (snap && snap.targetAccount && snap.targetAccount.id) ? snap.targetAccount.id : (window.PaperTrading ? window.PaperTrading.getTabAccountId() : 'paper_default');
             const targetPaperScope = (snap && snap.paperScope) ? snap.paperScope : 'main';
             const getPaperAmt = () => Math.abs(parseFloat(slot.querySelector('.tv-bp-paper-dep-in')?.value || '0'));
+
+            const conflictBtn = slot.querySelector('.tv-bp-paper-conflict-tag');
+            if (conflictBtn) {
+                conflictBtn.onclick = () => {
+                    const pConf = snap && snap.chartPendingConflict;
+                    if (!pConf || !pConf.hasConflict) return;
+                    if (pConf.otherTabLive) {
+                        window.FyersAPI?.showToast?.(pConf.reason, 'warning');
+                    } else {
+                        window.PaperTrading?.takeOverSameChartConflict?.(null, targetPaperId);
+                    }
+                };
+            }
 
             const tabLockBtn = slot.querySelector('.tv-bp-paper-tablock');
             if (tabLockBtn && window.TradingEngine) {

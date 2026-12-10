@@ -28,6 +28,7 @@
     ];
     const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
     const IST_OFFSET_MS = 19800000; // UTC+5:30
+    const TAB_REPLAY_SESSION_KEY = 'tv_tab_replay_session_v1';
 
     const DEFAULT_SUPPORTED_INTERVALS = ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
 
@@ -203,8 +204,108 @@
             this._outsideMenuClick = null;
             this._kbdBoundDocs = new WeakSet();
             this._onKeyDown = null;
+            this._tabRestoreFinished = false;
             this._installBridge();
             this._bindKeyboardShortcuts(document);
+        }
+
+        _persistTabReplaySession() {
+            if (!this.active || !(this.cutoffSec > 0) || !this.symbol) return;
+            try {
+                const pt = window.PaperTrading;
+                sessionStorage.setItem(TAB_REPLAY_SESSION_KEY, JSON.stringify({
+                    active: true,
+                    symbol: String(this.symbol || ''),
+                    chartRes: String(this.chartRes || '60'),
+                    cutoffSec: Number(this.cutoffSec || 0),
+                    updateInterval: String(this.updateInterval || 'auto'),
+                    autoTfPace: Boolean(this.autoTfPace),
+                    paceAnchorSec: Number(this.paceAnchorSec || 60),
+                    speedIdx: Number(this.speedIdx),
+                    paperAccountId: (pt && typeof pt.isTabPaperMode === 'function' && pt.isTabPaperMode() && typeof pt.getTabAccountId === 'function')
+                        ? String(pt.getTabAccountId() || '')
+                        : '',
+                    tabId: (pt && typeof pt.getTabId === 'function') ? String(pt.getTabId() || '') : '',
+                    updatedAt: Date.now()
+                }));
+            } catch (_) {}
+        }
+
+        _clearTabReplaySession() {
+            try { sessionStorage.removeItem(TAB_REPLAY_SESSION_KEY); } catch (_) {}
+        }
+
+        async restoreSavedTabSession() {
+            if (this._tabRestoreStarted) return false;
+            this._tabRestoreStarted = true;
+            let saved = null;
+            try {
+                const raw = sessionStorage.getItem(TAB_REPLAY_SESSION_KEY);
+                saved = raw ? JSON.parse(raw) : null;
+            } catch (_) { saved = null; }
+
+            if (!saved || !saved.active || !(Number(saved.cutoffSec) > 0) || !saved.symbol) {
+                this._tabRestoreFinished = true;
+                return false;
+            }
+            if (this.active) {
+                this._tabRestoreFinished = true;
+                return false;
+            }
+
+            const t0 = Date.now();
+            while (Date.now() - t0 < 4000) {
+                const { chart } = this._getChartAndIframe();
+                const st = this._getLiveSeriesBarState();
+                let curSym = '';
+                try { curSym = chart && typeof chart.symbol === 'function' ? String(chart.symbol() || '') : ''; } catch (_) {}
+                if (chart && curSym && (st.size >= 2 || (Date.now() - t0) > 1600)) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+
+            const { chart } = this._getChartAndIframe();
+            let curSym = '';
+            try { curSym = chart && typeof chart.symbol === 'function' ? String(chart.symbol() || '') : ''; } catch (_) {}
+            if (!curSym || cleanSymName(curSym) !== cleanSymName(saved.symbol)) {
+                this._tabRestoreFinished = true;
+                return false;
+            }
+
+            try {
+                if (saved.updateInterval) this.updateInterval = String(saved.updateInterval);
+                this.autoTfPace = Boolean(saved.autoTfPace);
+                if (Number(saved.paceAnchorSec) > 0) this.paceAnchorSec = Number(saved.paceAnchorSec);
+                if (Number.isFinite(Number(saved.speedIdx)) && SPEED_STEPS[Number(saved.speedIdx)]) {
+                    this.speedIdx = Number(saved.speedIdx);
+                }
+                if (saved.chartRes && chart && typeof chart.resolution === 'function' && String(chart.resolution()) !== String(saved.chartRes) && typeof chart.setResolution === 'function') {
+                    await new Promise((resolve) => {
+                        let done = false;
+                        const fin = () => { if (!done) { done = true; resolve(); } };
+                        setTimeout(fin, 1200);
+                        try { chart.setResolution(String(saved.chartRes), fin); } catch (_) { fin(); }
+                    });
+                }
+                await this.jumpToTimestamp(Number(saved.cutoffSec), true);
+            } finally {
+                this._tabRestoreFinished = true;
+            }
+
+            try {
+                const pt = window.PaperTrading;
+                if (pt) {
+                    if (typeof pt.hydrateScope === 'function') {
+                        await pt.hydrateScope(pt.getTabAccountId(), pt.getActiveScope());
+                    }
+                    pt.publishTabPresence?.(false);
+                }
+                this._notifyTradingStateChanged();
+                const posCnt = pt && pt.isTabPaperMode?.() ? (pt.getPositions?.() || []).length : 0;
+                const ordCnt = pt && pt.isTabPaperMode?.() ? (pt.getOrders?.() || []).length : 0;
+                const extra = (posCnt || ordCnt) ? ` · ${posCnt} open, ${ordCnt} pending` : '';
+                window.FyersAPI?.showToast?.(`Restored Bar Replay (${fmtIstClock(Number(saved.cutoffSec) * 1000)})${extra}`, 'info');
+            } catch (_) {}
+            return true;
         }
 
         _installBridge() {
@@ -535,6 +636,7 @@
                 if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                     window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, target);
                 }
+                this._persistTabReplaySession();
             }
             if (chart && typeof chart.setResolution === 'function') {
                 try {
@@ -1362,6 +1464,8 @@
             if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                 window.PaperTrading.saveReplayCursor(cutSec, this.symbol, this.chartRes);
             }
+            this._persistTabReplaySession();
+            window.PaperTrading?.publishTabPresence?.(false);
 
             // Kick off prefetch immediately (awaitable by Play / Step so no race occurs!)
             this._prefetchQueue();
@@ -1508,6 +1612,8 @@
             const catchUpTargets = (window.PaperTrading && typeof window.PaperTrading.getReplayCatchUpTargets === 'function')
                 ? window.PaperTrading.getReplayCatchUpTargets()
                 : [];
+            this._clearTabReplaySession();
+            this._tabRestoreFinished = true;
             // NEVER write bars from another TF (or tiny <15 stubs) into wasRes cache key!
             const resSnap = (this._capturedBarsByRes && this._capturedBarsByRes.get(wasRes))
                 || (this._preloadedAllRes === wasRes && this._preloadedAllChartBars.length >= 15 ? this._preloadedAllChartBars : null);
@@ -1515,6 +1621,9 @@
             this.active = false;
             this.panelOpen = false;
             this.cutoffSec = 0;
+            if (window.PaperTrading && typeof window.PaperTrading.clearReplayCursor === 'function') {
+                window.PaperTrading.clearReplayCursor();
+            }
             this._queue = [];
             this._rawForwardBars = [];
             this._rawForwardCursorIdx = 0;
@@ -1724,6 +1833,7 @@
         }
 
         _notifyTradingStateChanged() {
+            window.PaperTrading?.publishTabPresence?.(false);
             if (window.TradingEngine) window.TradingEngine.notifyPositionListeners();
             if (window.TradeUIInstance) {
                 window.TradeUIInstance.clearAllNativeChartLines?.();
@@ -2299,6 +2409,7 @@
             if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                 window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
             }
+            this._persistTabReplaySession();
             if (tCtx) {
                 const hitEndNow = !tCtx.completed && tCtx.endSec > 0 && this.cutoffSec >= tCtx.endSec;
                 if (hitEndNow) tCtx.completed = true;
@@ -3096,4 +3207,5 @@
             if (targetEl && iframeDoc) window.TVBarReplay.injectButton(targetEl, iframeDoc);
         }).catch(() => {});
     }
+    setTimeout(() => { window.TVBarReplay?.restoreSavedTabSession?.(); }, 80);
 })(window);

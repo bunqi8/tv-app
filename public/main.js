@@ -979,8 +979,14 @@ const _tvAppBootOnLoad = function() {
             clearTimeout(timer);
             if (obs) { try { obs.disconnect(); } catch (_) {} obs = null; }
             if (pollId) { clearInterval(pollId); pollId = null; }
-            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(resolve, 0));
-            else setTimeout(resolve, 0);
+            if (!document.hidden && typeof requestAnimationFrame === 'function') {
+                let rafResolved = false;
+                const rafResolve = () => { if (!rafResolved) { rafResolved = true; setTimeout(resolve, 0); } };
+                requestAnimationFrame(rafResolve);
+                setTimeout(rafResolve, 120);
+            } else {
+                setTimeout(resolve, 0);
+            }
         };
         let obs = null, pollId = null;
         const timer = setTimeout(finish, maxMs);
