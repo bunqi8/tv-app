@@ -3014,7 +3014,16 @@
         const uniqReq = Array.from(new Set((tickets || []).map(Number).filter(Number.isFinite)));
         const matchedPos = (hot.positions || []).filter(p => uniqReq.includes(Number(p.ticket)) && cleanSym(p.symbol) === cSym);
         if (matchedPos.length < 2 && !id) return { success: false, error: 'Select at least 2 open positions to merge' };
-        if (matchedPos.length === 0) return { success: false, error: 'No matching open positions' };
+        if (matchedPos.length === 0) {
+            if (id) return this.deleteMergedTarget({ id, accountId: acc.id });
+            return { success: false, error: 'No matching open positions' };
+        }
+        if (id && matchedPos.length === 1 && hot.mergedTargets[String(id)]) {
+            // Only 1 position left: cleanly split/unmerge back to that position's individual TP/SL at px
+            const prevMt = hot.mergedTargets[String(id)];
+            prevMt.price = px;
+            return this.splitMergedTarget({ id, keepTarget: true, accountId: acc.id });
+        }
         const side = String(matchedPos[0].type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
         const sameSidePos = matchedPos.filter(p => String(p.type || '').toUpperCase() === side);
         const finalTickets = sameSidePos.map(p => Number(p.ticket));
@@ -3111,6 +3120,88 @@
             } catch (_) {}
         }
         return { success: true };
+    };
+
+    const _restoreIndividualTargetFromMt = (hot, pos, mt) => {
+        if (!pos || !mt || !(Number(mt.price) > 0)) return;
+        const px = Number(mt.price);
+        if (mt.role === 'sl') pos.sl = mt.hideTarget ? 0 : px;
+        else pos.tp = mt.hideTarget ? 0 : px;
+        pos.update_ts = Date.now();
+        if (mt.hideTarget) {
+            hot.stealthTargets = hot.stealthTargets || {};
+            const st = hot.stealthTargets[String(pos.ticket)] || { hide_tp: false, tp: 0, hide_sl: false, sl: 0 };
+            if (mt.role === 'sl') { st.hide_sl = true; st.sl = px; pos.sl = 0; }
+            else { st.hide_tp = true; st.tp = px; pos.tp = 0; }
+            hot.stealthTargets[String(pos.ticket)] = st;
+        }
+    };
+
+    engine.detachTicketFromMergedTarget = function ({ id, ticket, keepTarget = true, accountId = null } = {}) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const mt = hot.mergedTargets && hot.mergedTargets[String(id)];
+        if (!mt) return { success: false, error: 'Merged target not found' };
+        const tNum = Number(ticket);
+        const detPos = (hot.positions || []).find(p => Number(p.ticket) === tNum);
+        if (keepTarget && detPos) _restoreIndividualTargetFromMt(hot, detPos, mt);
+        const remaining = (mt.tickets || []).map(Number).filter(t => t !== tNum && (hot.positions || []).some(p => Number(p.ticket) === t));
+        let unmerged = false;
+        let updatedMt = null;
+        if (remaining.length <= 1) {
+            unmerged = true;
+            if (remaining.length === 1 && keepTarget) {
+                const remPos = (hot.positions || []).find(p => Number(p.ticket) === remaining[0]);
+                if (remPos) _restoreIndividualTargetFromMt(hot, remPos, mt);
+            }
+            delete hot.mergedTargets[String(id)];
+        } else {
+            mt.tickets = remaining;
+            mt.lots = Math.round(remaining.reduce((s, t) => {
+                const p = (hot.positions || []).find(x => Number(x.ticket) === t);
+                return s + Number(p?.lots || 0);
+            }, 0) * 1e6) / 1e6;
+            mt.updated_at = Date.now();
+            updatedMt = { ...mt };
+        }
+        this._persistHot(hot.scopeKey, 'merged_target_detach');
+        try {
+            const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
+            if (uiNow && window.TradingEngine?.getActiveBrokerKey(uiNow.currentSymbol) === 'paper') {
+                uiNow.positions = this.getPositionsForChart ? this.getPositionsForChart(uiNow.currentSymbol) : this.getPositions();
+                uiNow.syncNativeChartLines?.();
+                requestAnimationFrame?.(() => window.TVHoverPriceScale?.redrawVisibleOrderLines?.());
+            }
+        } catch (_) {}
+        return { success: true, unmerged, mergedTarget: updatedMt };
+    };
+
+    engine.splitMergedTarget = function ({ id, keepTarget = true, accountId = null } = {}) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const mt = hot.mergedTargets && hot.mergedTargets[String(id)];
+        if (!mt) return { success: false, error: 'Merged target not found' };
+        if (keepTarget) {
+            const tSet = new Set((mt.tickets || []).map(Number));
+            for (const p of (hot.positions || [])) {
+                if (tSet.has(Number(p.ticket))) _restoreIndividualTargetFromMt(hot, p, mt);
+            }
+        }
+        delete hot.mergedTargets[String(id)];
+        this._persistHot(hot.scopeKey, 'merged_target_split');
+        try {
+            const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
+            if (uiNow && window.TradingEngine?.getActiveBrokerKey(uiNow.currentSymbol) === 'paper') {
+                uiNow.positions = this.getPositionsForChart ? this.getPositionsForChart(uiNow.currentSymbol) : this.getPositions();
+                uiNow.syncNativeChartLines?.();
+                requestAnimationFrame?.(() => window.TVHoverPriceScale?.redrawVisibleOrderLines?.());
+            }
+        } catch (_) {}
+        return { success: true, unmerged: true };
     };
 
     engine.closeMergedTarget = function ({ id, closePrice = null, accountId = null } = {}) {

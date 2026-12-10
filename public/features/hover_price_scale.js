@@ -145,6 +145,32 @@
                         clusterKey: this._hoveredClusterKey || null
                     });
                 }
+                if (foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
+                    window.TVDraftOrderModes?.hideHybridMergePopover?.(this);
+                } else if (foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
+                    const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
+                    if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
+                        const ad = foundAdapter || mtData.tpLine || mtData.slLine;
+                        const hm = ad && typeof this._getLineCanvasHitMetrics === 'function' ? this._getLineCanvasHitMetrics(ad) : null;
+                        const hc = hm && hm.cache;
+                        let anchorR = null;
+                        if (hc && hc.right > hc.left) {
+                            const docRef = iframeDoc || (typeof this._resolveIframeDoc === 'function' ? this._resolveIframeDoc() : null);
+                            const cv0 = (docRef && typeof this._getMainChartPaneCanvas === 'function') ? this._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
+                            const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                            const ifEl = (this.widget && this.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                            const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                            if (cvR) {
+                                const ox = ifR.left + cvR.left;
+                                const oy = ifR.top + cvR.top;
+                                anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                            }
+                        }
+                        if (String(this._activeHybridMergeMtId || '') !== String(mtData.mergedTarget.id)) {
+                            window.TVDraftOrderModes.openHybridManageMergedTarget(this, mtData.mergedTarget, anchorR);
+                        }
+                    }
+                }
                 return origHover.apply(this, arguments);
             };
         }
@@ -153,6 +179,9 @@
         if (typeof ui._onPosLineDragStart === 'function') {
             const origStart = ui._onPosLineDragStart;
             ui._onPosLineDragStart = function (e) {
+                if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.hideHybridMergePopover === 'function') {
+                    window.TVDraftOrderModes.hideHybridMergePopover(this);
+                }
                 const hadSess = Boolean(this._posDragSession);
                 const res = origStart.apply(this, arguments);
                 const s = this._posDragSession;
@@ -2566,11 +2595,13 @@
         if (typeof ui._clearOrderHoverDwell === 'function') ui._clearOrderHoverDwell();
         if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
         ui._isPointerInClusterPicker = false;
+        ui._isPointerInHybridMergePopover = false;
         ui._activeClusterSelection = null;
         ui._reopenClusterAfterEdit = null;
         ui._hoveredClusterKey = null;
         ui._hoveredClusterAnchorRect = null;
         ui._clusterPickerLockPos = null;
+        window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
         ui._latchedHoverZone = null;
         ui._latchedGraceUntil = 0;
         ui._hoveredOrderOrigRect = null;
@@ -2599,7 +2630,7 @@
             if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return;
             ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
             const tgt = ev.target;
-            const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
+            const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
             if (!overFloat && ui._isPointerInClusterPicker) {
                 ui._isPointerInClusterPicker = false;
             }
@@ -2635,7 +2666,7 @@
         }, true);
         document.addEventListener('mousedown', (ev) => {
             const tgt = ev && ev.target;
-            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
+            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
             if (ui._pendingTargetConfirm) return;
             const picker = document.getElementById('tv-cluster-picker');
             const hasPicker = Boolean(picker && picker.style.display !== 'none');
@@ -2650,8 +2681,11 @@
         const pk = document.getElementById('tv-cluster-picker');
         const pkVisible = Boolean(pk && pk.style.display !== 'none');
         if (ui._isPointerInClusterPicker && pkVisible) return true;
+        const hm = document.getElementById('tv-hybrid-merge-popover');
+        const hmVisible = Boolean(hm && hm.style.display !== 'none');
+        if (ui._isPointerInHybridMergePopover && hmVisible) return true;
         try {
-            if (document.querySelector('#tv-cluster-picker:hover, #tv-universal-orders-pill:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover, #tv-line-hover-projection:hover')) {
+            if (document.querySelector('#tv-cluster-picker:hover, #tv-hybrid-merge-popover:hover, #tv-universal-orders-pill:hover, #tv-cp-close-menu:hover, #tv-target-confirm-bar:hover, #tv-target-confirm-actions:hover, #tv-line-hover-projection:hover')) {
                 return true;
             }
             const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
@@ -2843,89 +2877,91 @@
             return { left: lUniv, top: tUniv };
         }
 
-        // Reserve worst-case expanded card band (24px height + leftward/rightward hover wing width) so hovering a row never expands underneath the popup
         const midY = (pillTop + pillBottom) / 2;
-        const rowObs = obstacles.filter(o => o.bottom >= pillTop - 16 && o.top <= pillBottom + 16);
-        const rowBot = Math.max(pillBottom, midY + 14, rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom);
-        const rowTop = Math.min(pillTop, midY - 14, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
-        const minExpSpan = 390;
+        const rowObs = obstacles.filter(o =>
+            o.bottom >= pillTop - 10
+            && o.top <= pillBottom + 10
+            && o.right >= pillLeft - 8
+            && o.left <= pillRight + 8
+        );
+        const rowBot = Math.max(pillBottom, midY + 12, rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom);
+        const rowTop = Math.min(pillTop, midY - 12, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
 
+        // Anchor directly beneath the merged order block so the popup never jumps to the opposite side
+        // and follows cleanly as the merged block expands, shrinks, or moves.
         const preferLeftAnchor = Boolean(bundle && bundle.isLeftSide);
-        const distToPillX = (candL, w) => preferLeftAnchor ? Math.abs(candL - pillLeft) : Math.abs((candL + w) - pillRight);
-        const alignedXs = preferLeftAnchor
-            ? [clampLeft(pillLeft, pw), clampLeft(pillRight - pw, pw), clampLeft(Math.round(pillLeft + minExpSpan - pw), pw)]
-            : [clampLeft(pillRight - pw, pw), clampLeft(pillLeft, pw), clampLeft(Math.round(pillRight - minExpSpan), pw)];
-        const yCandidates = [
-            Math.round(rowBot + 8),
-            Math.round(rowTop - ph - 8),
-        ];
-        // 1a) First prefer directly above/below aligned to the hovered pill (zero sideways jump)
-        for (const candT of yCandidates) {
-            if (candT < 8 || candT + ph > vh - 12) continue;
-            for (const candL of Array.from(new Set(alignedXs))) {
-                if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
-            }
-        }
-        // 1b) Next prefer shifting sideways just clear of nearby order cards, ordered closest-to-pill first (never jumping to x=8 unless no nearby slot exists)
-        for (const candT of yCandidates) {
-            if (candT < 8 || candT + ph > vh - 12) continue;
-            const bandBlockXs = [];
-            for (const o of obstacles) {
-                if (!(candT + ph <= o.top - 4 || candT >= o.bottom + 4)) {
-                    bandBlockXs.push(clampLeft(o.left - pw - 8, pw));
-                    bandBlockXs.push(clampLeft(o.right + 8, pw));
-                }
-            }
-            const nearSorted = Array.from(new Set([...alignedXs, ...bandBlockXs])).sort((a, b) => distToPillX(a, pw) - distToPillX(b, pw));
-            for (const candL of nearSorted) {
-                if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
-            }
-            for (const edgeL of (preferLeftAnchor ? [vw - pw - 8, 8] : [8, vw - pw - 8])) {
-                const ce = clampLeft(edgeL, pw);
-                if (!overlapsAny(ce, candT, pw, ph)) return { left: ce, top: candT };
-            }
-        }
-
-        // 2) Fallback side placement only if both below & above are occupied, keeping clear beyond worst-case expanded card width
-        const trySideRow = (preferLeftSide) => {
-            const bandObs = obstacles.filter(o => o.bottom >= rowTop - 8 && o.top <= rowBot + 8);
-            const rawBandL = bandObs.length ? Math.min(...bandObs.map(o => o.left)) : pillLeft;
-            const rawBandR = bandObs.length ? Math.max(...bandObs.map(o => o.right)) : pillRight;
-            const bandLeft = (bundle && bundle.isLeftSide) ? rawBandL : Math.min(rawBandL, pillRight - minExpSpan);
-            const bandRight = (bundle && bundle.isLeftSide) ? Math.max(rawBandR, pillLeft + minExpSpan) : rawBandR;
-            if (preferLeftSide) {
-                const availL = bandLeft - 16;
-                if (availL >= 210) {
-                    const useW = Math.min(pw, availL);
-                    const l = Math.round(bandLeft - useW - 8);
-                    const t = clampTop(rowTop - 2, ph);
-                    if (l >= 8 && !overlapsAny(l, t, useW, ph)) return { left: l, top: t };
-                }
-            } else {
-                const availR = (vw - 8) - (bandRight + 8);
-                if (availR >= 210) {
-                    const useW = Math.min(pw, availR);
-                    const l = Math.round(bandRight + 8);
-                    const t = clampTop(rowTop - 2, ph);
-                    if (l + useW <= vw - 8 && !overlapsAny(l, t, useW, ph)) return { left: l, top: t };
-                }
-            }
-            return null;
-        };
-
-        const sideHit = bundle && bundle.isLeftSide
-            ? (trySideRow(false) || trySideRow(true))
-            : (trySideRow(true) || trySideRow(false));
-        if (sideHit) return sideHit;
-
-        const allBot = Math.max(rowBot, ...obstacles.map(o => o.bottom));
-        const allTop = Math.min(rowTop, ...obstacles.map(o => o.top));
-        if (allBot + 8 + ph <= vh - 12) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allBot + 8) };
-        if (allTop - 8 - ph >= 8) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allTop - ph - 8) };
+        const anchorLeft = clampLeft(preferLeftAnchor ? pillLeft : (pillRight - pw), pw);
+        const belowTop = Math.round(rowBot + 6);
+        const aboveTop = Math.round(rowTop - ph - 6);
+        if (belowTop + ph <= vh - 12) return { left: anchorLeft, top: belowTop };
+        if (aboveTop >= 8) return { left: anchorLeft, top: aboveTop };
         const spaceBelow = vh - 12 - rowBot;
         const spaceAbove = rowTop - 8;
-        const tVert = spaceBelow >= spaceAbove ? Math.round(Math.min(vh - ph - 12, rowBot + 8)) : Math.max(8, Math.round(rowTop - ph - 8));
-        return { left: clampLeft(pillRight - pw, pw), top: tVert };
+        const fallbackTop = spaceBelow >= spaceAbove ? clampTop(belowTop, ph) : clampTop(aboveTop, ph);
+        return { left: anchorLeft, top: fallbackTop };
+    }
+
+    function _scheduleActivePopoverFollow(ui) {
+        if (!ui || typeof requestAnimationFrame !== 'function' || ui._tvPopoverFollowRaf) return;
+        const pk = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
+        const pkVis = Boolean(pk && pk.style.display !== 'none' && pk._tvLastBundle && !pk._tvAnchorRect);
+        const hm = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+        const hmVis = Boolean(hm && hm.style.display !== 'none' && hm._tvManageMode && ui._activeHybridMergeMtId);
+        if (!pkVis && !hmVis) return;
+        ui._tvPopoverFollowRaf = requestAnimationFrame(() => {
+            ui._tvPopoverFollowRaf = 0;
+            try {
+                const docRef = (pk && pk._tvLastDocRef) || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+                const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
+                    ? ui._getMainChartPaneCanvas(docRef)
+                    : (docRef ? docRef.querySelector('canvas') : null);
+                const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                const ifEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                if (!cvR) return;
+                const ox = ifR.left + cvR.left;
+                const oy = ifR.top + cvR.top;
+                if (pkVis && pk.style.display !== 'none' && pk._tvLastBundle && !pk._tvAnchorRect && !ui._pendingTargetConfirm) {
+                    const ad = pk._tvLastAdapter || pk._tvLastBundle.leaderAdapter;
+                    const m = (ad && typeof ui._getLineCanvasHitMetrics === 'function') ? ui._getLineCanvasHitMetrics(ad) : null;
+                    const c = m && m.cache;
+                    if (c && c.right > c.left) {
+                        const liveRect = { left: ox + c.left, right: ox + c.right, top: oy + c.top, bottom: oy + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22)) };
+                        const prev = pk._tvLastCurPill;
+                        const changed = !prev || Math.abs(liveRect.left - prev.left) > 0.5 || Math.abs(liveRect.right - prev.right) > 0.5 || Math.abs(liveRect.top - prev.top) > 0.5 || Math.abs(liveRect.bottom - prev.bottom) > 0.5;
+                        if (changed) {
+                            pk._tvLastCurPill = liveRect;
+                            const avoid = _collectVisibleOrderAvoidRects(ui, docRef, ox, oy, pk._tvLastBundle, liveRect);
+                            const np = _computeClusterPickerPosition(pk, pk._tvLastBundle, liveRect, avoid);
+                            pk.style.left = `${Math.round(np.left)}px`;
+                            pk.style.top = `${Math.round(np.top)}px`;
+                            ui._hoveredClusterAnchorRect = { key: pk._tvLastBundle.key, left: c.left, right: c.right, top: c.top, bottom: c.bottom };
+                        }
+                    }
+                }
+                if (hmVis && hm.style.display !== 'none' && ui._mergedTargetLines) {
+                    const mtD = ui._mergedTargetLines.get(`mt_${ui._activeHybridMergeMtId}`);
+                    const mtAd = mtD && (mtD.tpLine || mtD.slLine);
+                    const mm = (mtAd && typeof ui._getLineCanvasHitMetrics === 'function') ? ui._getLineCanvasHitMetrics(mtAd) : null;
+                    const mc = mm && mm.cache;
+                    if (mc && mc.right > mc.left) {
+                        const vw = window.innerWidth || 1280;
+                        const vh = window.innerHeight || 800;
+                        const pr = hm.getBoundingClientRect();
+                        const pw = (pr && pr.width > 0) ? Math.round(pr.width) : (hm.offsetWidth || 280);
+                        const ph = (pr && pr.height > 0) ? Math.round(pr.height) : (hm.offsetHeight || 140);
+                        const ar = { left: ox + mc.left, right: ox + mc.right, top: oy + mc.top, bottom: oy + (Number.isFinite(mc.bottom) ? mc.bottom : (mc.top + 22)), isLeft: Boolean(mtAd._tvBaseLineLoc && mtAd._tvBaseLineLoc.isLeft) };
+                        const prefL = ar.isLeft ? ar.left : (ar.right - pw);
+                        const l = Math.max(8, Math.min(vw - pw - 8, Math.round(prefL)));
+                        const bT = Math.round(ar.bottom + 6);
+                        const aT = Math.round(ar.top - ph - 6);
+                        const t = (bT + ph > vh - 12 && aT >= 8) ? aT : Math.max(8, Math.min(vh - ph - 12, bT));
+                        hm.style.left = `${l}px`;
+                        hm.style.top = `${t}px`;
+                    }
+                }
+            } catch (_) {}
+        });
     }
 
     function restoreClusterPickerAfterEdit(ui, pending, revert) {
@@ -3316,6 +3352,10 @@
         picker._tvDocRef = docRef;
         picker._tvAnchorRect = anchorRectOverride ? curPillRect : null;
         picker._tvActiveRowT = activeRowT;
+        picker._tvLastBundle = bundle;
+        picker._tvLastAdapter = adapter;
+        picker._tvLastDocRef = docRef;
+        picker._tvLastCurPill = curPillRect;
 
         picker.onmouseenter = () => {
             ui._isPointerInClusterPicker = true;
@@ -3381,16 +3421,12 @@
                 if (subEl) subEl.textContent = meta.sub;
                 if (valEl) { valEl.textContent = meta.val; valEl.style.color = meta.valCol; }
             });
-            // Keep popup clear if newly hovered individual card extends into current picker position
+            // Follow merged order block as it expands, shrinks, or shifts position
             const avoidEarly = _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, curPillRect);
-            const cr = picker.getBoundingClientRect();
-            const hitsCard = avoidEarly.some(ar => !(cr.right <= ar.left - 4 || cr.left >= ar.right + 4 || cr.bottom <= ar.top - 2 || cr.top >= ar.bottom + 2));
-            if (hitsCard) {
-                const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidEarly);
-                picker.style.left = `${Math.round(nextPos.left)}px`;
-                picker.style.top = `${Math.round(nextPos.top)}px`;
-                ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
-            }
+            const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidEarly);
+            picker.style.left = `${Math.round(nextPos.left)}px`;
+            picker.style.top = `${Math.round(nextPos.top)}px`;
+            ui._clusterPickerLockPos = bundle.isUniversal ? { left: Math.round(nextPos.left), top: Math.round(nextPos.top) } : null;
             return;
         }
         picker._tvStructKey = structKey;
@@ -3659,7 +3695,12 @@
                     })).filter(c => c.targetPrice > 0);
                     hideDesktopClusterPicker(ui);
                     if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridMergePrompt === 'function') {
-                        window.TVDraftOrderModes.openHybridMergePrompt(ui, { role: mergeRole, candidates, symbol: ui.currentSymbol });
+                        window.TVDraftOrderModes.openHybridMergePrompt(ui, {
+                            role: mergeRole,
+                            candidates,
+                            symbol: ui.currentSymbol,
+                            anchorRect: { ...curPillRect, isLeft: Boolean(bundle && bundle.isLeftSide) }
+                        });
                     }
                 };
             }
@@ -3742,27 +3783,19 @@
         const vh = window.innerHeight || 800;
         let left;
         let top;
-        if (ui._clusterPickerLockPos) {
+        if (bundle && bundle.isUniversal && ui._clusterPickerLockPos) {
             const pR = picker.getBoundingClientRect();
             const curPw = (pR && pR.width > 0) ? Math.round(pR.width) : (picker.offsetWidth || 260);
             const curPh = (pR && pR.height > 0) ? Math.round(pR.height) : (picker.offsetHeight || 140);
-            const lCand = Math.max(8, Math.min(vw - curPw - 8, ui._clusterPickerLockPos.left));
-            const tCand = Math.max(8, Math.min(vh - curPh - 12, ui._clusterPickerLockPos.top));
-            const hitsCard = hitsAnyAvoidRect(lCand, tCand, curPw, curPh);
-            if (hitsCard) {
-                const pos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidRects);
-                left = pos.left;
-                top = pos.top;
-                ui._clusterPickerLockPos = { left, top };
-            } else {
-                left = lCand;
-                top = tCand;
-            }
+            left = Math.max(8, Math.min(vw - curPw - 8, ui._clusterPickerLockPos.left));
+            top = Math.max(8, Math.min(vh - curPh - 12, ui._clusterPickerLockPos.top));
         } else {
             const pos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidRects);
             left = pos.left;
             top = pos.top;
-            if (ui._isPointerInClusterPicker || ui._activeClusterSelection) ui._clusterPickerLockPos = { left, top };
+            ui._clusterPickerLockPos = (bundle && bundle.isUniversal && (ui._isPointerInClusterPicker || ui._activeClusterSelection))
+                ? { left, top }
+                : null;
         }
         picker.style.left = `${Math.round(left)}px`;
         picker.style.top = `${Math.round(top)}px`;
@@ -3832,23 +3865,9 @@
                     if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(mem.data, mem.data.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
                     else ui.openPendingOrderInlineEditor(mem.data.ord, mem.data, mem.data.line, { force: true });
                 }
-            } else if (!bundle.isUniversal && typeof requestAnimationFrame === 'function') {
-                requestAnimationFrame(() => {
-                    try {
-                        if (!picker || picker.style.display === 'none') return;
-                        const av = _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, curPillRect);
-                        const cr = picker.getBoundingClientRect();
-                        const pwNow = (cr && cr.width > 0) ? Math.round(cr.width) : (picker.offsetWidth || 260);
-                        const phNow = (cr && cr.height > 0) ? Math.round(cr.height) : (picker.offsetHeight || 140);
-                        const hitsNow = av.some(ar => !(cr.left + pwNow <= ar.left - 4 || cr.left >= ar.right + 4 || cr.top + phNow <= ar.top - 2 || cr.top >= ar.bottom + 2));
-                        if (hitsNow) {
-                            const np = _computeClusterPickerPosition(picker, bundle, curPillRect, av);
-                            picker.style.left = `${Math.round(np.left)}px`;
-                            picker.style.top = `${Math.round(np.top)}px`;
-                            ui._clusterPickerLockPos = { left: Math.round(np.left), top: Math.round(np.top) };
-                        }
-                    } catch (_) {}
-                });
+            } else if (!bundle.isUniversal) {
+                ui._clusterPickerLockPos = null;
+                _scheduleActivePopoverFollow(ui);
             }
         };
 
@@ -5823,6 +5842,7 @@
                     this._cache._tvTargetTop = null;
                     this._cache._tvTargetBottom = null;
                 }
+                if (mgrDraw) _scheduleActivePopoverFollow(mgrDraw);
 
                 const cleanHideCards = Boolean(
                     (laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01)
@@ -12009,6 +12029,7 @@
         ensureConfirmCardCss,
         syncClusterSideRail,
         hideClusterSideRail,
+        renderDesktopClusterPicker,
         hideDesktopClusterPicker,
         computeClusterPickerPosition: _computeClusterPickerPosition,
         prepareClusterForConfirm,
