@@ -3688,17 +3688,11 @@
                 rail.id = 'tv-order-group-bracket';
                 iframeDoc.body.appendChild(rail);
             }
-            rail.style.cssText = `
-                position: fixed;
-                pointer-events: none;
-                z-index: 9992;
-                top: ${Math.round(cRect.top)}px;
-                left: ${Math.round(cRect.left)}px;
-                width: ${Math.round(cRect.width)}px;
-                height: ${Math.round(cRect.height)}px;
-                display: block;
-                overflow: hidden;
-            `;
+            const nextRailCss = `position:fixed;pointer-events:none;z-index:9992;top:${Math.round(cRect.top)}px;left:${Math.round(cRect.left)}px;width:${Math.round(cRect.width)}px;height:${Math.round(cRect.height)}px;display:block;overflow:hidden;`;
+            if (rail._tvLastCss !== nextRailCss) {
+                rail._tvLastCss = nextRailCss;
+                rail.style.cssText = nextRailCss;
+            }
 
             const paneW = Math.max(0, Math.round(cRect.width));
             const paneH = Math.max(0, Math.round(cRect.height));
@@ -3775,12 +3769,14 @@
                 rail.appendChild(zoneEl);
                 rail.appendChild(linesEl);
             }
+            let zoneMoved = false;
             if (zoneCfg && zoneEl) {
                 const isNewZone = zoneEl.style.display === 'none' || zoneEl.getAttribute('data-ticket') !== zoneCfg.ticket;
-                const geomTrans = zoneCfg.animatingScale
-                    ? 'opacity 0.18s cubic-bezier(.22,1,.36,1)'
-                    : 'opacity 0.18s cubic-bezier(.22,1,.36,1), left 0.2s cubic-bezier(.22,1,.36,1), top 0.2s cubic-bezier(.22,1,.36,1), width 0.2s cubic-bezier(.22,1,.36,1), height 0.2s cubic-bezier(.22,1,.36,1)';
+                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}:${zoneCfg.animatingScale ? 1 : 0}`;
                 if (isNewZone) {
+                    zoneMoved = true;
+                    zoneEl._tvLastZoneKey = nextZoneKey;
+                    const geomTrans = 'opacity 0.16s cubic-bezier(.22,1,.36,1)';
                     zoneEl.innerHTML = `
                         <span data-c="tl" style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-top-left-radius:7px;"></span>
                         <span data-c="tr" style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-top-right-radius:7px;"></span>
@@ -3795,8 +3791,12 @@
                             zoneEl.style.opacity = '1';
                         }
                     });
-                } else {
-                    zoneEl.style.transition = geomTrans;
+                } else if (zoneEl._tvLastZoneKey !== nextZoneKey) {
+                    zoneMoved = true;
+                    zoneEl._tvLastZoneKey = nextZoneKey;
+                    zoneEl.style.transition = zoneCfg.animatingScale
+                        ? 'opacity 0.16s cubic-bezier(.22,1,.36,1)'
+                        : 'opacity 0.16s cubic-bezier(.22,1,.36,1), left 0.14s ease-out, top 0.14s ease-out, width 0.14s ease-out, height 0.14s ease-out';
                     zoneEl.style.display = 'block';
                     zoneEl.style.left = `${zoneCfg.bx}px`;
                     zoneEl.style.top = `${zoneCfg.by}px`;
@@ -3806,17 +3806,26 @@
                     zoneEl.style.background = zoneCfg.bgCol;
                     zoneEl.style.opacity = '1';
                 }
-            } else if (zoneEl) {
+            } else if (zoneEl && zoneEl.style.display !== 'none') {
+                zoneMoved = true;
+                zoneEl._tvLastZoneKey = '';
                 zoneEl.removeAttribute('data-ticket');
                 zoneEl.style.display = 'none';
                 zoneEl.style.opacity = '0';
             }
-            _syncSafeZoneDockOverlap(iframeDoc, (zoneCfg && zoneEl && zoneEl.style.display !== 'none') ? zoneCfg : null, cRect);
+            if (zoneMoved) {
+                _syncSafeZoneDockOverlap(iframeDoc, (zoneCfg && zoneEl && zoneEl.style.display !== 'none') ? zoneCfg : null, cRect);
+            }
             if (!specs.length && !zoneCfg) {
-                rail.style.display = 'none';
+                if (rail.style.display !== 'none') rail.style.display = 'none';
+                linesEl._tvLastHtml = '';
                 return;
             }
-            linesEl.innerHTML = renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
+            const nextLinesHtml = renderSide(rightSpecs, rightLanes, false) + renderSide(leftSpecs, leftLanes, true);
+            if (linesEl._tvLastHtml !== nextLinesHtml) {
+                linesEl._tvLastHtml = nextLinesHtml;
+                linesEl.innerHTML = nextLinesHtml;
+            }
         } catch (_) {}
     }
 
@@ -4115,6 +4124,7 @@
 
     function patchRoundedCardRenderer(r) {
         if (!r) return false;
+        const isOrder = typeof r._drawCancelButton === 'function';
         const isEditExpanded = (rndr) => {
             const la = rndr && rndr._tvLineAdapter;
             const mgr = (rndr && rndr._tvGroupMgr) || window.TradeUI;
@@ -4127,12 +4137,36 @@
                 (pend.lineObj === la || pend._shiftLineObj === la || (pend.data && pend.data.line === la && (pend.actionType === 'edit_both' || pend.actionType === 'edit_pending_order')))
             );
         };
+        const isHoverExpanded = (rndr) => {
+            if (isEditExpanded(rndr)) return true;
+            const la = rndr && rndr._tvLineAdapter;
+            const mgr = (rndr && rndr._tvGroupMgr) || window.TradeUI;
+            if (!la || !mgr) return false;
+            if (mgr._hoveredLineTarget && mgr._hoveredLineTarget.lineObj === la) return true;
+            if (mgr._hoveredLineAdapter === la) return true;
+            if (mgr._hoveredOrderTicket != null && String(la._tvGroupTicket) === String(mgr._hoveredOrderTicket) && la._tvCardRole === 'main') return true;
+            return false;
+        };
+        const getEffBodyFont = (rndr, la) => {
+            const base = (rndr && rndr._adapter && rndr._adapter.getBodyFont && rndr._adapter.getBodyFont()) || 'bold 11px Verdana';
+            if (isHoverExpanded(rndr)) {
+                return (la && la._tvOrigBodyFont) || (base.includes('9px') ? base.replace('9px', '10.5px') : base);
+            }
+            return base;
+        };
+        const getEffQtyFont = (rndr, la) => {
+            const base = (rndr && rndr._adapter && rndr._adapter.getQuantityFont && rndr._adapter.getQuantityFont()) || 'bold 11px Verdana';
+            if (isHoverExpanded(rndr)) {
+                return (la && la._tvOrigQtyFont) || (base.includes('9px') ? base.replace('9px', '10.5px') : base);
+            }
+            return base;
+        };
         if (typeof r._height === 'function' && !r._tvPatchedCompactSize) {
             const oH = r._height, oB = r._bodyWidth, oQ = r._quantityWidth;
             const measure = (ctx, f, t) => { ctx.save(); ctx.font = f; const w = ctx.measureText(t).width; ctx.restore(); return w; };
             r._tvPatchedCompactSize = true;
             r._height = function () {
-                if (isEditExpanded(this)) return Math.max(24, Number(oH.apply(this, arguments)) || 24);
+                if (isHoverExpanded(this)) return Math.max(24, Number(oH.apply(this, arguments)) || 24);
                 const la = this._tvLineAdapter;
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
@@ -4153,9 +4187,15 @@
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
                 const t = this._adapter?.getText?.() || '';
-                if (isEditExpanded(this) || (!isCmp && tier === 0) || !t) return oB.apply(this, arguments);
-                const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 16);
-                return Math.round(pad + measure(c, this._adapter.getBodyFont(), t));
+                if (!t) return 0;
+                const effFont = getEffBodyFont(this, la);
+                if (isOrder) {
+                    const pad = isHoverExpanded(this) ? 14 : (tier >= 2 ? 9 : (tier === 1 ? 11 : 13));
+                    return Math.round(pad + measure(c, effFont, t));
+                }
+                if (isHoverExpanded(this) || (!isCmp && tier === 0)) return oB.apply(this, arguments);
+                const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 14);
+                return Math.round(pad + measure(c, effFont, t));
             };
             if (oQ) r._quantityWidth = function (c) {
                 const la = this._tvLineAdapter;
@@ -4170,40 +4210,41 @@
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
                 const q = this._getQuantity?.() || '';
-                if (isEditExpanded(this) || (!isCmp && tier === 0) || !q) return oQ.apply(this, arguments);
+                if (!q) return 0;
+                const effFont = getEffQtyFont(this, la);
+                if (isHoverExpanded(this)) {
+                    const measuredQ = Math.round(10 + measure(c, effFont, q));
+                    return Math.max(24, measuredQ);
+                }
+                if (!isCmp && tier === 0) return oQ.apply(this, arguments);
                 const pad = tier >= 2 ? 5 : (tier === 1 ? 6 : 8);
-                return Math.round(Math.max(this._height(), pad + measure(c, this._adapter.getQuantityFont(), q)));
+                return Math.round(Math.max(this._height(), pad + measure(c, effFont, q)));
             };
         }
         if (r._tvPatchedRoundedCard) return false;
         r._tvPatchedRoundedCard = true;
         r._tvSs2Layout = true;
-        const isOrder = typeof r._drawCancelButton === 'function';
         if (typeof r._cancelButtonWidth === 'function' && !r._tvOrigCancelWidth) {
             r._tvOrigCancelWidth = r._cancelButtonWidth;
             r._cancelButtonWidth = function () {
                 if (!this._adapter?.isOnCancelCallbackPresent?.()) return 0;
-                return isCardHoveredForClose(this) ? this._tvOrigCancelWidth.apply(this, arguments) : 0;
+                if (!isCardHoveredForClose(this)) return 0;
+                return isHoverExpanded(this) ? 22 : Math.max(18, Math.round(Number(this._tvOrigCancelWidth.apply(this, arguments)) || 20));
             };
         }
         if (typeof r._closeButtonWidth === 'function' && !r._tvOrigCloseWidth) {
             r._tvOrigCloseWidth = r._closeButtonWidth;
             r._closeButtonWidth = function () {
                 if (!this._adapter?.isOnCloseCallbackPresent?.()) return 0;
-                return isCardHoveredForClose(this) ? this._tvOrigCloseWidth.apply(this, arguments) : 0;
+                if (!isCardHoveredForClose(this)) return 0;
+                return isHoverExpanded(this) ? 22 : Math.max(18, Math.round(Number(this._tvOrigCloseWidth.apply(this, arguments)) || 20));
             };
         }
         if (!r._tvPatchedRevWidth) {
             r._tvPatchedRevWidth = true;
             r._reverseButtonWidth = function () {
-                return isCardHoveredForReverse(this) ? 19 : 0;
-            };
-        }
-        if (isOrder && typeof r._bodyWidth === 'function' && !r._tvOrigSs2BodyWidth) {
-            r._tvOrigSs2BodyWidth = r._bodyWidth;
-            r._bodyWidth = function (ctx) {
-                const base = this._tvOrigSs2BodyWidth.call(this, ctx);
-                return base > 0 ? base + 5 : 0;
+                if (!isCardHoveredForReverse(this)) return 0;
+                return isHoverExpanded(this) ? 22 : 19;
             };
         }
         if (typeof r._drawImpl === 'function' && !r._tvOrigDrawImpl) {
@@ -4495,6 +4536,7 @@
                         _drawMixedTwoLineLeftAndBody(ctx, { bx, by, bw, bh, xQty, qtyW, xBody, bodyW, top, h, rad, tipW, isOrder: true, isDark: isDarkCard, mix: mixOrd, baseFont: la.getBodyFont?.(), qtyFont: la.getQuantityFont?.(), squeezeTier: (laDraw && laDraw._tvSqueezeTier) || 0 });
                     } else {
                         if (qtyW > 0) {
+                            const effQFont = getEffQtyFont(this, laDraw);
                             if (isDraftMktOrDisc) {
                                 ctx.save();
                                 buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
@@ -4502,20 +4544,35 @@
                                 ctx.fillStyle = la.getQuantityBackgroundColor();
                                 ctx.fillRect(xQty, by, qtyW - 0.5, bh);
                                 ctx.restore();
-                                this._drawQuantityText(ctx, xQty, top);
+                                ctx.save();
+                                ctx.textAlign = 'center';
+                                ctx.textBaseline = 'middle';
+                                ctx.font = effQFont;
+                                ctx.fillStyle = la.getQuantityTextColor();
+                                ctx.fillText(String(this._getQuantity()), xQty + qtyW / 2, top + h / 2);
+                                ctx.restore();
                             } else {
                                 // Draw Qty using crisp accent text
                                 ctx.save();
                                 ctx.textAlign = 'center';
                                 ctx.textBaseline = 'middle';
-                                ctx.font = la.getQuantityFont();
+                                ctx.font = effQFont;
                                 ctx.fillStyle = borderColor;
                                 ctx.fillText(String(this._getQuantity()), xQty + qtyW / 2, top + h / 2);
                                 ctx.restore();
                             }
                         }
                         if (bodyW > 0) {
-                            this._drawBodyText(ctx, xBody - 3 - Math.round(tipW / 2), top);
+                            const effBFont = getEffBodyFont(this, laDraw);
+                            const bodyAtRightTip = (xBody + bodyW) >= right - 1;
+                            const bodyCenterX = xBody + bodyW / 2 - (bodyAtRightTip ? Math.round(tipW * 0.35) : 0);
+                            ctx.save();
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            ctx.font = effBFont;
+                            ctx.fillStyle = la.getBodyTextColor();
+                            ctx.fillText(String(la.getText() || ''), bodyCenterX, top + h / 2);
+                            ctx.restore();
                         }
                     }
                     const ordSegs = isLeftCard
@@ -7124,6 +7181,188 @@
         return true;
     }
 
+    function renderLineHoverProjection(ui, hoverTarget) {
+        if (!ui || !hoverTarget || !hoverTarget.pos || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(hoverTarget.pos.ticket))) {
+            ui?._hideLineHoverProjection?.();
+            return;
+        }
+
+        const elId = 'tv-line-hover-projection';
+        let el = document.getElementById(elId);
+        if (!el) {
+            el = document.createElement('div');
+            el.id = elId;
+            document.body.appendChild(el);
+        }
+
+        const { kind, data, pos, lineObj } = hoverTarget;
+        const decimals = ui._getSymbolDecimals(pos.symbol);
+        const theme = ui.getTheme ? ui.getTheme() : { isDark: false };
+        const isDark = Boolean(theme && theme.isDark);
+        const side = String(pos.type || 'BUY').toUpperCase();
+
+        const bgColor = isDark ? '#1e222d' : '#ffffff';
+        const textColor = isDark ? '#d1d4dc' : '#131722';
+        const mutedColor = isDark ? '#787b86' : '#6a6d78';
+        const hairC = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)';
+        const ouiProj = window.TVOrderUI;
+        const stealthSvgSmall = (ouiProj && typeof ouiProj.svgSized === 'function')
+            ? ouiProj.svgSized('stealth', 10)
+            : ((ouiProj && ouiProj.ICONS && ouiProj.ICONS.stealth) || '');
+        const boltSvgSmall = (ouiProj && typeof ouiProj.svgSized === 'function')
+            ? ouiProj.svgSized('bolt', 10)
+            : ((ouiProj && ouiProj.ICONS && ouiProj.ICONS.bolt) || '');
+        let accentColor = side === 'BUY' ? '#2962ff' : '#f23645';
+
+        const rawT = String(pos.ticket || '');
+        const isDraftProj = Boolean(pos.isDraft || rawT === '__DRAFT__');
+        const shortT = isDraftProj ? 'DRAFT' : (rawT.length > 4 ? rawT.slice(-4) : rawT);
+        const posCntAll = Math.max(ui._symPositionCount || 0, ui.nativeLines ? ui.nativeLines.size : 0);
+        const ordCntAll = ui.nativeOrderLines ? ui.nativeOrderLines.size : 0;
+        const showTicketChip = Boolean(isDraftProj || (shortT && (posCntAll + ordCntAll > 1)));
+
+        const ordObj = data && data.isPendingOrderData && data.ord ? data.ord : null;
+        const needSeedSl = Boolean(!isDraftProj && (kind === 'pos' || kind === 'ord_hover') && ((ordObj ? !(Number(ordObj.sl || 0) > 0) : !(Number(ui._getEffectiveTargetPrice(pos, 'sl') || 0) > 0))));
+        const needSeedTp = Boolean(!isDraftProj && (kind === 'pos' || kind === 'ord_hover') && ((ordObj ? !(Number(ordObj.tp || 0) > 0) : !(Number(ui._getEffectiveTargetPrice(pos, 'tp') || 0) > 0))));
+
+        let projSig = '';
+        let bodyHtml = '';
+
+        if (kind === 'tp' || kind === 'sl' || kind === 'dyn') {
+            let targetPrice = 0;
+            if (kind === 'tp') {
+                targetPrice = data.pendingTpPrice > 0 ? Number(data.pendingTpPrice) : ui._getEffectiveTargetPrice(pos, 'tp');
+            } else if (kind === 'sl') {
+                targetPrice = data.pendingSlPrice > 0 ? Number(data.pendingSlPrice) : ui._getEffectiveTargetPrice(pos, 'sl');
+            } else {
+                const dynRule = ui._getDynamicSlRuleForPos(pos);
+                targetPrice = data.pendingDynSlPrice > 0
+                    ? Number(data.pendingDynSlPrice)
+                    : Number((dynRule && dynRule.trigger_price) || 0);
+            }
+            if (!(targetPrice > 0)) {
+                ui._hideLineHoverProjection();
+                return;
+            }
+            const { balance, currencySym, totalPnl, projBal, posCount } = ui._computeAccountProjectionAtPrice(pos, targetPrice);
+            const pct = balance > 0 ? (totalPnl / balance) * 100 : 0;
+            const pctStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+            const sMode = (kind === 'tp' || kind === 'sl') ? ui._getTargetStealthMode(pos, kind) : 'none';
+            accentColor = kind === 'dyn' ? '#8b5cf6' : (kind === 'tp' ? (sMode === 'hidden' ? '#0d9488' : '#089981') : '#f97316');
+            const dr = kind === 'dyn' ? ui._getDynamicSlRuleForPos(pos) : null;
+            const tfLbl = (dr && dr.timeframe) ? ui._formatDynTfLabel(dr.timeframe) : 'Dyn';
+            const isTpSync = Boolean(dr && dr.state === 'awaiting_exit_price' && (ui._isBrokerTpManagedByDynSl(pos, dr) || Number(dr.broker_tp_synced) > 0));
+            projSig = `${kind}:${rawT}:${isDark ? 1 : 0}:${showTicketChip ? 1 : 0}:${targetPrice.toFixed(decimals)}:${projBal.toFixed(2)}:${sMode}:${posCount}:${tfLbl}:${isTpSync ? 1 : 0}`;
+            if (el.dataset && el.dataset.projSig === projSig && el.style.display === 'inline-flex') {
+                positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor);
+                return;
+            }
+            const balColor = totalPnl >= 0 ? '#089981' : '#f23645';
+            const pctSpan = balance > 0
+                ? `<span style="color:${balColor};font-weight:700;">(${pctStr})</span>`
+                : '';
+            const countTag = posCount > 1
+                ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
+                : '';
+            const stealthBadge = sMode === 'hidden'
+                ? `<span title="Stealth hidden on server" style="color:#0d9488;display:inline-flex;align-items:center;">${stealthSvgSmall}</span>`
+                : (sMode === 'armed' ? `<span title="Stealth armed on MT5" style="color:#0ea5e9;font-size:9.5px;font-weight:800;">ARM</span>` : '');
+            const kindTag = kind === 'dyn'
+                ? `<span style="display:inline-flex;align-items:center;gap:2px;">${boltSvgSmall}<span>${isTpSync ? `TP ${tfLbl}` : tfLbl}</span></span>`
+                : (kind === 'tp' ? 'TP' : 'SL');
+            const rrObj = (typeof ui._computeRRGuideTargets === 'function')
+                ? ui._computeRRGuideTargets(pos, data || {}, kind === 'tp' ? 'tp' : 'sl', targetPrice)
+                : null;
+            const rrChip = (rrObj && Number.isFinite(rrObj.liveRatio) && rrObj.liveRatio > 0)
+                ? `<span style="color:${accentColor};font-weight:700;font-variant-numeric:tabular-nums;">${rrObj.liveRatio.toFixed(1)}x</span>`
+                : '';
+            const leftChip = showTicketChip
+                ? `<span style="display:inline-flex;align-items:center;gap:4px;height:100%;padding:0 6px;border-right:1px solid ${hairC};color:${mutedColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;"><span style="width:5px;height:5px;border-radius:50%;background:${accentColor};flex-shrink:0;"></span><span>${isDraftProj ? 'DRAFT' : `#${shortT}`}</span>${stealthBadge}</span>`
+                : '';
+
+            bodyHtml = `
+                ${leftChip}
+                <span style="display:inline-flex;align-items:center;gap:5px;padding:0 6px;min-width:0;overflow:hidden;text-overflow:ellipsis;">
+                    <span style="font-weight:800;color:${accentColor};font-size:10px;flex-shrink:0;">${kindTag}</span>
+                    ${!leftChip && stealthBadge ? `${stealthBadge}` : ''}
+                    <span style="font-variant-numeric:tabular-nums;color:${mutedColor};flex-shrink:0;">${targetPrice.toFixed(decimals)}</span>
+                    ${rrChip}
+                    <span style="color:${mutedColor};flex-shrink:0;">&middot;</span>
+                    <span style="font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;">${countTag}<strong style="color:${textColor};">${ui._formatMoneyPlain(projBal, currencySym)}</strong>${pctSpan ? ` ${pctSpan}` : ''}</span>
+                </span>
+            `;
+        } else {
+            const entryPrice = Number(pos.open_price || 0);
+            const { balance, currencySym, nowTotalPnl, nowBal, posCount } = ui._computeAccountProjectionAtPrice(pos, 0);
+            const protSummary = typeof ui._getOrderProtectionTag === 'function' ? ui._getOrderProtectionTag(pos) : '';
+            projSig = `${kind}:${rawT}:${isDark ? 1 : 0}:${showTicketChip ? 1 : 0}:${entryPrice.toFixed(decimals)}:${nowBal.toFixed(2)}:${posCount}:${protSummary}:${needSeedSl ? 1 : 0}:${needSeedTp ? 1 : 0}`;
+            if (el.dataset && el.dataset.projSig === projSig && el.style.display === 'inline-flex') {
+                positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor);
+                return;
+            }
+            const curColor = nowTotalPnl >= 0 ? '#089981' : '#f23645';
+            const pctNow = balance > 0 ? (nowTotalPnl / balance) * 100 : 0;
+            const pctNowSpan = balance > 0
+                ? ` <span style="color:${curColor};font-weight:700;">(${pctNow >= 0 ? '+' : ''}${pctNow.toFixed(2)}%)</span>`
+                : '';
+            const countTag = posCount > 1
+                ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
+                : '';
+            const protHtml = protSummary
+                ? `<span style="color:${mutedColor};flex-shrink:0;">&middot;</span><span style="color:${mutedColor};font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;">${protSummary}</span>`
+                : '';
+            const leftChip = showTicketChip
+                ? `<span style="display:inline-flex;align-items:center;gap:4px;height:100%;padding:0 6px;border-right:1px solid ${hairC};color:${mutedColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;"><span style="width:5px;height:5px;border-radius:50%;background:${accentColor};flex-shrink:0;"></span><span>${isDraftProj ? 'DRAFT' : `#${shortT}`}</span></span>`
+                : '';
+
+            bodyHtml = `
+                ${leftChip}
+                <span style="display:inline-flex;align-items:center;gap:5px;padding:0 6px;min-width:0;overflow:hidden;text-overflow:ellipsis;">
+                    <span style="font-variant-numeric:tabular-nums;color:${mutedColor};flex-shrink:0;">${entryPrice.toFixed(decimals)}</span>
+                    <span style="color:${mutedColor};flex-shrink:0;">&middot;</span>
+                    <span style="font-variant-numeric:tabular-nums;flex-shrink:0;"><span style="color:${mutedColor};">Eq</span> ${countTag}<strong style="color:${textColor};">${ui._formatMoneyPlain(nowBal, currencySym)}</strong>${pctNowSpan}</span>
+                    ${protHtml}
+                </span>
+            `;
+        }
+
+        el.style.cssText = `
+            position: fixed;
+            pointer-events: none;
+            z-index: 10040;
+            display: inline-flex;
+            align-items: center;
+            gap: 0;
+            height: 20px;
+            padding: 0;
+            border-radius: 4px;
+            background: ${bgColor};
+            border: 1px solid ${accentColor};
+            box-shadow: ${isDark ? '0 2px 8px rgba(0, 0, 0, 0.36)' : '0 2px 6px rgba(19, 23, 34, 0.10)'};
+            color: ${textColor};
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Trebuchet MS', Roboto, sans-serif;
+            font-size: 11px;
+            line-height: 1;
+            white-space: nowrap;
+            max-width: calc(100vw - 16px);
+            box-sizing: border-box;
+            overflow: hidden;
+        `;
+        el.style.display = 'inline-flex';
+        el.innerHTML = bodyHtml;
+        if (el.dataset) el.dataset.projSig = projSig;
+        enhanceHoverProjection(ui, el, hoverTarget);
+
+        if (!positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor)) {
+            el.style.bottom = '96px';
+            el.style.left = '50%';
+            el.style.transform = 'translateX(-50%)';
+            el.style.top = 'auto';
+            el.style.height = '24px';
+            el.style.borderRadius = '3px';
+        }
+    }
+
     function positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor) {
         if (!ui || !el || !hoverTarget || !hoverTarget.pos) return false;
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
@@ -7131,7 +7370,7 @@
         const isWide = (window.innerWidth || 1200) > 680;
         const pCtx = (lineObj && ui._getLinePaneContext) ? ui._getLinePaneContext(lineObj) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
-        const sm = _getSlotMetricsFromCard(ui, lineObj, null);
+        const sm = _getSlotMetricsFromCard(ui, lineObj, null, 24);
         const clearPrevProjSlot = () => {
             const prevSlot = ui._hoverProjectionSlot;
             ui._hoverProjectionSlot = null;
@@ -7148,56 +7387,79 @@
             return false;
         }
         el.classList.add('tv-hover-proj-in-card');
-        el.style.fontSize = `${sm.fs}px`;
-        el.style.width = 'auto';
-        const needW = Math.ceil((typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : 0) || el.scrollWidth || 0) + 4;
-        if (!(needW > 0) || (needW + 200 > paneW)) {
+        const curSig = (el.dataset && el.dataset.projSig) || '';
+        const prevSlot = ui._hoverProjectionSlot;
+        const alreadyMeasured = Boolean(
+            curSig &&
+            el.dataset.measuredSig === curSig &&
+            Number(el.dataset.measuredW) > 0 &&
+            prevSlot &&
+            prevSlot.lineObj === lineObj &&
+            String(prevSlot.ticket) === String(hoverTarget.pos.ticket)
+        );
+        let needW;
+        if (alreadyMeasured) {
+            needW = Number(el.dataset.measuredW);
+        } else {
+            if (el.style.fontSize !== `${sm.fs}px`) el.style.fontSize = `${sm.fs}px`;
+            el.style.padding = '0';
+            el.style.width = 'auto';
+            const rawMeasure = Math.ceil(el.scrollWidth || (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : 0) || 0);
+            needW = rawMeasure > 0 ? (rawMeasure + 2) : 0;
+            if (el.dataset && curSig && needW > 0) {
+                el.dataset.measuredSig = curSig;
+                el.dataset.measuredW = String(needW);
+            }
+        }
+        if (!(needW > 0) || (needW + 180 > paneW)) {
             el.classList.remove('tv-hover-proj-in-card');
             clearPrevProjSlot();
             return false;
         }
-        const prevSlot = ui._hoverProjectionSlot;
         const prevW = Number(prevSlot && prevSlot.width || 0);
         const changedSlot = !prevSlot
             || prevSlot.lineObj !== lineObj
             || String(prevSlot.ticket) !== String(hoverTarget.pos.ticket)
-            || needW > prevW
-            || (prevW - needW) > 16;
+            || Math.abs(needW - prevW) > 2;
         if (changedSlot) {
             if (prevSlot && prevSlot.lineObj && prevSlot.lineObj !== lineObj) {
                 ui._forceLineRedraw(prevSlot.lineObj);
             }
-            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW + 6 };
+            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW };
+            if (el.dataset) el.dataset.slotSnapPending = '1';
             ui._forceLineRedraw(lineObj);
         }
         const coords = ui._getConfirmBarAnchor(lineObj, el, { dock: true, dockGap: 5, matchCardHeight: true });
         if (coords && coords.hidden) {
-            el.style.display = 'none';
+            if (el.style.display !== 'none') el.style.display = 'none';
             return true;
         }
+        const setStyleIf = (prop, val) => { if (el.style[prop] !== val) el.style[prop] = val; };
         if (coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16) {
-            const smLive = _getSlotMetricsFromCard(ui, lineObj, coords);
+            const smLive = _getSlotMetricsFromCard(ui, lineObj, coords, 24);
             const bTop = Number.isFinite(smLive.boxTop) ? smLive.boxTop : coords.boxTop;
-            const sSide = coords.slotSide || 'before_actions';
-            el.style.top = `${Math.round(bTop + 1)}px`;
-            el.style.left = `${Math.round(coords.slotLeft)}px`;
-            el.style.width = `${Math.round(coords.slotRight - coords.slotLeft)}px`;
-            el.style.height = `${smLive.innerH}px`;
-            el.style.bottom = 'auto';
-            el.style.transform = 'none';
-            el.style.borderRadius = '0px';
-            el.style.border = 'none';
-            el.style.borderLeft = 'none';
-            el.style.borderRight = 'none';
-            el.style.padding = '0 2px';
-            el.style.background = 'transparent';
-            el.style.boxShadow = 'none';
-            el.style.fontSize = `${smLive.fs}px`;
+            const slotWExact = Math.round(coords.slotRight - coords.slotLeft);
+            if (el.dataset) el.dataset.slotSnapPending = '0';
+            setStyleIf('top', `${Math.round(bTop + 1)}px`);
+            setStyleIf('left', `${Math.round(coords.slotLeft)}px`);
+            setStyleIf('width', `${slotWExact}px`);
+            setStyleIf('height', `${smLive.innerH}px`);
+            setStyleIf('bottom', 'auto');
+            setStyleIf('transform', 'none');
+            setStyleIf('borderRadius', '0px');
+            setStyleIf('border', 'none');
+            setStyleIf('borderLeft', 'none');
+            setStyleIf('borderRight', 'none');
+            setStyleIf('padding', '0 3px');
+            setStyleIf('background', 'transparent');
+            setStyleIf('boxShadow', 'none');
+            setStyleIf('fontSize', `${smLive.fs}px`);
             return true;
         }
-        // Frame 0: canvas redraw requested via _forceLineRedraw; snap cleanly inside slot on next animation frame
+        // Frame 0: canvas redraw requested once via _forceLineRedraw; snap cleanly inside slot on next animation frame
         el.classList.remove('tv-hover-proj-in-card');
-        if (!ui._hoverProjRaf && typeof requestAnimationFrame === 'function') {
+        if (el.dataset && el.dataset.slotSnapPending === '1' && !ui._hoverProjRaf && typeof requestAnimationFrame === 'function') {
+            el.dataset.slotSnapPending = '0';
             ui._hoverProjRaf = requestAnimationFrame(() => {
                 ui._hoverProjRaf = null;
                 if (ui._hoveredLineTarget && String(ui._hoveredLineTarget.pos ? ui._hoveredLineTarget.pos.ticket : '') === String(hoverTarget.pos.ticket)) {
@@ -7697,6 +7959,39 @@
     }
 
     function onChartHoverForGroup(ui, e, iframeDoc) {
+        if (!ui || !e) return;
+        if ((ui._posDragSession && ui._posDragSession.activated) || ui._isDraggingTargetLine) {
+            if (ui._hoverMoveRaf && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(ui._hoverMoveRaf);
+                ui._hoverMoveRaf = null;
+            }
+            ui._clearOrderHoverDwell();
+            ui._hideLineHoverProjection();
+            return;
+        }
+        const snapEv = {
+            target: e.target,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            type: e.type,
+        };
+        ui._hoverPendingEv = snapEv;
+        ui._hoverPendingDoc = iframeDoc;
+        if (typeof requestAnimationFrame === 'function') {
+            if (ui._hoverMoveRaf) return;
+            ui._hoverMoveRaf = requestAnimationFrame(() => {
+                ui._hoverMoveRaf = null;
+                const ev = ui._hoverPendingEv;
+                const doc = ui._hoverPendingDoc;
+                ui._hoverPendingEv = null;
+                if (ev) _processChartHoverForGroup(ui, ev, doc);
+            });
+            return;
+        }
+        _processChartHoverForGroup(ui, snapEv, iframeDoc);
+    }
+
+    function _processChartHoverForGroup(ui, e, iframeDoc) {
         try {
             if (!ui || !e || (ui._posDragSession && ui._posDragSession.activated) || ui._isDraggingTargetLine) {
                 if (ui) {
@@ -9117,21 +9412,23 @@
 
     function enhanceHoverProjection(ui, el, hoverTarget) {
         if (!ui || !el || !hoverTarget || !hoverTarget.data || !hoverTarget.pos) return false;
-        const { data, pos } = hoverTarget;
+        const { kind, data, pos } = hoverTarget;
         const ord = data.isPendingOrderData && data.ord ? data.ord : null;
-        if (!ord || (typeof ui._isDraftGroupEntry === 'function' && ui._isDraftGroupEntry(data))) {
+        const livePos = (!ord && data.pos) ? data.pos : null;
+        if ((!ord && (!livePos || (kind !== 'pos' && kind !== 'ord_hover'))) || (typeof ui._isDraftGroupEntry === 'function' && ui._isDraftGroupEntry(data))) {
             el.style.pointerEvents = 'none';
             return false;
         }
-        const needTp = !(Number(ord.tp || 0) > 0);
-        const needSl = !(Number(ord.sl || 0) > 0);
+        const subj = ord || livePos;
+        const needTp = ord ? !(Number(ord.tp || 0) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'tp') : Number(livePos.tp || 0)) > 0);
+        const needSl = ord ? !(Number(ord.sl || 0) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'sl') : Number(livePos.sl || 0)) > 0);
         if (!needTp && !needSl) {
             el.style.pointerEvents = 'none';
             return false;
         }
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
         const hairC = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)';
-        const chipBtn = (field, label, col) => `<button type="button" class="tv-hover-proj-seed" data-seed="${field}" title="Add ${label.replace('+', '')} inline to pending order" style="height:calc(100% - 2px);padding:0 5px;border:none;border-left:1px solid ${hairC};background:${isDark ? `${col}22` : `${col}14`};color:${col};font-size:9.5px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;">${label}</button>`;
+        const chipBtn = (field, label, col) => `<button type="button" class="tv-hover-proj-seed tv-oui-icon-btn" data-seed="${field}" title="Add ${label.replace('+', '')} inline" style="height:16px;padding:0 5px;border:1px solid ${col}4a;border-radius:4px;background:${isDark ? `${col}20` : `${col}12`};color:${col};font-size:9.5px;font-weight:800;line-height:1;cursor:pointer;white-space:nowrap;flex-shrink:0;">${label}</button>`;
         const slCol = (window.TVOrderUI && window.TVOrderUI.COLORS.sl) || '#f97316';
         const tpCol = (window.TVOrderUI && window.TVOrderUI.COLORS.tp) || '#089981';
         const btnsHtml = `${needSl ? chipBtn('sl', '+SL', slCol) : ''}${needTp ? chipBtn('tp', '+TP', tpCol) : ''}`;
@@ -9140,7 +9437,7 @@
             return false;
         }
         el.style.pointerEvents = 'auto';
-        el.insertAdjacentHTML('beforeend', btnsHtml);
+        el.insertAdjacentHTML('beforeend', `<span style="display:inline-flex;align-items:center;gap:3px;padding:0 3px 0 4px;margin-left:2px;border-left:1px solid ${hairC};flex-shrink:0;">${btnsHtml}</span>`);
         el.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
         el.onmouseenter = () => { ui._clearOrderHoverExit?.(); };
         el.onmouseleave = () => {
@@ -9157,7 +9454,7 @@
             btn.onclick = (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
                 const f = btn.getAttribute('data-seed');
-                triggerSeedPendingTarget(ui, pos.ticket, f);
+                triggerSeedPendingTarget(ui, subj.ticket || pos.ticket, f);
             };
         });
         return true;
@@ -10123,6 +10420,7 @@
         formatClusterLabel,
         fmtCompactTgt,
         formatClusterQty,
+        renderLineHoverProjection,
         collapseExpandedCluster,
         queueClusterActionConfirm,
         executeClusterConfirm,
