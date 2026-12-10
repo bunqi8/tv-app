@@ -286,7 +286,12 @@
                         try { chart.setResolution(String(saved.chartRes), fin); } catch (_) { fin(); }
                     });
                 }
-                await this.jumpToTimestamp(Number(saved.cutoffSec), true);
+                this._restoringTabSession = true;
+                try {
+                    await this.jumpToTimestamp(Number(saved.cutoffSec), true);
+                } finally {
+                    this._restoringTabSession = false;
+                }
             } finally {
                 this._tabRestoreFinished = true;
             }
@@ -1402,12 +1407,18 @@
             const cutSec = Math.floor(Number(targetSec || 0));
             if (!(cutSec > 0)) return false;
 
-            if (this.active && cutSec < this.cutoffSec && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
-                const conf = await window.PaperTrading.getReplayConflictStats(cutSec);
+            const { chart: preChart } = this._getChartAndIframe();
+            let symNow = String(this.symbol || '');
+            if (preChart && typeof preChart.symbol === 'function') {
+                try { symNow = String(preChart.symbol() || symNow); } catch (_) {}
+            }
+            const isRewind = this.active && cutSec < this.cutoffSec;
+            if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
+                const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
                     const action = await this._promptRewindChoice(cutSec, conf);
                     if (!action) return false;
-                    await window.PaperTrading.rewindReplayAfter(cutSec, action);
+                    await window.PaperTrading.rewindReplayAfter(cutSec, action, null, symNow);
                 }
             }
 
@@ -1537,26 +1548,45 @@
                 const border = isDark ? '#2a2e39' : '#d1d5db';
                 const fg = isDark ? '#e5e7eb' : '#131722';
                 const muted = isDark ? '#9ca3af' : '#64748b';
+                const symLabel = escHtml(conf?.symbol || cleanSymName(this.symbol) || 'This Ticker');
+                const otherTxt = Number(conf?.otherTickersCount || 0) > 0
+                    ? `<div style="margin-top:4px;font-size:11px;color:${muted};">Other tickers have <strong>${conf.otherTickersCount}</strong> record(s) — untouched unless you wipe All Tickers.</div>`
+                    : '';
                 const m = document.createElement('div');
                 m.id = 'tv-replay-rewind-modal';
                 m.style.cssText = 'position:fixed;inset:0;z-index:100100;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
                 m.innerHTML = `
-                    <div style="width:410px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
-                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind Replay Before Existing Trades?</div>
+                    <div style="width:438px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
+                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind ${symLabel} Before Existing Trades?</div>
                         <div style="font-size:12px;color:${muted};line-height:1.45;margin-bottom:12px;">
-                            Target cutoff <strong>${fmtIstClock(targetSec * 1000)}</strong> is earlier than:
-                            <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>
+                            Target cutoff <strong>${fmtIstClock(targetSec * 1000)}</strong> is earlier than <strong>${symLabel}</strong> trades:
+                            <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>${conf.futureActions > 0 ? ` · Actions: <strong>${conf.futureActions}</strong>` : ''}
+                            ${otherTxt}
                         </div>
                         <div style="display:flex;flex-direction:column;gap:7px;">
-                            <button type="button" id="tv-rr-revert" style="padding:8px 10px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Revert / Close Trades After Target Date</button>
-                            <button type="button" id="tv-rr-wipe" style="padding:8px 10px;border-radius:6px;border:1px solid #f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Clean Wipe Entire Replay Sub-Ledger</button>
-                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-weight:600;font-size:12px;cursor:pointer;transition:background-color 60ms ease,transform 60ms ease;">Cancel Jump</button>
+                            <button type="button" id="tv-rr-timetravel" style="padding:9px 11px;border-radius:7px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:${isDark ? '#fbbf24' : '#b45309'};font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
+                                <div>⏳ Rewind &amp; Keep Future Orders (Time-Travel) · ${symLabel}</div>
+                                <div style="font-weight:500;font-size:11px;opacity:0.88;margin-top:2px;">Roll back execution cleanly, queue future orders to re-run at their times, &amp; place new orders alongside (adds/nets normally).</div>
+                            </button>
+                            <button type="button" id="tv-rr-revert" style="padding:8px 11px;border-radius:7px;border:1px solid #3b82f6;background:rgba(59,130,246,0.10);color:${isDark ? '#60a5fa' : '#2563eb'};font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
+                                <div>↺ Clean Orders After Target Date · ${symLabel} Only</div>
+                                <div style="font-weight:500;font-size:11px;opacity:0.88;margin-top:2px;">Erase ${symLabel} trades/orders after cutoff (restores positions open at cutoff); other tickers untouched.</div>
+                            </button>
+                            <button type="button" id="tv-rr-clean-sym" style="padding:8px 11px;border-radius:7px;border:1px solid #f97316;background:rgba(249,115,22,0.10);color:#ea580c;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
+                                <div>🗑 Clean Full ${symLabel} Record (Fresh Ticker Start)</div>
+                            </button>
+                            <button type="button" id="tv-rr-wipe" style="padding:8px 11px;border-radius:7px;border:1px solid #f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
+                                <div>🧹 Clean Full Record (All Tickers — Fresh Account Start)</div>
+                            </button>
+                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:7px;border:1px solid ${border};background:transparent;color:${fg};font-weight:600;font-size:12px;cursor:pointer;transition:background-color 60ms ease,transform 60ms ease;">Cancel Jump</button>
                         </div>
                     </div>
                 `;
                 document.body.appendChild(m);
-                m.querySelector('#tv-rr-revert').onclick = () => { m.remove(); resolve('revert_future'); };
-                m.querySelector('#tv-rr-wipe').onclick = () => { m.remove(); resolve('wipe_replay'); };
+                m.querySelector('#tv-rr-timetravel').onclick = () => { m.remove(); resolve('time_travel'); };
+                m.querySelector('#tv-rr-revert').onclick = () => { m.remove(); resolve('revert_ticker'); };
+                m.querySelector('#tv-rr-clean-sym').onclick = () => { m.remove(); resolve('clean_ticker'); };
+                m.querySelector('#tv-rr-wipe').onclick = () => { m.remove(); resolve('wipe_all'); };
                 m.querySelector('#tv-rr-cancel').onclick = () => { m.remove(); resolve(null); };
             });
         }
@@ -2436,6 +2466,15 @@
                 ? ui._computeSyntheticSpread(Number(srcBar.close), this.symbol)
                 : 0.0;
 
+            if (window.PaperTrading && typeof window.PaperTrading.processQueuedActionsUpTo === 'function') {
+                const openPx = Number(srcBar.open ?? srcBar.close ?? 0);
+                if (openPx > 0 && ui && typeof ui.onLivePriceUpdate === 'function' && cleanSymName(ui.currentSymbol) === cleanSymName(this.symbol)) {
+                    const isInd = typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
+                    ui.onLivePriceUpdate(openPx, this.symbol, openPx, Number((openPx + spread).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                }
+                window.PaperTrading.processQueuedActionsUpTo(this.symbol, barMs, openPx);
+            }
+
             for (const px of pts) {
                 const numPx = Number(px);
                 if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
@@ -2600,11 +2639,11 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'paper_acc' ? 276 : (kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168));
+            const estW = kind === 'time_travel' ? 316 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168)));
             menu.style.cssText = `
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
-                min-width:${estW}px;max-width:min(340px,calc(100vw - 16px));max-height:min(380px,65vh);overflow-y:auto;
+                min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));max-height:min(410px,68vh);overflow-y:auto;
                 background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
                 font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
@@ -2695,6 +2734,39 @@
                     <div style="height:1px;background:${border};margin:6px 4px;"></div>
                     <button type="button" class="tv-rm-item" data-pact="new_paper" style="${rowCss}color:#2962ff;font-weight:600;"><span>+ New Paper Account</span><span class="tv-rm-sub">Replay</span></button>
                     ${isPaper ? `<button type="button" class="tv-rm-item" data-pact="exit_paper" style="${rowCss}color:#f23645;font-weight:600;"><span>Exit Paper Mode</span><span class="tv-rm-sub">Live</span></button>` : ''}
+                `;
+            } else if (kind === 'time_travel') {
+                const pt = window.PaperTrading;
+                const sym = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || window._tvCurrentSymbol || '').trim();
+                const symShort = cleanSymName(sym) || 'Ticker';
+                const queue = (pt && typeof pt.getQueuedFutureOrders === 'function') ? pt.getQueuedFutureOrders(sym) : [];
+                menu.innerHTML = `
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-tt-row { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.06)'};border:1px solid rgba(245,158,11,0.28);margin-bottom:5px; }
+                        #tv-replay-popup-menu .tv-tt-del { all:unset;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:12px;flex-shrink:0; }
+                        #tv-replay-popup-menu .tv-tt-del:hover { background:rgba(242,54,69,0.16);color:#f23645; }
+                    </style>
+                    <div style="padding:4px 8px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <span style="font-size:11px;font-weight:700;letter-spacing:0.35px;color:#f59e0b;">⏳ TIME-TRAVELLING · ${escHtml(symShort)}</span>
+                        <span style="font-size:10.5px;font-weight:700;color:${muted};">${queue.length} queued</span>
+                    </div>
+                    <div style="padding:0 8px 6px;font-size:11px;color:${muted};line-height:1.35;">Past orders below auto-execute at their timestamps and add/net onto new trades you place.</div>
+                    ${queue.length === 0 ? `<div style="padding:10px 8px;font-size:12px;color:${muted};">No queued future orders for ${escHtml(symShort)}.</div>` : ''}
+                    ${queue.map((a) => `
+                        <div class="tv-tt-row">
+                            <div style="min-width:0;flex:1;">
+                                <div style="font-size:11.5px;font-weight:700;color:${fg};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.label)}</div>
+                                <div style="font-size:10px;color:${muted};">${escHtml(a.timeIst || '')}</div>
+                            </div>
+                            <button type="button" class="tv-tt-del" data-tt-skip="${escHtml(a.id)}" title="Skip this queued order">✕</button>
+                        </div>
+                    `).join('')}
+                    <div style="height:1px;background:${border};margin:6px 4px;"></div>
+                    ${queue.length > 0 ? `<button type="button" class="tv-rm-item" data-tt-act="clear_q" style="${rowCss}font-size:12px;color:#f59e0b;font-weight:700;"><span>Clear Queued Orders Only</span><span style="font-size:10.5px;color:${muted};">${escHtml(symShort)}</span></button>` : ''}
+                    <button type="button" class="tv-rm-item" data-tt-act="clean_sym" style="${rowCss}font-size:12px;color:#ea580c;font-weight:600;"><span>🗑 Clean ${escHtml(symShort)} Fresh</span><span style="font-size:10.5px;color:${muted};">This ticker</span></button>
+                    <button type="button" class="tv-rm-item" data-tt-act="clean_all" style="${rowCss}font-size:12px;color:#f23645;font-weight:600;"><span>🧹 Clean All Tickers Fresh</span><span style="font-size:10.5px;color:${muted};">Full scope</span></button>
                 `;
             } else if (kind === 'interval') {
                 const ivOpts = this.getUpdateIntervalOptions();
@@ -2790,10 +2862,55 @@
                 };
             });
 
+            menu.querySelectorAll('.tv-tt-del').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const actId = btn.getAttribute('data-tt-skip');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    if (actId && window.PaperTrading?.removeQueuedFutureOrder) {
+                        window.PaperTrading.removeQueuedFutureOrder(actId, symNow);
+                        this._closeMenus();
+                        if (window.PaperTrading.getQueuedFutureOrders?.(symNow)?.length > 0) {
+                            const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
+                            if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                        }
+                    }
+                };
+            });
+
+            menu.querySelectorAll('[data-tt-act]').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const act = btn.getAttribute('data-tt-act');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    const pt = window.PaperTrading;
+                    this._closeMenus();
+                    if (!pt) return;
+                    if (act === 'clear_q') {
+                        pt.clearQueuedFutureOrders?.(symNow);
+                    } else if (act === 'clean_sym') {
+                        await pt.cleanWipeSymbol?.(symNow);
+                    } else if (act === 'clean_all') {
+                        const acc = pt.getAccountById?.();
+                        if (acc) await pt.cleanWipeAccount?.(acc.id, pt.getActiveScope?.(acc.id) || 'replay');
+                    }
+                };
+            });
+
             this._outsideMenuClick = (ev) => {
                 if (menu && !menu.contains(ev.target) && !liveAnchor.contains(ev.target)) this._closeMenus();
             };
             setTimeout(() => document.addEventListener('mousedown', this._outsideMenuClick, true), 0);
+        }
+
+        openTimeTravelPopover(anchorEl = null) {
+            if (!this.panelOpen) {
+                this.panelOpen = true;
+                this._renderBar();
+            }
+            const barBtn = this._barEl?.querySelector('#tv-rp-tt-btn');
+            const target = (barBtn && barBtn.offsetParent !== null) ? barBtn : (anchorEl || this._barEl || document.body);
+            this._openPopoverMenu('time_travel', target);
         }
 
         openDateJumpModal() {
@@ -3017,6 +3134,24 @@
                 }
             }
 
+            const ttBtn = this._barEl.querySelector('#tv-rp-tt-btn');
+            const ttQueue = (pt && typeof pt.getQueuedFutureOrders === 'function') ? pt.getQueuedFutureOrders(sym) : [];
+            const isTimeTravellingNow = Boolean(this.active && isPaper && ttQueue.length > 0);
+            if (ttBtn) {
+                ttBtn.style.display = isTimeTravellingNow ? 'inline-flex' : 'none';
+                if (isTimeTravellingNow) {
+                    ttBtn.classList.toggle('tv-rp-open', this.openMenu === 'time_travel');
+                    ttBtn.textContent = isMobile ? `⏳${ttQueue.length}` : `⏳ ${ttQueue.length} Queued`;
+                    ttBtn.style.color = isDark ? '#fbbf24' : '#b45309';
+                    ttBtn.style.background = isDark ? 'rgba(245,158,11,0.14)' : 'rgba(245,158,11,0.12)';
+                    ttBtn.style.borderRadius = '5px';
+                    ttBtn.setAttribute('data-tooltip', `Time-Travelling: ${ttQueue.length} queued future order(s) — click to view/manage`);
+                }
+            }
+            if (this._barEl) {
+                this._barEl.style.borderColor = isTimeTravellingNow ? '#f59e0b' : (isDark ? '#2a2e39' : '#e0e3eb');
+            }
+
             const cutBtn = this._barEl.querySelector('#tv-rp-cut');
             if (cutBtn) cutBtn.classList.toggle('tv-rp-act', Boolean(this.selectingBar));
             const caretBtn = this._barEl.querySelector('#tv-rp-caret');
@@ -3108,8 +3243,8 @@
                 ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:${hiddenByFullscreen ? 'none' : 'flex'};align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
                 : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:${hiddenByFullscreen ? 'none' : 'inline-flex'};align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp3`;
-            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-charttf')) {
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp4`;
+            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-tt-btn')) {
                 this._syncBarState();
                 return;
             }
@@ -3137,6 +3272,7 @@
                 </style>
                 <div class="tv-rp-scroll">
                     <button type="button" id="tv-rp-paper-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Paper Trading Replay account" style="display:none;font-size:11.5px;font-weight:700;padding:0 8px;"></button>
+                    <button type="button" id="tv-rp-tt-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Time-Travelling: Queued Future Orders" style="display:none;font-size:11px;font-weight:700;padding:0 8px;margin-right:2px;"></button>
                     <div style="display:inline-flex;align-items:center;height:100%;">
                         <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
@@ -3169,6 +3305,8 @@
 
             const paperBtnEl = this._barEl.querySelector('#tv-rp-paper-btn');
             if (paperBtnEl) paperBtnEl.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('paper_acc', paperBtnEl); };
+            const ttBtnEl = this._barEl.querySelector('#tv-rp-tt-btn');
+            if (ttBtnEl) ttBtnEl.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('time_travel', ttBtnEl); };
             this._barEl.querySelector('#tv-rp-cut').onclick = () => {
                 if (this.selectingBar) this.stopSelectBar();
                 else this.startSelectBar();

@@ -2633,11 +2633,17 @@
             const chartPendingConflict = (pt && typeof pt.getSameChartPendingConflict === 'function' && curChartSym)
                 ? pt.getSameChartPendingConflict(curChartSym, targetId)
                 : { hasConflict: false };
+            const queuedFutureOrders = (pt && typeof pt.getQueuedFutureOrders === 'function')
+                ? pt.getQueuedFutureOrders(null, targetId, effectiveScope)
+                : [];
+            const chartTimeTravelling = Boolean(pt && typeof pt.isTimeTravelling === 'function' && pt.isTimeTravelling(curChartSym, targetId));
             return {
                 brokerKey: 'paper',
                 paperUiStyle: execMode,
                 executionMode: execMode,
                 chartPendingConflict,
+                queuedFutureOrders,
+                chartTimeTravelling,
                 connected: true,
                 accounts: mappedAccounts,
                 targetAccount,
@@ -2657,6 +2663,37 @@
                 marginPct: margin > 0 ? (equity / margin) * 100 : 100,
                 currencySym
             };
+        }
+
+        renderPaperQueuedOrdersBannerHtml(snap, theme) {
+            if (!snap || snap.brokerKey !== 'paper') return '';
+            const raw = Array.isArray(snap.queuedFutureOrders) ? snap.queuedFutureOrders : [];
+            const shown = raw.filter((a) => a && this.matchesSymbolFilter(a.symbol));
+            if (!shown.length) return '';
+            return `
+                <div style="margin:6px 0 10px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);border-radius:8px;padding:8px 10px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                        <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:#f59e0b;">
+                            <span>⏳ Time-Travelling · Queued Future Orders (${shown.length})</span>
+                            <span style="font-size:10.5px;font-weight:500;color:${theme.muted};">Auto-executes at original timestamp &amp; adds/nets onto new positions</span>
+                        </div>
+                        <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-clear" style="height:22px;padding:0 8px;font-size:10.5px;color:#f59e0b;border-color:rgba(245,158,11,0.42);">Clear Queue</button>
+                    </div>
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        ${shown.slice(0, 40).map((a) => `
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:${theme.bg};border:1px solid ${theme.border};font-size:11.5px;">
+                                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;flex-wrap:wrap;">
+                                    <span class="tv-bp-pill" style="background:rgba(245,158,11,0.16);color:#f59e0b;font-size:10px;">⏳ Time-Travelling</span>
+                                    <strong style="color:${theme.text};">${escHtml(a.symbol || '')}</strong>
+                                    <span style="color:${theme.text};font-weight:600;">${escHtml(a.label || '')}</span>
+                                    <span style="color:${theme.muted};font-size:10.5px;">@ ${escHtml(a.timeIst || '')}</span>
+                                </div>
+                                <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-skip" data-tt-id="${escHtml(a.id)}" data-tt-sym="${escHtml(a.symbol || '')}" title="Skip this queued order" style="height:22px;min-width:22px;padding:0 6px;font-size:11px;color:${theme.muted};flex-shrink:0;">✕ Skip</button>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
         }
 
         _resolveVisibleBrokerKey() {
@@ -4133,8 +4170,13 @@
                 const conflictBadgeHtml = (pConf && pConf.hasConflict)
                     ? `<button type="button" class="tv-bp-btn tv-bp-paper-conflict-tag" title="${escHtml(pConf.reason || '')}" style="background:rgba(245,158,11,0.14);color:#f59e0b;border:1px solid rgba(245,158,11,0.42);"><span>⚠ ${escHtml(pConf.symbol || '')} Pending${!pConf.otherTabLive && pConf.canTakeOver ? ' · Resume' : ''}</span></button>`
                     : '';
+                const ttCnt = Array.isArray(snap.queuedFutureOrders) ? snap.queuedFutureOrders.length : 0;
+                const ttBadgeHtml = ttCnt > 0
+                    ? `<button type="button" class="tv-bp-btn tv-bp-paper-tt-tag" title="Time-Travelling active — ${ttCnt} queued future order(s) waiting for replay timestamp" style="background:rgba(245,158,11,0.16);color:#f59e0b;border:1px solid rgba(245,158,11,0.5);"><span>⏳ Time-Travelling (${ttCnt})</span></button>`
+                    : '';
                 controlsRight = `
                     <span class="tv-bp-tag tv-bp-tag-paper"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>PAPER</span></span>
+                    ${ttBadgeHtml}
                     ${conflictBadgeHtml}
                     <button type="button" class="tv-bp-btn ${paperMode === 'fyers' ? 'tv-bp-btn-primary' : 'tv-bp-btn-ghost'} tv-bp-paper-execmode" data-next-mode="${paperMode === 'fyers' ? 'mt5' : 'fyers'}" title="${paperMode === 'fyers' ? 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to MT5 Hedging' : 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting'}">${BP_SVG.layers}<span>${paperMode === 'fyers' ? 'FYERS Net' : 'MT5 Hedge'}</span></button>
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : 'Use Tab Here'}</span></button>
@@ -5641,12 +5683,14 @@
             }
 
             if (activeSub === 'orders') {
+                const ttSectionHtml = this.renderPaperQueuedOrdersBannerHtml(snap, theme);
                 const rawList = this.fyersOrdersShowAll ? (snap.allOrders || snap.orders) : snap.orders;
                 const preStatusOrders = rawList.filter((o) => this.matchesSymbolFilter(o.symbol));
                 const shownOrders = this.fyersOrdersShowAll
                     ? preStatusOrders.filter((o) => this.matchesFyersOrderStatus(o, this.fyersLiveOrderStatuses))
                     : preStatusOrders;
                 if (!shownOrders.length) {
+                    if (ttSectionHtml) return `${errBanner}${ttSectionHtml}`;
                     if (this.fyersOrdersShowAll && preStatusOrders.length > 0) {
                         return `${errBanner}<div style="padding:28px;text-align:center;color:${theme.muted};"><div>No orders match the selected status filter.</div><div style="margin-top:10px;display:inline-flex;gap:6px;"><button type="button" class="tv-bp-btn tv-bp-ord-status-reset" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show Executed</button><button type="button" class="tv-bp-btn tv-bp-ord-status-all" data-scope="live" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Show All (${preStatusOrders.length})</button></div></div>`;
                     }
@@ -5661,6 +5705,7 @@
                 };
                 return `
                     ${errBanner}
+                    ${ttSectionHtml}
                     <table class="tv-bp-table tv-bp-mob-gen-cards">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Order ID</th><th style="${thStyle}">Type</th><th style="${thStyle}">Product</th><th style="${thStyle}">Qty (Fill / Rem)</th><th style="${thStyle}">Limit / Stop</th><th style="${thStyle}">Traded Px</th><th style="${thStyle}">Status</th><th style="${thStyle}">Remarks / Tag</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Time')}</th>
@@ -6720,7 +6765,9 @@
             }
 
             if (activeSub === 'orders') {
+                const ttSectionHtml = this.renderPaperQueuedOrdersBannerHtml(snap, theme);
                 if (!orders.length) {
+                    if (ttSectionHtml) return ttSectionHtml;
                     if (snap.orders.length > 0 && ((this.selectedSymbols && this.selectedSymbols.size > 0) || this.symbolFilter.trim())) {
                         return `
                             <div style="padding:28px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;color:${theme.muted};">
@@ -6739,6 +6786,7 @@
                 const ordLimit = this.tableRowLimits.get(`${brokerKey}:orders`) || 60;
                 const shownOrders = orders.length > ordLimit ? orders.slice(0, ordLimit) : orders;
                 return `
+                    ${ttSectionHtml}
                     <table class="tv-bp-table tv-bp-mob-cards tv-bp-mob-ord${denseOrd ? ' tv-bp-mob-dense' : ''}">
                         <thead><tr>
                             <th style="${thStyle}">Symbol / Ticket</th><th style="${thStyle}">Type</th><th style="${thStyle}">Lots</th><th style="${thStyle}">Price</th><th style="${thStyle}">TP</th><th style="${thStyle}">SL / Dyn SL</th><th style="${thStyle}">Status</th><th style="${thStyle}">${this.renderUpdatedHeaderBtnHtml(snap, theme, 'Updated')}</th><th style="${thStyle}text-align:center;">Actions</th>
@@ -8491,19 +8539,84 @@
 
             const wipeBtn = slot.querySelector('.tv-bp-paper-wipe');
             if (wipeBtn && window.PaperTrading) {
-                wipeBtn.onclick = async () => {
-                    if (!confirm(`Clean Wipe "${snap.targetAccount?.name || targetPaperId}" (${targetPaperScope})?\nAll open trades, orders & historical trades will be cleared while preserving the exact same account details.`)) return;
-                    if (typeof window.PaperTrading.cleanWipeAccount === 'function') {
-                        await window.PaperTrading.cleanWipeAccount(targetPaperId, targetPaperScope);
-                    } else {
-                        window.PaperTrading.resetAccount();
+                wipeBtn.onclick = () => {
+                    const ex = document.getElementById('tv-paper-clean-modal');
+                    if (ex) ex.remove();
+                    const curSymRaw = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || window.TVBarReplay?.symbol || '';
+                    const curSymClean = String(curSymRaw || '').split(':').pop().toUpperCase().trim();
+                    const thm = this.getTheme();
+                    const ov = document.createElement('div');
+                    ov.id = 'tv-paper-clean-modal';
+                    ov.style.cssText = 'position:fixed;inset:0;z-index:100110;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+                    ov.innerHTML = `
+                        <div style="width:390px;max-width:100%;background:${thm.bg};color:${thm.text};border:1px solid ${thm.border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
+                            <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Clean Paper Record (${escHtml(snap.targetAccount?.name || targetPaperId)})</div>
+                            <div style="font-size:12px;color:${thm.muted};line-height:1.45;margin-bottom:12px;">Choose whether to clear only the active chart ticker or wipe all tickers in <strong>${escHtml(targetPaperScope)}</strong> scope:</div>
+                            <div style="display:flex;flex-direction:column;gap:7px;">
+                                ${curSymClean ? `<button type="button" id="tv-pc-sym" class="tv-bp-btn" style="padding:9px 11px;height:auto;justify-content:flex-start;border-color:#f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-weight:700;font-size:12px;">🗑 Clean ${escHtml(curSymClean)} Only (Fresh Ticker Start)</button>` : ''}
+                                <button type="button" id="tv-pc-all" class="tv-bp-btn" style="padding:9px 11px;height:auto;justify-content:flex-start;border-color:#f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;">🧹 Clean All Tickers (Fresh Full Scope)</button>
+                                <button type="button" id="tv-pc-cancel" class="tv-bp-btn" style="padding:7px 11px;height:auto;justify-content:center;border-color:${thm.border};background:transparent;color:${thm.text};font-weight:600;font-size:12px;">Cancel</button>
+                            </div>
+                        </div>
+                    `;
+                    document.body.appendChild(ov);
+                    const finishClean = async () => {
+                        this.paperHistoryPage = 0;
+                        this.paperLedgerPage = 0;
+                        this.paperPagedHistory = null;
+                        this.paperPagedLedger = null;
+                        this.renderOrPatch('paper', true);
+                        this.syncBadgesToDock();
+                    };
+                    const symBtn = ov.querySelector('#tv-pc-sym');
+                    if (symBtn) {
+                        symBtn.onclick = async () => {
+                            ov.remove();
+                            await window.PaperTrading.cleanWipeSymbol?.(curSymClean, targetPaperId, targetPaperScope);
+                            await finishClean();
+                        };
                     }
-                    this.paperHistoryPage = 0;
-                    this.paperLedgerPage = 0;
-                    this.paperPagedHistory = null;
-                    this.paperPagedLedger = null;
-                    this.renderOrPatch('paper', true);
-                    this.syncBadgesToDock();
+                    ov.querySelector('#tv-pc-all').onclick = async () => {
+                        ov.remove();
+                        if (typeof window.PaperTrading.cleanWipeAccount === 'function') {
+                            await window.PaperTrading.cleanWipeAccount(targetPaperId, targetPaperScope);
+                        } else {
+                            window.PaperTrading.resetAccount();
+                        }
+                        await finishClean();
+                    };
+                    ov.querySelector('#tv-pc-cancel').onclick = () => ov.remove();
+                    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+                };
+            }
+
+            const ttTag = slot.querySelector('.tv-bp-paper-tt-tag');
+            if (ttTag) {
+                ttTag.onclick = (e) => {
+                    e.stopPropagation();
+                    if (this.subTabs.paper !== 'orders') {
+                        this.subTabs.paper = 'orders';
+                        this.renderOrPatch('paper', true);
+                    } else {
+                        window.TVBarReplay?.openTimeTravelPopover?.();
+                    }
+                };
+            }
+            slot.querySelectorAll('.tv-bp-tt-skip').forEach((b) => {
+                b.onclick = (e) => {
+                    e.stopPropagation();
+                    const actId = b.getAttribute('data-tt-id');
+                    const actSym = b.getAttribute('data-tt-sym') || '';
+                    window.PaperTrading?.removeQueuedFutureOrder?.(actId, actSym || null, targetPaperId);
+                };
+            });
+            const ttClearBtn = slot.querySelector('.tv-bp-tt-clear');
+            if (ttClearBtn) {
+                ttClearBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    const curSymRaw = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
+                    const fltSym = this.selectedSymbols && this.selectedSymbols.size === 1 ? Array.from(this.selectedSymbols)[0] : '';
+                    window.PaperTrading?.clearQueuedFutureOrders?.(fltSym || (this.symbolFilter.trim() ? curSymRaw : null), targetPaperId);
                 };
             }
 

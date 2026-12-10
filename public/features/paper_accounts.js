@@ -297,6 +297,16 @@
             });
         }
 
+        _rowMatchesSymbol(row, cSym) {
+            if (!cSym) return true;
+            if (!row) return false;
+            if (row.symbol && cleanSym(row.symbol) === cSym) return true;
+            if (row.rawSymbol && cleanSym(row.rawSymbol) === cSym) return true;
+            const note = String(row.note || '');
+            if (!note) return false;
+            return note.toUpperCase().split(/[\s:#()/]+/).some(tok => tok === cSym);
+        }
+
         async deleteAfterTs(accountId, scope, cutoffMs) {
             const db = await this.open();
             if (!db) return 0;
@@ -332,6 +342,60 @@
                     rq.onsuccess = () => resolve(Number(rq.result || 0));
                     rq.onerror = () => resolve(0);
                 } catch (_) { resolve(0); }
+            });
+        }
+
+        async countSymbolHistoryAfterTs(accountId, scope, cSym, cutoffMs = null) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                let count = 0;
+                try {
+                    const tx = db.transaction('history', 'readonly');
+                    const useTime = cutoffMs != null && Number.isFinite(Number(cutoffMs)) && Number(cutoffMs) > -1e15;
+                    const idx = tx.objectStore('history').index(useTime ? 'by_scope_time' : 'by_scope');
+                    const range = useTime
+                        ? IDBKeyRange.bound([accountId, scope, Number(cutoffMs)], [accountId, scope, Infinity], true, false)
+                        : IDBKeyRange.only([accountId, scope]);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) return;
+                        if (this._rowMatchesSymbol(c.value, cSym)) count++;
+                        c.continue();
+                    };
+                    tx.oncomplete = () => resolve(count);
+                    tx.onerror = () => resolve(count);
+                } catch (_) { resolve(count); }
+            });
+        }
+
+        async deleteSymbolRowsAfterTs(storeName, accountId, scope, cSym, cutoffMs = -Infinity) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                let removed = 0;
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    const useTime = cutoffMs != null && Number.isFinite(Number(cutoffMs)) && Number(cutoffMs) > -1e15;
+                    const idxName = useTime ? (storeName === 'history' ? 'by_scope_time' : 'by_scope_ts') : 'by_scope';
+                    const idx = tx.objectStore(storeName).index(idxName);
+                    const range = useTime
+                        ? IDBKeyRange.bound([accountId, scope, Number(cutoffMs)], [accountId, scope, Infinity], true, false)
+                        : IDBKeyRange.only([accountId, scope]);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) return;
+                        if (this._rowMatchesSymbol(c.value, cSym)) {
+                            c.delete();
+                            removed++;
+                        }
+                        c.continue();
+                    };
+                    tx.oncomplete = () => resolve(removed);
+                    tx.onerror = () => resolve(removed);
+                } catch (_) { resolve(removed); }
             });
         }
 
@@ -643,12 +707,23 @@
                 nextTicket: 100101,
                 dynRules: {},
                 stealthTargets: {},
+                symCashDeltas: {},
+                replayCheckpoints: {},
+                replayActionLog: {},
+                replayActionQueue: {},
+                replayTicketMap: {},
                 replayCursorSec: null,
                 replaySymbol: '',
                 replayResolution: ''
             };
         }
-        return this._hotCache[key];
+        const h = this._hotCache[key];
+        if (!h.symCashDeltas) h.symCashDeltas = {};
+        if (!h.replayCheckpoints) h.replayCheckpoints = {};
+        if (!h.replayActionLog) h.replayActionLog = {};
+        if (!h.replayActionQueue) h.replayActionQueue = {};
+        if (!h.replayTicketMap) h.replayTicketMap = {};
+        return h;
     };
 
     engine._isMt5DemoAccount = function (acc) {
@@ -722,15 +797,27 @@
             mode = 'paper';
             const acc = this.getAccountById();
             const isStrict = Boolean(acc && acc.brokerBindMode === 'strict_broker_server');
-            label = acc
+            const ttQueue = (typeof this.getQueuedFutureOrders === 'function')
+                ? this.getQueuedFutureOrders(curSym)
+                : [];
+            var isTT = ttQueue.length > 0 && (
+                Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) ||
+                (acc && this.getActiveScope(acc.id) === 'replay')
+            );
+            const baseLabel = acc
                 ? `PAPER SANDBOX · ${acc.name}${isStrict && acc.boundServer ? ` · ${acc.boundServer}` : ''}`
                 : 'PAPER SANDBOX';
-            borderCol = '#7c3aed';
-            shadowRgba = 'rgba(167,139,250,0.48)';
-            glowRgba = 'rgba(124,58,237,0.16)';
-            wmHeadline = 'PAPER';
-            wmSubline = acc ? `${acc.name} · ${acc.currency || 'USD'} 1:${acc.leverage || 100}` : 'Paper Simulator';
-            wmColor = 'rgba(124, 58, 237, 0.13)';
+            label = isTT
+                ? `⏳ TIME-TRAVELLING (${ttQueue.length} QUEUED) · ${acc ? acc.name : 'PAPER'}`
+                : baseLabel;
+            borderCol = isTT ? '#f59e0b' : '#7c3aed';
+            shadowRgba = isTT ? 'rgba(245,158,11,0.58)' : 'rgba(167,139,250,0.48)';
+            glowRgba = isTT ? 'rgba(245,158,11,0.22)' : 'rgba(124,58,237,0.16)';
+            wmHeadline = isTT ? 'PAPER · TIME-TRAVEL' : 'PAPER';
+            wmSubline = isTT
+                ? `⏳ ${ttQueue.length} future order${ttQueue.length > 1 ? 's' : ''} queued · ${acc ? acc.name : 'Paper Simulator'}`
+                : (acc ? `${acc.name} · ${acc.currency || 'USD'} 1:${acc.leverage || 100}` : 'Paper Simulator');
+            wmColor = isTT ? 'rgba(245, 158, 11, 0.16)' : 'rgba(124, 58, 237, 0.13)';
         } else if (activeBroker === 'fyers') {
             const fApi = window.FyersAPI || null;
             const fAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
@@ -776,7 +863,7 @@
         let el = document.getElementById('tv-paper-sandbox-border');
         if (!mode) {
             if (el) el.style.display = 'none';
-            document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on');
+            document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on', 'tv-time-travel-on');
             this._applyChartSandboxWatermark(wmHeadline ? activeBroker : null, wmHeadline, wmSubline, wmColor);
             return;
         }
@@ -797,6 +884,7 @@
         }
         document.body.classList.toggle('tv-paper-sandbox-on', mode === 'paper');
         document.body.classList.toggle('tv-demo-sandbox-on', mode === 'mt5_demo');
+        document.body.classList.toggle('tv-time-travel-on', Boolean(typeof isTT !== 'undefined' && isTT));
         this._applyChartSandboxWatermark(mode, wmHeadline, wmSubline, wmColor);
     };
 
@@ -1660,6 +1748,8 @@
         let closes = 0;
         const execMode = this.getExecutionMode(acc.id);
         const fyersExitQueue = [];
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeSym = Number(hot.balance || 0);
 
         const nextPositions = [];
         for (const pos of (hot.positions || [])) {
@@ -1765,6 +1855,10 @@
         }
         hot.orders = nextOrders;
 
+        if (dirty && typeof this._recordSymCheckpoint === 'function') {
+            this._recordSymCheckpoint(hot, cSym, ts, balBeforeSym);
+        }
+
         if (opts.updateCursor) {
             hot.replayCursorSec = Math.floor(ts / 1000);
         }
@@ -1780,6 +1874,11 @@
             const symSet = new Set();
             for (const p of (hot.positions || [])) { if (p && p.symbol) symSet.add(p.symbol); }
             for (const o of (hot.orders || [])) { if (o && o.symbol) symSet.add(o.symbol); }
+            if (hot.replayActionQueue) {
+                for (const s of Object.keys(hot.replayActionQueue)) {
+                    if (Array.isArray(hot.replayActionQueue[s]) && hot.replayActionQueue[s].length > 0) symSet.add(s);
+                }
+            }
             if (symSet.size > 0) {
                 out.push({
                     accountId: acc.id,
@@ -1802,11 +1901,16 @@
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         const barMs = Number(bar.time) > 1e12 ? Number(bar.time) : Number(bar.time) * 1000;
         const { ts, iso } = this._nowIso(barMs);
+        let qApplied = 0;
+        if (typeof this._processQueuedActionsForBar === 'function') {
+            const qRes = this._processQueuedActionsForBar(acc, scope, hot, cSym, barMs, Number(bar.open ?? bar.close ?? 0), spec);
+            qApplied = Number(qRes?.executed || 0);
+        }
         const isUp = Number(bar.close) >= Number(bar.open);
         const pts = isUp ? [bar.open, bar.low, bar.high, bar.close] : [bar.open, bar.high, bar.low, bar.close];
-        let totalFills = 0;
+        let totalFills = qApplied;
         let totalCloses = 0;
-        let anyDirty = false;
+        let anyDirty = qApplied > 0;
         let anyPnlDirty = false;
         for (const px of pts) {
             const p = Number(px);
@@ -2127,7 +2231,7 @@
             if (legFee > 0) {
                 hot.balance = Math.round((Number(hot.balance) - legFee) * 100) / 100;
                 dbStore.addLedger({
-                    accountId, scope, ts, time: iso, kind: 'trade_charges',
+                    accountId, scope, symbol: cSym, ts, time: iso, kind: 'trade_charges',
                     amount: -legFee, balanceAfter: hot.balance,
                     note: `Order Charges ${sideU} ${lots} ${cSym} #${finalTicket}`
                 }).catch(() => {});
@@ -2296,7 +2400,7 @@
 
             if (Math.abs(realizedGross) >= 0.005) {
                 dbStore.addLedger({
-                    accountId, scope, ts: ts + 1, time: iso, kind: 'trade_pnl',
+                    accountId, scope, symbol: cleanSym(pos.symbol), ts: ts + 1, time: iso, kind: 'trade_pnl',
                     amount: realizedGross, balanceAfter: hot.balance,
                     note: `${pos.type} Net Exit ${closingLots} ${pos.symbol} #${pos.ticket} @ ${px}`
                 }).catch(() => {});
@@ -2495,6 +2599,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: cSym,
                 ts,
                 time: iso,
                 kind: 'trade_charges',
@@ -2632,9 +2737,11 @@
         }).catch(() => {});
         if (usesFyersFees && Math.abs(exitComm) >= 0.005) {
             const balBeforeExitFee = Math.round((hot.balance + exitComm) * 100) / 100;
+            const symTag = cleanSym(pos.symbol);
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: symTag,
                 ts,
                 time: iso,
                 kind: 'trade_pnl',
@@ -2645,6 +2752,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: symTag,
                 ts: ts + 1,
                 time: iso,
                 kind: 'trade_charges',
@@ -2656,6 +2764,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: cleanSym(pos.symbol),
                 ts,
                 time: iso,
                 kind: 'trade_pnl',
@@ -2693,7 +2802,9 @@
         const cSym = cleanSym(params.symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || 'XAUUSD');
         const ticket = Number(hot.nextTicket || 100101);
         hot.nextTicket = ticket + 1;
-        const { ts, iso } = this._nowIso();
+        const { ts, iso } = this._nowIso(params._replayExecTs || null);
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforePlace = Number(hot.balance || 0);
         const sideU = String(params.type || params.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
         const ordType = String(params.orderType || 'market').toLowerCase();
         const lots = Number(params.lots || 0.01);
@@ -2707,6 +2818,32 @@
         const tp = hideTp ? 0 : rawTp;
         const entryTf = params.entryTimeframe || null;
         const comment = params.comment || (isReplay ? 'Replay Trade' : 'Paper Order');
+        const recordPlacedReplay = (placedTicket) => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforePlace);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'place',
+                    ts,
+                    origTicket: placedTicket,
+                    symbol: cSym,
+                    rawSymbol: params.symbol || cSym,
+                    payload: {
+                        symbol: params.symbol || cSym,
+                        type: sideU,
+                        orderType: ordType,
+                        lots,
+                        price: targetPx,
+                        sl: rawSl,
+                        tp: rawTp,
+                        hideSl,
+                        hideTp,
+                        comment,
+                        productType: params.productType || 'INTRADAY',
+                        entryTimeframe: entryTf
+                    }
+                });
+            }
+        };
 
         const ui = window.TradeUIInstance || window.TradeUI;
         const uiMatchesSym = Boolean(ui && cleanSym(ui.currentSymbol) === cSym);
@@ -2778,6 +2915,7 @@
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
                 const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
                 applyStealthOnPlace(pos.ticket, cSym);
+                recordPlacedReplay(pos.ticket);
                 this._persistHot(hot.scopeKey, 'place');
                 syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
@@ -2786,6 +2924,7 @@
             hot.orders.push(ord);
             this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
             applyStealthOnPlace(ord.ticket, cSym);
+            recordPlacedReplay(ord.ticket);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(ord.ticket, 'exact_limit_pending');
             return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
@@ -2794,6 +2933,7 @@
             const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
             const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, comment, ts, iso, entryTimeframe: entryTf });
             applyStealthOnPlace(pos.ticket, cSym);
+            recordPlacedReplay(pos.ticket);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(pos.ticket, 'market_fill');
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
@@ -2803,6 +2943,7 @@
         hot.orders.push(ord);
         this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
         applyStealthOnPlace(ord.ticket, cSym);
+        recordPlacedReplay(ord.ticket);
         this._persistHot(hot.scopeKey, 'place');
         syncUiAfterPlace(ord.ticket, 'pending_place');
         return { success: true, ticket: ord.ticket, pending: true };
@@ -2818,15 +2959,33 @@
         return pos;
     };
 
-    engine.closePosition = function (ticket, closeLots = null) {
-        const acc = this.getAccountById();
+    engine.closePosition = function (ticket, closeLots = null, opts = {}) {
+        const acc = this.getAccountById(opts?.accountId || null);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.positions || []).findIndex(p => Number(p.ticket) === Number(ticket));
         if (idx === -1) return { success: false, error: 'Position not found' };
         const pos = hot.positions[idx];
+        const cSym = cleanSym(pos.symbol);
         const curPx = pos.current_price || pos.open_price;
-        const { ts, iso } = this._nowIso();
+        const { ts, iso } = this._nowIso(opts?._replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeClose = Number(hot.balance || 0);
+        const recClose = (closedLotsVal) => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeClose);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'close_pos',
+                    ts,
+                    origTicket: pos.ticket,
+                    symbol: cSym,
+                    rawSymbol: pos.rawSymbol || cSym,
+                    posType: pos.type,
+                    closeLots: closedLotsVal ? Number(closedLotsVal) : null
+                });
+            }
+        };
 
         if (this.getExecutionMode(acc.id) === 'fyers' || pos.executionMode === 'fyers') {
             const exitLots = (closeLots && Number(closeLots) > 0 && Number(closeLots) < Number(pos.lots)) ? Number(closeLots) : Number(pos.lots);
@@ -2841,6 +3000,7 @@
                 ts,
                 iso
             });
+            recClose(closeLots && exitLots < pos.lots ? exitLots : null);
             this._persistHot(hot.scopeKey, 'close');
             return { success: true, ticket, profit: fillOut?.profit ?? pos.realized_profit ?? 0, fill_price: curPx, partial: exitLots < pos.lots };
         }
@@ -2853,12 +3013,14 @@
             this._finalizeClose(acc.id, sc, hot, partPos, curPx, 'Partial Close', ts, iso);
             pos.lots = Math.round((Number(pos.lots) - Number(closeLots)) * 100) / 100;
             pos.profit = Math.round((Number(pos.profit || 0) * (1 - ratio)) * 100) / 100;
+            recClose(closeLots);
             this._persistHot(hot.scopeKey, 'close');
             return { success: true, partial: true, remainingLots: pos.lots, realized_profit: realizedPnl };
         }
 
         hot.positions.splice(idx, 1);
         this._finalizeClose(acc.id, sc, hot, pos, curPx, 'Manual Close', ts, iso);
+        recClose(null);
         this._persistHot(hot.scopeKey, 'close');
         return { success: true, ticket, profit: pos.profit, fill_price: curPx, realized_profit: pos.profit };
     };
@@ -2866,19 +3028,36 @@
     engine.cancelOrder = function (ticketOrParams, accountId = null) {
         const rawT = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams.ticket : ticketOrParams;
         const accParam = (ticketOrParams && typeof ticketOrParams === 'object') ? (ticketOrParams.accountId || ticketOrParams.account_id || accountId) : accountId;
+        const execTs = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._replayExecTs : null;
         const acc = this.getAccountById(accParam);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
         if (idx === -1) return { success: false, error: 'Order not found' };
         const [removedOrd] = hot.orders.splice(idx, 1);
-        const { ts, iso } = this._nowIso();
+        const { ts, iso } = this._nowIso(execTs || null);
+        const cSym = cleanSym(removedOrd?.symbol || '');
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeCancel = Number(hot.balance || 0);
         if (removedOrd) {
             const sideU = String(removedOrd.type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
             this._recordOrderEvent(hot, { id: String(removedOrd.ticket), ticket: removedOrd.ticket, symbol: removedOrd.symbol, rawSymbol: removedOrd.rawSymbol, side: sideU, orderType: removedOrd.type, qty: removedOrd.lots, filledQty: 0, remainingQuantity: removedOrd.lots, limitPrice: removedOrd.price, statusCode: 1, status: 'Cancelled', message: 'Cancelled by user', ts, orderDateTime: iso });
         }
         if (hot.stealthTargets) delete hot.stealthTargets[String(rawT)];
         if (hot.dynRules) delete hot.dynRules[String(rawT)];
+        if (cSym) {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeCancel);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'cancel_ord',
+                    ts,
+                    origTicket: removedOrd ? removedOrd.ticket : Number(rawT),
+                    symbol: cSym,
+                    rawSymbol: removedOrd?.rawSymbol || cSym
+                });
+            }
+        }
         this._persistHot(hot.scopeKey, 'cancel');
         return { success: true };
     };
@@ -3051,12 +3230,30 @@
         return (hot && hot.entryTimeframes && hot.entryTimeframes[String(ticket)]) || (item && item.entryTimeframe) || null;
     };
 
-    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp }) {
+    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null }) {
         const acc = this.getAccountById(accountId);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
         if (!pos) return { success: false, error: 'Position not found' };
+        const cSym = cleanSym(pos.symbol);
+        const { ts } = this._nowIso(_replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeMod = Number(hot.balance || 0);
+        const recordPosMod = () => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeMod);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'modify_pos',
+                    ts,
+                    origTicket: pos.ticket,
+                    symbol: cSym,
+                    rawSymbol: pos.rawSymbol || cSym,
+                    sl, tp, hideSl, hideTp
+                });
+            }
+        };
         const syncPaperModifyRedraw = () => {
             try {
                 const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
@@ -3077,6 +3274,8 @@
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
             const stAfter = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+            recordPosMod();
+            this._persistHot(hot.scopeKey, 'modify');
             syncPaperModifyRedraw();
             return {
                 success: true,
@@ -3102,7 +3301,8 @@
             }
         }
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
-        pos.update_ts = Date.now();
+        pos.update_ts = ts;
+        recordPosMod();
         this._persistHot(hot.scopeKey, 'modify');
         syncPaperModifyRedraw();
         const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
@@ -3115,16 +3315,36 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null }) {
         const acc = this.getAccountById(accountId);
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
+        const cSym = cleanSym(ord.symbol);
+        const { ts } = this._nowIso(_replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeMod = Number(hot.balance || 0);
+        const recordOrdMod = () => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeMod);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'modify_ord',
+                    ts,
+                    origTicket: ord.ticket,
+                    symbol: cSym,
+                    rawSymbol: ord.rawSymbol || cSym,
+                    price, lots, sl, tp, hideSl, hideTp
+                });
+            }
+        };
         if (price != null && Number(price) > 0) ord.price = Number(price);
         if (lots != null && Number(lots) > 0) ord.lots = Number(lots);
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
+            recordOrdMod();
+            this._persistHot(hot.scopeKey, 'modify');
             return { success: true, order: ord };
         }
         const curSt = hot.stealthTargets && hot.stealthTargets[String(ticket)];
@@ -3143,7 +3363,8 @@
             }
         }
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
-        ord.update_ts = Date.now();
+        ord.update_ts = ts;
+        recordOrdMod();
         this._persistHot(hot.scopeKey, 'modify');
         const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
         return {
@@ -3305,6 +3526,15 @@
         hot.balance = target;
         hot.positions = [];
         hot.orders = [];
+        hot.orderLog = [];
+        hot.fillLog = [];
+        hot.dynRules = {};
+        hot.stealthTargets = {};
+        hot.symCashDeltas = {};
+        hot.replayCheckpoints = {};
+        hot.replayActionLog = {};
+        hot.replayActionQueue = {};
+        hot.replayTicketMap = {};
         hot.replayCursorSec = null;
         if (sc === 'main' && newBalance != null) {
             acc.initialBalance = target;
@@ -3348,6 +3578,11 @@
                 nextTicket: 100101,
                 dynRules: {},
                 stealthTargets: {},
+                symCashDeltas: {},
+                replayCheckpoints: {},
+                replayActionLog: {},
+                replayActionQueue: {},
+                replayTicketMap: {},
                 replayCursorSec: null,
                 replaySymbol: '',
                 replayResolution: ''
@@ -3501,48 +3736,632 @@
         return { success: true };
     };
 
-    // Replay Rewind Guard Helpers
-    engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null) {
-        const acc = this.getAccountById(accountId);
-        if (!acc || !this.canTradeReplay(acc.id).ok) {
-            return { hasConflict: false, futureOpen: 0, futurePending: 0, futureClosed: 0 };
-        }
-        const sc = this.getActiveScope(acc.id);
-        const hot = this._ensureScopeHot(acc.id, sc);
-        const cutoffMs = Number(targetCutoffSec) * 1000;
-        const futureOpen = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) > cutoffMs).length;
-        const futurePending = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) > cutoffMs).length;
-        const futureClosed = await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
-        return {
-            hasConflict: (futureOpen + futurePending + futureClosed) > 0,
-            futureOpen,
-            futurePending,
-            futureClosed
-        };
+    // =========================================================
+    // Replay Per-Ticker Checkpoints, Time-Travel Queue & Clean/Revert
+    // =========================================================
+    engine._cloneData = function (v) {
+        try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; }
     };
 
-    engine.rewindReplayAfter = async function (targetCutoffSec, mode = 'revert_future', accountId = null) {
+    engine._cloneSymItems = function (arr, cSym) {
+        return (Array.isArray(arr) ? arr : [])
+            .filter(x => x && cleanSym(x.symbol) === cSym)
+            .map(x => this._cloneData(x));
+    };
+
+    engine._cloneSymTicketMap = function (mapObj, hot, cSym) {
+        const out = {};
+        if (!mapObj || typeof mapObj !== 'object') return out;
+        const tSet = new Set();
+        for (const p of (hot?.positions || [])) { if (p && cleanSym(p.symbol) === cSym) tSet.add(String(p.ticket)); }
+        for (const o of (hot?.orders || [])) { if (o && cleanSym(o.symbol) === cSym) tSet.add(String(o.ticket)); }
+        for (const [k, v] of Object.entries(mapObj)) {
+            if (tSet.has(String(k)) || (v && typeof v === 'object' && v.symbol && cleanSym(v.symbol) === cSym)) {
+                out[k] = this._cloneData(v);
+            }
+        }
+        return out;
+    };
+
+    engine._restoreSymSlice = function (hot, cSym, snap) {
+        if (!hot || !cSym || !snap) return;
+        const prevTSet = new Set();
+        for (const p of (hot.positions || [])) { if (p && cleanSym(p.symbol) === cSym) prevTSet.add(String(p.ticket)); }
+        for (const o of (hot.orders || [])) { if (o && cleanSym(o.symbol) === cSym) prevTSet.add(String(o.ticket)); }
+
+        hot.positions = (hot.positions || []).filter(p => !p || cleanSym(p.symbol) !== cSym);
+        hot.orders = (hot.orders || []).filter(o => !o || cleanSym(o.symbol) !== cSym);
+        for (const p of (snap.positions || [])) hot.positions.push(this._cloneData(p));
+        for (const o of (snap.orders || [])) hot.orders.push(this._cloneData(o));
+
+        const cleanMapForSym = (mapObj, srcObj) => {
+            const m = (mapObj && typeof mapObj === 'object') ? mapObj : {};
+            for (const k of Object.keys(m)) {
+                const v = m[k];
+                if (prevTSet.has(String(k)) || (v && typeof v === 'object' && v.symbol && cleanSym(v.symbol) === cSym)) {
+                    delete m[k];
+                }
+            }
+            for (const [k, v] of Object.entries(srcObj || {})) {
+                m[k] = this._cloneData(v);
+            }
+            return m;
+        };
+        hot.stealthTargets = cleanMapForSym(hot.stealthTargets, snap.stealthTargets);
+        hot.dynRules = cleanMapForSym(hot.dynRules, snap.dynRules);
+        hot.entryTimeframes = cleanMapForSym(hot.entryTimeframes, snap.entryTimeframes);
+
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        const curDelta = Number(hot.symCashDeltas[cSym] || 0);
+        const tgtDelta = Number(snap.symCashDelta || 0);
+        const balDiff = Math.round((tgtDelta - curDelta) * 100) / 100;
+        if (balDiff !== 0) {
+            hot.balance = Math.round((Number(hot.balance || 0) + balDiff) * 100) / 100;
+        }
+        hot.symCashDeltas[cSym] = tgtDelta;
+    };
+
+    engine._ensureSymBaseCheckpoint = function (hot, cSym) {
+        if (!hot || !cSym) return;
+        hot.replayCheckpoints = hot.replayCheckpoints || {};
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        if (!Array.isArray(hot.replayCheckpoints[cSym]) || hot.replayCheckpoints[cSym].length === 0) {
+            hot.replayCheckpoints[cSym] = [{
+                stateTs: 0,
+                symCashDelta: Number(hot.symCashDeltas[cSym] || 0),
+                positions: this._cloneSymItems(hot.positions, cSym),
+                orders: this._cloneSymItems(hot.orders, cSym),
+                stealthTargets: this._cloneSymTicketMap(hot.stealthTargets, hot, cSym),
+                dynRules: this._cloneSymTicketMap(hot.dynRules, hot, cSym),
+                entryTimeframes: this._cloneSymTicketMap(hot.entryTimeframes, hot, cSym)
+            }];
+        }
+    };
+
+    engine._recordSymCheckpoint = function (hot, cSym, eventTs, balBefore = null) {
+        if (!hot || !cSym) return;
+        this._ensureSymBaseCheckpoint(hot, cSym);
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        if (balBefore !== null && Number.isFinite(Number(balBefore))) {
+            const d = Math.round((Number(hot.balance || 0) - Number(balBefore)) * 100) / 100;
+            if (d !== 0) {
+                hot.symCashDeltas[cSym] = Math.round((Number(hot.symCashDeltas[cSym] || 0) + d) * 100) / 100;
+            }
+        }
+        const list = hot.replayCheckpoints[cSym];
+        const sTs = Math.max(1, Number(eventTs || Date.now()));
+        const entry = {
+            stateTs: sTs,
+            symCashDelta: Number(hot.symCashDeltas[cSym] || 0),
+            positions: this._cloneSymItems(hot.positions, cSym),
+            orders: this._cloneSymItems(hot.orders, cSym),
+            stealthTargets: this._cloneSymTicketMap(hot.stealthTargets, hot, cSym),
+            dynRules: this._cloneSymTicketMap(hot.dynRules, hot, cSym),
+            entryTimeframes: this._cloneSymTicketMap(hot.entryTimeframes, hot, cSym)
+        };
+        if (list.length > 0 && Number(list[list.length - 1].stateTs) === sTs) {
+            list[list.length - 1] = entry;
+        } else if (list.length === 0 || sTs > Number(list[list.length - 1].stateTs)) {
+            list.push(entry);
+        } else {
+            const kept = list.filter(x => Number(x.stateTs || 0) < sTs);
+            kept.push(entry);
+            hot.replayCheckpoints[cSym] = kept;
+        }
+        if (hot.replayCheckpoints[cSym].length > 220) {
+            hot.replayCheckpoints[cSym] = [hot.replayCheckpoints[cSym][0], ...hot.replayCheckpoints[cSym].slice(-180)];
+        }
+    };
+
+    engine._appendReplayAction = function (hot, cSym, action) {
+        if (!hot || !cSym || !action) return;
+        hot.replayActionLog = hot.replayActionLog || {};
+        const list = Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : (hot.replayActionLog[cSym] = []);
+        const seq = (hot._replayActionSeq = Number(hot._replayActionSeq || 0) + 1);
+        const ts = Number(action.ts || Date.now());
+        list.push({
+            ...action,
+            id: action.id || `act_${ts}_${seq}`,
+            seq,
+            ts,
+            iso: action.iso || new Date(ts).toISOString(),
+            symbol: cSym
+        });
+        if (list.length > 600) list.splice(0, list.length - 600);
+    };
+
+    engine._describeQueuedAction = function (act) {
+        if (!act) return '';
+        if (act.kind === 'place') {
+            const p = act.payload || {};
+            const side = String(p.type || 'BUY').toUpperCase();
+            const ot = String(p.orderType || 'market').toUpperCase();
+            const lots = Number(p.lots || 0);
+            const px = (ot !== 'MARKET' && Number(p.price) > 0) ? ` @ ${p.price}` : ' @ Mkt';
+            return `${side} ${ot} ${lots}${px}`;
+        }
+        if (act.kind === 'modify_pos') {
+            const parts = [];
+            if (Number(act.sl) > 0) parts.push(`SL ${act.sl}`);
+            if (Number(act.tp) > 0) parts.push(`TP ${act.tp}`);
+            return `Modify Pos #${act.origTicket}${parts.length ? ` (${parts.join(' · ')})` : ''}`;
+        }
+        if (act.kind === 'modify_ord') {
+            const parts = [];
+            if (Number(act.price) > 0) parts.push(`@${act.price}`);
+            if (Number(act.sl) > 0) parts.push(`SL ${act.sl}`);
+            if (Number(act.tp) > 0) parts.push(`TP ${act.tp}`);
+            return `Modify Ord #${act.origTicket}${parts.length ? ` (${parts.join(' ')})` : ''}`;
+        }
+        if (act.kind === 'cancel_ord') return `Cancel Order #${act.origTicket}`;
+        if (act.kind === 'close_pos') return `${act.closeLots ? `Partial Close ${act.closeLots}` : 'Close'} Pos #${act.origTicket}`;
+        return String(act.kind || 'Action');
+    };
+
+    engine.getQueuedFutureOrders = function (symbol = null, accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return [];
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const qMap = hot.replayActionQueue || {};
+        const cSym = symbol ? cleanSym(symbol) : '';
+        const list = [];
+        const pushArr = (arr) => {
+            if (!Array.isArray(arr)) return;
+            for (const a of arr) {
+                if (!a) continue;
+                list.push({
+                    ...a,
+                    label: this._describeQueuedAction(a),
+                    timeIst: formatReplayClockShort(Math.floor(Number(a.ts || 0) / 1000))
+                });
+            }
+        };
+        if (cSym) pushArr(qMap[cSym]);
+        else {
+            for (const arr of Object.values(qMap)) pushArr(arr);
+        }
+        return list.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+    };
+
+    engine.isTimeTravelling = function (symbol = null, accountId = null) {
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const sym = symbol || (ui && ui.currentSymbol) || window.TVBarReplay?.symbol || '';
+        const acc = this.getAccountById(accountId);
+        if (!acc) return false;
+        const sc = this.getActiveScope(acc.id);
+        const isRep = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) || sc === 'replay';
+        if (!isRep) return false;
+        return this.getQueuedFutureOrders(sym, acc.id, sc).length > 0;
+    };
+
+    engine.getTimeTravelChartSig = function (symbol = null) {
+        if (!this.isTimeTravelling(symbol)) return '';
+        const q = this.getQueuedFutureOrders(symbol);
+        return q.length > 0 ? `${q.length}:${q[0].id || ''}` : '';
+    };
+
+    engine.renderChartTimeTravelBannerHtml = function (symbol = null, theme = {}) {
+        if (!this.isTimeTravelling(symbol)) return '';
+        const q = this.getQueuedFutureOrders(symbol);
+        if (!q.length) return '';
+        const isDark = Boolean(theme && theme.isDark);
+        const nextTxt = q[0]?.timeIst || q[0]?.label || '';
+        return `<div id="tv-native-timetravel-banner" title="Time-Travelling: Past future orders queued to re-execute at their timestamps" style="margin-top:4px;padding:3px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.18)' : 'rgba(245,158,11,0.14)'};border:1px solid rgba(245,158,11,0.55);color:${isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;align-items:center;gap:6px;max-width:340px;pointer-events:auto;cursor:pointer;backdrop-filter:blur(6px);"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⏳ Time-Travelling · ${q.length} queued (${escHtml(nextTxt)})</span><button id="tv-native-tt-view" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.24);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Queue</button></div>`;
+    };
+
+    engine.removeQueuedFutureOrder = function (actionId, symbol = null, accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return { success: false };
         const sc = this.getActiveScope(acc.id);
-        if (mode === 'wipe_replay') {
-            await this.cleanWipeAccount(acc.id, sc);
-            return { success: true };
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const qMap = hot.replayActionQueue || {};
+        const syms = symbol ? [cleanSym(symbol)] : Object.keys(qMap);
+        let removed = false;
+        for (const s of syms) {
+            if (!Array.isArray(qMap[s])) continue;
+            const before = qMap[s].length;
+            qMap[s] = qMap[s].filter(a => a && String(a.id) !== String(actionId));
+            if (qMap[s].length !== before) removed = true;
+            if (qMap[s].length === 0) delete qMap[s];
         }
+        if (removed) {
+            this._persistHot(hot.scopeKey, 'time_travel_queue');
+            this.notifyListeners();
+            window.TradeUIInstance?.renderOnChartWidget?.();
+            window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            window.TVBarReplay?._renderBar?.();
+        }
+        return { success: removed };
+    };
+
+    engine.clearQueuedFutureOrders = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        if (!hot.replayActionQueue) return { success: true, cleared: 0 };
+        let cleared = 0;
+        if (symbol) {
+            const cSym = cleanSym(symbol);
+            cleared = Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym].length : 0;
+            delete hot.replayActionQueue[cSym];
+        } else {
+            for (const arr of Object.values(hot.replayActionQueue)) {
+                cleared += Array.isArray(arr) ? arr.length : 0;
+            }
+            hot.replayActionQueue = {};
+        }
+        this._persistHot(hot.scopeKey, 'time_travel_queue');
+        this.notifyListeners();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, cleared };
+    };
+
+    engine._executeReplayQueuedAction = function (acc, sc, hot, cSym, act, barMs, openPx, spec = null) {
+        if (!act || !hot) return null;
+        const execTs = Number(act.ts || barMs || Date.now());
+        const tMap = hot.replayTicketMap || (hot.replayTicketMap = {});
+        const resolveTicket = (origT) => (tMap[String(origT)] !== undefined ? tMap[String(origT)] : origT);
+        const ui = window.TradeUIInstance || window.TradeUI;
+
+        if (act.kind === 'place' && act.payload) {
+            const p = { ...act.payload };
+            const s = spec || this.getSymbolSpec(p.symbol || cSym, acc.id);
+            const ref = Number(openPx || p.price || 0);
+            let adjBid = ref;
+            let adjAsk = ref;
+            if (ref > 0 && s && s.spreadPips > 0) {
+                const half = (s.spreadPips * s.pipUnit) / 2;
+                adjBid = ref - half;
+                adjAsk = ref + half;
+            }
+            if (ref > 0) {
+                if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
+                this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: execTs };
+                if (ui && cleanSym(ui.currentSymbol) === cSym) {
+                    ui.currentBid = adjBid;
+                    ui.currentAsk = adjAsk;
+                }
+            }
+            const ordTypeLow = String(p.orderType || 'market').toLowerCase();
+            // For market orders, execute at the live replay bar price (price = 0 lets placeOrder read liveAsk/liveBid)
+            const res = this.placeOrder({
+                ...p,
+                accountId: acc.id,
+                price: ordTypeLow === 'market' ? 0 : p.price,
+                _internalBypass: true,
+                _replayExecTs: execTs
+            });
+            if (res && res.success && res.ticket && act.origTicket) {
+                tMap[String(act.origTicket)] = res.ticket;
+            }
+            return res;
+        }
+        if (act.kind === 'modify_pos') {
+            let tgtT = resolveTicket(act.origTicket);
+            let found = (hot.positions || []).find(p => Number(p.ticket) === Number(tgtT));
+            if (!found && this.getExecutionMode(acc.id) === 'fyers') {
+                found = (hot.positions || []).find(p => cleanSym(p.symbol) === cSym);
+            }
+            if (!found) return { success: false, skipped: true };
+            return this.modifyPosition({
+                ticket: found.ticket,
+                accountId: acc.id,
+                sl: act.sl,
+                tp: act.tp,
+                hideSl: act.hideSl,
+                hideTp: act.hideTp,
+                _replayExecTs: execTs
+            });
+        }
+        if (act.kind === 'modify_ord') {
+            const tgtT = resolveTicket(act.origTicket);
+            const found = (hot.orders || []).find(o => Number(o.ticket) === Number(tgtT));
+            if (!found) return { success: false, skipped: true };
+            return this.modifyOrder({
+                ticket: found.ticket,
+                accountId: acc.id,
+                price: act.price,
+                lots: act.lots,
+                sl: act.sl,
+                tp: act.tp,
+                hideSl: act.hideSl,
+                hideTp: act.hideTp,
+                _replayExecTs: execTs
+            });
+        }
+        if (act.kind === 'cancel_ord') {
+            const tgtT = resolveTicket(act.origTicket);
+            const found = (hot.orders || []).find(o => Number(o.ticket) === Number(tgtT));
+            if (!found) return { success: false, skipped: true };
+            return this.cancelOrder({ ticket: found.ticket, accountId: acc.id, _replayExecTs: execTs });
+        }
+        if (act.kind === 'close_pos') {
+            let tgtT = resolveTicket(act.origTicket);
+            let found = (hot.positions || []).find(p => Number(p.ticket) === Number(tgtT));
+            if (!found && this.getExecutionMode(acc.id) === 'fyers') {
+                found = (hot.positions || []).find(p => cleanSym(p.symbol) === cSym && (!act.posType || p.type === act.posType));
+            }
+            if (!found) return { success: false, skipped: true };
+            return this.closePosition(found.ticket, act.closeLots || null, { accountId: acc.id, _replayExecTs: execTs });
+        }
+        return null;
+    };
+
+    engine._processQueuedActionsForBar = function (acc, scope, hot, cSym, barMs, openPx = 0, spec = null) {
+        if (!hot || !cSym || !hot.replayActionQueue || !Array.isArray(hot.replayActionQueue[cSym]) || hot.replayActionQueue[cSym].length === 0) {
+            return { executed: 0, remaining: 0, finishedNow: false };
+        }
+        const q = hot.replayActionQueue[cSym];
+        const due = [];
+        const keep = [];
+        for (const a of q) {
+            if (a && Number(a.ts || 0) <= Number(barMs)) due.push(a);
+            else if (a) keep.push(a);
+        }
+        if (due.length === 0) return { executed: 0, remaining: q.length, finishedNow: false };
+        due.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+        if (keep.length > 0) hot.replayActionQueue[cSym] = keep;
+        else delete hot.replayActionQueue[cSym];
+
+        let executed = 0;
+        for (const act of due) {
+            const r = this._executeReplayQueuedAction(acc, scope, hot, cSym, act, barMs, openPx, spec);
+            if (r && r.success) {
+                executed++;
+                window.TradeUIInstance?.logActivity?.('Time-Travel', `${this._describeQueuedAction(act)} (${cSym})`);
+            }
+        }
+        const finishedNow = keep.length === 0;
+        return { executed, remaining: keep.length, finishedNow };
+    };
+
+    engine.processQueuedActionsUpTo = function (symbol, barMs, openPx = 0) {
+        const acc = this.getAccountById();
+        if (!acc) return { executed: 0, remaining: 0, finishedNow: false };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cSym = cleanSym(symbol || '');
+        if (!cSym) return { executed: 0, remaining: 0, finishedNow: false };
+        const spec = this.getSymbolSpec(symbol || cSym, acc.id);
+        const res = this._processQueuedActionsForBar(acc, sc, hot, cSym, barMs, openPx, spec);
+        if (res.executed > 0 || res.finishedNow) {
+            this._persistHot(hot.scopeKey, 'time_travel_exec');
+            this.notifyListeners();
+            try {
+                const ui = window.TradeUIInstance;
+                if (ui && window.TradingEngine?.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                    ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                    ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
+                    ui.syncNativeChartLines?.();
+                    ui.renderOnChartWidget?.();
+                }
+                window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            } catch (_) {}
+            if (res.finishedNow) {
+                window.FyersAPI?.showToast?.(`Time-Travel complete for ${cSym} — all queued orders replayed`, 'success');
+            }
+        }
+        return res;
+    };
+
+    engine.cleanWipeSymbol = async function (symbol, accountId = null, scope = null) {
+        const cSym = cleanSym(symbol || '');
+        if (!cSym) return { success: false, error: 'Missing symbol' };
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const emptySnap = { symCashDelta: 0, positions: [], orders: [], stealthTargets: {}, dynRules: {}, entryTimeframes: {} };
+        this._restoreSymSlice(hot, cSym, emptySnap);
+        if (hot.symCashDeltas) delete hot.symCashDeltas[cSym];
+        if (hot.replayCheckpoints) delete hot.replayCheckpoints[cSym];
+        if (hot.replayActionLog) delete hot.replayActionLog[cSym];
+        if (hot.replayActionQueue) delete hot.replayActionQueue[cSym];
+        hot.orderLog = (hot.orderLog || []).filter(o => !o || cleanSym(o.symbol) !== cSym);
+        hot.fillLog = (hot.fillLog || []).filter(f => !f || cleanSym(f.symbol) !== cSym);
+
+        const memHist = this._historyMemCache.get(hot.scopeKey) || [];
+        this._historyMemCache.set(hot.scopeKey, memHist.filter(h => !h || cleanSym(h.symbol) !== cSym));
+
+        await dbStore.deleteSymbolRowsAfterTs('history', acc.id, sc, cSym, -Infinity);
+        await dbStore.deleteSymbolRowsAfterTs('ledger', acc.id, sc, cSym, -Infinity);
+        const now = Date.now();
+        await dbStore.addLedger({
+            accountId: acc.id,
+            scope: sc,
+            symbol: cSym,
+            ts: now,
+            time: new Date(now).toISOString(),
+            kind: 'wipe',
+            amount: 0,
+            balanceAfter: hot.balance,
+            note: `Clean Ticker ${cSym} — fresh start`
+        }).catch(() => {});
+
+        this._persistHot(hot.scopeKey, 'history_changed');
+        await this.hydrateScope(acc.id, sc);
+        window.TradeUIInstance?.clearAllNativeChartLines?.();
+        window.TradeUIInstance?.syncNativeChartLines?.();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, symbol: cSym };
+    };
+
+    engine._rollbackSymbolToCutoff = async function (accId, sc, hot, cSym, cutoffMs) {
+        const cps = Array.isArray(hot.replayCheckpoints && hot.replayCheckpoints[cSym]) ? hot.replayCheckpoints[cSym] : [];
+        let targetCp = null;
+        for (let i = cps.length - 1; i >= 0; i--) {
+            if (Number(cps[i].stateTs || 0) <= cutoffMs) {
+                targetCp = cps[i];
+                break;
+            }
+        }
+        if (targetCp) {
+            this._restoreSymSlice(hot, cSym, targetCp);
+            hot.replayCheckpoints[cSym] = cps.filter(cp => Number(cp.stateTs || 0) <= cutoffMs);
+        } else {
+            // Fallback for legacy pre-checkpoint trades
+            const allHist = await dbStore.getAllForScope('history', accId, sc, 5000);
+            const futureHist = allHist.filter(h => h && cleanSym(h.symbol) === cSym && Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
+            const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
+            hot.positions = (hot.positions || []).filter(p => cleanSym(p.symbol) !== cSym || Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
+            hot.orders = (hot.orders || []).filter(o => cleanSym(o.symbol) !== cSym || Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
+            hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
+        }
+        hot.orderLog = (hot.orderLog || []).filter(o => !o || cleanSym(o.symbol) !== cSym || Number(o.ts || 0) <= cutoffMs);
+        hot.fillLog = (hot.fillLog || []).filter(f => !f || cleanSym(f.symbol) !== cSym || Number(f.ts || 0) <= cutoffMs);
+        const memHist = this._historyMemCache.get(hot.scopeKey) || [];
+        this._historyMemCache.set(hot.scopeKey, memHist.filter(h => !h || cleanSym(h.symbol) !== cSym || Number(h.close_ts || Date.parse(h.close_time) || 0) <= cutoffMs));
+        await dbStore.deleteSymbolRowsAfterTs('history', accId, sc, cSym, cutoffMs);
+        await dbStore.deleteSymbolRowsAfterTs('ledger', accId, sc, cSym, cutoffMs);
+    };
+
+    // Replay Rewind Guard Helpers (Per-Ticker Scoped + Time-Travel Queue Support)
+    engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null, symbol = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !this.canTradeReplay(acc.id).ok) {
+            return { hasConflict: false, futureOpen: 0, futurePending: 0, futureClosed: 0, futureActions: 0, existingQueued: 0, otherTickersCount: 0, symbol: '' };
+        }
+        const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const cutoffMs = Number(targetCutoffSec) * 1000;
-        // Sum future trade profits being undone so account balance reverts cleanly to pre-future state
-        const futureHist = (await dbStore.getAllForScope('history', acc.id, sc, 5000))
-            .filter(h => Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
-        const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
-        hot.positions = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
-        hot.orders = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
-        hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
-        await dbStore.deleteAfterTs(acc.id, sc, cutoffMs);
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || hot.replaySymbol || '');
+        const matchSym = (sym) => !cSym || cleanSym(sym) === cSym;
+
+        const futureOpen = (hot.positions || []).filter(p => p && matchSym(p.symbol) && Math.max(Number(p.open_ts || Date.parse(p.open_time) || 0), Number(p.update_ts || 0)) > cutoffMs).length;
+        const futurePending = (hot.orders || []).filter(o => o && matchSym(o.symbol) && Math.max(Number(o.ts || Date.parse(o.time) || 0), Number(o.update_ts || 0)) > cutoffMs).length;
+        const futureClosed = cSym
+            ? await dbStore.countSymbolHistoryAfterTs(acc.id, sc, cSym, cutoffMs)
+            : await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
+        const symLog = cSym && hot.replayActionLog && Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : [];
+        const futureActions = symLog.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
+        const symQueue = cSym && hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym] : [];
+        const existingQueued = symQueue.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
+
+        let otherTickersCount = 0;
+        if (cSym) {
+            otherTickersCount += (hot.positions || []).filter(p => p && cleanSym(p.symbol) !== cSym).length;
+            otherTickersCount += (hot.orders || []).filter(o => o && cleanSym(o.symbol) !== cSym).length;
+            const totalHist = (this._historyMemCache.get(hot.scopeKey) || []).filter(h => h && cleanSym(h.symbol) !== cSym).length;
+            otherTickersCount += totalHist;
+        }
+
+        return {
+            symbol: cSym,
+            hasConflict: (futureOpen + futurePending + futureClosed + futureActions) > 0,
+            futureOpen,
+            futurePending,
+            futureClosed,
+            futureActions,
+            existingQueued,
+            otherTickersCount
+        };
+    };
+
+    engine.rewindReplayAfter = async function (targetCutoffSec, mode = 'revert_ticker', accountId = null, symbol = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = this.getActiveScope(acc.id);
+        if (mode === 'wipe_all' || mode === 'wipe_replay') {
+            await this.cleanWipeAccount(acc.id, sc);
+            return { success: true, mode: 'wipe_all' };
+        }
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || this._ensureScopeHot(acc.id, sc).replaySymbol || '');
+        if (mode === 'clean_ticker') {
+            if (cSym) return await this.cleanWipeSymbol(cSym, acc.id, sc);
+            await this.cleanWipeAccount(acc.id, sc);
+            return { success: true, mode: 'clean_ticker' };
+        }
+
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cutoffMs = Number(targetCutoffSec) * 1000;
+        if (mode === 'time_travel' && cSym) {
+            hot.replayActionLog = hot.replayActionLog || {};
+            hot.replayActionQueue = hot.replayActionQueue || {};
+            const symLog = Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : [];
+            const extracted = symLog.filter(a => a && Number(a.ts || 0) > cutoffMs);
+            hot.replayActionLog[cSym] = symLog.filter(a => a && Number(a.ts || 0) <= cutoffMs);
+
+            // Backwards-compatible synthesis if any live open pos / pending order > cutoffMs lacks an actionLog entry
+            const trackedOrigTickets = new Set(extracted.map(a => String(a.origTicket || '')));
+            for (const o of (hot.orders || [])) {
+                const oTs = Number(o?.ts || Date.parse(o?.time) || 0);
+                if (o && cleanSym(o.symbol) === cSym && oTs > cutoffMs && !trackedOrigTickets.has(String(o.ticket))) {
+                    const [sidePart, ...typeParts] = String(o.type || 'BUY_LIMIT').split('_');
+                    extracted.push({
+                        id: `act_syn_${o.ticket}_${oTs}`,
+                        seq: ++hot._replayActionSeq || 1,
+                        kind: 'place',
+                        ts: oTs,
+                        origTicket: o.ticket,
+                        symbol: cSym,
+                        rawSymbol: o.rawSymbol || cSym,
+                        payload: { symbol: o.rawSymbol || cSym, type: sidePart, orderType: typeParts.join('_').toLowerCase() || 'limit', lots: o.lots, price: o.price, sl: o.sl, tp: o.tp, comment: o.comment || 'Replay Order', entryTimeframe: o.entryTimeframe || null }
+                    });
+                }
+            }
+            for (const p of (hot.positions || [])) {
+                const pTs = Number(p?.open_ts || Date.parse(p?.open_time) || 0);
+                if (p && cleanSym(p.symbol) === cSym && pTs > cutoffMs && !trackedOrigTickets.has(String(p.ticket))) {
+                    extracted.push({
+                        id: `act_synp_${p.ticket}_${pTs}`,
+                        seq: ++hot._replayActionSeq || 1,
+                        kind: 'place',
+                        ts: pTs,
+                        origTicket: p.ticket,
+                        symbol: cSym,
+                        rawSymbol: p.rawSymbol || cSym,
+                        payload: { symbol: p.rawSymbol || cSym, type: p.type, orderType: 'market', lots: p.lots, price: 0, sl: p.sl, tp: p.tp, productType: p.productType || 'INTRADAY', comment: p.comment || 'Replay Trade', entryTimeframe: p.entryTimeframe || null }
+                    });
+                }
+            }
+
+            const existingQ = Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym] : [];
+            const mergedById = new Map();
+            for (const a of existingQ) { if (a && Number(a.ts || 0) > cutoffMs) mergedById.set(String(a.id), a); }
+            for (const a of extracted) { if (a) mergedById.set(String(a.id), a); }
+            const merged = Array.from(mergedById.values()).sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+            if (merged.length > 0) hot.replayActionQueue[cSym] = merged;
+            else delete hot.replayActionQueue[cSym];
+
+            await this._rollbackSymbolToCutoff(acc.id, sc, hot, cSym, cutoffMs);
+        } else if (cSym) {
+            // 'revert_ticker' or 'revert_future': discard future log & queue for THIS ticker only and roll back state
+            if (hot.replayActionLog && Array.isArray(hot.replayActionLog[cSym])) {
+                hot.replayActionLog[cSym] = hot.replayActionLog[cSym].filter(a => a && Number(a.ts || 0) <= cutoffMs);
+            }
+            if (hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym])) {
+                const remQ = hot.replayActionQueue[cSym].filter(a => a && Number(a.ts || 0) <= cutoffMs);
+                if (remQ.length > 0) hot.replayActionQueue[cSym] = remQ;
+                else delete hot.replayActionQueue[cSym];
+            }
+            await this._rollbackSymbolToCutoff(acc.id, sc, hot, cSym, cutoffMs);
+        } else {
+            const futureHist = (await dbStore.getAllForScope('history', acc.id, sc, 5000))
+                .filter(h => Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
+            const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
+            hot.positions = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
+            hot.orders = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
+            hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
+            await dbStore.deleteAfterTs(acc.id, sc, cutoffMs);
+        }
+
         hot.replayCursorSec = Number(targetCutoffSec);
         this._persistHot(hot.scopeKey, 'history_changed');
         await this.hydrateScope(acc.id, sc);
-        return { success: true };
+        window.TradeUIInstance?.clearAllNativeChartLines?.();
+        window.TradeUIInstance?.syncNativeChartLines?.();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, mode, queuedCount: cSym && hot.replayActionQueue?.[cSym]?.length || 0 };
     };
 
     engine.saveReplayCursor = function (cutoffSec, symbol = '', resolution = '') {
@@ -3566,15 +4385,19 @@
                 const key = `${acc.id}::${sc}`;
                 const hot = this._hotCache[key];
                 if (!hot) continue;
-                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution) {
+                const hasQueue = Boolean(hot.replayActionQueue && Object.keys(hot.replayActionQueue).length > 0);
+                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution || hasQueue) {
                     hot.replayCursorSec = null;
                     hot.replaySymbol = '';
                     hot.replayResolution = '';
+                    if (hasQueue) hot.replayActionQueue = {};
+                    hot.replayTicketMap = {};
                     writeHotCache(this._hotCache);
                     dbStore.putOpenState({ ...hot }).catch(() => {});
                 }
             }
         }
+        this._syncSandboxBorder();
         this.publishTabPresence?.(false);
     };
 
