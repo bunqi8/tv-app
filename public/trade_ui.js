@@ -4434,9 +4434,23 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _getActiveClusterBundle(ticket, role = 'pos') {
-            const rk = `${ticket}:${role || 'pos'}`;
-            const b = ticket != null && ((this._tvClusterByTicketRole && this._tvClusterByTicketRole.get(rk)) || (role === 'pos' && this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket))));
-            return (b && String(b.leaderTicket) === String(ticket) && !this._isCardHoveredOrActive(ticket)) ? b : null;
+            const reqRole = role || 'pos';
+            const rk = `${ticket}:${reqRole}`;
+            const b = ticket != null && ((this._tvClusterByTicketRole && this._tvClusterByTicketRole.get(rk)) || (reqRole === 'pos' && this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket))));
+            if (!b || String(b.leaderTicket) !== String(ticket)) return null;
+            const leadRole = String(b.leaderRole || b.role || 'pos');
+            if (leadRole !== String(reqRole)) return null;
+            if (this._isCardHoveredOrActive(ticket)) {
+                const keepMergedPeers = Boolean(
+                    b.hasMixedRoles
+                    && !this._isDraggingTargetLine
+                    && !(this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(ticket) && this._pendingTargetConfirm.lineObj === b.leaderAdapter)
+                    && Array.isArray(b.members)
+                    && b.members.some(m => m && m.adapter && m.adapter !== b.leaderAdapter && m.adapter._tvClusterHiddenPeer)
+                );
+                if (!keepMergedPeers) return null;
+            }
+            return b;
         }
         _sumClusterTargetPnl(b, r, px = null) { return window.TVHoverPriceScale?.sumClusterTargetPnl?.(this, b, r, px) || 0; }
         _fmtClusterLabel(pos, r, px = null) { return window.TVHoverPriceScale?.formatClusterLabel?.(this, pos, r, px) || null; }

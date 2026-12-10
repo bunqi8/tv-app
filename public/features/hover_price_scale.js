@@ -1078,6 +1078,124 @@
         };
     }
 
+    const CLUSTER_ROLE_PRIORITY = { pos: 4, tp: 3, sl: 2, dyn: 1 };
+    const CLUSTER_ROLE_ORDER = ['pos', 'tp', 'sl', 'dyn'];
+
+    function _getMemberRole(bundle, mem) {
+        return String((mem && mem.role) || (bundle && bundle.role) || 'pos');
+    }
+
+    function _getMemberKey(bundle, mem) {
+        if (mem && mem.memberKey) return String(mem.memberKey);
+        return `${String((mem && mem.ticket) || '')}:${_getMemberRole(bundle, mem)}`;
+    }
+
+    function _findBundleMember(bundle, mKey, fallbackTicket = null, fallbackRole = null) {
+        if (!bundle || !Array.isArray(bundle.members)) return null;
+        if (mKey != null && mKey !== '') {
+            const kStr = String(mKey);
+            const exact = bundle.members.find(x => _getMemberKey(bundle, x) === kStr);
+            if (exact) return exact;
+        }
+        if (fallbackTicket != null && fallbackTicket !== '') {
+            const tStr = String(fallbackTicket);
+            if (fallbackRole != null && fallbackRole !== '') {
+                const rStr = String(fallbackRole);
+                const byTR = bundle.members.find(x => String(x.ticket) === tStr && _getMemberRole(bundle, x) === rStr);
+                if (byTR) return byTR;
+            }
+            return bundle.members.find(x => String(x.ticket) === tStr) || null;
+        }
+        return null;
+    }
+
+    function _getMemberTargetPrice(ui, pos, d, role) {
+        if (!pos) return 0;
+        if (role === 'tp') {
+            return Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(pos, 'tp') : pos.tp)) || 0);
+        }
+        if (role === 'sl') {
+            return Number((d && d.pendingSlPrice != null ? d.pendingSlPrice : (ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(pos, 'sl') : pos.sl)) || 0);
+        }
+        if (role === 'dyn') {
+            const r = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(pos) : null;
+            return Number((d && d.pendingDynSlPrice != null ? d.pendingDynSlPrice : (r && r.trigger_price)) || 0);
+        }
+        return 0;
+    }
+
+    function _computeClusterStats(ui, members, primaryRole = 'pos') {
+        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0;
+        let buyPnl = 0, sellPnl = 0, buyExec = 0, sellExec = 0;
+        let execCount = 0, pendingCount = 0;
+        const rolesSet = new Set();
+        const seenExposureTickets = new Set();
+        for (const m of members) {
+            if (!m) continue;
+            const mRole = _getMemberRole({ role: primaryRole }, m);
+            rolesSet.add(mRole);
+            const tKey = String(m.ticket || '');
+            if (seenExposureTickets.has(tKey)) continue;
+            seenExposureTickets.add(tKey);
+            const d = m.data;
+            const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : m.pos);
+            const memPend = Boolean(m.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+            const l = Number((p && p.lots) || (d && d.ord && d.ord.lots) || 0);
+            const mpnl = memPend ? 0 : _getLivePosPnl(ui, p);
+            if (memPend) pendingCount++;
+            else execCount++;
+            if (m.isBuy) {
+                buyLots += l; buyCount++;
+                if (!memPend) { buyExec++; buyPnl += mpnl; }
+            } else {
+                sellLots += l; sellCount++;
+                if (!memPend) { sellExec++; sellPnl += mpnl; }
+            }
+        }
+        const roles = Array.from(rolesSet).sort((a, b) => (CLUSTER_ROLE_ORDER.indexOf(a) - CLUSTER_ROLE_ORDER.indexOf(b)));
+        const hasMixedRoles = roles.length > 1;
+        const isStopPair = roles.length === 2 && rolesSet.has('sl') && rolesSet.has('dyn');
+        buyLots = Number(buyLots.toFixed(4));
+        sellLots = Number(sellLots.toFixed(4));
+        buyPnl = Number(buyPnl.toFixed(2));
+        sellPnl = Number(sellPnl.toFixed(2));
+        const totalLots = Number((buyLots + sellLots).toFixed(4));
+        const totalPnl = Number((buyPnl + sellPnl).toFixed(2));
+        const isMixed = buyLots > 0 && sellLots > 0;
+        const isBuy = buyLots >= sellLots;
+        const isPending = seenExposureTickets.size > 0 && execCount === 0 && pendingCount > 0;
+        const hasMixedTypes = execCount > 0 && pendingCount > 0;
+        const mixedMeta = isMixed ? {
+            buyLots, sellLots, buyCount, sellCount,
+            buyPnl, sellPnl, totalPnl, buyExec, sellExec,
+            count: members.length, isPending, role: primaryRole,
+            ratio: Math.min(0.76, Math.max(0.24, String('+' + buyLots).length / Math.max(1, String(`+${buyLots}/-${sellLots}`).length)))
+        } : null;
+        return {
+            roles, hasMixedRoles, isStopPair, uniqueTicketCount: seenExposureTickets.size,
+            isMixed, isBuy, isPending, hasMixedTypes, execCount, pendingCount,
+            buyLots, sellLots, buyCount, sellCount, buyExec, sellExec,
+            buyPnl, sellPnl, totalLots, totalPnl, mixedMeta
+        };
+    }
+
+    function _resolveClusterAccent(primaryRole, stats) {
+        if (primaryRole === 'tp') return '#089981';
+        if (primaryRole === 'sl') return '#f97316';
+        if (primaryRole === 'dyn') return '#8b5cf6';
+        if (stats && stats.isMixed) return '#475569';
+        return (stats && stats.isBuy) ? '#2962ff' : '#f23645';
+    }
+
+    function _formatClusterRoleTag(bundle, pendingLabel = 'ORD') {
+        if (!bundle) return '';
+        if (bundle.isStopPair) return 'SL·Dyn';
+        if (bundle.hasMixedRoles && Array.isArray(bundle.roles)) {
+            return bundle.roles.map(r => r === 'dyn' ? 'Dyn' : (r === 'pos' ? (bundle.isPending ? pendingLabel : 'Pos') : r.toUpperCase())).join('·');
+        }
+        return bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isPending ? pendingLabel : '')));
+    }
+
     function _refreshClusterBundleFromEntries(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members)) return null;
         if (bundle.isUniversal) return _buildUniversalAllOrdersBundle(ui);
@@ -1086,28 +1204,22 @@
         }
         const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
         const entryMap = new Map(entries.map(([t, d]) => [String(t), d]));
-        const r = String(bundle.role || 'pos');
-        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, totalPnl = 0, buyPnl = 0, sellPnl = 0, buyExec = 0, sellExec = 0;
+        const fallbackRole = String(bundle.role || 'pos');
         const liveMembers = [];
         for (const m of bundle.members) {
             const d = entryMap.get(String(m.ticket));
             if (!d || d.destroyed) continue;
             const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : m.pos);
             if (!p) continue;
+            const mRole = _getMemberRole(bundle, m);
+            const ad = mRole === 'tp' ? d.tpLine : (mRole === 'sl' ? d.slLine : (mRole === 'dyn' ? d.dynSlLine : (d.posLine || d.line)));
+            if ((mRole === 'tp' || mRole === 'sl' || mRole === 'dyn') && !ad) continue;
             const mb = m.isBuy != null ? Boolean(m.isBuy) : String(p.type || (d.ord && d.ord.type) || 'BUY').toUpperCase().includes('BUY');
-            const lots = Number((p && p.lots) || (d && d.ord && d.ord.lots) || 0);
-            if (mb) { buyLots += lots; buyCount++; }
-            else { sellLots += lots; sellCount++; }
             const memPend = Boolean(m.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
-            if (r === 'pos' && !bundle.isPending && !memPend) {
-                const mpnl = _getLivePosPnl(ui, p);
-                totalPnl += mpnl;
-                if (mb) { buyExec++; buyPnl += mpnl; }
-                else { sellExec++; sellPnl += mpnl; }
-            }
-            const ad = r === 'tp' ? d.tpLine : (r === 'sl' ? d.slLine : (r === 'dyn' ? d.dynSlLine : (d.posLine || d.line)));
             liveMembers.push({
                 ...m,
+                role: mRole,
+                memberKey: `${String(m.ticket)}:${mRole}`,
                 isBuy: mb,
                 isPending: memPend,
                 data: d,
@@ -1117,35 +1229,20 @@
             });
         }
         if (liveMembers.length < 2) return null;
-        buyLots = Number(buyLots.toFixed(4));
-        sellLots = Number(sellLots.toFixed(4));
-        const totalLots = Number((buyLots + sellLots).toFixed(4));
-        const isMixed = buyLots > 0 && sellLots > 0;
-        const isBuy = buyLots >= sellLots;
-        const liveLeader = liveMembers.find(m => String(m.ticket) === String(bundle.leaderTicket)) || liveMembers[0];
+        const liveLeader = _findBundleMember({ role: fallbackRole, members: liveMembers }, bundle.leaderMemberKey, bundle.leaderTicket, bundle.leaderRole || fallbackRole) || liveMembers[0];
+        const primaryRole = _getMemberRole(bundle, liveLeader);
+        const stats = _computeClusterStats(ui, liveMembers, primaryRole);
+        const isPend = bundle.isLeftSide ? (primaryRole === 'pos' && stats.isPending) : stats.isPending;
         return {
             ...bundle,
+            ...stats,
+            role: primaryRole,
+            leaderRole: primaryRole,
+            leaderMemberKey: _getMemberKey({ role: primaryRole }, liveLeader),
+            isPending: isPend,
+            accent: _resolveClusterAccent(primaryRole, stats),
             count: liveMembers.length,
-            isMixed,
-            isBuy,
-            buyLots,
-            sellLots,
-            buyCount,
-            sellCount,
-            buyExec,
-            sellExec,
-            buyPnl: Number(buyPnl.toFixed(2)),
-            sellPnl: Number(sellPnl.toFixed(2)),
-            totalLots,
-            totalPnl: Number(totalPnl.toFixed(2)),
-            mixedMeta: isMixed ? {
-                buyLots, sellLots, buyCount, sellCount,
-                buyPnl: Number(buyPnl.toFixed(2)), sellPnl: Number(sellPnl.toFixed(2)),
-                buyExec, sellExec, count: liveMembers.length,
-                isPending: Boolean(bundle.isPending), role: r,
-                ratio: Math.min(0.76, Math.max(0.24, String('+' + buyLots).length / Math.max(1, String(`+${buyLots}/-${sellLots}`).length)))
-            } : null,
-            leaderTicket: liveLeader.ticket,
+            leaderTicket: String(liveLeader.ticket),
             leaderAdapter: liveLeader.adapter || bundle.leaderAdapter,
             tickets: liveMembers.map(m => String(m.ticket)),
             members: liveMembers,
@@ -1163,7 +1260,7 @@
             cand = ui._tvAllClusterActiveByTicket.get(tStr) || null;
         }
         if (!cand && ui._tvAllClusterByTicketRole) {
-            for (const r of ['pos', 'tp', 'sl', 'dyn']) {
+            for (const r of CLUSTER_ROLE_ORDER) {
                 const c = ui._tvAllClusterByTicketRole.get(`${tStr}:${r}`);
                 if (c) { cand = c; break; }
             }
@@ -1188,15 +1285,26 @@
         for (const it of rawItems) {
             if (!it || it.isDraft || !it.adapter) continue;
             if (it.role !== 'pos' && it.role !== 'tp' && it.role !== 'sl' && it.role !== 'dyn') continue;
-            const bKey = `${it.isLeftSide ? 'L' : 'R'}:${it.role}`;
+            const bKey = it.isLeftSide ? 'L' : 'R';
             if (!buckets.has(bKey)) buckets.set(bKey, []);
             buckets.get(bKey).push(it);
         }
+
+        const scoreItem = (m) => {
+            const isFoc = focusedT && String(m.ticket) === focusedT ? 1 : 0;
+            const rw = CLUSTER_ROLE_PRIORITY[String(m.role || 'pos')] || 0;
+            const lots = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
+            const numT = Number(m.ticket) || 0;
+            return isFoc * 1e15 + rw * 1e12 + lots * 1e9 + numT;
+        };
 
         for (const items of buckets.values()) {
             if (items.length < 2) continue;
             items.sort((a, b) => {
                 if (a.y !== b.y) return a.y - b.y;
+                const ra = CLUSTER_ROLE_PRIORITY[String(a.role || 'pos')] || 0;
+                const rb = CLUSTER_ROLE_PRIORITY[String(b.role || 'pos')] || 0;
+                if (ra !== rb) return rb - ra;
                 const pa = Number((a.pos && a.pos.open_price) || 0);
                 const pb = Number((b.pos && b.pos.open_price) || 0);
                 if (pa !== pb) return pb - pa;
@@ -1217,9 +1325,7 @@
                 let best = grp[0];
                 let bestScore = -1;
                 for (const m of grp) {
-                    const isFoc = focusedT && String(m.ticket) === focusedT ? 1 : 0;
-                    const lots = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-                    const score = isFoc * 1e15 + lots * 1e9 + (Number(m.ticket) || 0);
+                    const score = scoreItem(m);
                     if (score > bestScore) { bestScore = score; best = m; }
                 }
                 return best.y;
@@ -1251,100 +1357,54 @@
                 if (g.length < 2) continue;
 
                 const isLeftSide = Boolean(g[0].isLeftSide);
-                const role = String(g[0].role || 'pos');
-                let buyLots = 0;
-                let sellLots = 0;
-                let buyCount = 0;
-                let sellCount = 0;
-                let buyPnl = 0;
-                let sellPnl = 0;
-                let buyExec = 0;
-                let sellExec = 0;
-                for (const m of g) {
-                    const l = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-                    const mpnl = !(isLeftSide && role === 'pos') ? _getLivePosPnl(ui, m.pos) : 0;
-                    if (m.isBuy) {
-                        buyLots += l; buyCount++;
-                        if (!(isLeftSide && role === 'pos')) { buyExec++; buyPnl += mpnl; }
-                    } else {
-                        sellLots += l; sellCount++;
-                        if (!(isLeftSide && role === 'pos')) { sellExec++; sellPnl += mpnl; }
-                    }
-                }
-                buyLots = Number(buyLots.toFixed(4));
-                sellLots = Number(sellLots.toFixed(4));
-                buyPnl = Number(buyPnl.toFixed(2));
-                sellPnl = Number(sellPnl.toFixed(2));
-                const isMixed = buyLots > 0 && sellLots > 0;
-                const isBuy = buyLots >= sellLots;
-                const ticketList = g.map(m => String(m.ticket)).sort();
-                const key = `${isLeftSide ? 'L' : 'R'}:${role}:${ticketList.join(',')}`;
-
                 let leader = g[0];
                 let bestScore = -1;
                 for (const m of g) {
-                    const isFoc = focusedT && String(m.ticket) === focusedT ? 1 : 0;
-                    const lots = Number((m.pos && m.pos.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-                    const numT = Number(m.ticket) || 0;
-                    const score = isFoc * 1e15 + lots * 1e9 + numT;
+                    const score = scoreItem(m);
                     if (score > bestScore) {
                         bestScore = score;
                         leader = m;
                     }
                 }
-
-                const totalLots = Number((buyLots + sellLots).toFixed(4));
-                const totalPnl = Number((buyPnl + sellPnl).toFixed(2));
-                const accent = role === 'tp' ? '#089981' : (role === 'sl' ? '#f97316' : (role === 'dyn' ? '#8b5cf6' : (isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645'))));
-                const mixedMeta = isMixed
-                    ? {
-                        buyLots,
-                        sellLots,
-                        buyCount,
-                        sellCount,
-                        buyPnl,
-                        sellPnl,
-                        totalPnl,
-                        buyExec,
-                        sellExec,
-                        count: g.length,
-                        isPending: Boolean(isLeftSide && role === 'pos'),
-                        role,
-                        ratio: Math.min(0.76, Math.max(0.24, String('+' + buyLots).length / Math.max(1, String(`+${buyLots}/-${sellLots}`).length)))
-                    }
-                    : null;
-                const bundle = {
-                    key,
-                    role,
-                    accent,
-                    isLeftSide,
-                    isBuy,
-                    isMixed,
-                    buyLots,
-                    sellLots,
-                    buyCount,
-                    sellCount,
-                    buyExec,
-                    sellExec,
-                    buyPnl,
-                    sellPnl,
-                    mixedMeta,
-                    isPending: isLeftSide && role === 'pos',
-                    leaderTicket: String(leader.ticket),
-                    leaderAdapter: leader.adapter,
-                    count: g.length,
-                    totalLots,
-                    totalPnl,
-                    tickets: ticketList,
-                    members: g.map(m => ({
+                const leaderRole = String(leader.role || g[0].role || 'pos');
+                const members = g.map(m => {
+                    const mRole = String(m.role || 'pos');
+                    const d = m.data;
+                    const memPend = Boolean(m.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+                    return {
                         ticket: String(m.ticket),
+                        role: mRole,
+                        memberKey: `${String(m.ticket)}:${mRole}`,
                         isBuy: Boolean(m.isBuy),
-                        data: m.data,
+                        isPending: memPend,
+                        data: d,
                         pos: m.pos,
                         adapter: m.adapter,
-                        entryAdapter: (m.data && (m.data.posLine || m.data.line)) || m.adapter,
+                        entryAdapter: (d && (d.posLine || d.line)) || m.adapter,
                         y: m.y,
-                    })),
+                    };
+                });
+                const stats = _computeClusterStats(ui, members, leaderRole);
+                const roleSig = stats.roles.join('+');
+                const keyParts = members.map(m => m.memberKey).sort();
+                const key = `${isLeftSide ? 'L' : 'R'}:${roleSig}:${keyParts.join(',')}`;
+                const accent = _resolveClusterAccent(leaderRole, stats);
+                const isPending = isLeftSide && stats.isPending;
+                if (stats.mixedMeta) stats.mixedMeta.isPending = isPending;
+                const bundle = {
+                    key,
+                    role: leaderRole,
+                    leaderRole,
+                    leaderMemberKey: `${String(leader.ticket)}:${leaderRole}`,
+                    accent,
+                    isLeftSide,
+                    ...stats,
+                    isPending,
+                    leaderTicket: String(leader.ticket),
+                    leaderAdapter: leader.adapter,
+                    count: members.length,
+                    tickets: members.map(m => String(m.ticket)).sort(),
+                    members,
                 };
                 allClustersByKey.set(key, bundle);
                 if (expandedKey && String(expandedKey) === key) {
@@ -1352,12 +1412,12 @@
                 }
                 byKey.set(key, bundle);
                 byAdapter.set(leader.adapter, bundle);
-                byTicketRole.set(`${leader.ticket}:${role}`, bundle);
-                if (role === 'pos') activeByTicket.set(String(leader.ticket), bundle);
-                for (const m of g) {
+                byTicketRole.set(`${leader.ticket}:${leaderRole}`, bundle);
+                if (leaderRole === 'pos') activeByTicket.set(String(leader.ticket), bundle);
+                for (const m of members) {
                     if (m.adapter !== leader.adapter) {
                         hiddenAdapters.add(m.adapter);
-                        if (role === 'pos') hiddenPeers.add(String(m.ticket));
+                        if (m.role === 'pos') hiddenPeers.add(String(m.ticket));
                     }
                 }
             }
@@ -1370,7 +1430,7 @@
         const d = mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : mem.pos);
         if (!p || !window.TradingEngine) return false;
-        const role = String((bundle && bundle.role) || 'pos');
+        const role = _getMemberRole(bundle, mem);
         try {
             if (role === 'pos') {
                 const memPend = Boolean(mem.isPending || (bundle && bundle.isPending) || (d && d.isPendingOrderData && d.ord && !d.pos));
@@ -1459,7 +1519,7 @@
     async function _executePickerBatchCloseOrClear(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return;
         const role = String(bundle.role || 'pos');
-        if (role === 'pos') {
+        if (!bundle.hasMixedRoles && role === 'pos') {
             await _closeClusterOrders(ui, bundle);
             return;
         }
@@ -1469,20 +1529,36 @@
                     const md = m && m.data;
                     const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
                     if (!mp) return null;
-                    if (role === 'tp' || role === 'sl') {
-                        const patch = role === 'tp' ? { tp: 0 } : { sl: 0 };
+                    const mRole = _getMemberRole(bundle, m);
+                    if (mRole === 'pos') {
+                        const memPend = Boolean(m.isPending || bundle.isPending || (md && md.isPendingOrderData && md.ord && !md.pos));
+                        if (memPend && md && md.ord) {
+                            if (typeof window.TradingEngine.cancelOrder === 'function') {
+                                return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                            }
+                            if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
+                                return window.PaperTrading.cancelOrder(md.ord.ticket);
+                            }
+                        } else if (md && md.pos && typeof window.TradingEngine.closePosition === 'function') {
+                            return window.TradingEngine.closePosition({ ticket: md.pos.ticket, accountId: md.pos.account_id });
+                        }
+                        return null;
+                    }
+                    if (mRole === 'tp' || mRole === 'sl') {
+                        const patch = mRole === 'tp' ? { tp: 0 } : { sl: 0 };
                         if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
                             return window.TradingEngine.modifyOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id, ...patch });
                         }
                         return window.TradingEngine.modifyPosition({ ticket: mp.ticket, accountId: mp.account_id, ...patch });
                     }
-                    if (role === 'dyn' && typeof window.TradingEngine.deleteDynamicSlRule === 'function') {
+                    if (mRole === 'dyn' && typeof window.TradingEngine.deleteDynamicSlRule === 'function') {
                         return window.TradingEngine.deleteDynamicSlRule(mp.ticket, mp.account_id, mp.symbol);
                     }
                     return null;
                 });
             }
-            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Clear', `×${bundle.count} ${role.toUpperCase()}`);
+            const tag = _formatClusterRoleTag(bundle) || role.toUpperCase();
+            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Clear', `×${bundle.count} ${tag}`);
             if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
             if (window.MT5API && typeof window.MT5API.fetchFleetMirrorSnapshot === 'function') {
                 setTimeout(() => window.MT5API.fetchFleetMirrorSnapshot().catch(() => {}), 250);
@@ -1504,7 +1580,12 @@
     function _computeMemberLivePnl(ui, bundle, mem) {
         const d = mem && mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (mem && mem.pos)) || {};
-        const isPend = Boolean((mem && mem.isPending) || (bundle && bundle.isPending) || (d && d.isPendingOrderData && d.ord && !d.pos));
+        const mRole = _getMemberRole(bundle, mem);
+        if (mRole === 'tp' || mRole === 'sl' || mRole === 'dyn') {
+            const px = _getMemberTargetPrice(ui, p, d, mRole);
+            return (px > 0 && ui._estimatePositionPnlAtPrice) ? Number(ui._estimatePositionPnlAtPrice(p, px) || 0) : 0;
+        }
+        const isPend = Boolean((mem && mem.isPending) || (bundle && !bundle.hasMixedRoles && bundle.isPending) || (d && d.isPendingOrderData && d.ord && !d.pos));
         return isPend ? 0 : _getLivePosPnl(ui, p);
     }
 
@@ -1565,38 +1646,13 @@
             });
         }
 
-        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, pendingCount = 0, totalPnl = 0;
-        for (const m of out) {
-            const memPend = Boolean(m.isPending || (m.data && m.data.isPendingOrderData && m.data.ord && !m.data.pos));
-            const mp = (m.data && m.data.pos) || m.pos;
-            const mb = m.isBuy != null ? Boolean(m.isBuy) : String((mp && mp.type) || 'BUY').toUpperCase().includes('BUY');
-            const l = Number((mp && mp.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-            if (mb) { buyLots += l; buyCount++; } else { sellLots += l; sellCount++; }
-            if (memPend) pendingCount++;
-            else {
-                execCount++;
-                totalPnl += _getLivePosPnl(ui, mp);
-            }
-        }
-        buyLots = Number(buyLots.toFixed(4));
-        sellLots = Number(sellLots.toFixed(4));
-        const totalLots = Number((buyLots + sellLots).toFixed(4));
+        const stats = _computeClusterStats(ui, out, bundle.role);
         const effBundle = {
             ...bundle,
+            ...stats,
             key: `${bundle.key}:${curFilter}:${pnlFilter}`,
-            isBuy: buyLots >= sellLots,
-            isMixed: buyLots > 0 && sellLots > 0,
-            isPending: out.length > 0 && execCount === 0 && pendingCount > 0,
-            hasMixedTypes: execCount > 0 && pendingCount > 0,
-            execCount,
-            pendingCount,
-            buyLots,
-            sellLots,
-            buyCount,
-            sellCount,
+            accent: _resolveClusterAccent(bundle.role, stats),
             count: out.length,
-            totalLots,
-            totalPnl: Number(totalPnl.toFixed(2)),
             tickets: out.map(m => String(m.ticket)),
             members: out,
         };
@@ -1615,39 +1671,13 @@
             return d === 'buy' ? mb : !mb;
         });
         if (members.length === 0) return null;
-        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, pendingCount = 0, totalPnl = 0;
-        for (const m of members) {
-            const memPend = Boolean(m.isPending || (m.data && m.data.isPendingOrderData && m.data.ord && !m.data.pos));
-            const mp = (m.data && m.data.pos) || m.pos;
-            const mb = m.isBuy != null ? Boolean(m.isBuy) : String((mp && mp.type) || 'BUY').toUpperCase().includes('BUY');
-            const l = Number((mp && mp.lots) || (m.data && m.data.ord && m.data.ord.lots) || 0);
-            if (mb) { buyLots += l; buyCount++; } else { sellLots += l; sellCount++; }
-            if (memPend) pendingCount++;
-            else {
-                execCount++;
-                totalPnl += _getLivePosPnl(ui, mp);
-            }
-        }
-        buyLots = Number(buyLots.toFixed(4));
-        sellLots = Number(sellLots.toFixed(4));
-        const totalLots = Number((buyLots + sellLots).toFixed(4));
-        const isMixed = buyLots > 0 && sellLots > 0;
+        const stats = _computeClusterStats(ui, members, bundle.role);
         return {
             ...bundle,
+            ...stats,
             key: `${bundle.key}:${d}`,
-            isBuy: buyLots >= sellLots,
-            isMixed,
-            isPending: execCount === 0 && pendingCount > 0,
-            hasMixedTypes: execCount > 0 && pendingCount > 0,
-            execCount,
-            pendingCount,
-            buyLots,
-            sellLots,
-            buyCount,
-            sellCount,
+            accent: _resolveClusterAccent(bundle.role, stats),
             count: members.length,
-            totalLots,
-            totalPnl: Number(totalPnl.toFixed(2)),
             tickets: members.map(m => String(m.ticket)),
             members,
         };
@@ -1658,6 +1688,32 @@
         const b = ui._getActiveClusterBundle(subj.ticket, role);
         if (!b) return null;
         const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
+        if (b.hasMixedRoles) {
+            const useLivePos = b.roles && b.roles.includes('pos') && !b.isPending && !(overridePx > 0);
+            const tot = useLivePos ? Number(b.totalPnl || 0) : sumClusterTargetPnl(ui, b, role, overridePx);
+            const hasPos = Boolean(b.roles && b.roles.includes('pos'));
+            const sign = (role === 'tp' || hasPos) ? (tot >= 0 ? '+' : '-') : (tot > 0.004 ? '+' : '-');
+            let icon = '';
+            if (typeof ui._getTargetStealthMode === 'function' && Array.isArray(b.members)) {
+                let anyGap = false, anyHid = false, anyArm = false;
+                for (const m of b.members) {
+                    const mRole = _getMemberRole(b, m);
+                    if (mRole === 'pos') continue;
+                    const mp = (m && m.data && m.data.pos) || (m && m.pos);
+                    if (!mp) continue;
+                    const sField = mRole === 'dyn' ? 'sl' : mRole;
+                    const md = ui._getTargetStealthMode(mp, sField);
+                    if (md === 'gapped') anyGap = true;
+                    else if (md === 'hidden' || (mRole === 'dyn' && ui._getDynamicSlRuleForPos && (ui._getDynamicSlRuleForPos(mp) || {}).stealth)) anyHid = true;
+                    else if (md === 'armed') anyArm = true;
+                }
+                icon = anyGap ? ' ⚠️' : (anyHid ? ' 🥷' : (anyArm ? ' 🛡️' : ''));
+            }
+            const tag = b.isStopPair
+                ? 'SL·⚡'
+                : (b.roles || []).map(r => r === 'dyn' ? '⚡' : (r === 'pos' ? (b.isPending ? 'ORD' : 'Pos') : r.toUpperCase())).join('·');
+            return `×${b.count} ${tag}${icon} ${sign}${cSym}${Math.abs(tot).toFixed(2)}`;
+        }
         if (role === 'pos') {
             const tpnl = Number(b.totalPnl || 0);
             return `×${b.count} ${tpnl >= 0 ? '+' : '-'}${cSym}${Math.abs(tpnl).toFixed(2)}`;
@@ -1713,18 +1769,44 @@
 
     function sumClusterTargetPnl(ui, bundle, role, overridePrice = null) {
         if (!ui || !bundle || !Array.isArray(bundle.members)) return 0;
+        if (bundle.hasMixedRoles) {
+            const perTicket = new Map();
+            for (const m of bundle.members) {
+                const mp = (m && m.data && m.data.pos) ? m.data.pos : (m && m.pos);
+                if (!mp) continue;
+                const tKey = String(m.ticket || mp.ticket || '');
+                const mRole = _getMemberRole(bundle, m);
+                let val = 0;
+                if (overridePrice > 0 && ui._estimatePositionPnlAtPrice) {
+                    val = Number(ui._estimatePositionPnlAtPrice(mp, Number(overridePrice)) || 0);
+                } else if (mRole === 'pos') {
+                    val = _getLivePosPnl(ui, mp);
+                } else {
+                    const px = _getMemberTargetPrice(ui, mp, m.data, mRole);
+                    if (px > 0 && ui._estimatePositionPnlAtPrice) val = Number(ui._estimatePositionPnlAtPrice(mp, px) || 0);
+                }
+                const prev = perTicket.get(tKey);
+                if (!prev) {
+                    perTicket.set(tKey, { mRole, val });
+                } else if (mRole === 'pos' && prev.mRole !== 'pos') {
+                    perTicket.set(tKey, { mRole, val });
+                } else if (mRole === 'dyn' && prev.mRole === 'sl') {
+                    perTicket.set(tKey, { mRole, val: Math.max(prev.val, val) });
+                } else if (mRole === 'sl' && prev.mRole === 'dyn') {
+                    perTicket.set(tKey, { mRole, val: Math.max(prev.val, val) });
+                }
+            }
+            let sumMixed = 0;
+            for (const entry of perTicket.values()) sumMixed += entry.val;
+            return sumMixed;
+        }
         let sum = 0;
         for (const m of bundle.members) {
             const mp = m && m.pos;
             if (!mp) continue;
             let px = Number(overridePrice || 0);
             if (!(px > 0)) {
-                if (role === 'tp') px = Number((m.data && m.data.pendingTpPrice != null ? m.data.pendingTpPrice : ui._getEffectiveTargetPrice(mp, 'tp')) || 0);
-                else if (role === 'sl') px = Number((m.data && m.data.pendingSlPrice != null ? m.data.pendingSlPrice : ui._getEffectiveTargetPrice(mp, 'sl')) || 0);
-                else if (role === 'dyn') {
-                    const r = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(mp) : null;
-                    px = Number((m.data && m.data.pendingDynSlPrice != null ? m.data.pendingDynSlPrice : (r && r.trigger_price)) || 0);
-                }
+                px = _getMemberTargetPrice(ui, mp, m.data, role);
             }
             if (px > 0 && ui._estimatePositionPnlAtPrice) sum += Number(ui._estimatePositionPnlAtPrice(mp, px) || 0);
         }
@@ -1793,7 +1875,6 @@
     async function executeClusterConfirm(ui, pending) {
         const bundle = pending && pending.clusterBundle;
         if (!ui || !bundle || !Array.isArray(bundle.members) || !window.TradingEngine) return;
-        const role = String(bundle.role || 'pos');
         const nextPrice = Number(pending.nextPrice || 0);
         pending.status = 'sending';
         pending.statusText = `Updating ×${bundle.count}…`;
@@ -1804,6 +1885,7 @@
                 const md = m && m.data;
                 const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
                 if (!mp) return null;
+                const role = _getMemberRole(bundle, m);
                 if (role === 'pos') {
                     if (bundle.isPending) {
                         const ordId = (md && md.ord && md.ord.ticket) || mp.ticket;
@@ -2030,7 +2112,7 @@
     function _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark) {
         const d = mem && mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (mem && mem.pos)) || {};
-        const role = String((bundle && bundle.role) || 'pos');
+        const role = _getMemberRole(bundle, mem);
         const checkHidden = (field) => {
             if (ui && typeof ui._getTargetStealthMode === 'function') {
                 const m = ui._getTargetStealthMode(p, field);
@@ -2055,7 +2137,7 @@
             if (role === 'tp' && tpHid) tags.push(stealthMark);
             if (role === 'sl' && slHid) tags.push(stealthMark);
             if (role === 'dyn' && dynHid) tags.push(stealthMark);
-            if (role === 'sl' && hasDyn) {
+            if (role === 'sl' && hasDyn && !(bundle && bundle.hasMixedRoles)) {
                 tags.push(`<span style="${chipBase}background:${isDark ? 'rgba(139,92,246,0.20)' : 'rgba(139,92,246,0.12)'};color:#8b5cf6;">&#9889;${effDyn > 0 ? effDyn.toFixed(dec) : ''}${dynHid ? stealthMark : ''}</span>`);
             }
             return tags.join('');
@@ -2210,19 +2292,16 @@
     function _getClusterRoleMeta(ui, bundle, mem, dec) {
         const d = mem && mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : (mem && mem.pos)) || {};
-        const role = String(bundle.role || 'pos');
+        const role = _getMemberRole(bundle, mem);
+        const mixedPrefix = bundle && bundle.hasMixedRoles
+            ? (role === 'tp' ? 'TP ' : (role === 'sl' ? 'SL ' : (role === 'dyn' ? '⚡ Dyn ' : ((mem && mem.isPending) ? 'ORD ' : 'POS '))))
+            : '';
         if (role === 'tp' || role === 'sl' || role === 'dyn') {
-            let px = 0;
-            if (role === 'tp') px = Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'tp') : p.tp)) || 0);
-            else if (role === 'sl') px = Number((d && d.pendingSlPrice != null ? d.pendingSlPrice : (ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(p, 'sl') : p.sl)) || 0);
-            else {
-                const dr = ui._getDynamicSlRuleForPos ? ui._getDynamicSlRuleForPos(p) : null;
-                px = Number((d && d.pendingDynSlPrice != null ? d.pendingDynSlPrice : (dr && dr.trigger_price)) || 0);
-            }
+            const px = _getMemberTargetPrice(ui, p, d, role);
             const estPnl = (px > 0 && ui._estimatePositionPnlAtPrice) ? Number(ui._estimatePositionPnlAtPrice(p, px) || 0) : 0;
             const sign = estPnl >= 0 ? '+' : '-';
             const col = role === 'tp' ? '#089981' : (estPnl > 0.004 ? '#089981' : '#f23645');
-            const kindPrefix = role === 'dyn' ? '⚡' : '';
+            const kindPrefix = mixedPrefix || (role === 'dyn' ? '⚡' : '');
             const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
             return {
                 sub: `${kindPrefix}${px > 0 ? px.toFixed(dec) : ''}`,
@@ -2231,12 +2310,12 @@
             };
         }
         const mPx = Number((d && d.isPendingOrderData && d.ord && !d.pos ? d.ord.price : p.open_price) || 0);
-        const isPend = Boolean((mem && mem.isPending) || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+        const isPend = Boolean((mem && mem.isPending) || (bundle && !bundle.hasMixedRoles && bundle.isPending) || (d && d.isPendingOrderData && d.ord && !d.pos));
         const mPnl = isPend ? 0 : _getLivePosPnl(ui, p);
         const ordTypeTxt = (d && d.ord && String(d.ord.type || d.ord.orderType || 'LIMIT').toUpperCase().replace(/_/g, ' ')) || 'LIMIT';
         const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         return {
-            sub: `${mPx > 0 ? mPx.toFixed(dec) : ''}`,
+            sub: `${mixedPrefix}${mPx > 0 ? mPx.toFixed(dec) : ''}`,
             val: isPend ? ordTypeTxt : `${mPnl >= 0 ? '+' : '-'}${cSym}${Math.abs(mPnl).toFixed(2)}`,
             valCol: isPend ? ((mem && mem.isBuy != null) ? (mem.isBuy ? '#2962ff' : '#f23645') : bundle.accent) : (mPnl >= 0 ? '#089981' : '#f23645'),
         };
@@ -2247,7 +2326,7 @@
         const d = mem.data;
         const p = (d && d.pos) ? d.pos : ((d && d.ord) ? ui._asPositionLikeForOrd(d.ord) : mem.pos);
         if (!p || !window.TradingEngine) return;
-        const role = String(bundle.role || 'pos');
+        const role = _getMemberRole(bundle, mem);
         if (role === 'pos') {
             const memPend = Boolean(mem.isPending || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
             if (memPend && d && d.ord) {
@@ -2453,7 +2532,7 @@
             ui._clusterSortMode = 'default';
             ui._clusterSearchText = '';
             const pkExisting = document.getElementById('tv-cluster-picker');
-            if (pkExisting) pkExisting._tvPendingRowCloseTicket = null;
+            if (pkExisting) pkExisting._tvPendingRowCloseKey = null;
         }
         const fRes = _filterAndSortClusterMembers(ui, bundle);
         const curFilter = fRes.curFilter;
@@ -2502,20 +2581,25 @@
         const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
         const sym = (bundle.members[0] && bundle.members[0].pos && bundle.members[0].pos.symbol) || ui.currentSymbol;
         const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
-        const roleTag = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'Dyn' : (bundle.isPending ? 'ORD' : '')));
+        const roleTag = _formatClusterRoleTag(bundle, 'ORD');
+        const activeSel = ui._activeClusterSelection;
+        const activeRowKey = (activeSel && activeSel.selectedMemberKey) ? String(activeSel.selectedMemberKey) : null;
         const activeRowT = activeTicketOverride != null ? String(activeTicketOverride) : (ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null);
 
+        const cSym = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         const dispBundle = actionBundle;
-        const headerSum = (dispBundle.role === 'tp' || dispBundle.role === 'sl' || dispBundle.role === 'dyn')
+        const headerSum = (dispBundle.hasMixedRoles || dispBundle.role === 'tp' || dispBundle.role === 'sl' || dispBundle.role === 'dyn')
             ? (() => {
-                const tot = ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(dispBundle, dispBundle.role) : 0;
-                return `${tot >= 0 ? '+' : '-'}$${Math.abs(tot).toFixed(2)}`;
+                const tot = dispBundle.hasMixedRoles
+                    ? sumClusterTargetPnl(ui, dispBundle, dispBundle.role)
+                    : (ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(dispBundle, dispBundle.role) : 0);
+                return `${tot >= 0 ? '+' : '-'}${cSym}${Math.abs(tot).toFixed(2)}`;
             })()
             : (dispBundle.isPending
                 ? `${dispBundle.count} Pending`
                 : (() => {
                     const liveTot = dispBundle.members.reduce((s, m) => s + _getLivePosPnl(ui, (m.data && m.data.pos) || m.pos), 0);
-                    return `${liveTot >= 0 ? '+' : '-'}$${Math.abs(liveTot).toFixed(2)}`;
+                    return `${liveTot >= 0 ? '+' : '-'}${cSym}${Math.abs(liveTot).toFixed(2)}`;
                 })());
 
         picker._tvBundle = bundle;
@@ -2566,19 +2650,20 @@
             }, 220);
         };
 
-        const pendingRowT = picker._tvPendingRowCloseTicket != null ? String(picker._tvPendingRowCloseTicket) : '';
-        const structKey = `${bundle.key}:${bundle.execCount || 0}:${bundle.pendingCount || 0}:${curFilter}:${pnlFilter}:${sortMode}:${searchQuery}:${pendingRowT}:${filteredMembers.map(x => `${x.ticket}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
+        const pendingRowKey = picker._tvPendingRowCloseKey != null ? String(picker._tvPendingRowCloseKey) : '';
+        const structKey = `${bundle.key}:${bundle.execCount || 0}:${bundle.pendingCount || 0}:${curFilter}:${pnlFilter}:${sortMode}:${searchQuery}:${pendingRowKey}:${filteredMembers.map(x => `${_getMemberKey(bundle, x)}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
         if (picker.style.display !== 'none' && picker._tvStructKey === structKey) {
             const sumEl = picker.querySelector('#tv-cp-sum');
             if (sumEl) sumEl.textContent = headerSum;
             picker.querySelectorAll('.tv-cp-row').forEach((rEl) => {
-                const rt = String(rEl.getAttribute('data-ticket') || '');
-                const mem = filteredMembers.find(x => String(x.ticket) === rt);
+                const mem = _findBundleMember(bundle, rEl.getAttribute('data-mkey'), rEl.getAttribute('data-ticket'), rEl.getAttribute('data-role'));
                 if (!mem) return;
                 const p = mem.pos || {};
+                const mRole = _getMemberRole(bundle, mem);
+                const mKey = _getMemberKey(bundle, mem);
                 const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
-                const memColor = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
-                const isAct = activeRowT != null && rt === activeRowT;
+                const memColor = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
+                const isAct = activeRowKey ? (mKey === activeRowKey) : (activeRowT != null && String(mem.ticket) === activeRowT);
                 rEl.style.border = isAct ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
                 rEl.style.background = isAct ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
                 const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
@@ -2652,34 +2737,36 @@
         const rowsHtml = filteredMembers.length
             ? filteredMembers.map((mem) => {
                 const p = mem.pos || {};
+                const mRole = _getMemberRole(bundle, mem);
+                const memKey = _getMemberKey(bundle, mem);
                 const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
-                const memColor = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
+                const memColor = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
                 const rawT = String(mem.ticket || '');
                 const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
                 const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
                 const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
-                const symDot = (bundle.role === 'pos' && !mem.isPending) ? '●' : '◇';
+                const symDot = (mRole === 'pos' && !mem.isPending) ? '●' : '◇';
                 const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
-                const isActiveRow = activeRowT != null && rawT === activeRowT;
+                const isActiveRow = activeRowKey ? (memKey === activeRowKey) : (activeRowT != null && rawT === activeRowT);
                 const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
                 const rowBg = isActiveRow ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
                 const inlineTagHtml = protHtml
                     ? `<span class="tv-cp-prot-inline" style="display:inline-flex;align-items:center;gap:3px;flex-wrap:nowrap;flex-shrink:0;">${protHtml}</span>`
                     : '';
-                const isConfirmingRow = pendingRowT && pendingRowT === rawT;
-                const rowVerb = bundle.role === 'pos' ? (mem.isPending || bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+                const isConfirmingRow = pendingRowKey && pendingRowKey === memKey;
+                const rowVerb = mRole === 'pos' ? (mem.isPending || (!bundle.hasMixedRoles && bundle.isPending) ? 'Cancel' : 'Close') : 'Clear';
                 const _oui = window.TVOrderUI;
                 const _icoTrash = (_oui && _oui.ICONS && _oui.ICONS.trash) || '&#10005;';
                 const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '';
                 const rightActionHtml = isConfirmingRow
                     ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:center;gap:2px;padding:0 3px;border-left:1px solid ${hairCol};background:${isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)'};flex-shrink:0;">
-                        <button type="button" class="tv-cp-row-yes" data-ticket="${rawT}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
-                        <button type="button" class="tv-cp-row-no" data-ticket="${rawT}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">${_icoUndo}<span>No</span></button>
+                        <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
+                        <button type="button" class="tv-cp-row-no" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">${_icoUndo}<span>No</span></button>
                     </span>`
-                    : `<button type="button" class="tv-cp-x" data-ticket="${rawT}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
+                    : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
-                    <div class="tv-cp-row" data-ticket="${rawT}" style="height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
-                        <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
+                    <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
+                        <button type="button" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
                             <span style="padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                             <span style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding-left:6px;white-space:nowrap;overflow:hidden;">
                                 <span style="font-size:9px;color:${memColor};line-height:1;flex-shrink:0;">${symDot}</span>
@@ -2695,7 +2782,9 @@
             }).join('')
             : `<div style="padding:10px 8px;text-align:center;font-size:11px;color:${mutedCol};">No matching orders</div>`;
 
-        const closeVerb = bundle.role === 'pos' ? (curFilter === 'pending' || actionBundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const closeVerb = bundle.hasMixedRoles
+            ? ((bundle.roles && bundle.roles.includes('pos')) ? 'Close/Clear' : 'Clear')
+            : (bundle.role === 'pos' ? (curFilter === 'pending' || actionBundle.isPending ? 'Cancel' : 'Close') : 'Clear');
         const scopeSuffix = pnlFilter === 'win' ? ' Win' : (pnlFilter === 'loss' ? ' Loss' : (curFilter === 'buy' ? ' Buy' : (curFilter === 'sell' ? ' Sell' : '')));
         const hasSubFilter = curFilter !== 'all' || pnlFilter !== 'all' || Boolean(searchQuery);
         const closeMainLabel = hasSubFilter
@@ -2789,7 +2878,7 @@
                 btnGo.onclick = async () => {
                     btnGo.disabled = true;
                     if (btnNo) btnNo.disabled = true;
-                    btnGo.textContent = bundle.role === 'pos' ? 'Closing…' : 'Clearing…';
+                    btnGo.textContent = (!bundle.hasMixedRoles && bundle.role === 'pos') ? 'Closing…' : 'Clearing…';
                     await _executePickerBatchCloseOrClear(ui, subB, docRef);
                     dismissClusterAndHover(ui, docRef);
                 };
@@ -2842,7 +2931,7 @@
                 const nextFilter = tb.getAttribute('data-filter') || 'all';
                 ui._clusterSideFilter = nextFilter;
                 ui._isPointerInClusterPicker = true;
-                picker._tvPendingRowCloseTicket = null;
+                picker._tvPendingRowCloseKey = null;
                 picker._tvActiveRowT = null;
                 if (ui._activeClusterSelection || ui._hoveredOrderTicket != null) {
                     ui._activeClusterSelection = null;
@@ -2856,7 +2945,7 @@
                 const k = ptb.getAttribute('data-pnl') || 'all';
                 ui._clusterPnlFilter = ui._clusterPnlFilter === k ? 'all' : k;
                 ui._isPointerInClusterPicker = true;
-                picker._tvPendingRowCloseTicket = null;
+                picker._tvPendingRowCloseKey = null;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
         });
@@ -2873,7 +2962,7 @@
             searchIn.oninput = () => {
                 ui._clusterSearchText = searchIn.value || '';
                 ui._isPointerInClusterPicker = true;
-                picker._tvPendingRowCloseTicket = null;
+                picker._tvPendingRowCloseKey = null;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
             searchIn.onkeydown = (ev) => { if (ev) ev.stopPropagation(); };
@@ -2945,25 +3034,27 @@
                 picker._tvClearPreviewTimer = null;
             }
             if (!mem || !mem.data) return;
-            ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket };
+            const r = _getMemberRole(bundle, mem);
+            const mKey = _getMemberKey(bundle, mem);
+            ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket, selectedRole: r, selectedMemberKey: mKey };
             if (!ui._clusterPickerLockPos) {
                 ui._clusterPickerLockPos = { left: Math.round(left), top: Math.round(top) };
             }
-            if (String(ui._hoveredOrderTicket || '') !== String(mem.ticket)) {
+            const targetAd = r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : (r === 'dyn' ? mem.data.dynSlLine : (mem.entryAdapter || mem.adapter)));
+            if (String(ui._hoveredOrderTicket || '') !== String(mem.ticket) || ui._hoveredLineAdapter !== targetAd) {
                 if (typeof ui._applyChartHoverState === 'function') {
-                    ui._applyChartHoverState(mem.ticket, null, docRef, mem.entryAdapter || mem.adapter);
+                    ui._applyChartHoverState(mem.ticket, null, docRef, targetAd || mem.entryAdapter || mem.adapter);
                 }
                 syncClusterSideRail(ui, docRef);
             } else {
                 refreshOrderGroupHighlight(ui, docRef);
             }
             if (openEditor) {
-                ui._reopenClusterAfterEdit = { key: bundle.key, role: String(bundle.role || 'pos'), ticket: String(mem.ticket) };
+                ui._reopenClusterAfterEdit = { key: bundle.key, role: r, ticket: String(mem.ticket) };
                 ui._isPointerInClusterPicker = false;
                 ui._activeClusterSelection = null;
                 ui._clusterPickerLockPos = null;
                 hideDesktopClusterPicker(ui);
-                const r = String(bundle.role || 'pos');
                 if (mem.data.pos) {
                     if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openTargetPriceEditor(mem.data, mem.data.pos, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
                     else ui._openProtectionModalSafe(mem.data.pos, mem.data, mem.data.posLine);
@@ -2977,8 +3068,7 @@
         picker.querySelectorAll('.tv-cp-row').forEach((rowWrap) => {
             rowWrap.onmouseenter = () => {
                 ui._isPointerInClusterPicker = true;
-                const memTicket = rowWrap.getAttribute('data-ticket');
-                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                const mem = _findBundleMember(bundle, rowWrap.getAttribute('data-mkey'), rowWrap.getAttribute('data-ticket'), rowWrap.getAttribute('data-role'));
                 if (mem) activateMember(mem, { openEditor: false });
             };
             rowWrap.onmouseleave = (ev) => {
@@ -2996,8 +3086,7 @@
 
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
             rowBtn.onclick = () => {
-                const memTicket = rowBtn.getAttribute('data-ticket');
-                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                const mem = _findBundleMember(bundle, rowBtn.getAttribute('data-mkey'), rowBtn.getAttribute('data-ticket'), rowBtn.getAttribute('data-role'));
                 if (!mem) return;
                 ui._isPointerInClusterPicker = false;
                 activateMember(mem, { openEditor: true });
@@ -3006,8 +3095,9 @@
         picker.querySelectorAll('.tv-cp-x').forEach((xBtn) => {
             xBtn.onclick = (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-                const memTicket = String(xBtn.getAttribute('data-ticket') || '');
-                picker._tvPendingRowCloseTicket = memTicket;
+                const mKey = String(xBtn.getAttribute('data-mkey') || '');
+                const mem = _findBundleMember(bundle, mKey, xBtn.getAttribute('data-ticket'), xBtn.getAttribute('data-role'));
+                picker._tvPendingRowCloseKey = mem ? _getMemberKey(bundle, mem) : mKey;
                 ui._isPointerInClusterPicker = true;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
@@ -3015,7 +3105,7 @@
         picker.querySelectorAll('.tv-cp-row-no').forEach((noBtn) => {
             noBtn.onclick = (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-                picker._tvPendingRowCloseTicket = null;
+                picker._tvPendingRowCloseKey = null;
                 ui._isPointerInClusterPicker = true;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
@@ -3023,12 +3113,11 @@
         picker.querySelectorAll('.tv-cp-row-yes').forEach((yesBtn) => {
             yesBtn.onclick = async (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-                const memTicket = String(yesBtn.getAttribute('data-ticket') || '');
-                const mem = bundle.members.find(x => String(x.ticket) === memTicket);
+                const mem = _findBundleMember(bundle, yesBtn.getAttribute('data-mkey'), yesBtn.getAttribute('data-ticket'), yesBtn.getAttribute('data-role'));
                 yesBtn.disabled = true;
                 yesBtn.textContent = '…';
                 if (mem) await _executeSingleClusterMemberClose(ui, bundle, mem);
-                picker._tvPendingRowCloseTicket = null;
+                picker._tvPendingRowCloseKey = null;
                 const nextBundle = bundle.isUniversal
                     ? _buildUniversalAllOrdersBundle(ui)
                     : _refreshClusterBundleFromEntries(ui, bundle);
@@ -3378,8 +3467,9 @@
                 const allActiveTicket = new Map();
                 for (const b of cRes.allClustersByKey.values()) {
                     for (const m of b.members) {
-                        allTicketRole.set(`${m.ticket}:${b.role}`, b);
-                        if (b.role === 'pos') allActiveTicket.set(String(m.ticket), b);
+                        const mr = _getMemberRole(b, m);
+                        allTicketRole.set(`${m.ticket}:${mr}`, b);
+                        if (mr === 'pos') allActiveTicket.set(String(m.ticket), b);
                     }
                 }
                 ui._tvAllClusterByTicketRole = allTicketRole;
@@ -5766,9 +5856,10 @@
         const sym = (bundle.members[0] && bundle.members[0].pos && bundle.members[0].pos.symbol) || ui.currentSymbol;
         const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
         const signedLots = `${bundle.isBuy ? '+' : '-'}${bundle.totalLots}`;
-        const sideLbl = bundle.role === 'tp' ? 'TP' : (bundle.role === 'sl' ? 'SL' : (bundle.role === 'dyn' ? 'DYN' : (bundle.isPending ? (bundle.isBuy ? 'BUY ORD' : 'SELL ORD') : (bundle.isBuy ? 'BUY' : 'SELL'))));
-        const totPnlVal = (bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn')
-            ? (ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(bundle, bundle.role) : 0)
+        const sideLbl = _formatClusterRoleTag(bundle, bundle.isBuy ? 'BUY ORD' : 'SELL ORD')
+            || (bundle.isPending ? (bundle.isBuy ? 'BUY ORD' : 'SELL ORD') : (bundle.isBuy ? 'BUY' : 'SELL'));
+        const totPnlVal = (bundle.hasMixedRoles || bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn')
+            ? (bundle.hasMixedRoles ? sumClusterTargetPnl(ui, bundle, bundle.role) : (ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(bundle, bundle.role) : 0))
             : Number(bundle.totalPnl || 0);
         const totPnlStr = bundle.isPending
             ? `${bundle.count} Pending`
@@ -5823,20 +5914,22 @@
 
         const rowsHtml = mobFilteredMembers.map((mem) => {
             const p = mem.pos || {};
+            const mRole = _getMemberRole(bundle, mem);
+            const memKey = _getMemberKey(bundle, mem);
             const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
-            const memCol = bundle.role === 'tp' ? '#089981' : (bundle.role === 'sl' ? '#f97316' : (bundle.role === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
+            const memCol = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
             const rawT = String(mem.ticket || '');
             const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
             const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
-            const isTgtRole = bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn';
+            const isTgtRole = mRole === 'tp' || mRole === 'sl' || mRole === 'dyn';
             const subLineMob = (!isTgtRole && protHtml)
                 ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding-left:15px;">${protHtml}</div>`
                 : '';
             const inlineTagMob = (isTgtRole && protHtml) ? protHtml : '';
             return `
-                <button type="button" class="tv-mob-cluster-row" data-ticket="${rawT}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
+                <button type="button" class="tv-mob-cluster-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
                     <span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto;">
                         <span style="display:flex;align-items:center;gap:7px;min-width:0;">
                             <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
@@ -5873,10 +5966,12 @@
             : '';
 
         const mobBadgeHtml = bundle.isMixed
-            ? `<span style="font-size:12.5px;font-weight:800;">Grouped${bundle.role !== 'pos' ? ' ' + sideLbl : ''}</span>`
+            ? `<span style="font-size:12.5px;font-weight:800;">Grouped${(bundle.hasMixedRoles || bundle.role !== 'pos') ? ' ' + sideLbl : ''}</span>`
             : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span><span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count}</span>`;
 
-        const mobCloseVerb = bundle.role === 'pos' ? (mobFilter === 'pending' || mobActionBundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+        const mobCloseVerb = bundle.hasMixedRoles
+            ? ((bundle.roles && bundle.roles.includes('pos')) ? 'Close/Clear' : 'Clear')
+            : (bundle.role === 'pos' ? (mobFilter === 'pending' || mobActionBundle.isPending ? 'Cancel' : 'Close') : 'Clear');
         const mobSuffix = mobFRes.pnlFilter === 'win' ? ' Win' : (mobFRes.pnlFilter === 'loss' ? ' Loss' : (mobFilter === 'buy' ? ' Buy' : (mobFilter === 'sell' ? ' Sell' : '')));
         const mobCloseBtnText = (mobFilter !== 'all' || mobFRes.pnlFilter !== 'all')
             ? `${mobCloseVerb}${mobSuffix} &#215;${mobActionBundle.count}`
@@ -5935,12 +6030,12 @@
 
         hud.querySelectorAll('.tv-mob-cluster-row').forEach((rowBtn) => {
             rowBtn.onclick = () => {
-                const memTicket = rowBtn.getAttribute('data-ticket');
-                const mem = bundle.members.find(x => String(x.ticket) === String(memTicket));
+                const mem = _findBundleMember(bundle, rowBtn.getAttribute('data-mkey'), rowBtn.getAttribute('data-ticket'), rowBtn.getAttribute('data-role'));
                 if (!mem) return;
+                const mRole = _getMemberRole(bundle, mem);
                 ui._mobileClusterKey = null;
                 ui._touchHoverPinned = true;
-                ui._touchPinnedKind = bundle.role === 'tp' ? 'tp' : (bundle.role === 'sl' ? 'sl' : (bundle.role === 'dyn' ? 'dyn_sl' : 'main'));
+                ui._touchPinnedKind = mRole === 'tp' ? 'tp' : (mRole === 'sl' ? 'sl' : (mRole === 'dyn' ? 'dyn_sl' : 'main'));
                 ui._touchPinnedTicket = mem.ticket;
                 if (typeof ui._applyChartHoverState === 'function') {
                     ui._applyChartHoverState(mem.ticket, null, null, mem.adapter);
@@ -5972,7 +6067,7 @@
                     if (typeof ui._queueClusterActionConfirm === 'function') {
                         ui._queueClusterActionConfirm(subB, 0, subB.leaderAdapter);
                     } else {
-                        _closeClusterOrders(ui, subB);
+                        _executePickerBatchCloseOrClear(ui, subB);
                     }
                 };
                 if (bundle.isMixed && mobFilter === 'all') {
@@ -8251,8 +8346,9 @@
                 const directTop = roleList.find(r => r.ad && r.hit && r.hit.inPill) || null;
                 const armHitAd = tpArmHit.inPill ? data.tpArmLine : (slArmHit.inPill ? data.slArmLine : null);
                 const hitClAd = directTop ? directTop.ad : null;
-                const hitCluster = (hitClAd && activeHoverTicket == null && ui._tvClusterByAdapter)
-                    ? ui._tvClusterByAdapter.get(hitClAd)
+                const candCluster = (hitClAd && ui._tvClusterByAdapter) ? ui._tvClusterByAdapter.get(hitClAd) : null;
+                const hitCluster = (candCluster && (activeHoverTicket == null || (candCluster.hasMixedRoles && String(candCluster.leaderTicket) === String(activeHoverTicket))))
+                    ? candCluster
                     : null;
                 if (hitCluster && String(hitCluster.leaderTicket) === String(ticket)) {
                     foundCluster = hitCluster;
@@ -8611,14 +8707,15 @@
                     }
                 }
             }
-            const clusterSig = isClusterLeader ? `L${clusterBundle.count}:${clusterBundle.totalLots}:${clusterBundle.totalPnl.toFixed(2)}` : (isClusterPeer ? 'P' : 'N');
-            const tgtClusterSig = `${tpClusterL ? `TL${tpClusterL.count}:${tpClusterL.totalLots}` : (tpPeer ? 'TP' : 'TN')}:${slClusterL ? `SL${slClusterL.count}:${slClusterL.totalLots}` : (slPeer ? 'SP' : 'SN')}:${dynClusterL ? `DL${dynClusterL.count}:${dynClusterL.totalLots}` : (dynPeer ? 'DP' : 'DN')}`;
+            const cSigRoles = (cb) => (cb && Array.isArray(cb.roles)) ? cb.roles.join('+') : '';
+            const clusterSig = isClusterLeader ? `L${clusterBundle.count}:${cSigRoles(clusterBundle)}:${clusterBundle.totalLots}:${clusterBundle.totalPnl.toFixed(2)}` : (isClusterPeer ? 'P' : 'N');
+            const tgtClusterSig = `${tpClusterL ? `TL${tpClusterL.count}:${cSigRoles(tpClusterL)}:${tpClusterL.totalLots}` : (tpPeer ? 'TP' : 'TN')}:${slClusterL ? `SL${slClusterL.count}:${cSigRoles(slClusterL)}:${slClusterL.totalLots}` : (slPeer ? 'SP' : 'SN')}:${dynClusterL ? `DL${dynClusterL.count}:${cSigRoles(dynClusterL)}:${dynClusterL.totalLots}` : (dynPeer ? 'DP' : 'DN')}`;
             const expSig = expCluster ? (expHasTicket ? 'EX' : 'ED') : '';
             const aggClusterGlow = (cb, r) => {
                 if (!cb || !Array.isArray(cb.members)) return null;
                 let hasArmed = false;
                 for (const cm of cb.members) {
-                    const cg = _resolveTargetGlowMode(ui, cm.pos, cm.data, r);
+                    const cg = _resolveTargetGlowMode(ui, cm.pos, cm.data, _getMemberRole(cb, cm) || r);
                     if (cg === 'gapped') return 'gapped';
                     if (cg === 'armed') hasArmed = true;
                 }
