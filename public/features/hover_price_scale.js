@@ -7641,7 +7641,7 @@
             actionsEl.style.width = prevActW;
         }
 
-        const needW = (!hasBar && hasAct) ? (Math.max(24, meas.aW) + 5) : (meas.rawTotal + 5);
+        const needW = (!hasBar && hasAct) ? (Math.max(24, meas.aW) + 4) : (meas.rawTotal + 5);
         if (!(needW > 0) || needW > availSlotW) {
             clearPrevShift();
             return false;
@@ -7811,7 +7811,7 @@
                         _forceCardRedrawSafe(ui, pending._shiftLineObj);
                     }
                 }
-                const targetActW = Math.min(slotTotalW, desiredActW);
+                const targetActW = (Math.abs(slotTotalW - desiredActW) <= 6) ? slotTotalW : Math.min(slotTotalW, desiredActW);
                 const actLeft = isLeftCard
                     ? effSlotLeft
                     : Math.max(effSlotLeft, Math.round(effSlotRight - targetActW));
@@ -7835,9 +7835,9 @@
         }
         // Desktop docked / pre-canvas fallback when card slot is unavailable or pending frame 0
         const hPx = `${hasBar ? Math.max(22, Math.min(24, Math.round(coords.lineH || 22))) : Math.max(18, Math.round(coords.lineH || 21))}px`;
-        const borderC = (bar.dataset && (bar.dataset.outerBorderColor || bar.dataset.borderColor)) || '#d1d4dc';
+        const borderC = (bar && bar.dataset && (bar.dataset.outerBorderColor || bar.dataset.borderColor)) || '#d1d4dc';
         const actBorderC = (actionsEl && actionsEl.dataset && actionsEl.dataset.borderColor) ? actionsEl.dataset.borderColor : borderC;
-        const dockBg = (bar.dataset && bar.dataset.bgColor) || (isDarkPos ? '#1e222d' : '#ffffff');
+        const dockBg = (bar && bar.dataset && bar.dataset.bgColor) || (isDarkPos ? '#1e222d' : '#ffffff');
         const dockShadow = isDarkPos ? '0 2px 10px rgba(0,0,0,0.38)' : '0 2px 8px rgba(19,23,34,0.10)';
         const restoreDockedChrome = (el, sideBorderC) => {
             if (!el) return;
@@ -7861,8 +7861,11 @@
                 const sc = shiftHm && shiftHm.cache;
                 const closeWEst = (sc && Number.isFinite(sc._uiCloseW)) ? sc._uiCloseW : 22;
                 const actTop = Math.max(coords.minTop || 6, Math.round(coords.boxTop + 1));
+                const paneOffX = (sc && Number.isFinite(coords.badgeLeft) && Number.isFinite(sc.left))
+                    ? (coords.badgeLeft - sc.left)
+                    : 0;
                 const actLeft = (sc && Number.isFinite(sc._uiSlotLeft))
-                    ? Math.max(minLeft, Math.round((sc._uiSlotLeft) + (window.innerWidth ? 0 : 0)))
+                    ? Math.max(minLeft, Math.round(paneOffX + sc._uiSlotLeft + 4))
                     : Math.max(minLeft, Math.round(coords.badgeRight - closeWEst - actW));
                 setIf(actionsEl, 'top', `${actTop}px`);
                 setIf(actionsEl, 'left', `${actLeft}px`);

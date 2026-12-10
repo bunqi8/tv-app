@@ -6343,7 +6343,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (!pending) return;
                 if (!this._isDraggingTargetLine) {
                     const bar = document.getElementById('tv-target-confirm-bar');
-                    if (bar && bar.style.display !== 'none') {
+                    const actionsEl = document.getElementById('tv-target-confirm-actions');
+                    if ((bar && bar.style.display !== 'none') || (actionsEl && actionsEl.style.display !== 'none')) {
                         if (pending.ticket === '__DRAFT__' && this._draftPendingOrder && (this._draftPendingOrder.draftMarketLock || this._draftPendingOrder.draftPreset === 'last_close')) {
                             const nowMs = performance.now ? performance.now() : Date.now();
                             if (!pending._lastDraftLivePollAt || (nowMs - pending._lastDraftLivePollAt >= 300)) {
@@ -6351,7 +6352,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 this._syncLiveDraftOrderState({ refreshChartLine: true });
                             }
                         }
-                        this._positionTargetConfirmBar(bar, pending);
+                        if (bar) this._positionTargetConfirmBar(bar, pending);
                         if (pending.status === 'idle') {
                             this._syncRRGuidesForPending(pending);
                         }
