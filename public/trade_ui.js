@@ -3090,6 +3090,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     try {
                         data.tpLine.setPrice(rounded);
                         data.tpLine.setText(txt);
+                        this._forceLineRedraw?.(data.tpLine);
                     } catch (_) {}
                 }
             } else {
@@ -3111,6 +3112,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     try {
                         data.slLine.setPrice(rounded);
                         data.slLine.setText(txt);
+                        this._forceLineRedraw?.(data.slLine);
                     } catch (_) {}
                 }
             }
@@ -3601,7 +3603,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 } else {
                     data.pos = pos;
                     const actPend = this._pendingTargetConfirm;
-                    const hasActOwn = Boolean(this._isDraggingTargetLine || (actPend && (actPend.data === data || (actPend.clusterBundle && Array.isArray(actPend.clusterBundle.members) && actPend.clusterBundle.members.some(m => m && m.data === data)))));
+                    const pDrag = this._posDragSession;
+                    const hasActOwn = Boolean(this._isDraggingTargetLine || (pDrag && pDrag.data === data) || (this._touchDragSession && this._touchDragSession.data === data) || (actPend && (actPend.data === data || (actPend.clusterBundle && Array.isArray(actPend.clusterBundle.members) && actPend.clusterBundle.members.some(m => m && m.data === data)))));
                     if (!hasActOwn && (data.pendingTpPrice != null || data.pendingSlPrice != null || data.pendingDynSlPrice != null || data.pendingTpCancel || data.pendingSlCancel || data.pendingDynSlCancel)) {
                         data.pendingTpPrice = null; data.pendingSlPrice = null; data.pendingDynSlPrice = null;
                         data.pendingTpCancel = false; data.pendingSlCancel = false; data.pendingDynSlCancel = false;

@@ -654,32 +654,25 @@
         _cleanSymKey(sym = '') { return String(sym || '').trim().toUpperCase().replace(/^(?:NSE|BSE|MCX|NFO|BFO|CDS):/, ''); }
 
         _computeLockFromArrays(symbol, positions, orders) {
-            const cSym = this._cleanSymKey(symbol);
-            const s = this._mixedSidesFor(positions, orders, cSym).get(cSym);
+            const cSym = this._cleanSymKey(symbol), s = this._mixedSidesFor(positions, orders, cSym).get(cSym);
             if (!s) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
-            if (s.buy && s.sell) {
-                return { lockedSide: 'BOTH', activeSide: 'MIXED', openCount: s.openCount, pendingCount: s.pendingCount, reason: `Hybrid 1-Way: Clean up mixed BUY & SELL on ${cSym} to 0 first.` };
-            }
-            const activeSide = s.buy ? 'BUY' : 'SELL';
-            const lockedSide = activeSide === 'BUY' ? 'SELL' : 'BUY';
+            if (s.buy && s.sell) return { lockedSide: 'BOTH', activeSide: 'MIXED', openCount: s.openCount, pendingCount: s.pendingCount, reason: `Hybrid 1-Way: Clean up mixed BUY & SELL on ${cSym} to 0 first.` };
+            const activeSide = s.buy ? 'BUY' : 'SELL', lockedSide = activeSide === 'BUY' ? 'SELL' : 'BUY';
             return { lockedSide, activeSide, openCount: s.openCount, pendingCount: s.pendingCount, reason: `Hybrid 1-Way: ${lockedSide} blocked while ${activeSide} ${s.openCount ? 'position' : 'order'} open on ${cSym}.` };
         }
-
-        getHybridDirectionalLock(symbol = null) {
+        getHybridDirectionalLock(symbol = null, extPos = null, extOrd = null) {
             const sym = symbol || window.TradeUIInstance?.currentSymbol || '';
             if (!this.isHybridMode(sym)) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
             if (this.getActiveBrokerKey(sym) === 'paper' && window.PaperTrading?.getDirectionalLock) return window.PaperTrading.getDirectionalLock(sym);
             const ui = window.TradeUIInstance || window.TradeUI;
-            return this._computeLockFromArrays(sym, ui?.positions || [], ui?.orders || []);
+            return this._computeLockFromArrays(sym, extPos || ui?.positions || [], extOrd || ui?.orders || []);
         }
-
         async getHybridDirectionalLockAsync(symbol = null) {
             const sym = symbol || window.TradeUIInstance?.currentSymbol || '';
-            if (!this.isHybridMode(sym)) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
-            if (this.getActiveBrokerKey(sym) === 'paper' && window.PaperTrading?.getDirectionalLock) return window.PaperTrading.getDirectionalLock(sym);
+            if (!this.isHybridMode(sym) || (this.getActiveBrokerKey(sym) === 'paper' && window.PaperTrading?.getDirectionalLock)) return this.getHybridDirectionalLock(sym);
             const ad = this.getActiveAdapter(sym);
-            const [positions, orders] = await Promise.all([ad?.getPositions ? ad.getPositions().catch(() => []) : [], ad?.getOrders ? ad.getOrders().catch(() => []) : []]);
-            return this._computeLockFromArrays(sym, positions, orders);
+            const [p, o] = await Promise.all([ad?.getPositions ? ad.getPositions().catch(() => []) : [], ad?.getOrders ? ad.getOrders().catch(() => []) : []]);
+            return this.getHybridDirectionalLock(sym, p, o);
         }
 
         _poolSync(fn, sym, accId, defVal) {

@@ -4805,6 +4805,8 @@
             if (!p || Number(p.lots || 0) <= 1e-6) return false;
             return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cSym;
         }).sort((a, b) => Number(a.open_ts || 0) - Number(b.open_ts || 0) || Number(a.ticket || 0) - Number(b.ticket || 0));
+        const totalOpenLots = Math.round(symPos.reduce((s, p) => s + Number(p.lots || 0), 0) * 1e6) / 1e6;
+        const isPartialPool = Boolean(symPos.length > 1 && Number(mt.lots || 0) < totalOpenLots - 1e-6);
 
         const allocMap = new Map((Array.isArray(mt.allocations) ? mt.allocations : []).map(a => [String(a.ticket), Number(a.lots || 0)]));
         const pinnedSet = new Set((Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets : []).map(String));
@@ -4844,19 +4846,19 @@
         pop.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `POOL ${roleTag} · ${mt.lots}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
-                    <span style="color:${muted};font-weight:700;">${freeLots > 1e-6 ? `${freeLots} free` : 'Full'}</span>
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
+                    <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty')}</span>
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:4px;">
                     ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:18px;padding:0 5px;border:1px solid ${roleCol}55;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
-                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this exit to another price" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">Split</button>` : ''}
+                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this ${roleTag} to a second price level" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">Split</button>` : ''}
                     ${(!isPoolMode && mergedSet.size >= 2) ? `<button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:18px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Unmerge</button>` : ''}
                     <button id="tv-hm-x" type="button" title="Close" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
                 </span>
             </div>
             <div style="display:flex;align-items:center;gap:4px;">
                 <input id="tv-hm-price" type="number" step="any" value="${Number(mt.price).toFixed(dec)}" title="Exit Price" style="flex:1;min-width:86px;height:22px;padding:0 6px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
-                <input id="tv-hm-lots" type="number" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots})" style="width:58px;height:22px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
+                <input id="tv-hm-lots" type="number" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots})" style="width:52px;height:22px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
                 <button id="tv-hm-stealth" type="button" title="Toggle Stealth Hide" style="height:22px;padding:0 5px;border:1px solid ${mt.hideTarget ? '#0d9488' : hair};border-radius:4px;background:${mt.hideTarget ? 'rgba(13,148,136,0.16)' : cardBg};color:${mt.hideTarget ? '#0d9488' : muted};font-size:10.5px;cursor:pointer;">🥷</button>
                 <button id="tv-hm-setpx" type="button" style="height:22px;padding:0 8px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;">Save</button>
             </div>
@@ -4873,10 +4875,12 @@
                     <button id="tv-hm-dyndrop" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.4);border-radius:3px;background:transparent;color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Discard DynSL</button>
                 </div>
             ` : ''}
-            <div style="display:flex;align-items:center;justify-content:space-between;font-size:9.5px;color:${muted};padding-top:1px;">
-                <span>Order Match: <strong style="color:${pinnedSet.size ? '#7c3aed' : text};">${pinnedSet.size ? 'Pinned Override → FIFO' : 'FIFO (Oldest First)'}</strong></span>
-                ${pinnedSet.size ? `<button id="tv-hm-fifo-reset" type="button" style="border:none;background:transparent;color:#7c3aed;font-size:9.5px;font-weight:700;cursor:pointer;padding:0;">Reset FIFO</button>` : ''}
-            </div>
+            ${isPartialPool ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:9.5px;color:${muted};padding-top:1px;">
+                    <span>Close order: <strong style="color:${pinnedSet.size ? '#7c3aed' : text};">${pinnedSet.size ? 'Pinned 1st → Oldest' : 'Oldest first (FIFO)'}</strong></span>
+                    ${pinnedSet.size ? `<button id="tv-hm-fifo-reset" type="button" style="border:none;background:transparent;color:#7c3aed;font-size:9.5px;font-weight:700;cursor:pointer;padding:0;">Use FIFO</button>` : ''}
+                </div>
+            ` : ''}
             <div style="display:flex;flex-direction:column;gap:2px;max-height:140px;overflow-y:auto;">
                 ${symPos.map(p => {
                     const tStr = String(p.ticket);
@@ -4888,10 +4892,10 @@
                                 <span style="padding:0 4px;border-radius:3px;background:${mt.side === 'SELL' ? '#f23645' : '#2962ff'};color:#fff;font-size:9.5px;font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${p.lots}</span>
                                 <strong>#${p.ticket}</strong>
                                 <span style="color:${muted};font-variant-numeric:tabular-nums;">@ ${Number(p.open_price || 0).toFixed(dec)}</span>
-                                ${covered > 0 ? `<span style="color:${roleCol};font-weight:800;font-size:9.5px;">(${covered})</span>` : ''}
+                                ${(isPartialPool && covered > 0) ? `<span style="color:${roleCol};font-weight:800;font-size:9.5px;">(${covered})</span>` : ''}
                             </span>
                             <span style="display:inline-flex;align-items:center;gap:3px;">
-                                <button type="button" class="tv-hm-pin" data-ticket="${p.ticket}" title="${isPinned ? 'Pinned Priority (click to return to FIFO)' : 'Pin this position first for this exit'}" style="height:18px;padding:0 6px;border:1px solid ${isPinned ? '#7c3aed' : hair};border-radius:3px;background:${isPinned ? 'rgba(124,58,237,0.16)' : 'transparent'};color:${isPinned ? '#7c3aed' : muted};font-size:9.5px;font-weight:800;cursor:pointer;">${isPinned ? 'Pinned' : 'Pin'}</button>
+                                ${isPartialPool ? `<button type="button" class="tv-hm-pin" data-ticket="${p.ticket}" title="${isPinned ? 'Closes 1st (click to reset to oldest-first)' : 'Close this order 1st when triggered'}" style="height:18px;padding:0 6px;border:1px solid ${isPinned ? '#7c3aed' : hair};border-radius:3px;background:${isPinned ? 'rgba(124,58,237,0.16)' : 'transparent'};color:${isPinned ? '#7c3aed' : muted};font-size:9.5px;font-weight:800;cursor:pointer;">${isPinned ? '1st' : 'Pick 1st'}</button>` : ''}
                                 ${(!isPoolMode && mergedSet.has(tStr)) ? `<button type="button" class="tv-hm-detach" data-ticket="${p.ticket}" style="height:18px;padding:0 5px;border:1px solid ${roleCol}66;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">Detach</button>` : ''}
                             </span>
                         </div>

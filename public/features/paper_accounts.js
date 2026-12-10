@@ -4378,13 +4378,12 @@
         for (const m of srcMts) {
             this._syncPoolEntryCoverage(hot, m);
             combinedLots = _roundPoolLots(combinedLots + Number(m.lots || 0));
-            for (const pt of (m.pinnedTickets || (m.isPoolExit ? [] : (m.tickets || [])))) pinnedSet.add(Number(pt));
+            for (const pt of (m.pinnedTickets || [])) pinnedSet.add(Number(pt));
             delete hot.mergedTargets[String(m.id)];
         }
         const now = Date.now();
         for (const p of srcPositions) {
             combinedLots = _roundPoolLots(combinedLots + Number(p.lots || 0));
-            pinnedSet.add(Number(p.ticket));
             if (cleanRole === 'sl') p.sl = 0;
             else p.tp = 0;
             p.update_ts = now;

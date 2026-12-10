@@ -9887,8 +9887,10 @@
                 : rawEntryCluster;
             const isClusterLeader = Boolean(clusterBundle && String(clusterBundle.leaderTicket) === String(ticket));
             const isClusterPeer = Boolean((hiddenAds && entryAd && hiddenAds.has(entryAd)) || ((!isolateExists || keepEditClusterLead) && ui._tvClusterHiddenPeers && ui._tvClusterHiddenPeers.has(String(ticket))));
+            const isActDraggingThis = Boolean(ui._posDragSession && ui._posDragSession.activated && String(ui._posDragSession.pos?.ticket) === String(ticket));
             const isSameOrdRoleHidden = (ad, adRole) => {
                 if (!ad) return false;
+                if (isActDraggingThis && ui._posDragSession.activeTargetType === adRole) return false;
                 if (isEditingThis && editLineObj && ad === editLineObj) return false;
                 if (hiddenAds && hiddenAds.has(ad)) return true;
                 if (isolateExists && !hiddenByHover && ad._tvClusterHiddenPeer && rawHiddenAds && rawHiddenAds.has(ad)) {
@@ -9988,7 +9990,8 @@
             const dynGlowMode = data.dynSlLine ? ((dynClusterL && aggClusterGlow(dynClusterL, 'dyn')) || _resolveTargetGlowMode(ui, posLike, data, 'dyn')) : null;
             const glowSig = `${tpGlowMode || ''}:${slGlowMode || ''}:${dynGlowMode || ''}`;
             const netExitSig = (data.ord && data.ord.reduceOnly && data.ord.netExitRole) ? String(data.ord.netExitRole) : '';
-            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${netExitSig}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}`;
+            const linePresSig = `${data.tpLine ? 1 : 0}${data.slLine ? 1 : 0}${data.dynSlLine ? 1 : 0}`;
+            const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${netExitSig}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}:${linePresSig}`;
 
             if (data._groupVisKey !== visKey) {
                 data._groupVisKey = visKey;
@@ -10537,7 +10540,20 @@
     }
 
     function formatClusterDragPreview(ui, session, targetType, rounded) {
-        if (!ui || !session || !session.clusterBundle) return null;
+        if (!ui || !session) return null;
+        const sym = session.pos?.symbol || ui.currentSymbol;
+        if ((targetType === 'tp' || targetType === 'sl') && window.TradingEngine?.isHybridMode?.(sym) && typeof window.TradingEngine.getExitPoolSummary === 'function') {
+            const sum = window.TradingEngine.getExitPoolSummary(sym, session.pos?.account_id);
+            const freeLots = Number(sum?.[targetType]?.remainingFreeLots || 0);
+            if (!(freeLots > 1e-6)) {
+                return `All ${targetType.toUpperCase()} set · Drop to Split`;
+            }
+            const refPos = session.pos ? { ...session.pos, lots: freeLots } : null;
+            const tot = (refPos && typeof ui._estimatePositionPnlAtPrice === 'function') ? Number(ui._estimatePositionPnlAtPrice(refPos, rounded) || 0) : 0;
+            const pnlStr = typeof ui._fmtPnl === 'function' ? ui._fmtPnl(tot, true) : `${tot >= 0 ? '+' : '-'}${Math.abs(tot).toFixed(2)}`;
+            return `POOL ${targetType.toUpperCase()} · ${freeLots} (${pnlStr})`;
+        }
+        if (!session.clusterBundle) return null;
         const b = session.clusterBundle;
         if (b.isMixed) {
             const entryAvg = Number(session.clusterAvgPrice || session.pos.open_price || 0);
