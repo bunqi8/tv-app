@@ -526,6 +526,14 @@
         }
         const np = line.getPrice();
         if (!(np > 0)) return;
+        data._isEntryDragging = true;
+        if (!(data._dragStartPrice > 0) && Number(curOrd.price || 0) > 0) {
+            data._dragStartPrice = Number(curOrd.price);
+        }
+        ui._isDraggingTargetLine = true;
+        ui._draggingTargetTicket = curOrd.ticket;
+        ui._activeEntryDragRef = { data, ord: curOrd, line };
+
         const dec = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         const p = ui._roundTargetPrice(np, curOrd.symbol || ui.currentSymbol) || Number(np.toFixed(dec));
         data.lastPrice = p;
@@ -536,26 +544,55 @@
             ? bundle.members.map(m => (m.data && m.data.ord) || m.ord || m.pos).filter(Boolean)
             : [curOrd];
         const hps = window.TVHoverPriceScale;
-        const crossesMkt = Boolean(hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, Number(curOrd.price || 0)));
-        if (bundle && bundle.count > 1) {
-            const nextTxt = crossesMkt ? `⚡ EXEC MKT? ×${bundle.count}` : `×${bundle.count} ${String(curOrd.orderType || 'LIMIT').toUpperCase()}`;
+        const baseOrdPx = Number(data._dragStartPrice || curOrd.price || 0);
+        const crossesMkt = Boolean(hps && typeof hps.isPendingCrossingMarket === 'function' && hps.isPendingCrossingMarket(ui, membersToMove, p, baseOrdPx));
+        if (crossesMkt) {
+            const nextTxt = (bundle && bundle.count > 1)
+                ? `⚡ EXEC MKT? ×${bundle.count}`
+                : `⚡ EXEC MKT? ${p.toFixed(dec)}`;
+            if (data._dragCrossesMkt !== true) {
+                data._dragCrossesMkt = true;
+                data.lastDirDraft = null;
+                data.lastType = null;
+                try {
+                    line.setLineStyle?.(0);
+                    ui._styleOrderTargetLine?.(line, '#d97706', 1);
+                } catch (_) {}
+            }
             if (data.lastText !== nextTxt) {
                 data.lastText = nextTxt;
                 try { line.setText(nextTxt); } catch (_) {}
             }
-        } else if (crossesMkt) {
-            const nextTxt = `⚡ EXEC MKT? ${p.toFixed(dec)}`;
-            if (data.lastText !== nextTxt) {
-                data.lastText = nextTxt;
-                try { line.setText(nextTxt); } catch (_) {}
-            }
+        } else if (data._dragCrossesMkt === true || (data.lastText && String(data.lastText).includes('EXEC MKT?'))) {
+            data._dragCrossesMkt = false;
+            data.lastText = null;
+            data.lastDirDraft = null;
+            const isBuyO = String(curOrd.type || 'BUY').toUpperCase().includes('BUY');
+            const rawKind = curOrd.mt5_type || (curOrd.orderType ? `${isBuyO ? 'BUY' : 'SELL'}_${String(curOrd.orderType).toUpperCase()}` : 'LIMIT');
+            const minKind = String(rawKind).replace(/_/g, ' ').replace(/^(BUY|SELL)\s+/i, '').trim() || 'LIMIT';
+            const restTxt = (bundle && bundle.count > 1) ? `×${bundle.count} ${minKind}` : minKind;
+            data.lastType = restTxt;
+            try {
+                line.setLineStyle?.(2);
+                ui._styleOrderTargetLine?.(line, isBuyO ? '#2962ff' : '#f23645', 1);
+                line.setText(restTxt);
+            } catch (_) {}
         }
         const activePend = ui._pendingTargetConfirm;
-        if (activePend && activePend.actionType === 'edit_pending_order' && String(activePend.ticket) === String(curOrd.ticket)) {
-            activePend.nextPrice = p;
-            const pxIn = document.getElementById('tv-pend-inline-price');
-            if (pxIn && document.activeElement !== pxIn) pxIn.value = p.toFixed(dec);
-            ui._syncRRGuidesForPending(activePend);
+        if (activePend && String(activePend.ticket) === String(curOrd.ticket) && activePend.status === 'idle') {
+            if (activePend.actionType === 'edit_pending_order') {
+                activePend.nextPrice = p;
+                const pxIn = document.getElementById('tv-pend-inline-price');
+                if (pxIn && document.activeElement !== pxIn) pxIn.value = p.toFixed(dec);
+                const pxLbl = document.getElementById('tv-pend-inline-px-lbl');
+                if (pxLbl) {
+                    pxLbl.textContent = crossesMkt ? 'MKT!' : 'Px';
+                    pxLbl.style.color = crossesMkt ? '#d97706' : '#2962ff';
+                }
+                ui._syncRRGuidesForPending(activePend);
+            } else if (activePend.actionType === 'pending_market_exec' || activePend.actionType === 'pending_batch_move') {
+                hps?.updateLivePendingConfirmBar?.(ui, activePend, p, crossesMkt);
+            }
         }
     }
 
@@ -566,12 +603,41 @@
             syncDraftEntryLine(ui, data, line, fallbackOrd, true);
             return;
         }
-        const prevOrdPx = explicitPrevPrice > 0 ? Number(explicitPrevPrice) : Number(curOrd.price || fallbackPrice || 0);
         const newPrice = explicitNewPrice > 0 ? explicitNewPrice : line.getPrice();
+        data._isEntryDragging = false;
+        data._dragCrossesMkt = false;
+        if (ui._isDraggingTargetLine && String(ui._draggingTargetTicket) === String(curOrd.ticket)) {
+            ui._isDraggingTargetLine = false;
+            ui._draggingTargetTicket = null;
+        }
+        if (ui._activeEntryDragRef && ui._activeEntryDragRef.data === data) {
+            ui._activeEntryDragRef = null;
+        }
+        const prevOrdPx = explicitPrevPrice > 0 ? Number(explicitPrevPrice) : Number(data._dragStartPrice || curOrd.price || fallbackPrice || 0);
         if (newPrice && newPrice > 0) {
             const sym = curOrd.symbol || ui.currentSymbol;
             const dec = ui._getSymbolDecimals(sym);
             const p = ui._roundTargetPrice(newPrice, sym) || Number(newPrice.toFixed(dec));
+            const tickTol = Math.pow(10, -(dec + 1));
+            const activePendNow = ui._pendingTargetConfirm;
+            const isSamePendCross = Boolean(activePendNow && activePendNow.actionType === 'pending_market_exec' && String(activePendNow.ticket) === String(curOrd.ticket) && activePendNow.status === 'idle');
+            const isSameBatchMove = Boolean(activePendNow && activePendNow.actionType === 'pending_batch_move' && String(activePendNow.ticket) === String(curOrd.ticket) && activePendNow.status === 'idle');
+
+            if (prevOrdPx > 0 && Math.abs(p - prevOrdPx) <= tickTol) {
+                data._dragStartPrice = 0;
+                data.lastPrice = prevOrdPx;
+                data.lastDirDraft = null;
+                data.lastType = null;
+                data.lastText = null;
+                if ((isSamePendCross || isSameBatchMove) && typeof ui._dismissTargetConfirmBar === 'function') {
+                    ui._dismissTargetConfirmBar({ revert: true });
+                } else {
+                    try { line.setPrice(prevOrdPx); } catch (_) {}
+                    ui.syncNativeChartLines();
+                }
+                return;
+            }
+
             const bundle = typeof ui._getActiveClusterBundle === 'function'
                 ? ui._getActiveClusterBundle(curOrd.ticket, 'pos')
                 : null;
@@ -607,7 +673,16 @@
                 return;
             }
 
+            if ((isSamePendCross || isSameBatchMove) && typeof ui._dismissTargetConfirmBar === 'function') {
+                ui._dismissTargetConfirmBar({ revert: false });
+            }
+            data._dragStartPrice = 0;
+            data.lastDirDraft = null;
+            data.lastType = null;
+            data.lastText = null;
+
             if (membersToMove.length > 1 && hps && typeof hps.batchMovePendingOrders === 'function') {
+                data.lastPrice = p;
                 const batchRes = await hps.batchMovePendingOrders(ui, membersToMove, p);
                 if (batchRes.okCount === 0 && batchRes.failMsg) {
                     if (window.FyersAPI && window.FyersAPI.showToast) {
@@ -619,16 +694,20 @@
                     data.lastPrice = p;
                     if (data.ord) data.ord = { ...curOrd, price: p };
                     if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending ×${batchRes.okCount} @ ${p.toFixed(dec)}`);
-                    ui.syncNativeChartLines();
                 }
+                ui.syncNativeChartLines();
             } else if (window.TradingEngine) {
+                data.lastPrice = p;
+                if (data.ord) data.ord = { ...curOrd, price: p };
                 const res = await window.TradingEngine.modifyOrder({ ticket: curOrd.ticket, price: p, accountId: curOrd.account_id });
                 if (res && res.success === false) {
                     if (window.FyersAPI && window.FyersAPI.showToast) {
                         window.FyersAPI.showToast(`Modify order #${curOrd.ticket} failed: ${res.error || 'Rejected'}`, 'error');
                     }
                     data.lastPrice = prevOrdPx;
+                    if (data.ord) data.ord = { ...curOrd, price: prevOrdPx };
                     try { line.setPrice(prevOrdPx); } catch (_) {}
+                    ui.syncNativeChartLines();
                 } else {
                     data.lastPrice = p;
                     if (data.ord) data.ord = { ...curOrd, price: p };

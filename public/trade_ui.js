@@ -1873,6 +1873,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (this._posDragSession) {
                         this._onPosLineDragEnd(null, iframeDoc);
                     }
+                    if (this._activeEntryDragRef && this._activeEntryDragRef.data) {
+                        this._activeEntryDragRef.data._isEntryDragging = false;
+                        this._isDraggingTargetLine = false;
+                        this._draggingTargetTicket = null;
+                        this._activeEntryDragRef = null;
+                    }
                 };
                 window.addEventListener('blur', cancelStaleDrag);
                 if (iframeDoc.defaultView) {
@@ -6190,6 +6196,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             `;
             el.style.display = 'inline-flex';
             el.innerHTML = bodyHtml;
+            window.TVHoverPriceScale?.enhanceHoverProjection?.(this, el, hoverTarget);
 
             if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.positionHoverProjectionInCard === 'function') {
                 window.TVHoverPriceScale.positionHoverProjectionInCard(this, el, hoverTarget, lineObj, accentColor);
@@ -12507,7 +12514,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const baseTxt = String(rawKind).replace(/_/g, ' ');
             const isEditingPendPx = Boolean(
                 this._pendingTargetConfirm &&
-                this._pendingTargetConfirm.actionType === 'edit_pending_order' &&
+                (this._pendingTargetConfirm.actionType === 'edit_pending_order'
+                    || this._pendingTargetConfirm.actionType === 'pending_market_exec'
+                    || this._pendingTargetConfirm.actionType === 'pending_batch_move') &&
                 String(this._pendingTargetConfirm.ticket) === String(ord.ticket)
             );
             const ordLike = this._asPositionLikeForOrd(ord);
@@ -12615,6 +12624,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._patchLineOrderIdCanvasRenderer(line, ord.ticket, null, 'main');
             }
 
+            if (data._isEntryDragging) return;
             if (draftKind) {
                 const isDarkTheme = Boolean(this.getTheme && this.getTheme().isDark);
                 const styleKey = `${isBuy ? 'B' : 'S'}:${draftKind.isMarketNow ? 'MKT' : (draftKind.isLastClose ? 'LC' : 'PEND')}:${isDarkTheme ? 'D' : 'L'}`;
@@ -12624,13 +12634,15 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
                 updateDraftExecIndicator(draftKind);
             } else {
+                const isPendCrossStyle = Boolean(isEditingPendPx && this._pendingTargetConfirm && (this._pendingTargetConfirm.actionType === 'pending_market_exec' || (this._pendingTargetConfirm.actionType === 'pending_batch_move' && this._pendingTargetConfirm.isMarketCross)));
                 const isDarkLive = Boolean(this.getTheme && this.getTheme().isDark);
-                const ordColorKey = `${isBuy ? 'B' : 'S'}:${isDarkLive ? 'D' : 'L'}`;
+                const ordColorKey = `${isBuy ? 'B' : 'S'}:${isDarkLive ? 'D' : 'L'}:${isPendCrossStyle ? 'XM' : 'N'}`;
                 if (data.lastDirDraft !== ordColorKey) {
                     data.lastDirDraft = ordColorKey;
                     try {
                         line.setDirection(isBuy ? 'buy' : 'sell');
-                        this._styleOrderTargetLine(line, isBuy ? '#2962ff' : '#f23645', 1);
+                        line.setLineStyle(isPendCrossStyle ? 0 : 2);
+                        this._styleOrderTargetLine(line, isPendCrossStyle ? '#d97706' : (isBuy ? '#2962ff' : '#f23645'), 1);
                     } catch (_) {}
                 }
             }
@@ -12660,9 +12672,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastLots = ordQtyText;
                 line.setQuantity(ordQtyText);
             }
-            if (data.lastType !== ordText) {
-                data.lastType = ordText;
-                line.setText(ordText);
+            const effOrdText = (isEditingPendPx && this._pendingTargetConfirm && this._pendingTargetConfirm.actionType === 'pending_market_exec' && Number(this._pendingTargetConfirm.nextPrice) > 0)
+                ? `⚡ EXEC MKT? ${Number(this._pendingTargetConfirm.nextPrice).toFixed(dec)}`
+                : ordText;
+            if (data.lastType !== effOrdText) {
+                data.lastType = effOrdText;
+                line.setText(effOrdText);
             }
         }
 
