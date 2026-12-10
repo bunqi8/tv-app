@@ -714,7 +714,8 @@
                 replayTicketMap: {},
                 replayCursorSec: null,
                 replaySymbol: '',
-                replayResolution: ''
+                replayResolution: '',
+                liveLastEvalBySym: {}
             };
         }
         const h = this._hotCache[key];
@@ -723,6 +724,7 @@
         if (!h.replayActionLog) h.replayActionLog = {};
         if (!h.replayActionQueue) h.replayActionQueue = {};
         if (!h.replayTicketMap) h.replayTicketMap = {};
+        if (!h.liveLastEvalBySym) h.liveLastEvalBySym = {};
         return h;
     };
 
@@ -1772,14 +1774,15 @@
                 const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
                     const tpReason = (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit';
+                    const execTpPx = (opts.isGapOpen || opts.isTick) ? curPx : effTp;
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         nextPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effTp, reason: tpReason });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason });
                     } else {
-                        const tpPnl = this._computePositionPnL(pos, effTp, spec);
+                        const tpPnl = this._computePositionPnL(pos, execTpPx, spec);
                         pos.profit = tpPnl.profit;
                         pos.pips = tpPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effTp, tpReason, ts, iso);
+                        this._finalizeClose(acc.id, sc, hot, pos, execTpPx, tpReason, ts, iso);
                     }
                     dirty = true;
                     closes++;
@@ -1790,14 +1793,16 @@
                 const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
                     const slReason = (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss';
+                    // On opening gap or real tick gap through SL, close at actual market gap price (slippage); intrabar OHLC closes at SL level.
+                    const execSlPx = (opts.isGapOpen || opts.isTick) ? curPx : effSl;
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         nextPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effSl, reason: slReason });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason });
                     } else {
-                        const slPnl = this._computePositionPnL(pos, effSl, spec);
+                        const slPnl = this._computePositionPnL(pos, execSlPx, spec);
                         pos.profit = slPnl.profit;
                         pos.pips = slPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effSl, slReason, ts, iso);
+                        this._finalizeClose(acc.id, sc, hot, pos, execSlPx, slReason, ts, iso);
                     }
                     dirty = true;
                     closes++;
@@ -1828,10 +1833,11 @@
             }
             let trig = false;
             let fillPx = ord.price;
-            if (ord.type === 'BUY_LIMIT' && adjAsk <= ord.price) { trig = true; fillPx = adjAsk; }
-            else if (ord.type === 'SELL_LIMIT' && adjBid >= ord.price) { trig = true; fillPx = adjBid; }
-            else if (ord.type === 'BUY_STOP' && adjAsk >= ord.price) { trig = true; fillPx = adjAsk; }
-            else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = adjBid; }
+            const useMktGapFill = !opts.isHistoricalIntrabar || opts.isGapOpen || opts.isTick;
+            if (ord.type === 'BUY_LIMIT' && adjAsk <= ord.price) { trig = true; fillPx = useMktGapFill ? adjAsk : Number(ord.price); }
+            else if (ord.type === 'SELL_LIMIT' && adjBid >= ord.price) { trig = true; fillPx = useMktGapFill ? adjBid : Number(ord.price); }
+            else if (ord.type === 'BUY_STOP' && adjAsk >= ord.price) { trig = true; fillPx = useMktGapFill ? adjAsk : Number(ord.price); }
+            else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = useMktGapFill ? adjBid : Number(ord.price); }
             if (trig) {
                 this._executeFillOnScope(acc.id, sc, hot, {
                     ticket: ord.ticket,
@@ -1911,14 +1917,26 @@
             const qRes = this._processQueuedActionsForBar(acc, scope, hot, cSym, barMs, Number(bar.open ?? bar.close ?? 0), spec);
             qApplied = Number(qRes?.executed || 0);
         }
-        const isUp = Number(bar.close) >= Number(bar.open);
-        const pts = isUp ? [bar.open, bar.low, bar.high, bar.close] : [bar.open, bar.high, bar.low, bar.close];
+        const oNum = Number(bar.open ?? bar.close ?? 0);
+        const hNum = Number(bar.high ?? bar.close ?? oNum);
+        const lNum = Number(bar.low ?? bar.close ?? oNum);
+        const cNum = Number(bar.close ?? oNum);
+        const isFlatTick = Math.abs(oNum - hNum) < 1e-12 && Math.abs(hNum - lNum) < 1e-12 && Math.abs(lNum - cNum) < 1e-12;
+        const isUp = cNum >= oNum;
+        const pts = isFlatTick
+            ? [{ px: cNum, isGapOpen: true, isTick: true, isHistoricalIntrabar: false }]
+            : [
+                { px: oNum, isGapOpen: true, isTick: false, isHistoricalIntrabar: false },
+                { px: isUp ? lNum : hNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true },
+                { px: isUp ? hNum : lNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true },
+                { px: cNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true }
+            ];
         let totalFills = qApplied;
         let totalCloses = 0;
         let anyDirty = qApplied > 0;
         let anyPnlDirty = false;
-        for (const px of pts) {
-            const p = Number(px);
+        for (const step of pts) {
+            const p = Number(step.px);
             if (!Number.isFinite(p) || p <= 0) continue;
             let adjBid = p;
             let adjAsk = p;
@@ -1927,11 +1945,20 @@
                 adjBid = p - half;
                 adjAsk = p + half;
             }
-            const r = this._evaluateScopeTick(acc, scope, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: opts.updateCursor !== false });
+            const r = this._evaluateScopeTick(acc, scope, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, {
+                updateCursor: opts.updateCursor !== false,
+                isGapOpen: step.isGapOpen,
+                isTick: step.isTick,
+                isHistoricalIntrabar: step.isHistoricalIntrabar
+            });
             if (r.dirty) anyDirty = true;
             if (r.pnlDirty) anyPnlDirty = true;
             totalFills += r.fills;
             totalCloses += r.closes;
+        }
+        if (opts.updateLiveWatermark) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            hot.liveLastEvalBySym[cSym] = Math.max(Number(hot.liveLastEvalBySym[cSym] || 0), barMs);
         }
         if (!opts.deferPersist && (anyDirty || anyPnlDirty)) {
             this._persistHot(hot.scopeKey, 'replay_catchup');
@@ -1979,6 +2006,309 @@
         return { executed };
     };
 
+    engine.isIndianMarket = function (symbol) {
+        const raw = String(symbol || '').trim();
+        if (!raw) return false;
+        try {
+            if (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') {
+                return window.TradingEngine.getMarketType(raw) === 'indian';
+            }
+        } catch (_) {}
+        const up = raw.toUpperCase();
+        return up.startsWith('NSE:') || up.startsWith('BSE:') || up.startsWith('MCX:') || up.startsWith('NFO:') || up.startsWith('BFO:') || up.startsWith('CDS:') || up.includes('NIFTY') || up.includes('SENSEX');
+    };
+
+    engine.getSmallestTimeframePlan = function (symbol) {
+        const indian = this.isIndianMarket(symbol);
+        return indian
+            ? { broker: 'fyers', primary: '5S', fallback: '1', candidates: ['5S', '1'] }
+            : { broker: 'mt5', primary: '1T', fallback: '1', candidates: ['1T', '1'] };
+    };
+
+    engine._buildHistSymInfo = function (symbol) {
+        const rawSym = String(symbol || '').trim();
+        const clean = cleanSym(rawSym);
+        const indian = this.isIndianMarket(rawSym);
+        const prefix = rawSym.includes(':') ? rawSym.split(':')[0].toUpperCase() : '';
+        const exch = (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS')
+            ? prefix
+            : (indian ? 'NSE' : prefix);
+        try {
+            const subs = window.TVBarReplay?.subscribers;
+            if (subs && typeof subs.values === 'function') {
+                for (const s of subs.values()) {
+                    if (s?.symbolInfo && cleanSym(s.symbolInfo.name) === clean) return s.symbolInfo;
+                }
+            }
+        } catch (_) {}
+        return { name: rawSym || clean, ticker: rawSym || clean, exchange: exch || '' };
+    };
+
+    engine._fetchHistRangeSingleRes = async function (symbol, tf, fromSec, toSec, opts = {}) {
+        const clean = cleanSym(symbol);
+        const indian = this.isIndianMarket(symbol);
+        const accId = opts.accountId || null;
+        const fromMs = Math.floor(Number(fromSec || 0) * 1000);
+        const toMs = Math.floor(Number(toSec || 0) * 1000);
+        const filterBars = (arr) => {
+            if (!Array.isArray(arr) || !arr.length) return [];
+            const out = [];
+            for (const b of arr) {
+                if (!b) continue;
+                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                if (!Number.isFinite(bt) || bt < fromMs || bt > toMs) continue;
+                out.push({ ...b, time: bt });
+            }
+            out.sort((a, b) => a.time - b.time);
+            return out;
+        };
+
+        // 1. MT5 Direct Bridge (supports '1T' real ticks + '1' 1m + '5'...)
+        if (!indian && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+            const mt5Acc = window.MT5API.getActiveAccount?.() || (Array.isArray(window.MT5API.accounts) ? window.MT5API.accounts[0] : null);
+            const mt5Online = Boolean(mt5Acc && (mt5Acc.connected || mt5Acc.is_connected || window.MT5API.isConnected));
+            if (mt5Online) {
+                try {
+                    const maxSpanForTicks = String(tf).toUpperCase() === '1T' ? 86400 * 3 : (toSec - fromSec + 60);
+                    if ((toSec - fromSec) <= maxSpanForTicks || String(tf).toUpperCase() !== '1T') {
+                        const bars = await Promise.race([
+                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, String(tf).toUpperCase() === '1T' ? 20000 : 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
+                            new Promise(r => setTimeout(() => r([]), String(tf).toUpperCase() === '1T' ? 5000 : 4500))
+                        ]);
+                        const f = filterBars(bars);
+                        if (f.length > 0) return f;
+                    }
+                } catch (_) {}
+            }
+        }
+
+        // 2. MT5 Parquet (1m / 5m / 1h — Parquet does not archive 1T/5S)
+        if (!indian && !String(tf).toUpperCase().endsWith('T') && !String(tf).toUpperCase().endsWith('S')
+            && window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
+            try {
+                const mt5Acc = window.MT5API?.getActiveAccount?.();
+                const srv = (mt5Acc && mt5Acc.server) ? mt5Acc.server : 'MT5';
+                const pq = await window.MT5ParquetIndex.queryBars(srv, clean, tf, Math.max(0, fromSec - 60), toSec, 12000, false);
+                const f = filterBars(pq && pq.bars);
+                if (f.length > 0) return f;
+            } catch (_) {}
+        }
+
+        // 3. Fyers / Datafeed fallback ('5S' or '1' on Indian, or '1T'/'1' via Datafeed mocks)
+        if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+            const symInfo = this._buildHistSymInfo(symbol);
+            try {
+                if (opts.bypassReplay !== false) window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
+                const fetched = await Promise.race([
+                    new Promise((resolve) => {
+                        try {
+                            const p = window.Datafeed.getBars(
+                                symInfo,
+                                String(tf),
+                                { from: fromSec, to: toSec, countBack: 5000, firstDataRequest: false, _tvReplayBypass: opts.bypassReplay !== false },
+                                (bars) => resolve(bars || []),
+                                () => resolve([])
+                            );
+                            if (p && typeof p.catch === 'function') p.catch(() => resolve([]));
+                        } catch (_) {
+                            resolve([]);
+                        }
+                    }),
+                    new Promise(r => setTimeout(() => r([]), opts.timeoutMs || 4500))
+                ]);
+                const f = filterBars(fetched);
+                if (f.length > 0) return f;
+            } catch (_) {} finally {
+                if (opts.bypassReplay !== false) window._tvReplayBypassDepth = Math.max(0, (window._tvReplayBypassDepth || 1) - 1);
+            }
+        }
+        return [];
+    };
+
+    engine.fetchSmallestHistoricalBars = async function (symbol, fromSec, toSec, opts = {}) {
+        const fSec = Math.floor(Number(fromSec || 0));
+        const tSec = Math.floor(Number(toSec || 0));
+        if (!(tSec > fSec)) return { bars: [], sourceRes: '', plan: this.getSmallestTimeframePlan(symbol) };
+        const plan = this.getSmallestTimeframePlan(symbol);
+        const candidates = [...plan.candidates];
+        if (opts.fallbackRes && !candidates.includes(String(opts.fallbackRes))) {
+            candidates.push(String(opts.fallbackRes));
+        }
+
+        const cSym = cleanSym(symbol);
+        if (opts.barsBySym && (Array.isArray(opts.barsBySym[cSym]) || Array.isArray(opts.barsBySym[symbol]))) {
+            const injected = (opts.barsBySym[symbol] || opts.barsBySym[cSym]).filter((b) => {
+                if (!b) return false;
+                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                return bt > fSec * 1000 && bt <= tSec * 1000;
+            }).map(b => ({ ...b, time: Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000 }))
+              .sort((a, b) => a.time - b.time);
+            return { bars: injected, sourceRes: opts.injectedRes || plan.primary, plan };
+        }
+
+        // Try smallest primary resolution first (MT5: '1T', Fyers: '5S')
+        let primaryBars = [];
+        const spanSec = tSec - fSec;
+        const canTryPrimary = plan.primary === '5S' ? (spanSec <= 86400 * 30) : (spanSec <= 86400 * 5);
+        if (canTryPrimary) {
+            primaryBars = await this._fetchHistRangeSingleRes(symbol, plan.primary, fSec, tSec, opts);
+        }
+
+        if (primaryBars.length > 0) {
+            // If fine ticks/5S start partway into the gap (e.g. terminal retained only recent ticks), backfill earlier head with 1m ('1')!
+            const firstPrimarySec = Math.floor(Number(primaryBars[0].time) / 1000);
+            if (firstPrimarySec - fSec > 180) {
+                const headBars = await this._fetchHistRangeSingleRes(symbol, plan.fallback, fSec, firstPrimarySec - 1, opts);
+                if (headBars.length > 0) {
+                    const combined = [...headBars.filter(b => b.time < primaryBars[0].time), ...primaryBars];
+                    return { bars: combined, sourceRes: `${plan.fallback}+${plan.primary}`, plan };
+                }
+            }
+            return { bars: primaryBars, sourceRes: plan.primary, plan };
+        }
+
+        // Fallback to 1m ('1') all the time when ticks/'5S' are unavailable (or coarse chart TF if even '1' is absent on ancient ranges)
+        for (let i = 1; i < candidates.length; i++) {
+            const fbTf = candidates[i];
+            const fbBars = await this._fetchHistRangeSingleRes(symbol, fbTf, fSec, tSec, opts);
+            if (fbBars.length > 0) {
+                return { bars: fbBars, sourceRes: fbTf, plan };
+            }
+        }
+        return { bars: [], sourceRes: '', plan };
+    };
+
+    engine.scheduleOfflineCatchUp = function (delayMs = 200) {
+        if (this._offlineCatchUpTimer) clearTimeout(this._offlineCatchUpTimer);
+        this._offlineCatchUpTimer = setTimeout(() => {
+            this._offlineCatchUpTimer = null;
+            this.catchUpOfflineSessions().catch(() => {});
+        }, Math.max(0, Number(delayMs || 0)));
+    };
+
+    engine.catchUpOfflineSessions = async function (opts = {}) {
+        if (this._offlineCatchUpPromise) return this._offlineCatchUpPromise;
+        if (!opts.ignoreActiveReplay && window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) {
+            return { skipped: 'replay_active', totalFills: 0, totalCloses: 0 };
+        }
+        const run = async () => {
+            const nowMs = Number(opts.nowMs || Date.now());
+            const minGapMs = Number(opts.minGapMs ?? 60000);
+            const fallbackRes = opts.fallbackRes || (window.tvWidget?.activeChart?.()?.resolution?.() || '60');
+            if (!this._catchingUpScopeSymKeys) this._catchingUpScopeSymKeys = new Set();
+            if (!this._offlineCatchUpDoneKeys) this._offlineCatchUpDoneKeys = new Set();
+
+            const accList = Array.isArray(this._meta?.accounts) ? this._meta.accounts : [];
+            const tasks = [];
+            for (const acc of accList) {
+                if (!acc) continue;
+                const scopes = acc.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+                for (const sc of scopes) {
+                    const key = `${acc.id}::${sc}`;
+                    if (!this._hydratedScopes.has(key) && !opts.skipHydrate) {
+                        try { await this.hydrateScope(acc.id, sc); } catch (_) {}
+                    }
+                    const hot = this._ensureScopeHot(acc.id, sc);
+                    const hasReplayCursor = Number(hot.replayCursorSec || 0) > 0;
+                    if (sc === 'replay' && hasReplayCursor) continue;
+                    if (acc.replayPermission === 'replay_dedicated' && hasReplayCursor) continue;
+
+                    const symMap = new Map();
+                    for (const p of (hot.positions || [])) {
+                        if (!p || !p.symbol) continue;
+                        const cSym = cleanSym(p.symbol);
+                        if (!cSym) continue;
+                        const prev = symMap.get(cSym);
+                        const refTs = Number(p.open_ts || (p.open_time ? Date.parse(p.open_time) : 0) || nowMs);
+                        if (!prev) symMap.set(cSym, { rawSym: p.rawSymbol || p.symbol, earliestItemTs: refTs });
+                        else prev.earliestItemTs = Math.min(prev.earliestItemTs, refTs);
+                    }
+                    for (const o of (hot.orders || [])) {
+                        if (!o || !o.symbol) continue;
+                        const cSym = cleanSym(o.symbol);
+                        if (!cSym) continue;
+                        const prev = symMap.get(cSym);
+                        const refTs = Number(o.ts || o.update_ts || (o.time ? Date.parse(o.time) : 0) || nowMs);
+                        if (!prev) symMap.set(cSym, { rawSym: o.rawSymbol || o.symbol, earliestItemTs: refTs });
+                        else prev.earliestItemTs = Math.min(prev.earliestItemTs, refTs);
+                    }
+
+                    for (const [cSym, info] of symMap.entries()) {
+                        const lockKey = `${key}::${cSym}`;
+                        if (this._offlineCatchUpDoneKeys.has(lockKey) && !opts.force) continue;
+                        if (this.hasPendingTabReplayRestore?.(cSym)) continue;
+                        if (this._isReplayOwnedByOtherLiveTab?.(acc.id, cSym)) continue;
+                        const lastWm = Number((hot.liveLastEvalBySym && hot.liveLastEvalBySym[cSym]) || 0);
+                        const fromMs = lastWm > 0 ? lastWm : info.earliestItemTs;
+                        if (!(fromMs > 0) || (nowMs - fromMs) < minGapMs) {
+                            this._offlineCatchUpDoneKeys.add(lockKey);
+                            continue;
+                        }
+                        tasks.push({ accId: acc.id, sc, scopeKey: key, lockKey, cSym, rawSym: info.rawSym, fromMs });
+                    }
+                }
+            }
+
+            if (!tasks.length) return { caughtUp: 0, totalFills: 0, totalCloses: 0, resUsed: [] };
+
+            let totalFills = 0;
+            let totalCloses = 0;
+            const resUsed = new Set();
+            const dirtyScopes = new Set();
+
+            for (const t of tasks) {
+                this._catchingUpScopeSymKeys.add(t.lockKey);
+                try {
+                    const res = await this.fetchSmallestHistoricalBars(
+                        t.rawSym,
+                        Math.floor(t.fromMs / 1000),
+                        Math.floor(nowMs / 1000),
+                        { accountId: t.accId, fallbackRes, barsBySym: opts.barsBySym, injectedRes: opts.injectedRes }
+                    );
+                    if (res && res.sourceRes) resUsed.add(res.sourceRes);
+                    const bars = (res && Array.isArray(res.bars)) ? res.bars : [];
+                    let symDirty = false;
+                    for (const bar of bars) {
+                        if (!bar) continue;
+                        const bt = Number(bar.time) > 1e12 ? Number(bar.time) : Number(bar.time) * 1000;
+                        if (bt <= t.fromMs || bt > nowMs) continue;
+                        const ev = this.evaluateBarOnScope(t.accId, t.sc, t.rawSym, { ...bar, time: bt }, {
+                            deferPersist: true,
+                            updateCursor: false,
+                            updateLiveWatermark: true
+                        });
+                        if (ev.dirty) symDirty = true;
+                        totalFills += Number(ev.fills || 0);
+                        totalCloses += Number(ev.closes || 0);
+                    }
+                    const hot = this._ensureScopeHot(t.accId, t.sc);
+                    if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+                    hot.liveLastEvalBySym[t.cSym] = Math.max(Number(hot.liveLastEvalBySym[t.cSym] || 0), nowMs);
+                    if (symDirty || bars.length > 0) dirtyScopes.add(`${t.accId}::${t.sc}`);
+                    this._offlineCatchUpDoneKeys.add(t.lockKey);
+                } finally {
+                    this._catchingUpScopeSymKeys.delete(t.lockKey);
+                }
+            }
+
+            for (const sk of dirtyScopes) {
+                const [aId, scName] = sk.split('::');
+                this.flushScopeAfterCatchUp(aId, scName, { preserveQueue: true });
+            }
+            if (totalFills > 0 || totalCloses > 0) {
+                const resTag = Array.from(resUsed).join('/') || 'hist';
+                window.FyersAPI?.showToast?.(
+                    `Offline catch-up (${resTag}): ${totalFills} filled, ${totalCloses} SL/TP settled`,
+                    'success'
+                );
+            }
+            return { caughtUp: tasks.length, totalFills, totalCloses, resUsed: Array.from(resUsed) };
+        };
+
+        this._offlineCatchUpPromise = run().finally(() => { this._offlineCatchUpPromise = null; });
+        return this._offlineCatchUpPromise;
+    };
+
     engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
         if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
         if (window.TVBarReplay && window.TVBarReplay._isCatchingUp) return;
@@ -1989,6 +2319,10 @@
 
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
+        const cSym = cleanSym(symbol);
+        const lockKey = `${hot.scopeKey}::${cSym}`;
+        if (!isReplay && this._catchingUpScopeSymKeys && this._catchingUpScopeSymKeys.has(lockKey)) return;
+
         const spec = this.getSymbolSpec(symbol, acc.id);
         let adjBid = Number(bid);
         let adjAsk = Number(ask);
@@ -1998,7 +2332,6 @@
             adjBid = mid - half;
             adjAsk = mid + half;
         }
-        const cSym = cleanSym(symbol);
         if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
         this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: Date.now() };
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
@@ -2016,9 +2349,29 @@
         const savedUnexitedPrimary = !isReplay && acc.replayPermission === 'replay_dedicated'
             && Number(hot.replayCursorSec || 0) > 0
             && (!hot.replaySymbol || cleanSym(hot.replaySymbol) === cSym);
+
+        // Hold back live tick if this live position/order has an uncaught closed-session gap >= 60s so historical catch-up runs first!
+        if (!isReplay && !savedUnexitedPrimary && !(ownedByOtherReplayTab && sc === 'replay') && hasActiveOnScope(hot)) {
+            const hasSymItem = Boolean((hot.positions || []).some(p => cleanSym(p.symbol) === cSym) || (hot.orders || []).some(o => cleanSym(o.symbol) === cSym));
+            const lastWm = Number((hot.liveLastEvalBySym && hot.liveLastEvalBySym[cSym]) || 0);
+            if (hasSymItem && lastWm > 0 && (Date.now() - lastWm) >= 60000 && (!this._offlineCatchUpDoneKeys || !this._offlineCatchUpDoneKeys.has(lockKey))) {
+                this.scheduleOfflineCatchUp(10);
+                return;
+            }
+        }
+
         const res = (savedUnexitedPrimary || ownedByOtherReplayTab && sc === 'replay')
             ? { dirty: false, pnlDirty: false, fills: 0, closes: 0 }
             : this._evaluateScopeTick(acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: isReplay });
+        if (!isReplay && !savedUnexitedPrimary && !(ownedByOtherReplayTab && sc === 'replay')) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            const prevWm = Number(hot.liveLastEvalBySym[cSym] || 0);
+            const nowWm = Date.now();
+            hot.liveLastEvalBySym[cSym] = nowWm;
+            if (!res.dirty && !res.pnlDirty && hasActiveOnScope(hot) && (nowWm - prevWm) >= 15000) {
+                this._scheduleTickPersist(hot.scopeKey);
+            }
+        }
         if (!isReplay && acc.replayPermission === 'both_isolated' && !ownedByOtherReplayTab) {
             const repHot = this._ensureScopeHot(acc.id, 'replay');
             const repSavedUnexited = Number(repHot.replayCursorSec || 0) > 0 && (!repHot.replaySymbol || cleanSym(repHot.replaySymbol) === cSym);
@@ -2950,6 +3303,13 @@
                 });
             } catch (_) {}
         };
+
+        if (!isReplay && sc !== 'replay' && !params._replayExecTs) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            hot.liveLastEvalBySym[cSym] = Math.max(Number(hot.liveLastEvalBySym[cSym] || 0), ts);
+            if (!this._offlineCatchUpDoneKeys) this._offlineCatchUpDoneKeys = new Set();
+            this._offlineCatchUpDoneKeys.add(`${hot.scopeKey}::${cSym}`);
+        }
 
         if (ordType === 'exact_limit') {
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);

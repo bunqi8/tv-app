@@ -1076,8 +1076,8 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm21', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp17', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm22', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp18', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
@@ -1090,6 +1090,9 @@ const _tvAppBootOnLoad = function() {
         ])).then(() => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
                 window.TVBottomDock.applyInitialExistingPanels();
+            }
+            if (window.PaperTrading && typeof window.PaperTrading.scheduleOfflineCatchUp === 'function') {
+                window.PaperTrading.scheduleOfflineCatchUp(300);
             }
         }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
         });

@@ -2035,6 +2035,11 @@
         }
 
         async _fetchForwardRangeDirect(symStr, tf, fromSec, toSec) {
+            const pt = window.PaperTrading;
+            if (pt && typeof pt.fetchSmallestHistoricalBars === 'function') {
+                const res = await pt.fetchSmallestHistoricalBars(symStr, fromSec, toSec, { fallbackRes: tf || this.chartRes || '60', bypassReplay: true });
+                if (res && Array.isArray(res.bars) && res.bars.length > 0) return res.bars;
+            }
             const clean = cleanSymName(symStr);
             const symUp = String(symStr || '').toUpperCase();
             const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
@@ -2466,16 +2471,18 @@
                 : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
 
             let candidateTfs;
+            const plan = window.PaperTrading?.getSmallestTimeframePlan?.(this.symbol);
             if (isAtChartTf) {
                 candidateTfs = [String(this.chartRes)];
             } else if (isIndian) {
-                // Request finest real exchange candles ('1' / '5S') so session closes & extensions come strictly from API data
-                const finePref = effSec < 60 ? ['1', '5S', '15S', String(this.chartRes)] : [effTf, '1', String(this.chartRes)];
+                // Fyers: smallest real TF is always 5S (when available) falling back to 1m ('1')
+                const finePref = effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)];
                 candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
             } else {
+                // MT5: smallest real TF is Ticks ('1T') when available, else 1m ('1')
                 const finePref = effSec < 60
-                    ? [effTf, '1S', '5S', '15S', '1', String(this.chartRes)]
-                    : [effTf, '1', String(this.chartRes)];
+                    ? [effTf, ...(plan ? plan.candidates : ['1T', '1']), '1S', '5S', '15S', String(this.chartRes)]
+                    : [effTf, ...(plan ? plan.candidates : ['1T', '1']), String(this.chartRes)];
                 candidateTfs = Array.from(new Set(finePref));
             }
 
