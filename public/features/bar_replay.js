@@ -2813,11 +2813,15 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'time_travel' ? 316 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168)));
+            const estW = kind === 'time_travel' ? 316 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 264 : (kind === 'start_point' ? 216 : 168)));
+            const isFixedCard = kind === 'speed';
+            const scrollThumb = isDark ? 'rgba(178,181,190,0.32)' : 'rgba(120,123,134,0.32)';
             menu.style.cssText = `
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
-                min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));max-height:min(410px,68vh);overflow-y:auto;
+                ${isFixedCard ? `width:${estW}px;min-width:${estW}px;max-width:calc(100vw - 16px);overflow:hidden;display:flex;flex-direction:column;` : `min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));overflow-y:auto;overflow-x:hidden;`}
+                max-height:min(410px,68vh);box-sizing:border-box;
+                scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                 background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
                 font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
@@ -2847,32 +2851,77 @@
                 const plan = this._getEffectivePlaybackPlan();
                 const spNow = this._getCurrentSpeedMeta();
                 const sliderPos = speedValToSliderPos(spNow.val);
+                const pct = Math.max(0, Math.min(100, (Number(sliderPos) / 1000) * 100)).toFixed(2);
                 const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
+                const thumbBorder = '#2962ff';
+                const thumbFill = isDark ? '#1e222d' : '#ffffff';
                 menu.innerHTML = `
                     <style>
-                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; flex-shrink:0; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover:not(.tv-rm-act) { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
                         #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
-                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12px; white-space:nowrap; }
-                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
-                        #tv-replay-popup-menu .tv-rp-slider-wrap { padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid ${border}; }
-                        #tv-replay-popup-menu #tv-rp-speed-slider { width:100%;height:4px;accent-color:#2962ff;cursor:pointer;background:${trackBg};border-radius:4px; }
-                        #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums; }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.86); }
+                        #tv-replay-popup-menu .tv-rp-slider-wrap { padding:6px 10px 8px;margin-bottom:6px;border-bottom:1px solid ${border};flex-shrink:0; }
+                        #tv-replay-popup-menu #tv-rp-speed-slider {
+                            -webkit-appearance:none;appearance:none;display:block;width:100%;height:18px;margin:0;padding:0;
+                            background:transparent;cursor:pointer;outline:none;touch-action:pan-y;box-sizing:border-box;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-webkit-slider-runnable-track {
+                            height:4px;border-radius:999px;
+                            background:linear-gradient(90deg, #2962ff var(--rp-pct, 0%), ${trackBg} var(--rp-pct, 0%));
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-webkit-slider-thumb {
+                            -webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;
+                            background:${thumbFill};border:2px solid ${thumbBorder};margin-top:-5px;
+                            box-shadow:0 1px 4px rgba(0,0,0,0.28);transition:transform 80ms ease,box-shadow 80ms ease;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider:hover::-webkit-slider-thumb {
+                            transform:scale(1.1);box-shadow:0 0 0 4px rgba(41,98,255,0.18);
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider:active::-webkit-slider-thumb,
+                        #tv-replay-popup-menu #tv-rp-speed-slider:focus-visible::-webkit-slider-thumb {
+                            transform:scale(1.15);box-shadow:0 0 0 5px rgba(41,98,255,0.24);
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-track {
+                            height:4px;border-radius:999px;background:${trackBg};
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-progress {
+                            height:4px;border-radius:999px;background:#2962ff;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-thumb {
+                            width:14px;height:14px;border-radius:50%;background:${thumbFill};
+                            border:2px solid ${thumbBorder};box-shadow:0 1px 4px rgba(0,0,0,0.28);
+                        }
+                        #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;user-select:none; }
+                        #tv-replay-popup-menu .tv-rp-spd-list {
+                            flex:1 1 auto;min-height:0;max-height:212px;overflow-y:auto;overflow-x:hidden;
+                            overscroll-behavior:contain;padding-right:2px;
+                            scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
+                        }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar,
+                        #tv-replay-popup-menu::-webkit-scrollbar { width:4px;height:4px; }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar-track,
+                        #tv-replay-popup-menu::-webkit-scrollbar-track { background:transparent; }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar-thumb,
+                        #tv-replay-popup-menu::-webkit-scrollbar-thumb { background:${scrollThumb};border-radius:4px; }
                     </style>
-                    <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                        <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</span>
-                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;">${escHtml(spNow.label)} · ${escHtml(spNow.desc)}</span>
+                    <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;min-width:0;">
+                        <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};white-space:nowrap;flex-shrink:0;">REPLAY SPEED</span>
+                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${escHtml(spNow.desc)}</span>
                     </div>
                     <div class="tv-rp-slider-wrap">
-                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" aria-label="Replay speed slider (0.1x to 5000x)">
+                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
                         <div class="tv-rp-ticks"><span>0.1x</span><span>1x</span><span>25x</span><span>500x</span><span>5000x</span></div>
                     </div>
                     <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
                         <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
                         <span class="tv-rm-sub">${this.autoTfPace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
                     </button>
-                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                    <div class="tv-rp-spd-list">
+                        ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                    </div>
                 `;
             } else if (kind === 'chart_tf') {
                 const tfOpts = this.getChartTfOptions();
@@ -2993,6 +3042,8 @@
                 const syncSliderUi = (meta) => {
                     const curEl = menu.querySelector('#tv-rp-spd-cur');
                     if (curEl) curEl.textContent = `${meta.label} · ${meta.desc}`;
+                    const pctNow = Math.max(0, Math.min(100, (Number(spdSlider.value) / 1000) * 100)).toFixed(2);
+                    spdSlider.style.setProperty('--rp-pct', `${pctNow}%`);
                     menu.querySelectorAll('.tv-rm-item[data-spd]').forEach((b) => {
                         const bi = Number(b.getAttribute('data-spd'));
                         const match = this.customSpeed == null && bi === this._speedIdx;
@@ -3453,7 +3504,7 @@
                 ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:${hiddenByFullscreen ? 'none' : 'flex'};align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
                 : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:${hiddenByFullscreen ? 'none' : 'inline-flex'};align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp4`;
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp5`;
             if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-tt-btn')) {
                 this._syncBarState();
                 return;
@@ -3499,7 +3550,7 @@
                     <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward" style="min-width:34px;padding:0 4px;">
                         ${SVG.forward}
                     </button>
-                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;"></button>
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:58px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums;"></button>
                     <button type="button" id="tv-rp-charttf" class="tv-rp-b apply-common-tooltip" data-tooltip="Chart timeframe" style="min-width:40px;font-size:12.5px;font-weight:600;"></button>
                     <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Step interval" style="min-width:34px;"></button>
                     <div class="tv-rp-div"></div>
