@@ -320,13 +320,56 @@
             }
         }
 
-        switchToSlug(slug) {
+        isTabOverride() {
+            if (typeof window !== 'undefined' && window.TV_APP_PREVIEW_SCOPE === 'tab') return true;
+            try { return Boolean((sessionStorage.getItem('tv_app_preview_branch_tab') || '').trim()); } catch (_) { return false; }
+        }
+
+        getGlobalDefaultBranchLabel() {
+            let slug = '';
+            if (typeof window !== 'undefined' && typeof window.TV_APP_PREVIEW_GLOBAL === 'string') {
+                slug = window.TV_APP_PREVIEW_GLOBAL;
+            } else {
+                try { slug = (localStorage.getItem('tv_app_preview_branch') || '').trim(); } catch (_) {}
+            }
+            if (!slug) return 'main';
+            const hit = (this.previews || []).find((p) => p && p.slug === slug);
+            return (hit && hit.branch) ? String(hit.branch) : slug.replace(/^feat-/, 'feat/');
+        }
+
+        _targetBaseForSlug(slug) {
+            const cdn = this.getActiveCdn();
+            const root = cdn === 'hf'
+                ? 'https://bunqi8-tv-app.static.hf.space/'
+                : 'https://bunqi8.github.io/tv-app/';
+            return slug ? `${root}previews/${slug}/` : root;
+        }
+
+        switchToSlug(slug, opts = {}) {
             const clean = String(slug || '').trim();
+            const tabOnly = Boolean(opts && opts.tabOnly);
             try {
+                if (tabOnly) {
+                    sessionStorage.removeItem('tv_app_ver_tab');
+                    try { localStorage.removeItem('tv_asset_manifest_snap_v1::' + this._targetBaseForSlug(clean)); } catch (_) {}
+                    sessionStorage.setItem('tv_app_preview_branch_tab', clean || '__main__');
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete('tv_preview');
+                    url.searchParams.delete('tv_scope');
+                    url.searchParams.set('tv_tab_preview', clean || 'main');
+                    window.location.href = url.toString();
+                    return;
+                }
+                try {
+                    sessionStorage.removeItem('tv_app_preview_branch_tab');
+                    sessionStorage.removeItem('tv_app_ver_tab');
+                } catch (_) {}
                 this.clearManifestSnapshots();
                 if (clean) localStorage.setItem('tv_app_preview_branch', clean);
                 else localStorage.removeItem('tv_app_preview_branch');
                 const url = new URL(window.location.href);
+                url.searchParams.delete('tv_tab_preview');
+                url.searchParams.delete('tv_scope');
                 if (clean) url.searchParams.set('tv_preview', clean);
                 else url.searchParams.delete('tv_preview');
                 window.location.href = url.toString();
@@ -335,8 +378,22 @@
             }
         }
 
-        switchToBranch(branch) {
-            this.switchToSlug(this.branchToSlug(branch));
+        clearTabOverride() {
+            try {
+                sessionStorage.removeItem('tv_app_preview_branch_tab');
+                sessionStorage.removeItem('tv_app_ver_tab');
+                const url = new URL(window.location.href);
+                url.searchParams.delete('tv_tab_preview');
+                url.searchParams.delete('tv_scope');
+                url.searchParams.delete('tv_preview');
+                window.location.href = url.toString();
+            } catch (_) {
+                window.location.reload();
+            }
+        }
+
+        switchToBranch(branch, opts = {}) {
+            this.switchToSlug(this.branchToSlug(branch), opts);
         }
 
         getMismatchState(monitor, feBranch, loaded, be) {
@@ -384,7 +441,7 @@
                 msgBox.onclick = (ev) => { ev.stopPropagation(); if (monitor && !monitor.isPopoverOpen) monitor.togglePopover(); };
             }
             const swBtn = document.getElementById('tv-commit-banner-switch-ui');
-            if (swBtn) swBtn.onclick = (ev) => { ev.stopPropagation(); this.switchToBranch(mm.beBranch); };
+            if (swBtn) swBtn.onclick = (ev) => { ev.stopPropagation(); this.switchToBranch(mm.beBranch, { tabOnly: this.isTabOverride() }); };
             const detBtn = document.getElementById('tv-commit-banner-details');
             if (detBtn) detBtn.onclick = (ev) => { ev.stopPropagation(); if (monitor && !monitor.isPopoverOpen) monitor.togglePopover(); };
             const clsBtn = document.getElementById('tv-commit-banner-close');
@@ -410,15 +467,23 @@
                 ? `<option value="${esc(curPreview)}" selected>${esc(activeBranch)}</option>`
                 : '';
 
+            const isTabOnly = this.isTabOverride();
+            const defaultLabel = isTabOnly ? this.getGlobalDefaultBranchLabel() : '';
+
             return `
                 <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Branch:</span>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <select id="tv-commit-branch-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:195px;">
+                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                    <select id="tv-commit-branch-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:170px;">
                         <option value="" ${activeBranch === 'main' ? 'selected' : ''}>main (Production)</option>
                         ${opts}
                         ${fallbackOpt}
                     </select>
-                    <button id="tv-commit-branch-apply" type="button" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
+                    <button id="tv-commit-branch-apply" type="button" title="Switch branch for all tabs in this browser profile" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
+                    <button id="tv-commit-branch-tab-apply" type="button" title="Temporarily switch only this tab (other tabs keep their chosen branch)" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-acc,#2962ff);border:1px solid rgba(41,98,255,0.45);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">This Tab</button>
+                    ${isTabOnly ? `<div style="flex-basis:100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">
+                        <span>Tab-only override · Default: <code style="font-weight:700;">${esc(defaultLabel)}</code></span>
+                        <button id="tv-commit-branch-tab-clear" type="button" style="background:none;border:none;padding:0;color:var(--p-acc,#2962ff);font-size:10px;font-weight:700;cursor:pointer;text-decoration:underline;">Use Default</button>
+                    </div>` : ''}
                 </div>
                 <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">CDN:</span>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -723,6 +788,17 @@
                     const sel = document.getElementById('tv-commit-branch-sel');
                     this.switchToSlug(sel ? sel.value : '');
                 };
+            }
+            const tabBtn = document.getElementById('tv-commit-branch-tab-apply');
+            if (tabBtn) {
+                tabBtn.onclick = () => {
+                    const sel = document.getElementById('tv-commit-branch-sel');
+                    this.switchToSlug(sel ? sel.value : '', { tabOnly: true });
+                };
+            }
+            const tabClr = document.getElementById('tv-commit-branch-tab-clear');
+            if (tabClr) {
+                tabClr.onclick = () => this.clearTabOverride();
             }
             const cdnBtn = document.getElementById('tv-commit-cdn-apply');
             if (cdnBtn) {

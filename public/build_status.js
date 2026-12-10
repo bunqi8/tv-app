@@ -209,15 +209,13 @@
                     (this.remoteCommit && (this.remoteCommit.short_sha || this.remoteCommit.sha)) ||
                     now
                 ).slice(0, 12);
-                localStorage.setItem('tv_app_ver', verTok);
-                for (let i = localStorage.length - 1; i >= 0; i--) {
-                    const k = localStorage.key(i);
-                    if (k && k.startsWith('tv_asset_manifest_snap_v1::')) localStorage.removeItem(k);
-                }
-                sessionStorage.setItem('tv_commit_last_autoreload_sha', shaStr);
-                sessionStorage.setItem('tv_commit_last_autoreload_ts', String(now));
-                if (!fromBroadcast) {
-                    const msg = { type: 'tv_reload_build', sha: shaStr, verTok, from: this._tabId, ts: now };
+const isTab=window.TV_APP_PREVIEW_SCOPE==='tab',curBase=window.TV_APP_BASE||'';
+(isTab?sessionStorage:localStorage).setItem(isTab?'tv_app_ver_tab':'tv_app_ver',verTok);
+if(isTab){if(curBase)localStorage.removeItem('tv_asset_manifest_snap_v1::'+curBase);}
+else for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.startsWith('tv_asset_manifest_snap_v1::'))localStorage.removeItem(k);}
+sessionStorage.setItem('tv_commit_last_autoreload_sha',shaStr);
+sessionStorage.setItem('tv_commit_last_autoreload_ts',String(now));
+if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,base:curBase,branch:getActiveBranchName(this),from:this._tabId,ts:now};
                     try { localStorage.setItem('tv_commit_reload_broadcast_v1', JSON.stringify(msg)); } catch (_) {}
                     try {
                         if (this._bc) this._bc.postMessage(msg);
@@ -233,7 +231,8 @@
         }
 
         _handleCrossTabReloadSignal(msg) {
-            if (!msg || msg.type !== 'tv_reload_build' || msg.from === this._tabId) return;
+            if (!msg || msg.type !== 'tv_reload_build' || msg.from === this._tabId || window.TV_APP_PREVIEW_SCOPE === 'tab') return;
+            if (msg.base && window.TV_APP_BASE && msg.base !== window.TV_APP_BASE) return;
             const ts = Number(msg.ts || 0);
             if (!Number.isFinite(ts) || ts <= this._bootTs || (Date.now() - ts) > 120000) return;
             this.refreshConfig = this._loadRefreshConfig();
@@ -563,7 +562,7 @@
                         this.liveDeployedBuild = data;
                         try {
                             const liveVer = String(data.short_sha || data.sha || '').slice(0, 12);
-                            if (liveVer) localStorage.setItem('tv_app_ver', liveVer);
+                            if (liveVer) (window.TV_APP_PREVIEW_SCOPE === 'tab' ? sessionStorage : localStorage).setItem(window.TV_APP_PREVIEW_SCOPE === 'tab' ? 'tv_app_ver_tab' : 'tv_app_ver', liveVer);
                         } catch (_) {}
                     }
                 }
@@ -953,7 +952,7 @@
             }
             if (!this._loadingBannerMod && typeof window.TVLazyLoadFeature === 'function') {
                 this._loadingBannerMod = true;
-                window.TVLazyLoadFeature('features/branch_switcher.js?v=20261207ui3', { immediate: true })
+                window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true })
                     .then(() => { this._loadingBannerMod = false; this.render(); }, () => { this._loadingBannerMod = false; });
             }
         }

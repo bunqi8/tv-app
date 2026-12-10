@@ -25,7 +25,14 @@
           if (j && j.schema === 'tv_asset_manifest_v1' && j.files) {
             manifest = j;
             localStorage.setItem('tv_asset_manifest_snap_v1::' + base, JSON.stringify(j));
-            if (j.short_sha) localStorage.setItem('tv_app_ver', String(j.short_sha).slice(0, 12));
+            if (j.short_sha) {
+              const sv = String(j.short_sha).slice(0, 12);
+              if (typeof window !== 'undefined' && window.TV_APP_PREVIEW_SCOPE === 'tab') {
+                sessionStorage.setItem('tv_app_ver_tab', sv);
+              } else {
+                localStorage.setItem('tv_app_ver', sv);
+              }
+            }
           }
         }
       } catch (_) {}
