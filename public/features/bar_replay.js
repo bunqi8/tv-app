@@ -3162,6 +3162,10 @@
             const eligible = [];
             for (const acc of all) {
                 if (!acc || !acc.id) continue;
+                if (typeof pt.isAccountEligibleForChart === 'function') {
+                    if (pt.isAccountEligibleForChart(acc.id, { symbol: sym, replayActive: true }).ok) eligible.push(acc);
+                    continue;
+                }
                 const rep = typeof pt.canTradeReplay === 'function' ? pt.canTradeReplay(acc.id) : { ok: true };
                 const symRes = (!sym || typeof pt.canTradeSymbol !== 'function') ? { ok: true } : pt.canTradeSymbol(sym, acc.id);
                 if (rep && rep.ok && symRes && symRes.ok) eligible.push(acc);
@@ -3340,8 +3344,9 @@
                     ${eligible.map((acc) => {
                         const isCur = isPaper && curId === acc.id;
                         const permTxt = acc.replayPermission === 'replay_dedicated' ? 'Replay' : 'Isolated';
-                        const scopeTxt = acc.tickerMode === 'whitelist' ? ' · Filtered' : '';
-                        const sub = `${acc.currency || 'USD'} · ${permTxt}${scopeTxt}`;
+                        const scopeTxt = acc.tickerMode === 'whitelist' ? ' · Ticker' : '';
+                        const bindTxt = acc.brokerBindMode === 'strict_broker_server' ? ` · 🔒 ${acc.boundServer || acc.boundBrokerKey || ''}` : '';
+                        const sub = `${acc.currency || 'USD'} · ${permTxt}${scopeTxt}${bindTxt}`;
                         return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-pacc="${escHtml(acc.id)}" style="${rowCss}"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;">${escHtml(acc.name)}</span><span class="tv-rm-sub">${escHtml(sub)}</span></button>`;
                     }).join('')}
                     ${hiddenCount > 0 ? `<div style="padding:4px 10px 2px;font-size:10.5px;color:${muted};">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden by Replay / symbol criteria</div>` : ''}
@@ -3486,6 +3491,7 @@
                         const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
                         if (window.PaperAccountsUI && typeof window.PaperAccountsUI.openAccountModal === 'function') {
                             window.PaperAccountsUI.openAccountModal(null, {
+                                isReplay: true,
                                 defaultCurrency: isIndian ? 'INR' : 'USD',
                                 defaultReplayPermission: 'replay_dedicated',
                                 onSaved: (savedAcc) => {

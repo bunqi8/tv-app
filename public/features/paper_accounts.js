@@ -493,6 +493,7 @@
             brokerBindMode: 'any_broker', // 'any_broker' | 'strict_broker_server'
             boundBrokerKey: '',
             boundServer: '',
+            boundAccountId: '',
             customSpecs: {},
             createdAt: now,
             updatedAt: now
@@ -1403,6 +1404,7 @@
             rawSymbol: rawSym,
             brokerKey: curFeed.brokerKey || 'mt5',
             server: curFeed.server || '',
+            accountId: curFeed.accountId || '',
             tfLabel,
             rawRes,
             currency: defCurrency,
@@ -1444,16 +1446,19 @@
         const isFyersSym = (prefix === 'FYERS' || prefix === 'NSE' || prefix === 'BSE' || prefix === 'NFO' || prefix === 'MCX' || prefix === 'CDS' || prefix === 'BFO');
         let brokerKey = isFyersSym ? 'fyers' : ((window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') ? (window.TradingEngine.getMarketType(symRaw) === 'indian' ? 'fyers' : 'mt5') : 'mt5');
         let server = '';
+        let accountId = '';
         let available = false;
         if (brokerKey === 'fyers') {
             const fAcc = window.FyersAPI && typeof window.FyersAPI.getActiveAccount === 'function' ? window.FyersAPI.getActiveAccount() : null;
             server = String((fAcc && (fAcc.broker_server || fAcc.fyId || fAcc.fy_id || (fAcc.profile && (fAcc.profile.fy_id || fAcc.profile.fyId)) || fAcc.nickname || fAcc.name || (!String(fAcc.id || '').startsWith('acc_') ? fAcc.id : ''))) || (prefix || 'FYERS')).trim();
+            accountId = String((fAcc && (fAcc.fyId || fAcc.fy_id || (fAcc.profile && (fAcc.profile.fy_id || fAcc.profile.fyId)) || fAcc.id)) || server || '').trim();
             available = Boolean(window.FyersAPI && (window.FyersAPI.isConnected || fAcc));
         } else {
             const m = window.MT5API;
             const mAcc = m && typeof m.getActiveAccount === 'function' ? m.getActiveAccount() : null;
             if (mAcc) {
                 server = String(mAcc.server || mAcc.broker || mAcc.name || mAcc.login || '').trim();
+                accountId = String(mAcc.login || mAcc.account_number || mAcc.id || '').trim();
                 available = Boolean(m.isConnected || m.status === 'connected' || server);
             } else if (prefix && prefix !== 'PAPER') {
                 server = prefix;
@@ -1465,6 +1470,7 @@
             rawSymbol: symRaw,
             brokerKey: String(brokerKey || 'mt5').toLowerCase(),
             server,
+            accountId,
             available: Boolean(available || server)
         };
     };
@@ -1475,6 +1481,7 @@
         const ctx = this.getUnderlyingFeedContext(symbol);
         const reqBroker = String(acc.boundBrokerKey || '').trim().toLowerCase();
         const reqServer = String(acc.boundServer || '').trim();
+        const reqAccId = String(acc.boundAccountId || '').trim();
         if (reqBroker && ctx.brokerKey !== reqBroker) {
             return {
                 ok: false,
@@ -1493,6 +1500,21 @@
                 };
             }
         }
+        if (reqAccId) {
+            const matchesAcc = Boolean(
+                (ctx.accountId && ctx.accountId.toLowerCase() === reqAccId.toLowerCase())
+                || (ctx.server && ctx.server.toLowerCase() === reqAccId.toLowerCase())
+            );
+            if (!matchesAcc) {
+                return {
+                    ok: false,
+                    code: 'paper_broker_bound_denied',
+                    reason: ctx.accountId
+                        ? `"${acc.name}" is bound to Account ${reqAccId} (active: ${ctx.accountId}).`
+                        : `"${acc.name}" requires Account ${reqAccId} feed which is currently unavailable.`
+                };
+            }
+        }
         return { ok: true };
     };
 
@@ -1501,9 +1523,34 @@
         const ctx = feedCtx || this.getUnderlyingFeedContext();
         const reqBroker = String(acc.boundBrokerKey || (item && item.feedBroker) || '').trim().toLowerCase();
         const reqServer = String(acc.boundServer || (item && item.feedServer) || '').trim();
+        const reqAccId = String(acc.boundAccountId || '').trim();
         if (reqBroker && ctx.brokerKey !== reqBroker) return false;
         if (reqServer && (!ctx.server || ctx.server.toLowerCase() !== reqServer.toLowerCase())) return false;
+        if (reqAccId && !(
+            (ctx.accountId && ctx.accountId.toLowerCase() === reqAccId.toLowerCase())
+            || (ctx.server && ctx.server.toLowerCase() === reqAccId.toLowerCase())
+        )) return false;
         return true;
+    };
+
+    engine.isAccountEligibleForChart = function (accountId = null, opts = {}) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: false, code: 'paper_missing', reason: 'No paper account selected', modeOk: false, symOk: false };
+        const sym = String(opts.symbol || this._getCurrentChartSymbol?.() || '').trim();
+        const replayActive = opts.replayActive !== undefined
+            ? Boolean(opts.replayActive)
+            : Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        const modeRes = replayActive ? this.canTradeReplay(acc.id) : this.canTradeLive(acc.id);
+        const symRes = this.canTradeSymbol(sym, acc.id);
+        const modeOk = Boolean(!modeRes || modeRes.ok);
+        const symOk = Boolean(!symRes || symRes.ok);
+        return {
+            ok: Boolean(modeOk && symOk),
+            modeOk,
+            symOk,
+            code: !modeOk ? (replayActive ? 'paper_replay_denied' : 'paper_live_denied') : (symRes?.code || (symOk ? 'ok' : 'paper_ticker_restricted')),
+            reason: !modeOk ? (modeRes?.reason || '') : (symRes?.reason || '')
+        };
     };
 
     engine.getPositionsForChart = function (symbol = null, accountId = null) {
@@ -4007,7 +4054,8 @@
             allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
             brokerBindMode: bindMode,
             boundBrokerKey: bindMode === 'strict_broker_server' ? String(opts.boundBrokerKey || curFeed.brokerKey || 'mt5').toLowerCase() : '',
-            boundServer: bindMode === 'strict_broker_server' ? String(opts.boundServer ?? curFeed.server ?? '').trim() : ''
+            boundServer: bindMode === 'strict_broker_server' ? String(opts.boundServer ?? curFeed.server ?? '').trim() : '',
+            boundAccountId: bindMode === 'strict_broker_server' ? String(opts.boundAccountId ?? '').trim() : ''
         });
         this._meta.accounts.push(acc);
         writeMetaRegistry(this._meta);
@@ -5112,22 +5160,22 @@
     // =========================================================
     const PaperAccountsUI = {
         renderPopoverSection(pop, opts = {}) {
-            const { cleanSym = '', isDark = false, border = '#2a2e39', cardBg = '#1a1e2b', fg = '#e5e7eb', muted = '#9ca3af', bg = '#131722' } = opts;
+            const { cleanSym = '', rawSym = '', isDark = false, border = '#2a2e39', cardBg = '#1a1e2b', fg = '#e5e7eb', muted = '#9ca3af', bg = '#131722' } = opts;
+            const checkSym = rawSym || cleanSym;
             const isTabPaper = engine.isTabPaperMode();
             const activePaperId = engine.getTabAccountId();
             const accounts = engine.getAccounts();
             const replayActive = Boolean(window.TVBarReplay && window.TVBarReplay.isActive());
 
-            const eligibleAccounts = replayActive
-                ? accounts.filter(acc => engine.canTradeReplay(acc.id).ok && engine.canTradeSymbol(cleanSym, acc.id).ok)
-                : accounts;
+            const eligibleAccounts = accounts.filter(acc => engine.isAccountEligibleForChart(acc.id, { symbol: checkSym, replayActive }).ok);
             const hiddenCount = accounts.length - eligibleAccounts.length;
 
             const rows = eligibleAccounts.map(acc => {
                 const isCur = isTabPaper && acc.id === activePaperId;
                 const sum = engine.getAccountSummary(acc.id);
-                const symOk = engine.canTradeSymbol(cleanSym, acc.id).ok;
-                const repOk = !replayActive || engine.canTradeReplay(acc.id).ok;
+                const elig = engine.isAccountEligibleForChart(acc.id, { symbol: checkSym, replayActive });
+                const symOk = elig.symOk;
+                const repOk = elig.modeOk;
                 const permBadge = acc.replayPermission === 'replay_dedicated'
                     ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(139,92,246,0.18);color:#a78bfa;font-size:9px;font-weight:700;">REPLAY</span>'
                     : (acc.replayPermission === 'both_isolated'
@@ -5136,8 +5184,9 @@
                 const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`
                     : '';
+                const bindAccSuffix = (acc.boundAccountId && String(acc.boundAccountId).toLowerCase() !== String(acc.boundServer || '').toLowerCase()) ? ` #${acc.boundAccountId}` : '';
                 const bindBadge = acc.brokerBindMode === 'strict_broker_server'
-                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml(acc.boundServer || acc.boundBrokerKey || 'STRICT')}</span>`
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml((acc.boundServer || acc.boundBrokerKey || 'STRICT') + bindAccSuffix)}</span>`
                     : '';
                 const feeBadge = acc.feeMode === 'fyers_prime'
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(41,98,255,0.14);color:#2962ff;font-size:9px;font-weight:700;">FYERS Prime</span>`
@@ -5195,8 +5244,8 @@
                             <button id="tv-paper-sw-add" class="tv-pm-btn" type="button" title="New Paper Account" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10.5px;font-weight:600;cursor:pointer;">+ New</button>
                         </div>
                     </div>
-                    ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">No Paper account matches Replay criteria for ${escHtml(cleanSym)}. Click <strong>+ New</strong> to create one.</div>`}
-                    ${hiddenCount > 0 ? `<div style="font-size:9.5px;color:${muted};padding:3px 2px 0;">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden (doesn't match Replay / symbol / broker settings)</div>` : ''}
+                    ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">${replayActive ? `No Paper account matches Replay criteria for <strong>${escHtml(cleanSym || 'chart')}</strong>.` : `No Paper account matches <strong>${escHtml(cleanSym || 'chart')}</strong> / server / Forward mode.`} Click <strong>+ New</strong> to create one.</div>`}
+                    ${hiddenCount > 0 ? `<div style="font-size:9.5px;color:${muted};padding:3px 2px 0;">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden (${replayActive ? 'doesn\'t match Replay / ticker / server' : 'Replay-only or bound to another chart / server'})</div>` : ''}
                 </div>
             `;
         },
@@ -5273,6 +5322,9 @@
 
             const curFeed = engine.getUnderlyingFeedContext();
             const chartCtx = isEdit ? null : engine.getChartDefaultsContext(null, opts);
+            const hasChartSym = Boolean(chartCtx && chartCtx.symbol);
+            const hasFeedBind = Boolean(curFeed && (curFeed.server || curFeed.accountId || curFeed.brokerKey));
+            const isReplayCreate = Boolean(!isEdit && (opts.isReplay ?? (chartCtx && chartCtx.isReplay)));
             const vals = {
                 name: acc ? acc.name : (opts.defaultName || engine.buildDefaultAccountName(chartCtx)),
                 currency: acc ? acc.currency : chartCtx.currency,
@@ -5283,16 +5335,17 @@
                 feeMode: (acc && acc.feeMode) ? acc.feeMode : (chartCtx ? chartCtx.feeMode : 'custom_lot'),
                 executionMode: (acc && acc.executionMode) ? acc.executionMode : (chartCtx ? chartCtx.executionMode : 'mt5'),
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
-                replayPermission: acc ? acc.replayPermission : chartCtx.replayPermission,
-                tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || 'all'),
-                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : (opts.defaultAllowedTickers || chartCtx?.symbol || ''),
-                brokerBindMode: acc && acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker',
+                replayPermission: acc ? acc.replayPermission : (opts.defaultReplayPermission || (isReplayCreate ? 'replay_dedicated' : chartCtx.replayPermission)),
+                tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || (hasChartSym ? 'whitelist' : 'all')),
+                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : (opts.defaultAllowedTickers || (chartCtx && chartCtx.symbol) || ''),
+                brokerBindMode: acc ? (acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker') : (opts.defaultBrokerBindMode || (hasFeedBind ? 'strict_broker_server' : 'any_broker')),
                 boundBrokerKey: acc && acc.boundBrokerKey ? acc.boundBrokerKey : (curFeed.brokerKey || 'mt5'),
-                boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || '')
+                boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || ''),
+                boundAccountId: acc && acc.boundAccountId ? acc.boundAccountId : (curFeed.accountId || '')
             };
 
             const ctxSummary = chartCtx
-                ? `${chartCtx.symbol || 'Active Chart'}${chartCtx.tfLabel ? ` · ${chartCtx.tfLabel}` : ''} · ${(chartCtx.server || chartCtx.brokerKey || 'MT5').toUpperCase()} (${chartCtx.currency})${chartCtx.isReplay ? ' · Replay' : ''}`
+                ? `${chartCtx.symbol || 'Active Chart'}${chartCtx.tfLabel ? ` · ${chartCtx.tfLabel}` : ''} · ${(chartCtx.server || chartCtx.brokerKey || 'MT5').toUpperCase()}${chartCtx.accountId && String(chartCtx.accountId).toLowerCase() !== String(chartCtx.server || '').toLowerCase() ? ` #${chartCtx.accountId}` : ''} (${chartCtx.currency})${isReplayCreate ? ' · Backtest Only' : ' · Forward Only'}`
                 : '';
 
             overlay.innerHTML = `
@@ -5452,12 +5505,13 @@
                                     <option value="strict_broker_server" ${vals.brokerBindMode === 'strict_broker_server' ? 'selected' : ''}>Strict Broker + Server Bound (Isolate Orders/Execution by Feed Server)</option>
                                 </select>
                                 <div id="tv-pm-bindwrap" style="display:${vals.brokerBindMode === 'strict_broker_server' ? 'flex' : 'none'};gap:6px;align-items:center;flex-wrap:wrap;">
-                                    <select id="tv-pm-bindbroker" class="tv-pm-ctrl" style="width:92px;flex:0 0 92px;">
+                                    <select id="tv-pm-bindbroker" class="tv-pm-ctrl" style="width:90px;flex:0 0 90px;">
                                         <option value="mt5" ${vals.boundBrokerKey === 'mt5' ? 'selected' : ''}>MT5</option>
                                         <option value="fyers" ${vals.boundBrokerKey === 'fyers' ? 'selected' : ''}>Fyers</option>
                                     </select>
-                                    <input id="tv-pm-bindserver" class="tv-pm-ctrl" type="text" placeholder="Broker server / ID (e.g. YA11841)" value="${escHtml(vals.boundServer)}" style="flex:1 1 140px;min-width:0;">
-                                    <button type="button" id="tv-pm-bindcap" class="tv-pm-b" title="Capture current chart feed server" style="height:34px;padding:0 10px;font-size:11.5px;">Current</button>
+                                    <input id="tv-pm-bindserver" class="tv-pm-ctrl" type="text" placeholder="Server / Feed (e.g. Deriv-Demo / YA11841)" value="${escHtml(vals.boundServer)}" style="flex:1 1 120px;min-width:0;">
+                                    <input id="tv-pm-bindaccount" class="tv-pm-ctrl" type="text" placeholder="Account ID (optional)" value="${escHtml(vals.boundAccountId)}" title="Restrict to exact broker account ID / login (leave blank for any account on that server)" style="flex:1 1 110px;min-width:0;">
+                                    <button type="button" id="tv-pm-bindcap" class="tv-pm-b" title="Capture current chart feed broker, server &amp; account" style="height:34px;padding:0 10px;font-size:11.5px;">Current</button>
                                 </div>
                             </div>
                         </div>
@@ -5521,19 +5575,22 @@
             const bindWrap = overlay.querySelector('#tv-pm-bindwrap');
             const bindBrokerSel = overlay.querySelector('#tv-pm-bindbroker');
             const bindServerIn = overlay.querySelector('#tv-pm-bindserver');
+            const bindAccountIn = overlay.querySelector('#tv-pm-bindaccount');
             const bindCapBtn = overlay.querySelector('#tv-pm-bindcap');
             bindModeSel.onchange = () => {
                 bindWrap.style.display = bindModeSel.value === 'strict_broker_server' ? 'flex' : 'none';
-                if (bindModeSel.value === 'strict_broker_server' && !bindServerIn.value.trim()) {
+                if (bindModeSel.value === 'strict_broker_server' && (!bindServerIn.value.trim() || !bindAccountIn.value.trim())) {
                     const f = engine.getUnderlyingFeedContext();
                     bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
-                    bindServerIn.value = f.server || '';
+                    if (!bindServerIn.value.trim()) bindServerIn.value = f.server || '';
+                    if (!bindAccountIn.value.trim()) bindAccountIn.value = f.accountId || '';
                 }
             };
             bindCapBtn.onclick = () => {
                 const f = engine.getUnderlyingFeedContext();
                 bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
                 bindServerIn.value = f.server || '';
+                bindAccountIn.value = f.accountId || '';
             };
 
             overlay.querySelector('#tv-pm-save').onclick = async () => {
@@ -5551,7 +5608,8 @@
                     allowedTickers: tickListIn.value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean),
                     brokerBindMode: bindModeSel.value,
                     boundBrokerKey: bindBrokerSel.value,
-                    boundServer: bindServerIn.value.trim()
+                    boundServer: bindServerIn.value.trim(),
+                    boundAccountId: bindAccountIn ? bindAccountIn.value.trim() : ''
                 };
                 let savedAcc = null;
                 if (isEdit) {
@@ -5753,7 +5811,7 @@
                 `;
             };
 
-            const paperHtml = this.renderPopoverSection(pop, { cleanSym, isDark, border, cardBg, fg, muted, bg });
+            const paperHtml = this.renderPopoverSection(pop, { cleanSym, rawSym, isDark, border, cardBg, fg, muted, bg });
             let brokerSectionHtml = '';
             const fApi = isIndianMarket ? (window.FyersAPI || null) : null;
             const fList = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];

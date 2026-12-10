@@ -2801,6 +2801,9 @@
                                     const slStr = it.sl > 0 ? fmtNum(it.sl, 2) : '—';
                                     const isCurInspect = Boolean(it.isCurrentTarget);
                                     const isTabAct = it.accountId === curTabId;
+                                    const elig = (window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
+                                        ? window.PaperTrading.isAccountEligibleForChart(it.accountId)
+                                        : { ok: true, reason: '' };
                                     return `
                                         <tr data-symbol="${escHtml(it.symbol)}" style="background:${isCurInspect ? (theme.isDark ? 'rgba(124,58,237,0.06)' : 'rgba(124,58,237,0.03)') : 'transparent'};">
                                             <td data-col="kind" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${isPos ? 'rgba(41,98,255,0.12)' : 'rgba(245,158,11,0.14)'};color:${isPos ? theme.accent : '#d97706'};font-weight:700;">${isPos ? 'POS' : 'ORD'}</span></td>
@@ -2817,7 +2820,7 @@
                                             <td data-col="pnl" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${isPos ? pnlCol : theme.muted};font-variant-numeric:tabular-nums;">${isPos ? fmtSignedMoney(pnlVal, it.currencySym) : 'Pending'}</td>
                                             <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
                                                 <button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(it.accountId)}" data-scope="${escHtml(it.scope)}" data-subtab="${targetSub}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">${isPos ? 'Open Pos' : 'Open Ord'}</button>
-                                                ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(it.accountId)}" style="background:#7c3aed;color:#fff;">Use on Tab</button>` : ''}
+                                                ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(it.accountId)}" ${!elig.ok ? `disabled title="${escHtml(elig.reason)}" style="opacity:0.5;cursor:not-allowed;background:${theme.pillBg};color:${theme.muted};border-color:${theme.border};"` : 'style="background:#7c3aed;color:#fff;"'}>${!elig.ok ? '🔒 Locked' : 'Use on Tab'}</button>` : ''}
                                             </td>
                                         </tr>
                                     `;
@@ -4223,7 +4226,11 @@
                 const eqStr = Number.isFinite(accEqVal)
                     ? ` · ${snap.currencySym}${fmtNum(accEqVal)}`
                     : '';
-                const tagStr = [isChartActive ? 'Active' : '', posCnt ? `${posCnt} pos` : '', ordCnt ? `${ordCnt} ord` : ''].filter(Boolean).join(', ');
+                const paperElig = (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
+                    ? window.PaperTrading.isAccountEligibleForChart(aid)
+                    : { ok: true };
+                const lockTag = !paperElig.ok ? '🔒 Chart/Mode Locked' : '';
+                const tagStr = [isChartActive ? 'Active' : '', lockTag, posCnt ? `${posCnt} pos` : '', ordCnt ? `${ordCnt} ord` : ''].filter(Boolean).join(', ');
                 return `<option value="${escHtml(aid)}" ${targetId === aid ? 'selected' : ''}>${escHtml(label)}${escHtml(eqStr)}${tagStr ? ` (${escHtml(tagStr)})` : ''}</option>`;
             }).join('');
 
@@ -4310,6 +4317,9 @@
                 `;
             } else if (brokerKey === 'paper') {
                 const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode() && targetId === snap.activeAccountId);
+                const targetElig = (window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
+                    ? window.PaperTrading.isAccountEligibleForChart(targetId)
+                    : { ok: true, reason: '' };
                 const paperMode = snap.executionMode || 'mt5';
                 const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
                     ? `<button type="button" class="tv-bp-btn ${snap.paperScope === 'replay' ? 'tv-bp-btn-soft-accent' : 'tv-bp-btn-ghost'} tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger"><span>${snap.paperScope === 'replay' ? 'Replay Ledger' : 'Live Ledger'}</span></button>`
@@ -4326,13 +4336,21 @@
                 const otherActiveBadgeHtml = (otherOv && otherOv.otherActiveCount > 0)
                     ? `<button type="button" class="tv-bp-btn tv-bp-paper-other-active" title="Active trades in other Paper accounts or ledgers (${escHtml(otherOv.otherSummaryText || '')}) — click to view all" style="background:rgba(245,158,11,0.14);color:#d97706;border:1px solid rgba(245,158,11,0.45);font-weight:700;"><span style="width:6px;height:6px;border-radius:50%;background:#f59e0b;display:inline-block;"></span><span>${otherOv.otherActiveCount} Active Elsewhere</span></button>`
                     : '';
+                const tabLockTitle = (!isTabPaper && !targetElig.ok)
+                    ? targetElig.reason
+                    : 'Lock/Unlock this browser tab to Paper Mode';
+                const tabLockDisabled = (!isTabPaper && !targetElig.ok);
+                const lockPillHtml = !targetElig.ok
+                    ? `<button type="button" class="tv-bp-btn tv-bp-paper-edit" title="${escHtml(targetElig.reason)} — click to change account Rules" style="background:rgba(245,158,11,0.12);color:#d97706;border:1px solid rgba(245,158,11,0.4);"><span>🔒 Scope Locked</span></button>`
+                    : '';
                 controlsRight = `
                     <span class="tv-bp-tag tv-bp-tag-paper"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>PAPER</span></span>
+                    ${lockPillHtml}
                     ${otherActiveBadgeHtml}
                     ${ttBadgeHtml}
                     ${conflictBadgeHtml}
                     <button type="button" class="tv-bp-btn ${paperMode === 'fyers' ? 'tv-bp-btn-primary' : 'tv-bp-btn-ghost'} tv-bp-paper-execmode" data-next-mode="${paperMode === 'fyers' ? 'mt5' : 'fyers'}" title="${paperMode === 'fyers' ? 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to MT5 Hedging' : 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting'}">${BP_SVG.layers}<span>${paperMode === 'fyers' ? 'FYERS Net' : 'MT5 Hedge'}</span></button>
-                    <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : 'Use Tab Here'}</span></button>
+                    <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" ${tabLockDisabled ? 'disabled' : ''} title="${escHtml(tabLockTitle)}"${tabLockDisabled ? ' style="opacity:0.5;cursor:not-allowed;"' : ''}>${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : (tabLockDisabled ? 'Locked Here' : 'Use Tab Here')}</span></button>
                     ${scopeBtnHtml}
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
                     <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-paper-new">${BP_SVG.plus}<span>New</span></button>
@@ -6649,9 +6667,16 @@
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${pnlCol};font-variant-numeric:tabular-nums;">${fmtSignedMoney(fPnl, curSym)}</td>
                                         <td data-col="cnt" style="border-bottom:1px solid ${theme.border};">${mainCntHtml}${repCntHtml}</td>
                                         <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
-                                            <button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" data-scope="main" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Inspect</button>
-                                            ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(aid)}" style="background:#7c3aed;color:#fff;">Use on Tab</button>` : ''}
-                                            <button type="button" class="tv-bp-btn tv-bp-paper-edit-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Rules</button>
+                                            ${(() => {
+                                                const accElig = (pt && typeof pt.isAccountEligibleForChart === 'function')
+                                                    ? pt.isAccountEligibleForChart(aid)
+                                                    : { ok: true, reason: '' };
+                                                return `
+                                                    <button type="button" class="tv-bp-btn tv-bp-paper-inspect-acc" data-account="${escHtml(aid)}" data-scope="main" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Inspect</button>
+                                                    ${!isTabAct ? `<button type="button" class="tv-bp-btn tv-bp-paper-activate-acc" data-account="${escHtml(aid)}" ${!accElig.ok ? `disabled title="${escHtml(accElig.reason)}" style="opacity:0.5;cursor:not-allowed;background:${theme.pillBg};color:${theme.muted};border-color:${theme.border};"` : 'style="background:#7c3aed;color:#fff;"'}>${!accElig.ok ? '🔒 Locked' : 'Use on Tab'}</button>` : ''}
+                                                    <button type="button" class="tv-bp-btn tv-bp-paper-edit-acc" data-account="${escHtml(aid)}" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};">Rules</button>
+                                                `;
+                                            })()}
                                         </td>
                                     </tr>
                                 `;
@@ -8579,6 +8604,13 @@
                         window.TradingEngine.setBrokerMode('auto');
                         window.FyersAPI?.showToast?.('Returned this tab to Live Broker execution', 'success');
                     } else {
+                        const elig = (window.PaperTrading && typeof window.PaperTrading.isAccountEligibleForChart === 'function')
+                            ? window.PaperTrading.isAccountEligibleForChart(targetPaperId)
+                            : { ok: true };
+                        if (!elig.ok) {
+                            window.FyersAPI?.showToast?.(elig.reason || 'Account is restricted for this chart / server / mode', 'warning');
+                            return;
+                        }
                         if (window.PaperTrading?.selectTabAccount) window.PaperTrading.selectTabAccount(targetPaperId, true);
                         window.TradingEngine.setBrokerMode('paper', targetPaperId);
                         window.FyersAPI?.showToast?.(`Tab locked to Paper (${snap.targetAccount?.name || targetPaperId})`, 'info');
@@ -8667,6 +8699,13 @@
                     e.stopPropagation();
                     const aid = btn.getAttribute('data-account');
                     if (!aid || !window.PaperTrading) return;
+                    const elig = (typeof window.PaperTrading.isAccountEligibleForChart === 'function')
+                        ? window.PaperTrading.isAccountEligibleForChart(aid)
+                        : { ok: true };
+                    if (!elig.ok) {
+                        window.FyersAPI?.showToast?.(elig.reason || 'Account is restricted for this chart / server / mode', 'warning');
+                        return;
+                    }
                     if (typeof window.PaperTrading.selectTabAccount === 'function') {
                         window.PaperTrading.selectTabAccount(aid, true);
                     }
