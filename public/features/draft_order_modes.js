@@ -454,12 +454,53 @@
         return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-right:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
     }
 
+    function _hideConfirmOverlaysForEntryDrag(ui, line) {
+        if (line) line._tvIsEntryDragging = true;
+        if (ui && !ui._isDraggingTargetLine) ui._isDraggingTargetLine = true;
+        if (typeof document === 'undefined') return;
+        const bar = document.getElementById('tv-target-confirm-bar');
+        const actionsEl = document.getElementById('tv-target-confirm-actions');
+        if (actionsEl && actionsEl.style.display !== 'none') actionsEl.style.display = 'none';
+        if (bar && bar.style.display !== 'none') {
+            try {
+                if (document.activeElement && bar.contains(document.activeElement)) {
+                    document.activeElement.blur();
+                }
+            } catch (_) {}
+            bar.style.display = 'none';
+        }
+        if (ui && typeof ui._forceLineRedraw === 'function' && line) {
+            ui._forceLineRedraw(line);
+        }
+    }
+
+    function _restoreConfirmOverlaysAfterEntryDrag(ui, line, ticket) {
+        if (line) line._tvIsEntryDragging = false;
+        const p = ui && ui._pendingTargetConfirm;
+        if (!p || p.status !== 'idle' || String(p.ticket) !== String(ticket)) {
+            if (ui && typeof ui._forceLineRedraw === 'function' && line) ui._forceLineRedraw(line);
+            return;
+        }
+        if (p.actionType === 'edit_pending_order' || p.actionType === 'modify_pending_target' || p.actionType === 'modify_target' || p.actionType === 'modify_dyn_sl') {
+            if (ui && ui._isDraggingTargetLine) ui._isDraggingTargetLine = false;
+            if (typeof ui._renderTargetConfirmBar === 'function') {
+                ui._renderTargetConfirmBar({ skipFocus: true });
+            }
+        }
+    }
+
     function syncDraftEntryLine(ui, data, line, fallbackOrd, commitMove = false) {
         const curOrd = data.ord || fallbackOrd;
         if (!curOrd || !line) return;
         const newPrice = line.getPrice();
         if (!(newPrice > 0)) return;
         data._isDraftDragging = !commitMove;
+        if (!commitMove) {
+            _hideConfirmOverlaysForEntryDrag(ui, line);
+        } else {
+            line._tvIsEntryDragging = false;
+            if (ui && ui._isDraggingTargetLine) ui._isDraggingTargetLine = false;
+        }
         const isDarkDrag = Boolean(ui.getTheme && ui.getTheme().isDark);
         const d = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         let p = ui._roundTargetPrice(newPrice, curOrd.symbol || ui.currentSymbol) || Number(newPrice.toFixed(d));
@@ -514,6 +555,7 @@
         }
         if (commitMove) {
             ui.syncNativeChartLines();
+            _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
         }
     }
 
@@ -533,6 +575,7 @@
         ui._isDraggingTargetLine = true;
         ui._draggingTargetTicket = curOrd.ticket;
         ui._activeEntryDragRef = { data, ord: curOrd, line };
+        _hideConfirmOverlaysForEntryDrag(ui, line);
 
         const dec = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         const p = ui._roundTargetPrice(np, curOrd.symbol || ui.currentSymbol) || Number(np.toFixed(dec));
@@ -606,6 +649,7 @@
         const newPrice = explicitNewPrice > 0 ? explicitNewPrice : line.getPrice();
         data._isEntryDragging = false;
         data._dragCrossesMkt = false;
+        line._tvIsEntryDragging = false;
         if (ui._isDraggingTargetLine && String(ui._draggingTargetTicket) === String(curOrd.ticket)) {
             ui._isDraggingTargetLine = false;
             ui._draggingTargetTicket = null;
@@ -634,6 +678,7 @@
                 } else {
                     try { line.setPrice(prevOrdPx); } catch (_) {}
                     ui.syncNativeChartLines();
+                    _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
                 }
                 return;
             }
@@ -740,6 +785,7 @@
                 ui.syncNativeChartLines();
             }
             if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
+            _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
         }
     }
 

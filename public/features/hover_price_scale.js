@@ -4454,15 +4454,29 @@
         const baseR = (pin && Number.isFinite(pin.right)) ? pin.right : c.right;
 
         const pend = ui._pendingTargetConfirm;
-        const isCloseConf = Boolean(pend && (pend.actionType === 'close_position' || pend.actionType === 'cancel_order') && String(pend.ticket) === t);
+        const isDragNow = Boolean(
+            ui._isDraggingTargetLine
+            || (ui._posDragSession && ui._posDragSession.activated)
+            || ad._tvIsEntryDragging
+        );
+        const isCloseConf = Boolean(pend && (pend.actionType === 'close_position' || pend.actionType === 'cancel_order' || (pend.actionType !== 'edit_both' && pend.actionType !== 'edit_pending_order' && pend.nextPrice === 0)) && (pend.lineObj ? (pend.lineObj === ad || (pend.lineObj._line === ad._line)) : String(pend.ticket) === t));
+        const isConfirmHidden = (() => {
+            if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return false;
+            const b = document.getElementById('tv-target-confirm-bar');
+            const a = document.getElementById('tv-target-confirm-actions');
+            if (!b && !a) return false;
+            const bv = Boolean(b && b.style.display !== 'none' && b.style.visibility !== 'hidden');
+            const av = Boolean(a && a.style.display !== 'none' && a.style.visibility !== 'hidden');
+            return !bv && !av;
+        })();
         const hasCloseCap = !isCloseConf && (typeof ad.isOnCancelCallbackPresent === 'function' ? Boolean(ad.isOnCancelCallbackPresent()) : (typeof ad.isOnCloseCallbackPresent === 'function' ? Boolean(ad.isOnCloseCallbackPresent()) : true));
         const hasRevCap = !isCloseConf && isMain && t !== '' && !isDraft && !ad._tvMixedBuySell && !pend;
         const fullCloseW = hasCloseCap ? 22 : 0;
         const fullRevW = hasRevCap ? 22 : 0;
         let fullSlotW = 0;
-        if (pend && pend._shiftRightPx > 0 && (pend._shiftLineObj === ad || (pend._shiftLineObj && pend._shiftLineObj._line === ad._line))) {
+        if (!isCloseConf && !isDragNow && !isConfirmHidden && pend && pend._shiftRightPx > 0 && (pend._shiftLineObj === ad || (pend._shiftLineObj && pend._shiftLineObj._line === ad._line))) {
             fullSlotW = Number(pend._shiftRightPx) || 0;
-        } else if (!isCloseConf && !ad._tvMixedBuySell) {
+        } else if (!isCloseConf && !isDragNow && !ad._tvMixedBuySell) {
             const spec = _buildCardHoverChips(_getCardMeasureCtx(), ui, ad, isDark);
             fullSlotW = spec && spec.totalW > 0 ? spec.totalW : 0;
         }
@@ -4682,10 +4696,27 @@
     function patchRoundedCardRenderer(r) {
         if (!r) return false;
         const isOrder = typeof r._drawCancelButton === 'function';
+        const isCardDragActive = (mgr, la) => Boolean(
+            mgr && (
+                mgr._isDraggingTargetLine
+                || (mgr._posDragSession && mgr._posDragSession.activated)
+                || (la && la._tvIsEntryDragging)
+            )
+        );
+        const isConfirmDomHidden = () => {
+            if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return false;
+            const b = document.getElementById('tv-target-confirm-bar');
+            const a = document.getElementById('tv-target-confirm-actions');
+            if (!b && !a) return false;
+            const bv = Boolean(b && b.style.display !== 'none' && b.style.visibility !== 'hidden');
+            const av = Boolean(a && a.style.display !== 'none' && a.style.visibility !== 'hidden');
+            return !bv && !av;
+        };
         const isEditExpanded = (rndr) => {
             const la = rndr && rndr._tvLineAdapter;
             const mgr = (rndr && rndr._tvGroupMgr) || window.TradeUI;
             const pend = mgr && mgr._pendingTargetConfirm;
+            if (isCardDragActive(mgr, la) || isConfirmDomHidden()) return false;
             return Boolean(
                 la && pend &&
                 pend.actionType !== 'close_position' &&
@@ -4905,9 +4936,11 @@
                 let targetEditSlotW = 0;
                 let chipsSpec = null;
                 let slotSide = isLeftCard ? 'after_body' : 'left_of_qty';
-                if (pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
+                const dragActiveDraw = isCardDragActive(mgrDraw, laDraw);
+                const confirmDomHiddenDraw = isConfirmDomHidden();
+                if (!isCloseConfirmCard && !dragActiveDraw && !confirmDomHiddenDraw && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
                     targetEditSlotW = Number(pendDraw._shiftRightPx) || 0;
-                } else if ((hoverActiveNow || hoverT > 0.01) && !(laDraw && laDraw._tvMixedBuySell)) {
+                } else if (!isCloseConfirmCard && !dragActiveDraw && (hoverActiveNow || hoverT > 0.01) && !(laDraw && laDraw._tvMixedBuySell)) {
                     chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
                 }
 
@@ -7747,8 +7780,10 @@
         const needMinSlotW = isDestructiveSlot
             ? 16
             : Math.max(40, Math.min(Number(pending._inCardBarW || 0) + Number(pending._inCardActW || 0) - 10, wantSlotPx > 0 ? wantSlotPx - 12 : 40));
-        const appliedSlotReady = isDestructiveSlot || !(pending._shiftLineObj && wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12);
+        const slotAllowed = !(isLeftCard && isDestructiveSlot);
+        const appliedSlotReady = slotAllowed && (isDestructiveSlot || Boolean(pending._shiftLineObj && !(wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12)));
         const hasSlot = Boolean(
+            slotAllowed &&
             editTargetVisible &&
             appliedSlotReady &&
             Number.isFinite(coords.slotLeft) &&
@@ -7862,9 +7897,10 @@
             }
             if (hasActions && actionsEl) {
                 const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
+                const measuredActW = Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || 0);
                 const desiredActW = (Number(pending._inCardActW) > 0)
                     ? Math.max(24, Math.round(pending._inCardActW))
-                    : slotTotalW;
+                    : (measuredActW > 0 ? Math.max(24, measuredActW) : 32);
                 if (desiredActW > slotTotalW + 2 && pending._shiftLineObj) {
                     const nextShiftPx = desiredActW + insetL + insetR + 2;
                     if (Number(pending._shiftRightPx || 0) < nextShiftPx) {
