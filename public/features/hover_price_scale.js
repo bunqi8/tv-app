@@ -4785,6 +4785,7 @@
                     const bh = h - 1;
                     const borderColor = la.getBodyBorderColor();
                     const bodyBg = la.getBodyBackgroundColor();
+                    const isHiddenOrdOp = laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01;
                     const isDraftMktOrDisc = Boolean(
                         this._tvLineAdapter &&
                         this._tvLineAdapter._tvGroupTicket === '__DRAFT__' &&
@@ -4794,6 +4795,10 @@
                     );
                     ctx.save();
                     buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
+                    if (!isHiddenOrdOp) {
+                        ctx.fillStyle = isDarkCardAll ? '#1e222d' : '#ffffff';
+                        ctx.fill();
+                    }
                     ctx.fillStyle = bodyBg;
                     ctx.fill();
                     const mixOrd = laDraw && laDraw._tvMixedBuySell;
@@ -4909,8 +4914,13 @@
                     const bw = totalW - 1;
                     const bh = h - 1;
                     const borderColor = la.getBodyBorderColor();
+                    const isHiddenPosBack = laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01;
                     ctx.save();
-                    buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
+                    buildCardOuterPath(ctx, bx, by, bw, bh, rad, 0);
+                    if (!isHiddenPosBack) {
+                        ctx.fillStyle = isDarkCardAll ? '#1e222d' : '#ffffff';
+                        ctx.fill();
+                    }
                     ctx.fillStyle = la.getBodyBackgroundColor();
                     ctx.fill();
                     const mixPos = laDraw && laDraw._tvMixedBuySell;
@@ -7497,16 +7507,18 @@
         return false;
     }
 
-    function detectBadgeHit(ui, adapter, localX, localY) {
+    function detectBadgeHit(ui, adapter, localX, localY, opts = null) {
         if (!adapter) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         const m = ui._getLineCanvasHitMetrics(adapter);
         if (!m || !m.cache) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         const c = m.cache;
-        if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 2 || localY > c.bottom + 2) {
+        const padX = (opts && Number.isFinite(opts.padX)) ? opts.padX : 0;
+        const padY = (opts && Number.isFinite(opts.padY)) ? opts.padY : 2;
+        if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - padY || localY > c.bottom + padY) {
             return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         }
-        const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
+        const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left - padX && localX <= c.right + padX;
         const qtyLeft = Number.isFinite(c._uiQtyLeft) ? c._uiQtyLeft : c.left;
         const inQty = Number.isFinite(c._uiQtyRight)
             ? (localX >= qtyLeft && localX < c._uiQtyRight)
@@ -8082,14 +8094,30 @@
                 const entryAdapter = data.posLine || data.line;
                 const isHiddenAd = (ad) => Boolean(ad && (ad._tvClusterHiddenPeer || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)));
                 const posLike = data.pos || (data.ord ? ui._asPositionLikeForOrd(data.ord) : null);
-                const tpHit = isHiddenAd(data.tpLine) ? { inPill: false, inQty: false } : detectBadgeHit(ui, data.tpLine, localX, localY);
-                const slHit = isHiddenAd(data.slLine) ? { inPill: false, inQty: false } : detectBadgeHit(ui, data.slLine, localX, localY);
-                const dynSlHit = isHiddenAd(data.dynSlLine) ? { inPill: false, inQty: false } : detectBadgeHit(ui, data.dynSlLine, localX, localY);
-                const posHit = isHiddenAd(entryAdapter) ? { inPill: false, inQty: false } : detectBadgeHit(ui, entryAdapter, localX, localY);
+                const curActiveAd = ui._hoveredLineAdapter;
+                const hitFor = (ad) => isHiddenAd(ad)
+                    ? { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false }
+                    : detectBadgeHit(ui, ad, localX, localY, ad && ad === curActiveAd ? { padX: 4, padY: 4 } : null);
+                const tpHit = hitFor(data.tpLine);
+                const slHit = hitFor(data.slLine);
+                const dynSlHit = hitFor(data.dynSlLine);
+                const posHit = hitFor(entryAdapter);
                 const tpArmHit = detectBadgeHit(ui, data.tpArmLine, localX, localY);
                 const slArmHit = detectBadgeHit(ui, data.slArmLine, localX, localY);
 
-                const hitClAd = posHit.inPill ? entryAdapter : (tpHit.inPill ? data.tpLine : (slHit.inPill ? data.slLine : (dynSlHit.inPill ? data.dynSlLine : null)));
+                // Respect top visible card first when sibling cards overlap (hovered active card stays on top)
+                const roleList = [
+                    { ad: data.dynSlLine, hit: dynSlHit, kind: 'dyn' },
+                    { ad: data.slLine, hit: slHit, kind: 'sl' },
+                    { ad: data.tpLine, hit: tpHit, kind: 'tp' },
+                    { ad: entryAdapter, hit: posHit, kind: 'main' },
+                ];
+                if (curActiveAd) {
+                    roleList.sort((a, b) => (a.ad === curActiveAd ? -1 : (b.ad === curActiveAd ? 1 : 0)));
+                }
+                const directTop = roleList.find(r => r.ad && r.hit && r.hit.inPill) || null;
+                const armHitAd = tpArmHit.inPill ? data.tpArmLine : (slArmHit.inPill ? data.slArmLine : null);
+                const hitClAd = directTop ? directTop.ad : null;
                 const hitCluster = (hitClAd && activeHoverTicket == null && ui._tvClusterByAdapter)
                     ? ui._tvClusterByAdapter.get(hitClAd)
                     : null;
@@ -8099,15 +8127,15 @@
                     break;
                 }
 
-                if (tpHit.inPill || slHit.inPill || dynSlHit.inPill || posHit.inPill || tpArmHit.inPill || slArmHit.inPill) {
+                if (directTop || armHitAd) {
                     foundTicket = ticket;
                     hoverSource = 'pill';
-                    foundAdapter = posHit.inPill ? entryAdapter : (tpHit.inPill ? data.tpLine : (slHit.inPill ? data.slLine : (dynSlHit.inPill ? data.dynSlLine : (tpArmHit.inPill ? data.tpArmLine : data.slArmLine))));
+                    foundAdapter = directTop ? directTop.ad : armHitAd;
                 }
                 if (!foundStealthTarget && posLike) {
-                    if (tpHit.inPill || tpArmHit.inPill) {
+                    if ((directTop && directTop.kind === 'tp') || tpArmHit.inPill) {
                         if (ui._resolveStealthTriggerLineInfo(posLike, 'tp')) foundStealthTarget = { ticket, field: 'tp' };
-                    } else if (slHit.inPill || dynSlHit.inPill || slArmHit.inPill) {
+                    } else if ((directTop && (directTop.kind === 'sl' || directTop.kind === 'dyn')) || slArmHit.inPill) {
                         if (ui._resolveStealthTriggerLineInfo(posLike, 'sl')) foundStealthTarget = { ticket, field: 'sl' };
                     }
                 }
@@ -8116,25 +8144,17 @@
                 } else if (e && e.target && e.target.style && e.target.style.cursor === 'pointer') {
                     e.target.style.cursor = '';
                 }
-                if (tpHit.inPill && !tpHit.inAction && posLike) {
-                    hoveredQtyTarget = { kind: 'tp', data, pos: posLike, lineObj: data.tpLine };
-                    break;
-                }
-                if (slHit.inPill && !slHit.inAction && posLike) {
-                    hoveredQtyTarget = { kind: 'sl', data, pos: posLike, lineObj: data.slLine };
-                    break;
-                }
-                if (dynSlHit.inPill && !dynSlHit.inAction && posLike) {
-                    hoveredQtyTarget = { kind: 'dyn', data, pos: posLike, lineObj: data.dynSlLine };
-                    break;
-                }
-                if (posHit.inPill && !posHit.inAction && posLike) {
-                    const isOrdCard = Boolean(data.isPendingOrderData && data.ord && !(ui._isDraftGroupEntry && ui._isDraftGroupEntry(data)));
-                    hoveredQtyTarget = { kind: (isOrdCard && !posHit.inQty) ? 'ord_hover' : 'pos', data, pos: posLike, lineObj: entryAdapter };
+                if (directTop && !directTop.hit.inAction && posLike) {
+                    if (directTop.kind === 'main') {
+                        const isOrdCard = Boolean(data.isPendingOrderData && data.ord && !(ui._isDraftGroupEntry && ui._isDraftGroupEntry(data)));
+                        hoveredQtyTarget = { kind: (isOrdCard && !directTop.hit.inQty) ? 'ord_hover' : 'pos', data, pos: posLike, lineObj: directTop.ad };
+                    } else {
+                        hoveredQtyTarget = { kind: directTop.kind, data, pos: posLike, lineObj: directTop.ad };
+                    }
                     break;
                 }
                 const _curHoverTgt = ui._hoveredLineTarget;
-                if ((tpHit.inAction || slHit.inAction || dynSlHit.inAction || posHit.inAction) && _curHoverTgt && _curHoverTgt.pos && String(_curHoverTgt.pos.ticket) === String(ticket)) {
+                if (directTop && directTop.hit.inAction && _curHoverTgt && _curHoverTgt.pos && String(_curHoverTgt.pos.ticket) === String(ticket)) {
                     hoveredQtyTarget = _curHoverTgt;
                     break;
                 }
@@ -8246,6 +8266,12 @@
             if (foundTicket == null && activeHoverTicket != null && isInOrderCorridor(ui, ui._hoveredOrderTicket, localX, localY)) {
                 foundTicket = ui._hoveredOrderTicket;
                 hoverSource = 'corridor';
+                if (!foundAdapter && ui._hoveredLineAdapter) {
+                    foundAdapter = ui._hoveredLineAdapter;
+                }
+                if (!hoveredQtyTarget && ui._hoveredLineTarget && ui._hoveredLineTarget.pos && String(ui._hoveredLineTarget.pos.ticket) === activeHoverTicket) {
+                    hoveredQtyTarget = ui._hoveredLineTarget;
+                }
             }
 
             if (ui._hoverProjTimer) {
@@ -8563,7 +8589,7 @@
                         }
                         if (typeof data.dynSlLine.setLineWidth === 'function') data.dynSlLine.setLineWidth(dynW);
                         ui._styleOrderTargetLine(data.dynSlLine, '#8b5cf6', dynOp);
-                        ui._patchLineOrderIdCanvasRenderer(data.dynSlLine, ticket, dynOp, 'sl');
+                        ui._patchLineOrderIdCanvasRenderer(data.dynSlLine, ticket, dynOp, 'dyn');
                         ui._forceLineRedraw(data.dynSlLine);
                     }
                     if (data.projTpLine) {

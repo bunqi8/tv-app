@@ -5999,7 +5999,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _resolvePillPalette(opacity = 1) {
             const isDark = Boolean(this.getTheme && this.getTheme().isDark);
             const isHidden = Number(opacity) <= 0.01;
-            const pillBg = isHidden ? 'rgba(0, 0, 0, 0)' : (opacity < 1 ? (isDark ? 'rgba(30, 34, 45, 0.94)' : 'rgba(255, 255, 255, 0.94)') : (isDark ? '#1e222d' : '#ffffff'));
+            const pillBg = isHidden ? 'rgba(0, 0, 0, 0)' : (isDark ? '#1e222d' : '#ffffff');
             const qtyTxt = isHidden ? 'rgba(0, 0, 0, 0)' : (opacity < 1 ? 'rgba(255, 255, 255, 0.90)' : '#ffffff');
             return { isHidden, pillBg, qtyTxt };
         }
@@ -12045,7 +12045,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._styleOrderTargetLine(dynLine, '#8b5cf6', 1);
             }
             if (!dynLine._tvOrderRendererPatched || String(dynLine._tvGroupTicket) !== String(pos.ticket)) {
-                this._patchLineOrderIdCanvasRenderer(dynLine, pos.ticket, null, 'sl');
+                this._patchLineOrderIdCanvasRenderer(dynLine, pos.ticket, null, 'dyn');
             }
 
             if (this._isDraggingTargetLine && !this._posDragSession) return;
