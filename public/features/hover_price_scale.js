@@ -599,11 +599,11 @@
         if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
         if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
 
-        const padX = isLeft ? (isExpanded ? 40 : 32) : (isExpanded ? 46 : 36);
-        const padY = isExpanded ? 32 : 28;
-        const floatPad = 14;
+        const padX = 28;
+        const padY = 22;
+        const floatPad = 12;
         const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
-        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : (isExpanded ? paneW + 90 : paneW);
+        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : paneW;
         const cardTop = minTop - padY;
         const cardBottom = maxBottom + padY;
 
@@ -672,18 +672,10 @@
         const corrTopRaw = Number.isFinite(floatCardTop) ? Math.min(cardTop, floatCardTop - floatPad) : cardTop;
         const corrBottomRaw = Number.isFinite(floatCardBottom) ? Math.max(cardBottom, floatCardBottom + floatPad) : cardBottom;
 
-        let outLeft = corrLeft;
-        let outRight = corrRight;
-        let outTop = corrTopRaw;
-        let outBottom = corrBottomRaw;
-        const latch = ui._latchedHoverZone;
-        const inGrace = Date.now() < Number(ui._latchedGraceUntil || 0);
-        if (latch && inGrace && String(latch.ticket) === String(ticket)) {
-            if (latch.corrTop < outTop) outTop = latch.corrTop;
-            if (latch.corrBottom > outBottom) outBottom = latch.corrBottom;
-            if (latch.corrLeft < outLeft) outLeft = latch.corrLeft;
-            if (latch.corrRight > outRight) outRight = latch.corrRight;
-        }
+        const outLeft = corrLeft;
+        const outRight = corrRight;
+        const outTop = corrTopRaw;
+        const outBottom = corrBottomRaw;
         ui._latchedHoverZone = {
             ticket: String(ticket),
             corrLeft: outLeft,
@@ -3631,6 +3623,7 @@
     function renderOrderGroupBrackets(ui, iframeDocOverride = null, activeTicket = null) {
         try {
             if (!ui) return;
+            ensurePaneDrawOrderPatched(ui);
             const iframeDoc = ui._resolveIframeDoc(iframeDocOverride);
             if (!iframeDoc) return;
             let rail = iframeDoc.getElementById('tv-order-group-bracket');
@@ -3772,11 +3765,11 @@
             let zoneMoved = false;
             if (zoneCfg && zoneEl) {
                 const isNewZone = zoneEl.style.display === 'none' || zoneEl.getAttribute('data-ticket') !== zoneCfg.ticket;
-                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}:${zoneCfg.animatingScale ? 1 : 0}`;
+                const nextZoneKey = `${zoneCfg.ticket}:${zoneCfg.bx}:${zoneCfg.by}:${zoneCfg.bw}:${zoneCfg.bh}:${zoneCfg.brdCol}`;
                 if (isNewZone) {
                     zoneMoved = true;
                     zoneEl._tvLastZoneKey = nextZoneKey;
-                    const geomTrans = 'opacity 0.16s cubic-bezier(.22,1,.36,1)';
+                    const geomTrans = 'opacity 0.10s ease-out';
                     zoneEl.innerHTML = `
                         <span data-c="tl" style="position:absolute;top:-1px;left:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-left:2px solid ${zoneCfg.tickCol};border-top-left-radius:7px;"></span>
                         <span data-c="tr" style="position:absolute;top:-1px;right:-1px;width:8px;height:8px;border-top:2px solid ${zoneCfg.tickCol};border-right:2px solid ${zoneCfg.tickCol};border-top-right-radius:7px;"></span>
@@ -3794,9 +3787,7 @@
                 } else if (zoneEl._tvLastZoneKey !== nextZoneKey) {
                     zoneMoved = true;
                     zoneEl._tvLastZoneKey = nextZoneKey;
-                    zoneEl.style.transition = zoneCfg.animatingScale
-                        ? 'opacity 0.16s cubic-bezier(.22,1,.36,1)'
-                        : 'opacity 0.16s cubic-bezier(.22,1,.36,1), left 0.14s ease-out, top 0.14s ease-out, width 0.14s ease-out, height 0.14s ease-out';
+                    zoneEl.style.transition = 'opacity 0.10s ease-out';
                     zoneEl.style.display = 'block';
                     zoneEl.style.left = `${zoneCfg.bx}px`;
                     zoneEl.style.top = `${zoneCfg.by}px`;
@@ -3840,20 +3831,18 @@
         if (!mgr || !la) return false;
         const t = la._tvGroupTicket;
         if (String(t) === '__DRAFT__') return true;
+        const pend = mgr._pendingTargetConfirm;
+        if (pend && String(pend.ticket) === String(t)) {
+            if (pend.actionType === 'close_position' || pend.actionType === 'cancel_order') return false;
+            return true;
+        }
         if (mgr._hoveredOrderTicket != null && String(mgr._hoveredOrderTicket) === String(t)) return true;
-        if (mgr._pendingTargetConfirm && String(mgr._pendingTargetConfirm.ticket) === String(t)) return true;
         if (mgr._hoveredLineAdapter === la) return true;
         return false;
     }
 
-    function isAutoCancelCloseConfirm(ui) {
-        const p = ui && ui._pendingTargetConfirm;
-        if (!p || p.status !== 'idle') return false;
-        return Boolean(
-            p.actionType === 'close_position' ||
-            p.actionType === 'cancel_order' ||
-            (p.actionType !== 'edit_both' && p.actionType !== 'edit_pending_order' && p.mode === 'confirm' && p.nextPrice === 0)
-        );
+    function isAutoCancelCloseConfirm() {
+        return false;
     }
 
     function clearCloseAutoCancel(ui) {
@@ -3941,6 +3930,11 @@
         ctx.lineTo(x, y + r);
         ctx.arcTo(x, y, x + r, y, r);
         ctx.closePath();
+    }
+
+    function buildCardOuterPath(ctx, x, y, w, h, rad, tipW) {
+        if (tipW > 0) buildChevronTagPath(ctx, x, y, w, h, rad, tipW);
+        else buildRoundRectPath(ctx, x, y, w, h, [rad, rad, rad, rad]);
     }
 
     function drawCrossIcon(ctx, x, y, w, h, color) {
@@ -4511,12 +4505,19 @@
                 if (!(availW > 0)) return;
                 const la = this._adapter;
                 const mgrDraw = this._tvGroupMgr || window.TradeUI;
-                const laDraw = this._tvLineAdapter;
                 const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
+                const laDraw = this._tvLineAdapter;
+                const isCloseConfirmCard = Boolean(
+                    pendDraw &&
+                    laDraw &&
+                    (pendDraw.actionType === 'close_position' || pendDraw.actionType === 'cancel_order') &&
+                    String(pendDraw.ticket) === String(laDraw._tvGroupTicket)
+                );
                 const hoverActiveNow = isHoverExpanded(this);
                 const hoverT = isEditExpanded(this) ? 1 : _stepCardHoverAnim(mgrDraw, laDraw, hoverActiveNow);
-                const revActiveNow = isCardHoveredForReverse(this);
-                if (revActiveNow) this._tvLastHadRev = true;
+                const revActiveNow = !isCloseConfirmCard && isCardHoveredForReverse(this);
+                if (isCloseConfirmCard) this._tvLastHadRev = false;
+                else if (revActiveNow) this._tvLastHadRev = true;
                 else if (hoverT <= 0.01) this._tvLastHadRev = false;
                 const h = this._height();
                 const qtyW = this._quantityWidth(ctx);
@@ -4661,7 +4662,8 @@
                 const centerY = Math.round(this._data.points[0].y);
                 const top = Math.round(centerY - (h + 1) / 2);
                 const rad = Math.min(4, Math.floor((h - 1) / 2));
-                const tipW = isOrder ? Math.min(6, Math.max(4, Math.round(h * 0.34))) : 0;
+                const isTargetPill = Boolean(laDraw && (laDraw._tvCardRole === 'tp' || laDraw._tvCardRole === 'sl' || laDraw._tvCardRole === 'dyn'));
+                const tipW = (isOrder && !isTargetPill) ? Math.min(6, Math.max(4, Math.round(h * 0.34))) : 0;
                 this._tvSs2TipW = tipW;
 
                 // Keep _cache fields exact for chart hitTest, layout coordinates & DOM slots
@@ -4791,7 +4793,7 @@
                         la.getBodyBackgroundColor() !== '#1e222d'
                     );
                     ctx.save();
-                    buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                    buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                     ctx.fillStyle = bodyBg;
                     ctx.fill();
                     const mixOrd = laDraw && laDraw._tvMixedBuySell;
@@ -4803,7 +4805,7 @@
                             const effQFont = getEffQtyFont(this, laDraw);
                             if (isDraftMktOrDisc) {
                                 ctx.save();
-                                buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                                buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                                 ctx.clip();
                                 ctx.fillStyle = la.getQuantityBackgroundColor();
                                 ctx.fillRect(xQty, by, qtyW - 0.5, bh);
@@ -4865,7 +4867,7 @@
                         ctx.restore();
                         if (la.getBlocked && la.getBlocked()) {
                             ctx.save();
-                            buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                            buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                             ctx.clip();
                             ctx.fillStyle = 'rgba(140, 140, 140, 0.75)';
                             ctx.fillRect(xClose, by, closeW, bh);
@@ -4874,11 +4876,11 @@
                     }
                     const cardGlow = laDraw && laDraw._tvGlowMode;
                     if (cardGlow === 'gapped') {
-                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                         ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
                         ctx.fill();
                         ctx.save();
-                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                         ctx.shadowColor = 'rgba(239, 68, 68, 0.92)';
                         ctx.shadowBlur = 11;
                         ctx.strokeStyle = '#ef4444';
@@ -4887,7 +4889,7 @@
                         ctx.restore();
                     } else if (cardGlow === 'armed') {
                         ctx.save();
-                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                         ctx.shadowColor = 'rgba(16, 185, 129, 0.82)';
                         ctx.shadowBlur = 9;
                         ctx.strokeStyle = '#10b981';
@@ -4895,7 +4897,7 @@
                         ctx.stroke();
                         ctx.restore();
                     } else {
-                        buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
+                        buildCardOuterPath(ctx, bx, by, bw, bh, rad, tipW);
                         ctx.strokeStyle = borderColor;
                         ctx.lineWidth = 1;
                         ctx.stroke();
@@ -7088,7 +7090,8 @@
         }
         const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
-        const editMinH = (!isDestructive && pending.nextPrice !== 0) ? 24 : 0;
+        const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
+        const editMinH = isEditNormalSize ? 24 : 0;
         const sm = _getSlotMetricsFromCard(ui, shiftLine, null, editMinH);
         const hasBar = Boolean(bar && bar.style.display !== 'none');
         const hasAct = Boolean(actionsEl && actionsEl.style.display !== 'none');
@@ -7150,7 +7153,7 @@
             actionsEl.style.width = prevActW;
         }
 
-        const needW = (!hasBar && hasAct) ? Math.max(24, meas.aW) : meas.rawTotal;
+        const needW = (!hasBar && hasAct) ? (Math.max(24, meas.aW) + 5) : (meas.rawTotal + 5);
         if (!(needW > 0) || needW > availSlotW) {
             clearPrevShift();
             return false;
@@ -7179,11 +7182,14 @@
         const hasSlot = Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
 
         const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
-        const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords, isEditNormalSize ? 24 : 0);
-        const cardInnerH = sm.innerH;
-        const cardH = `${cardInnerH}px`;
+        const editMinH = isEditNormalSize ? 24 : 0;
+        const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords, editMinH);
         const bTop = Number.isFinite(sm.boxTop) ? sm.boxTop : coords.boxTop;
-        const cardTop = `${Math.round(bTop + 1)}px`;
+        const rawBot = Number.isFinite(sm.boxBottom) ? sm.boxBottom : (bTop + sm.outerH);
+        const cardTopNum = Math.ceil(bTop + 1);
+        const cardInnerH = Math.max(8, Math.floor(rawBot - 1) - cardTopNum);
+        const cardH = `${cardInnerH}px`;
+        const cardTop = `${cardTopNum}px`;
 
         if (bar) {
             bar.classList.remove('tv-confirm-in-card');
@@ -7196,7 +7202,13 @@
         }
 
         if (hasSlot && (hasBar || hasActions)) {
-            const slotTotalW = Math.round(coords.slotRight - coords.slotLeft);
+            const slotAtLeftEdge = Number.isFinite(coords.badgeLeft) && Math.abs(coords.slotLeft - coords.badgeLeft) <= 2;
+            const slotAtRightEdge = Number.isFinite(coords.badgeRight) && Math.abs(coords.slotRight - coords.badgeRight) <= 2;
+            const insetL = slotAtLeftEdge ? 4 : 0;
+            const insetR = slotAtRightEdge ? 4 : 0;
+            const effSlotLeft = Math.round(coords.slotLeft) + insetL;
+            const effSlotRight = Math.round(coords.slotRight) - insetR;
+            const slotTotalW = Math.max(20, effSlotRight - effSlotLeft);
             const squeezed = Boolean(pending._inCardSqueezed || cardInnerH <= 16);
             const padX = Math.max(3, Math.round(5 * sm.scale));
             const gapX = Math.max(2, Math.round(3 * sm.scale));
@@ -7215,8 +7227,8 @@
                 const measAct = Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || pending._inCardActW || 44);
                 const actW = Math.min(Math.max(24, measAct), Math.max(24, slotTotalW - 40));
                 const barW = Math.max(36, slotTotalW - actW);
-                const barLeft = isLimitOrder ? Math.round(coords.slotLeft + actW) : Math.round(coords.slotLeft);
-                const actLeft = isLimitOrder ? Math.round(coords.slotLeft) : Math.round(coords.slotLeft + barW);
+                const barLeft = isLimitOrder ? Math.round(effSlotLeft + actW) : effSlotLeft;
+                const actLeft = isLimitOrder ? effSlotLeft : Math.round(effSlotLeft + barW);
                 const actRightRem = isLimitOrder ? actW : (slotTotalW - barW);
 
                 const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
@@ -7232,7 +7244,7 @@
                 setIf(bar, 'gap', `${gapX}px`);
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
-                setIf(bar, 'borderLeft', `1px solid ${hairC}`);
+                setIf(bar, 'borderLeft', (!isLimitOrder && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
                 setIf(bar, 'background', slotBg);
                 setIf(bar, 'boxShadow', 'none');
                 setIf(bar, 'maxWidth', 'none');
@@ -7247,7 +7259,7 @@
                 setIf(actionsEl, 'transform', 'none');
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
-                setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(actionsEl, 'borderLeft', (isLimitOrder && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'flexDirection', actDir);
@@ -7257,7 +7269,7 @@
                 const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
                 setIf(bar, 'zIndex', '10062');
                 setIf(bar, 'top', cardTop);
-                setIf(bar, 'left', `${Math.round(coords.slotLeft)}px`);
+                setIf(bar, 'left', `${effSlotLeft}px`);
                 setIf(bar, 'width', `${slotTotalW}px`);
                 setIf(bar, 'height', cardH);
                 setIf(bar, 'bottom', 'auto');
@@ -7266,7 +7278,7 @@
                 setIf(bar, 'gap', `${gapX}px`);
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
-                setIf(bar, 'borderLeft', `1px solid ${hairC}`);
+                setIf(bar, 'borderLeft', slotAtLeftEdge ? 'none' : `1px solid ${hairC}`);
                 setIf(bar, 'background', slotBg);
                 setIf(bar, 'boxShadow', 'none');
                 setIf(bar, 'maxWidth', 'none');
@@ -7280,8 +7292,9 @@
                     ? Math.min(slotTotalW, Math.max(24, Math.round(pending._inCardActW)))
                     : slotTotalW;
                 const actLeft = (slotTotalW > targetActW + 2 && !isLeftCard)
-                    ? Math.round(coords.slotRight - targetActW)
-                    : Math.round(coords.slotLeft);
+                    ? Math.round(effSlotRight - targetActW)
+                    : effSlotLeft;
+                const touchesLeftOuter = slotAtLeftEdge && (actLeft <= effSlotLeft + 1);
                 if (slotTotalW > targetActW + 3 && pending._shiftLineObj) {
                     if (pending._shiftRightPx !== targetActW) {
                         pending._shiftRightPx = targetActW;
@@ -7297,7 +7310,7 @@
                 setIf(actionsEl, 'transform', 'none');
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
-                setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
+                setIf(actionsEl, 'borderLeft', touchesLeftOuter ? 'none' : `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'justifyContent', 'flex-end');
@@ -10407,6 +10420,7 @@
         syncDragPriceRange,
         stopDragPriceRange,
         patchRoundedCardRenderer,
+        ensurePaneDrawOrderPatched,
         isCardHoveredForClose,
         isAutoCancelCloseConfirm,
         scheduleCloseAutoCancel,
@@ -10456,9 +10470,113 @@
         enhanceHoverProjection,
         triggerSeedPendingTarget,
     };
+    function ensurePaneDrawOrderPatched(ui) {
+        try {
+            const chart = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
+            const pws = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+            if (!Array.isArray(pws) || pws.length === 0) return false;
+            const getSrcTicketRank = (src) => {
+                if (!ui || !src || typeof ui._getAllChartGroupEntries !== 'function') return 0;
+                const hovTicket = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null;
+                const editPend = ui._pendingTargetConfirm;
+                const editTicket = (editPend && editPend.ticket != null) ? String(editPend.ticket) : null;
+                const dragTicket = ui._draggingTargetTicket != null
+                    ? String(ui._draggingTargetTicket)
+                    : (ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket != null ? String(ui._posDragSession.pos.ticket) : null);
+                const activeT = editTicket ?? hovTicket ?? dragTicket;
+                const activeEditSrc = editPend && editPend.lineObj && editPend.lineObj._line;
+                const activeShiftSrc = editPend && editPend._shiftLineObj && editPend._shiftLineObj._line;
+                const activeHovSrc = ui._hoveredLineAdapter && ui._hoveredLineAdapter._line;
+                if (src === activeEditSrc || src === activeShiftSrc || src === activeHovSrc) return 3;
+                if (activeT == null) return 0;
+                for (const [t, data] of ui._getAllChartGroupEntries()) {
+                    if (!data || data.destroyed || String(t) !== activeT) continue;
+                    if (src === (data.posLine && data.posLine._line) || src === (data.line && data.line._line)) return 2;
+                    if (src === (data.tpLine && data.tpLine._line)
+                        || src === (data.slLine && data.slLine._line)
+                        || src === (data.dynSlLine && data.dynSlLine._line)
+                        || src === (data.projTpLine && data.projTpLine._line)
+                        || src === (data.tpArmLine && data.tpArmLine._line)
+                        || src === (data.slArmLine && data.slArmLine._line)) {
+                        return 1;
+                    }
+                }
+                return 0;
+            };
+            let hooked = false;
+            for (const pw of pws) {
+                if (!pw || pw._tvDrawOrderPatched || typeof pw._drawSources !== 'function') continue;
+                pw._tvDrawOrderPatched = true;
+                const origDrawSources = pw._drawSources;
+                pw._drawSources = function (ctx, meta) {
+                    const st = typeof this.state === 'function' ? this.state() : null;
+                    const sbg = st && typeof st.sourcesByGroup === 'function' ? st.sourcesByGroup() : null;
+                    const origTrading = sbg && typeof sbg.tradingSources === 'function' ? sbg.tradingSources : null;
+                    const hadOwn = Boolean(sbg && Object.prototype.hasOwnProperty.call(sbg, 'tradingSources'));
+                    let deferred = null;
+                    if (origTrading) {
+                        deferred = origTrading.call(sbg);
+                        sbg.tradingSources = () => [];
+                    }
+                    try {
+                        origDrawSources.apply(this, arguments);
+                    } finally {
+                        if (sbg && origTrading) {
+                            if (hadOwn) sbg.tradingSources = origTrading;
+                            else delete sbg.tradingSources;
+                        }
+                    }
+                    if (Array.isArray(deferred) && deferred.length > 0 && st) {
+                        const skip = new Set();
+                        try {
+                            const mdl = typeof st.model === 'function' ? st.model() : null;
+                            if (mdl) {
+                                for (const s of [mdl.lineBeingCreated?.(), mdl.lineBeingEdited?.(), ...(mdl.sourcesBeingMoved?.() || []), mdl.customSourceBeingMoved?.()]) {
+                                    if (s) skip.add(s);
+                                }
+                            }
+                        } catch (_) {}
+                        const ordered = deferred.slice().sort((a, b) => getSrcTicketRank(a) - getSrcTicketRank(b));
+                        for (const src of ordered) {
+                            if (!src || typeof src.paneViews !== 'function') continue;
+                            const pvs = src.paneViews(st);
+                            if (!Array.isArray(pvs)) continue;
+                            for (const pv of pvs) {
+                                const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
+                                if (rnd && typeof rnd.drawBackground === 'function') {
+                                    ctx.save();
+                                    rnd.drawBackground(ctx, meta);
+                                    ctx.restore();
+                                }
+                            }
+                        }
+                        for (const src of ordered) {
+                            if (!src || skip.has(src) || typeof src.paneViews !== 'function') continue;
+                            const pvs = src.paneViews(st);
+                            if (!Array.isArray(pvs)) continue;
+                            for (const pv of pvs) {
+                                const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
+                                if (rnd && typeof rnd.draw === 'function') {
+                                    ctx.save();
+                                    rnd.draw(ctx, meta);
+                                    ctx.restore();
+                                }
+                            }
+                        }
+                    }
+                };
+                hooked = true;
+            }
+            return hooked;
+        } catch (_) {
+            return false;
+        }
+    }
+
     function installPaneViewWatcher(ui) {
         if (!ui || ui._tvPaneViewWatcherInstalled) return;
         ui._tvPaneViewWatcherInstalled = true;
+        ensurePaneDrawOrderPatched(ui);
         if (typeof ui._forceLineRedraw === 'function') {
             ui._forceLineRedraw = function (adapter) {
                 if (!adapter) return;
@@ -10539,6 +10657,7 @@
                 }
                 if (line && data && !data.destroyed && !line._tvPaneWatched) {
                     line._tvPaneWatched = true;
+                    ensurePaneDrawOrderPatched(this);
                     this._refreshOrderGroupHighlight();
                     this._scheduleLayoutOverlappingLines(40);
                     watchLinePaneViews(this, line, data, this._lineEpoch, () => orig.apply(this, [line, data.pos || data.ord || item, data, arguments[3]]));

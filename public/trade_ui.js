@@ -11723,7 +11723,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof posLine.setLineLength === 'function') posLine.setLineLength(16, 'pixel'); } catch (_) {}
                 posLine
-                    .setCloseTooltip("Close Position")
+                    .setCloseTooltip("")
                     .setTooltip("Drag up/down to set TP / SL")
                     .setProtectTooltip("Double-click to edit SL / TP")
                     .onClose(() => {
@@ -11806,7 +11806,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof tpLine.setLineLength === 'function') tpLine.setLineLength(16, 'pixel'); } catch (_) {}
                 tpLine
-                    .setCancelTooltip("Cancel Take Profit")
+                    .setCancelTooltip("")
                     .setModifyTooltip(tpTip)
                     .setCancellable(true)
                     .setEditable(true)
@@ -11919,7 +11919,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof slLine.setLineLength === 'function') slLine.setLineLength(16, 'pixel'); } catch (_) {}
                 slLine
-                    .setCancelTooltip("Cancel Stop Loss")
+                    .setCancelTooltip("")
                     .setModifyTooltip(slTip)
                     .setCancellable(true)
                     .setEditable(true)
@@ -12016,7 +12016,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof dynLine.setLineLength === 'function') dynLine.setLineLength(this._isLeftSideOrderData(data) ? -16 : 16, 'pixel'); } catch (_) {}
                 dynLine
-                    .setCancelTooltip("Delete Dynamic Candle-Close SL")
+                    .setCancelTooltip("")
                     .setModifyTooltip("Drag to adjust Dynamic SL trigger · Double-click to edit Dynamic SL")
                     .setCancellable(true)
                     .setEditable(true)
@@ -12463,7 +12463,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof line.setLineLength === 'function') line.setLineLength(this._isLeftSideOrderData(data) ? -16 : 16, 'pixel'); } catch (_) {}
                 line
-                    .setCancelTooltip(ord.isDraft ? "Remove Draft Line" : "Cancel Order")
+                    .setCancelTooltip("")
                     .setModifyTooltip("Drag line to move Entry Price · Double-click for inline Qty / Px / TP / SL")
                     .setCancellable(true)
                     .setEditable(true)
@@ -12595,7 +12595,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     .setExtendLeft(true);
                 try { if (typeof targetLine.setLineLength === 'function') targetLine.setLineLength(this._isLeftSideOrderData(data) ? -16 : 16, 'pixel'); } catch (_) {}
                 targetLine
-                    .setCancelTooltip(isTp ? 'Cancel Pending TP' : 'Cancel Pending SL')
+                    .setCancelTooltip("")
                     .setModifyTooltip(tip)
                     .setCancellable(true)
                     .setEditable(true)
