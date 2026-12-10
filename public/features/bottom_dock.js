@@ -530,7 +530,6 @@
                     left: auto !important;
                     transform: none !important;
                 }
-                #tv-boot-progress-pill { order: 0; }
                 #tv-commit-pill { order: 1; }
                 #tv-fr-hud-pill { order: 2; }
                 #tv-oci-ip-pill { order: 3; }
@@ -1241,7 +1240,6 @@
                 if (this.root) this.root.classList.remove('tv-dock-boot-hidden');
                 this.applyTheme();
                 this.renderTabs(true);
-                window.TVBootProgress?.adoptIntoDockSlot?.(this.root && this.root.querySelector('#tv-dock-status-slot'));
 
                 // Re-apply last open state only AFTER page + chart + broker status are confirmed
                 if (forcedOpenStrategy || this._savedWasOpen) {
@@ -2119,43 +2117,6 @@
                     this.syncLayout();
                 }
                 this.syncResponsiveStatusSlot();
-                if (this._bootRevealed && window.TVBootProgress) {
-                    if (typeof window.TVBootProgress.renderPopover !== 'function') {
-                        const escP = (s) => String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-                        window.TVBootProgress.renderPopover = function () {
-                            let pop = document.getElementById('tv-boot-progress-pop');
-                            if (!pop) {
-                                pop = document.createElement('div');
-                                pop.id = 'tv-boot-progress-pop';
-                                pop.style.cssText = 'position:fixed;z-index:2147483645;width:min(340px,calc(100vw - 24px));max-height:min(420px,62vh);display:none;flex-direction:column;border-radius:10px;box-shadow:0 12px 32px rgba(15,23,42,0.28);overflow:hidden;font:11.5px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif';
-                                pop.onclick = (ev) => ev.stopPropagation();
-                                document.body.appendChild(pop);
-                                document.addEventListener('click', () => { if (this.popoverOpen) { this.popoverOpen = false; this.renderPopover(); } });
-                            }
-                            if (!this.popoverOpen || !this.pill) { pop.style.display = 'none'; return; }
-                            const dk = Boolean(window.TVBottomDock?.getTheme?.()?.isDark);
-                            const bg = dk ? '#1e222d' : '#ffffff', fg = dk ? '#d1d4dc' : '#131722', bd = dk ? '#363c4e' : '#d1d4dc', mut = dk ? '#868993' : '#64748b';
-                            pop.style.cssText += `;display:flex;background:${bg};color:${fg};border:1px solid ${bd}`;
-                            const pr = this.pill.getBoundingClientRect(), vw = window.innerWidth || 1200;
-                            pop.style.left = pr.left > vw * 0.5 ? 'auto' : `${Math.max(10, Math.round(pr.left))}px`;
-                            pop.style.right = pr.left > vw * 0.5 ? `${Math.max(10, Math.round(vw - pr.right))}px` : 'auto';
-                            pop.style.bottom = `${Math.max(42, Math.round((window.innerHeight || 800) - pr.top + 6))}px`;
-                            const mods = Array.from(this.modules.values()), doneSt = this.STAGES.filter(([id]) => this.stages[id].status === 'ok').length;
-                            const okM = mods.filter(m => m.status === 'ok').length, errM = mods.filter(m => m.status === 'error');
-                            const ready = Boolean(this.doneAt && !errM.length);
-                            const stRows = this.STAGES.map(([id, label]) => {
-                                const st = this.stages[id], col = st.status === 'ok' ? '#089981' : (st.status === 'error' ? '#f23645' : '#2962ff'), mk = st.status === 'ok' ? '✓' : (st.status === 'error' ? '✕' : '⏳');
-                                return `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:${col};font-weight:700;">${mk} ${escP(label)}</span><span style="color:${mut};font-size:10.5px;">${st.ms ? `${st.ms}ms` : st.status}</span></div>`;
-                            }).join('');
-                            const modRows = mods.map(m => {
-                                const col = m.status === 'ok' ? '#089981' : (m.status === 'error' ? '#f23645' : mut), mk = m.status === 'ok' ? '✓' : (m.status === 'error' ? '✕' : '⏳');
-                                return `<div style="display:flex;justify-content:space-between;padding:2px 0;font-size:10.5px;"><span style="color:${m.status === 'ok' ? fg : col};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${mk} ${escP(m.name)}</span><span style="color:${mut};flex-shrink:0;margin-left:8px;">${m.src ? `${escP(m.src)} · ` : ''}${m.ms ? `${m.ms}ms` : m.status}</span></div>`;
-                            }).join('');
-                            pop.innerHTML = `<div style="padding:8px 11px;border-bottom:1px solid ${bd};display:flex;justify-content:space-between;font-weight:700;"><span>${ready ? '✓ Everything Loaded OK' : (errM.length ? '⚠ Module Load Issues' : '⏳ Loading App Modules…')}</span><span style="font-size:10.5px;color:${mut};">${doneSt}/${this.STAGES.length} · ${okM}/${mods.length}</span></div><div style="padding:8px 11px;border-bottom:1px solid ${bd};">${stRows}</div><div style="padding:6px 11px;overflow:auto;flex:1 1 auto;">${modRows}</div>`;
-                        };
-                    }
-                    window.TVBootProgress.adoptIntoDockSlot?.(slot);
-                }
             };
             movePillsAndBanner();
 

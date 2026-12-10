@@ -877,6 +877,7 @@
             dock.appendChild(this.hudPill);
             syncHudExpanded();
             this._installGlobalPopupCloseListeners();
+            try { this.updateHUD(this.takeSnapshot()); } catch (_) {}
         }
 
         closeInspectorModal() {
@@ -991,6 +992,8 @@
             const isRamDanger = Boolean(snapshot.mem && (pctOfLimit > 85 || usedMB > 1800));
             const isRamWarn = Boolean(snapshot.mem && (pctOfLimit > 70 || usedMB > 1200));
             const hasCrash = Boolean(this._pendingCrashAutopsy);
+            const bp = (typeof window !== 'undefined' && window.TVBootProgress) ? window.TVBootProgress : null;
+            const bootInfo = bp && typeof bp.getSummary === 'function' ? bp.getSummary() : null;
 
             if (ramEl && snapshot.mem) ramEl.textContent = `RAM: ${snapshot.mem.usedMB} MB`;
             if (miniLabelEl) {
@@ -999,23 +1002,32 @@
                 else if (errCount > 0 && warnCount > 0) badgeTxt = `${errCount} err · ${warnCount} warn`;
                 else if (errCount > 0) badgeTxt = `${errCount} err`;
                 else if (warnCount > 0) badgeTxt = `${warnCount} warn`;
+                else if (bootInfo && bootInfo.errCount > 0) badgeTxt = `${bootInfo.errCount} mod err`;
                 else if (hasCrash) badgeTxt = 'Crash';
+                else if (bootInfo && !bootInfo.ready) badgeTxt = `Loading ${bootInfo.doneSt}/${bootInfo.totalSt}`;
                 miniLabelEl.textContent = badgeTxt;
                 miniLabelEl.style.display = badgeTxt ? 'inline' : 'none';
             }
             const ramInfo = snapshot.mem ? `RAM: ${usedMB} MB (${pctOfLimit}%) · ` : '';
-            this.hudPill.title = `${hasCrash ? 'Previous unclean exit logged | ' : ''}${ramInfo}Errors: ${errCount} · Warnings: ${warnCount} (Click for details)`;
+            const bootTip = bootInfo
+                ? (bootInfo.ready ? `Boot: OK (${bootInfo.secs}s · ${bootInfo.okMods} mods) · ` : `Loading ${bootInfo.activeLabel} (${bootInfo.doneSt}/${bootInfo.totalSt}) · `)
+                : '';
+            this.hudPill.title = `${bootTip}${hasCrash ? 'Previous unclean exit logged | ' : ''}${ramInfo}Errors: ${errCount} · Warnings: ${warnCount} (Click for details)`;
             if (dotEl) {
-                dotEl.style.background = (isRamDanger || errCount > 0)
+                dotEl.style.background = (isRamDanger || errCount > 0 || (bootInfo && bootInfo.errCount > 0))
                     ? '#f23645'
-                    : ((isRamWarn || warnCount > 0 || hasCrash) ? '#d97706' : '#089981');
+                    : ((isRamWarn || warnCount > 0 || hasCrash) ? '#d97706' : ((bootInfo && !bootInfo.ready) ? '#2962ff' : '#089981'));
             }
             if (typeof this._syncHudExpanded === 'function') this._syncHudExpanded();
         }
 
-        toggleInspectorModal() {
+        toggleInspectorModal(preferredTab = null) {
+            if (preferredTab && typeof window !== 'undefined') window.__tvFrRequestedTab = preferredTab;
             const existing = document.getElementById('tv-fr-inspector-modal');
-            if (existing) { existing.remove(); this._syncHudExpanded?.(); return; }
+            if (existing && !preferredTab) { existing.remove(); this._syncHudExpanded?.(); return; }
+            if (existing && preferredTab && typeof window.TVFlightRecorderRenderInspectorModal === 'function') {
+                existing.remove();
+            }
             if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') { window.TVFlightRecorderRenderInspectorModal(this); return; }
             this._loadModal(() => { if (typeof window.TVFlightRecorderRenderInspectorModal === 'function') window.TVFlightRecorderRenderInspectorModal(this); });
         }
@@ -1571,7 +1583,7 @@
         };
     })();
 
-    // Compact Live Boot Progression HUD: NoticeHub bar initially -> adopts into #tv-dock-status-slot when dock loads
+    // Live Boot Progression: TVNotify banner initially while loading -> merges into existing FlightRecorder HUD pill & Diagnostics Boot tab
     (function installBootProgress() {
         if (window.TVBootProgress) return;
         const STAGES = [
@@ -1582,9 +1594,8 @@
             ['trade_lines', 'Account & Trade Lines']
         ];
         const cleanMod = (p) => String(p || '').split('?')[0].replace(/^.*\//, '');
-        const darkMode = () => Boolean(window.TVBottomDock?.getTheme?.()?.isDark || document.documentElement?.classList?.contains('theme-dark'));
         const bp = {
-            t0: Date.now(), doneAt: 0, compact: false, popoverOpen: false, _ct: null, _raf: false, _nbKey: '', _nbDismissed: false,
+            t0: Date.now(), doneAt: 0, _nbKey: '', _nbDismissed: false, _scheduled: false,
             STAGES,
             stages: Object.fromEntries(STAGES.map(([id]) => [id, { status: 'pending', ms: 0 }])),
             modules: new Map(),
@@ -1602,34 +1613,36 @@
                 if (status === 'ok' || status === 'error') prev.ms = Math.max(1, Date.now() - (prev.startedAt || this.t0));
                 this.modules.set(name, prev); this._syncReady(); this.render();
             },
+            getSummary() {
+                const doneSt = STAGES.filter(([id]) => this.stages[id].status === 'ok').length;
+                const mods = Array.from(this.modules.values());
+                const okMods = mods.filter(m => m.status === 'ok').length;
+                const errCount = mods.filter(m => m.status === 'error').length;
+                const act = STAGES.find(([id]) => this.stages[id].status !== 'ok') || STAGES[STAGES.length - 1];
+                const ready = Boolean(this.doneAt && errCount === 0);
+                return {
+                    doneSt, totalSt: STAGES.length, okMods, totalMods: mods.length, errCount, ready,
+                    secs: ready ? ((this.doneAt - this.t0) / 1000).toFixed(1) : '0.0',
+                    activeLabel: act[1]
+                };
+            },
             _syncReady() {
                 const sv = Object.values(this.stages), mv = Array.from(this.modules.values());
                 const ok = sv.every(s => s.status === 'ok') && !mv.some(m => m.status === 'loading' || m.status === 'queued' || m.status === 'error');
-                if (ok) {
-                    if (!this.doneAt) {
-                        this.doneAt = Date.now();
-                        this._ct = setTimeout(() => { this.compact = true; this.render(); }, 4200);
-                    }
-                } else {
-                    this.doneAt = 0; this.compact = false;
-                    if (this._ct) { clearTimeout(this._ct); this._ct = null; }
-                }
-            },
-            adoptIntoDockSlot(slotEl) {
-                if (!slotEl || typeof document === 'undefined') return;
-                this.ensureDOM();
-                if (this.pill && this.pill.parentElement !== slotEl) slotEl.appendChild(this.pill);
-                this.render();
+                if (ok) { if (!this.doneAt) this.doneAt = Date.now(); }
+                else { this.doneAt = 0; }
             },
             _openDetails() {
-                this.popoverOpen = !this.popoverOpen;
-                if (this.popoverOpen) window.__tvCloseOtherFloatingPopups?.('boot_progress');
-                if (typeof this.renderPopover === 'function') this.renderPopover();
-                else window.FlightRecorder?.toggleInspectorModal?.();
+                window.FlightRecorder?.toggleInspectorModal?.('boot');
             },
             _syncNoticeBar(stateKey, msg, type, prio, durationMs, pct, isSpin) {
-                const hub = window.TVNoticeHub;
-                if (!hub || typeof hub.show !== 'function' || this._nbDismissed) return;
+                const notify = window.TVNotify;
+                if (!notify || typeof notify.show !== 'function' || this._nbDismissed || typeof document === 'undefined' || !document.body) return;
+                if (!document.getElementById('tv-bp-spin-css')) {
+                    const st = document.createElement('style'); st.id = 'tv-bp-spin-css';
+                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;display:inline-block}`;
+                    (document.head || document.documentElement).appendChild(st);
+                }
                 const existing = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
                 if (existing && this._nbKey === stateKey) {
                     const txt = existing.querySelector('.tv-nb-text');
@@ -1642,7 +1655,7 @@
                     return;
                 }
                 this._nbKey = stateKey;
-                const bar = hub.show({
+                notify.show({
                     id: 'boot_progress',
                     replaceMessage: true,
                     message: msg,
@@ -1652,6 +1665,7 @@
                     icon: isSpin ? ' ' : (type === 'error' ? '!' : '✓'),
                     actions: [{ label: 'Details', primary: true, onClick: () => this._openDetails() }]
                 });
+                const bar = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
                 if (bar) {
                     if (isSpin) {
                         const ico = bar.querySelector('.tv-nb-ico');
@@ -1664,59 +1678,34 @@
                     if (cls && !cls._tvBootHook) { cls._tvBootHook = 1; cls.addEventListener('click', () => { this._nbDismissed = true; }); }
                 }
             },
-            ensureDOM() {
-                if (typeof document === 'undefined' || !document.body) return false;
-                if (!document.getElementById('tv-bp-prog-css')) {
-                    const st = document.createElement('style'); st.id = 'tv-bp-prog-css';
-                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}#tv-boot-progress-pill{position:relative;overflow:hidden;display:none;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:5px;font:600 11px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;cursor:pointer;user-select:none;flex-shrink:0;pointer-events:auto;box-sizing:border-box}#tv-boot-progress-bar{position:absolute;left:0;bottom:0;height:2px;transition:width .18s ease}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;flex-shrink:0}`;
-                    (document.head || document.documentElement).appendChild(st);
-                }
-                if (!this.pill) {
-                    const p = document.createElement('div'); p.id = 'tv-boot-progress-pill';
-                    p.innerHTML = '<span id="tv-bp-prog-ico"></span><span id="tv-bp-prog-lbl">Loading…</span><span id="tv-boot-progress-bar" style="width:8%"></span>';
-                    p.onclick = (e) => { e.stopPropagation(); this._openDetails(); };
-                    document.body.appendChild(p); this.pill = p;
-                }
-                return true;
-            },
             render() {
-                if (this._raf) return; this._raf = true;
-                const draw = () => {
-                    this._raf = false; if (!this.ensureDOM()) return;
-                    const dk = darkMode(), ico = this.pill.querySelector('#tv-bp-prog-ico'), lbl = this.pill.querySelector('#tv-bp-prog-lbl'), bar = this.pill.querySelector('#tv-boot-progress-bar');
-                    if (!ico || !lbl || !bar) return;
-                    const doneSt = STAGES.filter(([id]) => this.stages[id].status === 'ok').length, mods = Array.from(this.modules.values());
-                    const okM = mods.filter(m => m.status === 'ok').length, errM = mods.filter(m => m.status === 'error'), ready = Boolean(this.doneAt && !errM.length);
-                    const slot = document.getElementById('tv-dock-status-slot'), docked = Boolean(slot && window.TVBottomDock?._bootRevealed && this.pill.parentElement === slot);
-                    this.pill.style.display = docked ? 'inline-flex' : 'none';
-                    this.pill.classList.toggle('is-floating', !docked);
-                    this.pill.style.background = dk ? '#1e222d' : '#ffffff';
-                    this.pill.style.color = errM.length ? '#f23645' : (ready ? '#089981' : (dk ? '#d1d4dc' : '#131722'));
-                    this.pill.style.border = `1px solid ${errM.length ? 'rgba(242,54,69,0.5)' : (ready ? 'rgba(8,153,129,0.42)' : (dk ? '#363c4e' : '#d1d4dc'))}`;
-                    const pct = ready ? 100 : Math.min(96, Math.max(8, Math.round(((doneSt + okM) / (STAGES.length + Math.max(1, mods.length))) * 100)));
-                    if (errM.length) {
-                        const msg = `Boot issues: ${errM.length} module failed to load`;
-                        ico.className = ''; ico.textContent = '⚠'; lbl.textContent = `${errM.length} failed`; bar.style.cssText = 'width:100%;background:#f23645';
-                        this._syncNoticeBar(`err:${errM.length}`, msg, 'error', 'high', 0, 100, false);
-                    } else if (ready) {
-                        const s = ((this.doneAt - this.t0) / 1000).toFixed(1), msg = `Everything loaded OK (${s}s)`;
-                        ico.className = ''; ico.textContent = '✓'; lbl.textContent = this.compact ? 'OK' : `OK · ${s}s`;
-                        bar.style.cssText = 'width:0%;display:none'; this.pill.title = `${msg} (${okM} modules) — click for details`;
-                        this._syncNoticeBar('ready', msg, 'success', 'normal', 2600, 100, false);
-                    } else {
-                        const act = STAGES.find(([id]) => this.stages[id].status !== 'ok') || STAGES[STAGES.length - 1];
-                        const msg = `Loading ${act[1]}… (${doneSt}/${STAGES.length}${mods.length ? ` · ${okM}/${mods.length}` : ''})`;
-                        ico.className = 'tv-bp-spin'; ico.textContent = ''; lbl.textContent = `${act[1]} (${doneSt}/${STAGES.length})`;
-                        bar.style.cssText = `display:block;width:${pct}%;background:#2962ff`; this.pill.title = 'Loading modules & trade lines — click for details';
-                        if (!docked) this._syncNoticeBar('loading', msg, 'info', 'low', 0, pct, true);
+                if (typeof document === 'undefined' || !document.body) {
+                    if (!this._scheduled) {
+                        this._scheduled = true;
+                        document?.addEventListener?.('DOMContentLoaded', () => { this._scheduled = false; this.render(); }, { once: true });
                     }
-                    if (typeof this.renderPopover === 'function') this.renderPopover();
-                };
-                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(draw); else setTimeout(draw, 0);
+                    return;
+                }
+                const s = this.getSummary();
+                const pct = s.ready ? 100 : Math.min(96, Math.max(8, Math.round(((s.doneSt + s.okMods) / (s.totalSt + Math.max(1, s.totalMods))) * 100)));
+                if (s.errCount > 0) {
+                    this._syncNoticeBar(`err:${s.errCount}`, `Boot issues: ${s.errCount} module failed to load`, 'error', 'high', 0, 100, false);
+                } else if (s.ready) {
+                    this._syncNoticeBar('ready', `Everything loaded OK (${s.secs}s · ${s.okMods} modules)`, 'success', 'normal', 2800, 100, false);
+                } else {
+                    this._syncNoticeBar('loading', `Loading ${s.activeLabel}… (${s.doneSt}/${s.totalSt}${s.totalMods ? ` · ${s.okMods}/${s.totalMods}` : ''})`, 'info', 'low', 0, pct, true);
+                }
+                try {
+                    const fr = window.FlightRecorder;
+                    if (fr && fr.hudPill && typeof fr.updateHUD === 'function' && typeof fr.takeSnapshot === 'function') {
+                        fr.updateHUD(fr.takeSnapshot());
+                    }
+                    if (document.getElementById('tv-fr-inspector-modal')) window.dispatchEvent(new CustomEvent('tv_fr_logs_updated'));
+                } catch (_) {}
             }
         };
         window.TVBootProgress = bp;
-        if (document.readyState !== 'loading') bp.render(); else document.addEventListener('DOMContentLoaded', () => bp.render(), { once: true });
+        bp.render();
     })();
 
     // Instantiate and expose globally

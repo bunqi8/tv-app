@@ -334,9 +334,13 @@
             return `${a.event || ''} ${a.details || ''} ${a.broker || ''} ${a.symbol || ''} ${a.status || ''}`.toLowerCase().includes(q);
         });
 
+        const bp = window.TVBootProgress;
+        const bpSum = (bp && typeof bp.getSummary === 'function') ? bp.getSummary() : null;
+        const bpMods = bp ? Array.from(bp.modules.values()) : [];
+
         const activeTabEntries = STATE.tab === 'notifications'
             ? filteredNotifs
-            : (STATE.tab === 'activity' ? filteredActivities : filteredLogs);
+            : (STATE.tab === 'activity' ? filteredActivities : (STATE.tab === 'boot' ? bpMods : filteredLogs));
         const sizeCls = computeAutoSizeClass(STATE.tab === 'logs' ? allLogs : activeTabEntries);
         modal.classList.remove('fr-size-empty', 'fr-size-compact', 'fr-size-medium', 'fr-size-wide');
         modal.classList.add(sizeCls);
@@ -372,15 +376,51 @@
             ? 'Size: Auto'
             : (STATE.sizeMode === 'wide' ? 'Size: Wide' : 'Size: Compact');
 
+        const bootTabLbl = bpSum
+            ? (bpSum.errCount > 0 ? `Boot (⚠ ${bpSum.errCount})` : (bpSum.ready ? `Boot (OK · ${bpSum.secs}s)` : `Boot (${bpSum.doneSt}/${bpSum.totalSt})`))
+            : 'Boot';
         const tabsRibbonHtml = `
             <div style="padding:6px 11px;background:var(--fr-bg);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex-shrink:0;">
                 <button type="button" class="fr-chip ${STATE.tab === 'logs' ? 'active' : ''}" data-fr-view="logs">Console Logs (${counts.errCount + logCount + counts.warnCount + uiCount})</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'notifications' ? 'active' : ''}" data-fr-view="notifications">Notifications (${notifList.length})</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'activity' ? 'active' : ''}" data-fr-view="activity">All Activity (${activityList.length})</button>
+                <button type="button" class="fr-chip ${STATE.tab === 'boot' ? 'active' : ''}" data-fr-view="boot">${bootTabLbl}</button>
             </div>
         `;
 
-        if (STATE.tab === 'notifications' || STATE.tab === 'activity') {
+        if (STATE.tab === 'boot') {
+            const stHtml = bp ? bp.STAGES.map(([id, label]) => {
+                const st = bp.stages[id] || { status: 'pending', ms: 0 };
+                const c = st.status === 'ok' ? 'var(--fr-ok)' : (st.status === 'error' ? 'var(--fr-err)' : 'var(--fr-acc)');
+                const mk = st.status === 'ok' ? '✓' : (st.status === 'error' ? '✕' : '⏳');
+                return `<div class="fr-log-item" style="border-left-color:${c};padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="font-size:11.5px;font-weight:700;color:${c};">${mk} ${escapeHtml(label)}</span><span style="font-size:10.5px;color:var(--fr-mut);font-variant-numeric:tabular-nums;">${st.ms ? `${st.ms}ms` : st.status}</span></div>`;
+            }).join('') : '';
+            const filtMods = bpMods.filter(m => !q || `${m.name} ${m.status} ${m.src}`.toLowerCase().includes(q));
+            const modHtml = filtMods.length ? filtMods.map((m) => {
+                const c = m.status === 'ok' ? 'var(--fr-ok)' : (m.status === 'error' ? 'var(--fr-err)' : 'var(--fr-acc)');
+                const mk = m.status === 'ok' ? '✓' : (m.status === 'error' ? '✕' : '⏳');
+                return `<div class="fr-log-item" style="border-left-color:${c};padding:5px 10px;display:flex;align-items:center;justify-content:space-between;gap:8px;"><span style="font-size:11px;color:var(--fr-fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${mk} ${escapeHtml(m.name)}</span><span style="font-size:10px;color:var(--fr-mut);flex-shrink:0;font-variant-numeric:tabular-nums;">${m.src ? `${escapeHtml(m.src)} · ` : ''}${m.ms ? `${m.ms}ms` : m.status}</span></div>`;
+            }).join('') : `<div style="padding:14px 12px;text-align:center;color:var(--fr-mut);font-size:11px;">No modules matching filter.</div>`;
+            modal.innerHTML = `
+                <div class="fr-hd">
+                    <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;flex-wrap:wrap;min-width:0;">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="var(--fr-acc)" stroke-width="1.7" aria-hidden="true"><path d="M1.5 8.5h2.7l1.7-4.5 2.6 8 1.8-3.5h4.2"/></svg>
+                        <span>Console Logs &amp; Diagnostics</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                        <button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${sizeBtnLabel}</button>
+                        <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close Diagnostics" title="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg></button>
+                    </div>
+                </div>
+                ${crashHtml}
+                ${tabsRibbonHtml}
+                <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
+                    <input id="tv-fr-log-search" type="search" value="${escapeHtml(STATE.search)}" placeholder="Search loaded modules…" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;flex:1 1 150px;min-width:130px;">
+                    <span style="font-size:11px;font-weight:700;color:${bpSum && bpSum.errCount ? 'var(--fr-err)' : (bpSum && bpSum.ready ? 'var(--fr-ok)' : 'var(--fr-acc)')};">${bpSum ? (bpSum.ready ? `✓ All Loaded OK (${bpSum.secs}s · ${bpSum.okMods} modules)` : `⏳ ${bpSum.activeLabel} (${bpSum.okMods}/${bpSum.totalMods})`) : 'Tracking idle'}</span>
+                </div>
+                <div class="fr-log-list">${stHtml}<div style="padding:6px 10px 3px;font-size:10px;font-weight:800;color:var(--fr-mut);text-transform:uppercase;letter-spacing:0.4px;">Loaded Modules (${bpSum ? bpSum.okMods : 0}/${bpSum ? bpSum.totalMods : 0})</div>${modHtml}</div>
+            `;
+        } else if (STATE.tab === 'notifications' || STATE.tab === 'activity') {
             const rowsHtml = STATE.tab === 'notifications'
                 ? (filteredNotifs.length ? filteredNotifs.map((n) => {
                     const colMap = { error: 'var(--fr-err)', warning: 'var(--fr-warn)', success: 'var(--fr-ok)', info: 'var(--fr-acc)' };
@@ -819,6 +859,10 @@
         modal.setAttribute('data-theme', isDark ? 'dark' : 'light');
         modal.onclick = (e) => { if (e) e.stopPropagation(); };
 
+        if (window.__tvFrRequestedTab) {
+            STATE.tab = window.__tvFrRequestedTab;
+            window.__tvFrRequestedTab = '';
+        }
         document.body.appendChild(modal);
         renderInspectorContents(fr, modal);
         if (typeof fr._syncHudExpanded === 'function') fr._syncHudExpanded();
