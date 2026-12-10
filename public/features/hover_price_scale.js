@@ -2832,17 +2832,23 @@
         const rowTop = Math.min(pillTop, midY - 14, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
         const minExpSpan = 390;
 
-        const baseXs = [
-            clampLeft(pillRight - pw, pw),
-            clampLeft(pillLeft, pw),
-            clampLeft(Math.round(pillRight - minExpSpan), pw),
-            8,
-        ];
+        const preferLeftAnchor = Boolean(bundle && bundle.isLeftSide);
+        const distToPillX = (candL, w) => preferLeftAnchor ? Math.abs(candL - pillLeft) : Math.abs((candL + w) - pillRight);
+        const alignedXs = preferLeftAnchor
+            ? [clampLeft(pillLeft, pw), clampLeft(pillRight - pw, pw), clampLeft(Math.round(pillLeft + minExpSpan - pw), pw)]
+            : [clampLeft(pillRight - pw, pw), clampLeft(pillLeft, pw), clampLeft(Math.round(pillRight - minExpSpan), pw)];
         const yCandidates = [
             Math.round(rowBot + 8),
             Math.round(rowTop - ph - 8),
         ];
-        // 1) Prefer placing cleanly below or above the order row band so cards can freely expand sideways without colliding with the popup
+        // 1a) First prefer directly above/below aligned to the hovered pill (zero sideways jump)
+        for (const candT of yCandidates) {
+            if (candT < 8 || candT + ph > vh - 12) continue;
+            for (const candL of Array.from(new Set(alignedXs))) {
+                if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
+            }
+        }
+        // 1b) Next prefer shifting sideways just clear of nearby order cards, ordered closest-to-pill first (never jumping to x=8 unless no nearby slot exists)
         for (const candT of yCandidates) {
             if (candT < 8 || candT + ph > vh - 12) continue;
             const bandBlockXs = [];
@@ -2852,9 +2858,13 @@
                     bandBlockXs.push(clampLeft(o.right + 8, pw));
                 }
             }
-            const xCandidates = Array.from(new Set([...baseXs, ...bandBlockXs]));
-            for (const candL of xCandidates) {
+            const nearSorted = Array.from(new Set([...alignedXs, ...bandBlockXs])).sort((a, b) => distToPillX(a, pw) - distToPillX(b, pw));
+            for (const candL of nearSorted) {
                 if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
+            }
+            for (const edgeL of (preferLeftAnchor ? [vw - pw - 8, 8] : [8, vw - pw - 8])) {
+                const ce = clampLeft(edgeL, pw);
+                if (!overlapsAny(ce, candT, pw, ph)) return { left: ce, top: candT };
             }
         }
 
@@ -11976,6 +11986,7 @@
         syncClusterSideRail,
         hideClusterSideRail,
         hideDesktopClusterPicker,
+        computeClusterPickerPosition: _computeClusterPickerPosition,
         prepareClusterForConfirm,
         restoreClusterPickerAfterEdit,
         shouldKeepHoverAlive,
