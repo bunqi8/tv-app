@@ -6690,7 +6690,7 @@
         const existingQueued = symQueue.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
 
         const other = cSym ? this.getOtherTickersStateStats(cSym, acc.id, sc) : { openCount: 0, pendingCount: 0, historyCount: 0, totalCount: 0, activeSymbols: [] };
-        const canTimeTravel = (futureActions > 0 || futurePending > 0);
+        const canTimeTravel = (futureActions > 0 || futurePending > 0 || futureOpen > 0);
 
         return {
             symbol: cSym,
@@ -6755,6 +6755,9 @@
             for (const p of (hot.positions || [])) {
                 const pTs = Number(p?.open_ts || Date.parse(p?.open_time) || 0);
                 if (p && cleanSym(p.symbol) === cSym && pTs > cutoffMs && !trackedOrigTickets.has(String(p.ticket))) {
+                    const stRule = hot.stealthTargets && hot.stealthTargets[String(p.ticket)];
+                    const slSyn = (stRule && stRule.hide_sl && Number(stRule.sl) > 0) ? Number(stRule.sl) : p.sl;
+                    const tpSyn = (stRule && stRule.hide_tp && Number(stRule.tp) > 0) ? Number(stRule.tp) : p.tp;
                     extracted.push({
                         id: `act_synp_${p.ticket}_${pTs}`,
                         seq: ++hot._replayActionSeq || 1,
@@ -6763,7 +6766,7 @@
                         origTicket: p.ticket,
                         symbol: cSym,
                         rawSymbol: p.rawSymbol || cSym,
-                        payload: { symbol: p.rawSymbol || cSym, type: p.type, orderType: 'market', lots: p.lots, price: 0, sl: p.sl, tp: p.tp, productType: p.productType || 'INTRADAY', comment: p.comment || 'Replay Trade', entryTimeframe: p.entryTimeframe || null }
+                        payload: { symbol: p.rawSymbol || cSym, type: p.type, orderType: 'market', lots: p.lots, price: 0, sl: slSyn, tp: tpSyn, hideSl: Boolean(stRule && stRule.hide_sl), hideTp: Boolean(stRule && stRule.hide_tp), productType: p.productType || 'INTRADAY', comment: p.comment || 'Replay Trade', entryTimeframe: p.entryTimeframe || null }
                     });
                 }
             }

@@ -1642,7 +1642,7 @@
             if (preChart && typeof preChart.symbol === 'function') {
                 try { symNow = String(preChart.symbol() || symNow); } catch (_) {}
             }
-            const isRewind = !opts?.skipRewindGuard && this.active && cutSec < this.cutoffSec;
+            const isRewind = !opts?.skipRewindGuard && (!this.active || cutSec < this.cutoffSec);
             if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
                 const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
@@ -1795,7 +1795,7 @@
                 const fg = isDark ? '#d1d4dc' : '#131722';
                 const muted = '#787b86';
                 const symLabel = escHtml(conf?.symbol || cleanSymName(this.symbol) || 'This Ticker');
-                const futureOrdersCnt = Number(conf?.futureActions || 0) || Number(conf?.futurePending || 0);
+                const futureOrdersCnt = Number(conf?.futureActions || 0) || (Number(conf?.futurePending || 0) + Number(conf?.futureOpen || 0));
                 const canTT = conf?.canTimeTravel !== undefined ? Boolean(conf.canTimeTravel) : (futureOrdersCnt > 0);
                 const otherOpen = Number(conf?.otherTickersOpen || 0);
                 const otherPending = Number(conf?.otherTickersPending || 0);
