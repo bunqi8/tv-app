@@ -22,32 +22,34 @@
             .replace(/"/g, '&quot;');
     }
 
+    const _ouiBp = window.TVOrderUI && window.TVOrderUI.ICONS;
     const BP_SVG = {
         chart: '<svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 14.5h13"/><path d="M4.5 11V7.5M4.5 5.5v2M8.5 12V5M8.5 3.5V5M12.5 11.5V6.5M12.5 4.5v2"/><rect x="3.5" y="7.5" width="2" height="3.5" rx="0.4" fill="currentColor" stroke="none"/><rect x="7.5" y="5" width="2" height="4.5" rx="0.4" fill="currentColor" stroke="none"/><rect x="11.5" y="6.5" width="2" height="3.5" rx="0.4" fill="currentColor" stroke="none"/></svg>',
         inspect: '<svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="4.8"/><path d="M11.6 11.6L15 15"/></svg>',
         pin: '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="6.5" r="2.2"/><path d="M8 14s4.5-4 4.5-7.5a4.5 4.5 0 1 0-9 0C3.5 10 8 14 8 14Z"/></svg>',
         sync: '<svg viewBox="0 0 18 18" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 7.5A5.8 5.8 0 0 0 4.6 5.2L3.2 6.6M3.2 3.4v3.2h3.2"/><path d="M3.5 10.5a5.8 5.8 0 0 0 9.9 2.3l1.4-1.4M14.8 14.6v-3.2h-3.2"/></svg>',
-        close: '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>',
+        close: (_ouiBp && _ouiBp.close) || '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>',
         cal: '<svg viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="13" height="12" rx="2"/><path d="M2.5 7.5h13M6 2v3M12 2v3"/></svg>',
         chevDown: '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>',
         chevUp: '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5l3-3 3 3"/></svg>',
         chevLeft: '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5"/></svg>',
         chevRight: '<svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>',
         warn: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 14.2 13H1.8L8 2.2Z"/><path d="M8 6.4v3.2"/><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"/></svg>',
-        stealth: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z"/><circle cx="8" cy="8" r="1.5"/><path d="M2.5 2.5l11 11"/></svg>',
-        check: '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 7.3 5.6 10l5.6-6"/></svg>',
+        stealth: (_ouiBp && _ouiBp.stealth) || '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8s2.4-4 6-4 6 4 6 4-2.4 4-6 4-6-4-6-4Z"/><circle cx="8" cy="8" r="1.5"/><path d="M2.5 2.5l11 11"/></svg>',
+        check: (_ouiBp && _ouiBp.check) || '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 7.3 5.6 10l5.6-6"/></svg>',
         csv: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5M5.2 7.5 8 10.3l2.8-2.8M3 13h10"/></svg>',
-        edit: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.6a1.4 1.4 0 0 1 2 2L5.5 12.3l-2.8.7.7-2.8 7.8-7.6Z"/></svg>',
-        rev: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5"/></svg>',
+        edit: (_ouiBp && _ouiBp.edit) || '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.6a1.4 1.4 0 0 1 2 2L5.5 12.3l-2.8.7.7-2.8 7.8-7.6Z"/></svg>',
+        rev: (_ouiBp && _ouiBp.reverse) || '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9l-2.5-2.5M13 10.5H4l2.5 2.5"/></svg>',
         eye: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8s2.4-4.2 6.2-4.2S14.2 8 14.2 8s-2.4 4.2-6.2 4.2S1.8 8 1.8 8Z"/><circle cx="8" cy="8" r="1.7"/></svg>',
-        bolt: '<svg viewBox="0 0 14 14" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M8.1 1.3 2.8 8h4l-.9 4.7L11.2 6h-4l.9-4.7Z"/></svg>',
+        bolt: (_ouiBp && _ouiBp.bolt) || '<svg viewBox="0 0 14 14" width="10" height="10" fill="currentColor" aria-hidden="true"><path d="M8.1 1.3 2.8 8h4l-.9 4.7L11.2 6h-4l.9-4.7Z"/></svg>',
         link: '<svg viewBox="0 0 14 14" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5.8 8.2 8.2 5.8M4.5 6.8 3.4 7.9a2.1 2.1 0 0 0 3 3l1.1-1.1M9.5 7.2l1.1-1.1a2.1 2.1 0 0 0-3-3L6.5 4.2"/></svg>',
         replay: '<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M4.5 3.2v9.6L12.5 8 4.5 3.2Z"/></svg>',
-        plus: '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>',
-        minus: '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.5 7h9"/></svg>',
+        plus: (_ouiBp && _ouiBp.plus) || '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>',
+        minus: (_ouiBp && _ouiBp.minus) || '<svg viewBox="0 0 14 14" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2.5 7h9"/></svg>',
         sliders: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="6" cy="4.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="5.5" cy="11.5" r="1.4" fill="currentColor" stroke="none"/></svg>',
         rotateCcw: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 6.5A5.2 5.2 0 1 1 3.7 11"/><path d="M3.2 2.8v3.7h3.7"/></svg>',
-        trash: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.5h10.4M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.2"/></svg>',
+        trash: (_ouiBp && _ouiBp.trash) || '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.5h10.4M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4.5 4.5l.6 8.2a1 1 0 0 0 1 .9h3.8a1 1 0 0 0 1-.9l.6-8.2"/></svg>',
+        undo: (_ouiBp && _ouiBp.undo) || '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5h6a3.5 3.5 0 1 1 0 7H7"/><path d="M6 4 3.2 6.5 6 9"/></svg>',
         layers: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 14 5.2 8 8.4 2 5.2 8 2Z"/><path d="M2 8.2 8 11.4 14 8.2"/><path d="M2 11.2 8 14.4 14 11.2"/></svg>'
     };
 
@@ -1537,7 +1539,7 @@
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5) { order: 11; }
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(5)::before { content: 'TP '; opacity: 0.65; color: #089981; font-weight: 700; }
                     .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6) { order: 12; }
-                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6)::before { content: 'SL '; opacity: 0.65; color: #d97706; font-weight: 700; }
+                    .tv-bp-table.tv-bp-mob-cards tbody td:nth-child(6)::before { content: 'SL '; opacity: 0.78; color: #f97316; font-weight: 700; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(7) { order: 13; }
                     .tv-bp-table.tv-bp-mob-pos tbody td:nth-child(7)::before { content: 'Now '; opacity: 0.6; }
                     .tv-bp-table.tv-bp-mob-cards.tv-bp-mob-dense tbody tr:not(.tv-bp-mob-row-open):not(.tv-bp-inline-edit-row) {
@@ -5476,12 +5478,12 @@
                         <label style="display:inline-flex;align-items:center;gap:2px;cursor:pointer;font-size:10.5px;color:${theme.muted};" title="Follow Wick extrema">
                             <input class="tv-bp-ed-dynwick" type="checkbox" ${wickOn ? 'checked' : ''}> Wick
                         </label>
-                        <span style="color:#f23645;font-weight:700;font-size:10.5px;">Safe</span>
-                        <input class="tv-bp-ed-input tv-bp-ed-dynhardsl" type="number" step="any" placeholder="Safe SL" value="${escHtml(d.dynHardSl || '')}" title="Safety Hard MT5 SL" style="width:68px;background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
+                        <span style="color:#f97316;font-weight:700;font-size:10.5px;">Safe</span>
+                        <input class="tv-bp-ed-input tv-bp-ed-dynhardsl" type="number" step="any" placeholder="Safe SL" value="${escHtml(d.dynHardSl || '')}" title="Safety Hard MT5 SL" style="width:68px;background:${theme.bg};color:${theme.text};border:1px solid #f97316;">
                         <button type="button" class="tv-bp-stealth-btn tv-bp-ed-dynstealth" title="Stealth Hide Safety SL & Exit TP from broker" style="background:${d.dynStealth ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.dynStealth ? '#0d9488' : theme.border};color:${d.dynStealth ? '#0d9488' : theme.muted};opacity:${d.dynStealth ? '1' : '0.6'};display:inline-flex;align-items:center;justify-content:center;">${BP_SVG.stealth}</button>
                     ` : `
-                        <button type="button" class="tv-bp-ed-seedsl" title="${hasSl ? 'SL active' : 'Drop draggable SL line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasSl ? 'transparent' : 'rgba(242,54,69,0.55)'};background:${hasSl ? 'transparent' : 'rgba(242,54,69,0.14)'};color:#f23645;font-size:10.5px;font-weight:800;cursor:pointer;">${hasSl ? 'SL' : '+SL'}</button>
-                        <input class="tv-bp-ed-input tv-bp-ed-sl" type="number" step="any" placeholder="None" value="${escHtml(d.sl)}" style="background:${theme.bg};color:${theme.text};border:1px solid #f23645;">
+                        <button type="button" class="tv-bp-ed-seedsl" title="${hasSl ? 'SL active' : 'Drop draggable SL line on chart'}" style="height:22px;padding:0 5px;border-radius:4px;border:1px solid ${hasSl ? 'transparent' : 'rgba(249,115,22,0.55)'};background:${hasSl ? 'transparent' : 'rgba(249,115,22,0.14)'};color:#f97316;font-size:10.5px;font-weight:800;cursor:pointer;">${hasSl ? 'SL' : '+SL'}</button>
+                        <input class="tv-bp-ed-input tv-bp-ed-sl" type="number" step="any" placeholder="None" value="${escHtml(d.sl)}" style="background:${theme.bg};color:${theme.text};border:1px solid #f97316;">
                         <button type="button" class="tv-bp-stealth-btn tv-bp-ed-hidesl" title="Toggle Stealth Hidden SL" style="background:${d.hideSl ? 'rgba(13,148,136,0.22)' : theme.bg};border-color:${d.hideSl ? '#0d9488' : theme.border};color:${d.hideSl ? '#0d9488' : theme.muted};opacity:${d.hideSl ? '1' : '0.6'};display:inline-flex;align-items:center;justify-content:center;">${BP_SVG.stealth}</button>
                     `}
                 </span>
@@ -6499,16 +6501,16 @@
                                 const actionsHtml = isEditing
                                     ? `<span style="display:inline-flex;align-items:center;gap:4px;">
                                            <button type="button" class="tv-bp-btn tv-bp-ed-save" ${this.inlineDraft.saving ? 'disabled' : ''} style="background:#089981;color:#fff;height:23px;min-block-size:23px;padding:0 8px;">${this.inlineDraft.saving ? '<span>Saving…</span>' : `${BP_SVG.check}<span>Save</span>`}</button>
-                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.close}</button>
+                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" title="Discard changes" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.undo}</button>
                                        </span>`
                                     : (isReversing
                                         ? this.renderReverseDockHtml(this.reverseDockDraft, theme)
                                         : (isConfirmDel
-                                            ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">Confirm Close</button>
-                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">Cancel</button>`
+                                            ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
+                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
                                             : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                <button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.close}</button>`));
+                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
                                 const rowBg = isEditing ? (theme.isDark ? 'background:rgba(41,98,255,0.12);' : 'background:#eef4ff;') : '';
                                 const cellBorder = isEditing ? `1px solid ${theme.accent}` : `1px solid ${theme.border}`;
@@ -6660,17 +6662,17 @@
                                     ? `<span style="display:inline-flex;align-items:center;gap:4px;">
                                            ${canOfferHidden ? `<button type="button" class="tv-bp-btn tv-bp-ed-save-hidden" ${this.inlineDraft.saving ? 'disabled' : ''} title="Save TP/SL as Hidden (Stealth) on bridge (executes/arms when market opens)" style="background:rgba(13,148,136,0.16);color:#0d9488;border-color:rgba(13,148,136,0.45);height:23px;min-block-size:23px;padding:0 7px;font-weight:800;">${BP_SVG.stealth}<span>Hidden</span></button>` : ''}
                                            <button type="button" class="tv-bp-btn tv-bp-ed-save" ${this.inlineDraft.saving ? 'disabled' : ''} title="Save changes (Enter)" style="background:#089981;color:#fff;height:23px;min-block-size:23px;padding:0 8px;">${this.inlineDraft.saving ? '<span>Saving…</span>' : `${BP_SVG.check}<span>Save</span>`}</button>
-                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" title="Cancel edit (Esc)" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.close}</button>
+                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" title="Cancel edit (Esc)" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.undo}</button>
                                        </span>`
                                     : (isReversing
                                         ? this.renderReverseDockHtml(this.reverseDockDraft, theme)
                                         : (isConfirmDel
-                                            ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">Confirm Close</button>
+                                            ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-pos-close-last" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Exit at Last Close Limit (or instant Market if already favored)" style="background:#0284c7;color:#fff;height:22px;min-block-size:22px;padding:0 6px;">Last Close</button>
-                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">Cancel</button>`
+                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
                                             : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                <button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Position (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Close Position" style="color:#f23645;">${BP_SVG.close}</button>`));
+                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Close Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
                                 const rowBg = isEditing
@@ -6785,16 +6787,16 @@
                                     ? `<span style="display:inline-flex;align-items:center;gap:4px;">
                                            ${canOfferHidden ? `<button type="button" class="tv-bp-btn tv-bp-ed-save-hidden" ${this.inlineDraft.saving ? 'disabled' : ''} title="Save TP/SL as Hidden (Stealth) on bridge (executes/arms when market opens)" style="background:rgba(13,148,136,0.16);color:#0d9488;border-color:rgba(13,148,136,0.45);height:23px;min-block-size:23px;padding:0 7px;font-weight:800;">${BP_SVG.stealth}<span>Hidden</span></button>` : ''}
                                            <button type="button" class="tv-bp-btn tv-bp-ed-save" ${this.inlineDraft.saving ? 'disabled' : ''} title="Save changes (Enter)" style="background:#089981;color:#fff;height:23px;min-block-size:23px;padding:0 8px;">${this.inlineDraft.saving ? '<span>Saving…</span>' : `${BP_SVG.check}<span>Save</span>`}</button>
-                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" title="Cancel edit (Esc)" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.close}</button>
+                                           <button type="button" class="tv-bp-btn tv-bp-ed-discard" title="Cancel edit (Esc)" style="background:${theme.bg};color:${theme.text};border-color:${theme.border};width:24px;height:23px;min-block-size:23px;padding:0;">${BP_SVG.undo}</button>
                                        </span>`
                                     : (isReversing
                                         ? this.renderReverseDockHtml(this.reverseDockDraft, theme)
                                         : (isConfirmDel
-                                            ? `<button type="button" class="tv-bp-btn tv-bp-ord-cancel-confirm" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">Confirm Cancel</button>
-                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">Keep</button>`
+                                            ? `<button type="button" class="tv-bp-btn tv-bp-ord-cancel-confirm" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Cancel</span></button>
+                                               <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Keep</span></button>`
                                             : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-ord-edit" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Edit Order / SL / TP / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
                                                <button type="button" class="tv-bp-icon-btn tv-bp-ord-rev" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Reverse Pending Order (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Cancel Order" style="color:#f23645;">${BP_SVG.close}</button>`));
+                                               <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Cancel Order" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
                                 const rowBg = isEditing

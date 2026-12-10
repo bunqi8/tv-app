@@ -2676,12 +2676,15 @@
                     : '';
                 const isConfirmingRow = pendingRowT && pendingRowT === rawT;
                 const rowVerb = bundle.role === 'pos' ? (mem.isPending || bundle.isPending ? 'Cancel' : 'Close') : 'Clear';
+                const _oui = window.TVOrderUI;
+                const _icoTrash = (_oui && _oui.ICONS && _oui.ICONS.trash) || '&#10005;';
+                const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '';
                 const rightActionHtml = isConfirmingRow
                     ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:center;gap:2px;padding:0 3px;border-left:1px solid ${hairCol};background:${isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)'};flex-shrink:0;">
-                        <button type="button" class="tv-cp-row-yes" data-ticket="${rawT}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;">${rowVerb}</button>
-                        <button type="button" class="tv-cp-row-no" data-ticket="${rawT}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;">No</button>
+                        <button type="button" class="tv-cp-row-yes" data-ticket="${rawT}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
+                        <button type="button" class="tv-cp-row-no" data-ticket="${rawT}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">${_icoUndo}<span>No</span></button>
                     </span>`
-                    : `<button type="button" class="tv-cp-x" data-ticket="${rawT}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:${mutedCol};font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">&#10005;</button>`;
+                    : `<button type="button" class="tv-cp-x" data-ticket="${rawT}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
                     <div class="tv-cp-row" data-ticket="${rawT}" style="height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                         <button type="button" class="tv-cp-sel" data-ticket="${rawT}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
@@ -2745,10 +2748,10 @@
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;">
                     <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${bundle.isUniversal ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
                     <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
-                        <button id="tv-cp-closeall" type="button" ${actionBundle.count === 0 ? 'disabled' : ''} style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;opacity:${actionBundle.count === 0 ? 0.45 : 1};">${closeMainLabel}</button>
+                        <button id="tv-cp-closeall" type="button" ${actionBundle.count === 0 ? 'disabled' : ''} style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${actionBundle.count === 0 ? 0.45 : 1};">${(window.TVOrderUI && window.TVOrderUI.ICONS.trash) || ''}<span>${closeMainLabel}</span></button>
                         ${closeMenuHtml}
                     </span>
-                    <button id="tv-cp-dismiss" type="button" title="Close popup (Esc)" aria-label="Close popup" style="width:18px;height:18px;padding:0;border:none;border-radius:3px;background:transparent;color:${mutedCol};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">&#10005;</button>
+                    <button id="tv-cp-dismiss" type="button" title="Close popup (Esc)" aria-label="Close popup" style="width:18px;height:18px;padding:0;border:none;border-radius:3px;background:transparent;color:${mutedCol};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${(window.TVOrderUI && window.TVOrderUI.ICONS.close) || '&#10005;'}</button>
                 </span>
             </div>
             ${extraBarHtml}
@@ -5852,6 +5855,11 @@
                 box-sizing: border-box;
                 -webkit-tap-highlight-color: transparent;
             `;
+            const _ouiHud = window.TVOrderUI;
+            const _hudEditIco = (_ouiHud && _ouiHud.ICONS && _ouiHud.ICONS.edit) || '&#9998;';
+            const _hudRevIco = (_ouiHud && _ouiHud.ICONS && _ouiHud.ICONS.reverse) || '&#8644;';
+            const _hudTrashIco = (_ouiHud && _ouiHud.ICONS && _ouiHud.ICONS.trash) || '';
+            const _hudCloseIco = (_ouiHud && _ouiHud.ICONS && _ouiHud.ICONS.close) || '&#10005;';
             hud.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
                     <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
@@ -5864,13 +5872,13 @@
                             ${pnlProjHtml || `<span style="color:${mutedCol};font-size:11px;">Hold line to drag · Tap below to edit</span>`}
                         </div>
                     </div>
-                    <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss order summary" style="width:40px;height:40px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">&#10005;</button>
+                    <button id="tv-mob-hud-dismiss" type="button" aria-label="Dismiss order summary" style="width:40px;height:40px;flex-shrink:0;border:none;border-radius:10px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:16px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;touch-action:manipulation;">${_hudCloseIco}</button>
                 </div>
                 ${chipsRowHtml}
                 <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
-                    <button id="tv-mob-hud-edit" type="button" style="flex:1.2 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">&#9998; ${editTitle}</button>
-                    <button id="tv-mob-hud-reverse" type="button" style="flex:0.9 1 0;min-height:44px;border:1px solid ${accent}44;border-radius:10px;background:${accent}14;color:${accent};font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">&#8644; Reverse</button>
-                    <button id="tv-mob-hud-close" type="button" style="flex:0.95 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${closeTitle}</button>
+                    <button id="tv-mob-hud-edit" type="button" style="flex:1.2 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">${_hudEditIco}<span>${editTitle}</span></button>
+                    <button id="tv-mob-hud-reverse" type="button" style="flex:0.9 1 0;min-height:44px;border:1px solid ${accent}44;border-radius:10px;background:${accent}14;color:${accent};font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${_hudRevIco}<span>Reverse</span></button>
+                    <button id="tv-mob-hud-close" type="button" style="flex:0.95 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${_hudTrashIco}<span>${closeTitle}</span></button>
                 </div>
             `;
 
@@ -9177,7 +9185,11 @@
         const baseCss = `position:fixed;bottom:52px;left:50%;transform:translateX(-50%);z-index:10062;display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 6px;background:${bgCol};border:1px solid ${accentCol};border-radius:4px;box-shadow:${isDark ? '0 2px 10px rgba(0,0,0,0.38)' : '0 2px 8px rgba(19,23,34,0.10)'};color:${txtCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;font-size:11px;line-height:1;white-space:nowrap;max-width:calc(100vw - 16px);box-sizing:border-box;overflow:hidden;`;
         bar.style.cssText = baseCss;
         actionsEl.style.display = 'none';
-        const btnSt = (col, fill = false) => `height:17px;padding:0 5px;border:${fill ? 'none' : `1px solid ${col}66`};border-radius:3px;background:${fill ? col : `${col}14`};color:${fill ? '#fff' : col};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;`;
+        const btnSt = (col, fill = false) => `height:17px;padding:0 5px;border:${fill ? 'none' : `1px solid ${col}66`};border-radius:3px;background:${fill ? col : `${col}14`};color:${fill ? '#fff' : col};font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:3px;`;
+        const _ouiBar = window.TVOrderUI;
+        const _cCheckIco = (_ouiBar && _ouiBar.ICONS && _ouiBar.ICONS.check) || '';
+        const _cUndoIco = (_ouiBar && _ouiBar.ICONS && _ouiBar.ICONS.undo) || '&#10005;';
+        const _cRevIco = (_ouiBar && _ouiBar.ICONS && _ouiBar.ICONS.reverse) || '&#8644;';
         const placeInlineOrDock = () => {
             applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, { isErr: pending.status === 'error' });
             if (typeof ui._positionTargetConfirmBar === 'function') ui._positionTargetConfirmBar(bar, pending);
@@ -9186,7 +9198,7 @@
         };
 
         if (pending.status === 'sending' || pending.status === 'done' || pending.status === 'error') {
-            bar.innerHTML = `<span style="font-weight:700;color:${accentCol};padding:0 2px;">${pending.statusText || 'Updating…'}</span>${pending.status === 'error' ? `<button id="tv-custom-cancel" type="button" style="${btnSt(mutedCol)}">Close</button>` : ''}`;
+            bar.innerHTML = `<span style="font-weight:700;color:${accentCol};padding:0 2px;">${pending.statusText || 'Updating…'}</span>${pending.status === 'error' ? `<button id="tv-custom-cancel" type="button" style="${btnSt(mutedCol)}">${_cUndoIco}<span>Dismiss</span></button>` : ''}`;
             const bC = bar.querySelector('#tv-custom-cancel');
             if (bC) bC.onclick = () => ui._dismissTargetConfirmBar({ revert: false });
             placeInlineOrDock();
@@ -9202,10 +9214,10 @@
             const mktStr = Number(oppMktPx || 0).toFixed(dec);
             if (pending.revStep === 'choose') {
                 bar.innerHTML = `
-                    <span style="font-weight:800;color:${oppCol};">&#8644; ${pending.oppSide}</span>
+                    <span style="font-weight:800;color:${oppCol};display:inline-flex;align-items:center;gap:3px;">${_cRevIco}<span>${pending.oppSide}</span></span>
                     <button id="tv-rev-exact" type="button" style="${btnSt('#0d9488')}">@ ${pxStr}</button>
                     <button id="tv-rev-market" type="button" style="${btnSt(oppCol, true)}">Mkt ~${mktStr}</button>
-                    <button id="tv-rev-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
+                    <button id="tv-rev-cancel" type="button" title="Undo / Cancel" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
                 `;
                 bar.querySelector('#tv-rev-exact').onclick = () => { pending.revMode = 'exact'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
                 bar.querySelector('#tv-rev-market').onclick = () => { pending.revMode = 'market'; pending.revStep = 'confirm'; renderCustomConfirmBar(ui, pending, renderOpts); };
@@ -9215,10 +9227,10 @@
                 const kind = (!isMkt && typeof ui._resolveDraftOrderKind === 'function') ? ui._resolveDraftOrderKind(pending.oppSide, pending.origPrice, null, { forcePending: true }) : null;
                 const ordLbl = isMkt ? `${pending.oppSide} Mkt ~${mktStr}` : `${(kind && kind.kindLabel) || `${pending.oppSide} LMT`} ${pxStr}`;
                 bar.innerHTML = `
-                    <span style="font-weight:700;color:${oppCol};">&#8644; ${ordLbl}?</span>
+                    <span style="font-weight:700;color:${oppCol};display:inline-flex;align-items:center;gap:3px;">${_cRevIco}<span>${ordLbl}?</span></span>
                     <button id="tv-rev-back" type="button" style="${btnSt(mutedCol)}">&#8592;</button>
-                    <button id="tv-rev-go" type="button" style="${btnSt('#f23645', true)}">Confirm</button>
-                    <button id="tv-rev-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
+                    <button id="tv-rev-go" type="button" style="${btnSt('#f23645', true)}">${_cCheckIco}<span>Confirm</span></button>
+                    <button id="tv-rev-cancel" type="button" title="Undo / Cancel" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
                 `;
                 bar.querySelector('#tv-rev-back').onclick = () => { pending.revStep = 'choose'; renderCustomConfirmBar(ui, pending, renderOpts); };
                 bar.querySelector('#tv-rev-go').onclick = () => executeReverseOrder(ui, pending);
@@ -9237,8 +9249,8 @@
                 <strong style="font-weight:800;color:${txtCol};font-variant-numeric:tabular-nums;">${pxStr}</strong>
                 <button id="tv-mxd-buy" type="button" style="${btnSt('#2962ff')}">${bLbl}</button>
                 <button id="tv-mxd-sell" type="button" style="${btnSt('#f23645')}">${sLbl}</button>
-                <button id="tv-mxd-both" type="button" style="${btnSt('#089981', true)}">Both &#215;${b.count}</button>
-                <button id="tv-mxd-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">&#10005;</button>
+                <button id="tv-mxd-both" type="button" style="${btnSt('#089981', true)}">${_cCheckIco}<span>Both &#215;${b.count}</span></button>
+                <button id="tv-mxd-cancel" type="button" title="Undo / Cancel" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
             `;
             bar.querySelector('#tv-mxd-buy').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'buy');
             bar.querySelector('#tv-mxd-sell').onclick = () => _executeMixedClusterDragChoice(ui, pending, 'sell');
@@ -9255,8 +9267,8 @@
             const pxStr = Number(pending.nextPrice || 0).toFixed(dec);
             bar.innerHTML = `
                 <span id="tv-pmkt-lbl" style="font-weight:800;color:#d97706;">&#9889; Exec${n > 1 ? ` &#215;${n}` : ''} @ Mkt (<span id="tv-pmkt-px">~${pxStr}</span>)?</span>
-                <button id="tv-pmkt-go" type="button" style="${btnSt('#f23645', true)}">Confirm</button>
-                <button id="tv-pmkt-cancel" type="button" title="Revert" style="${btnSt(mutedCol)}">&#10005;</button>
+                <button id="tv-pmkt-go" type="button" style="${btnSt('#f23645', true)}">${_cCheckIco}<span>Confirm</span></button>
+                <button id="tv-pmkt-cancel" type="button" title="Undo / Revert" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
             `;
             bar.querySelector('#tv-pmkt-go').onclick = () => executePendingMarketCrossConfirm(ui, pending);
             bar.querySelector('#tv-pmkt-cancel').onclick = () => {
@@ -9297,8 +9309,8 @@
                 bar.innerHTML = `
                     <span style="font-weight:800;color:#0d9488;">&#8853; Merge &#215;${n} &#8594; 1 (${sideSign}${pending.sumLots} @ ${pending.isMarketCross ? 'Mkt' : pxStr})?</span>
                     <button id="tv-pbm-back" type="button" style="${btnSt(mutedCol)}">&#8592;</button>
-                    <button id="tv-pbm-merge-go" type="button" style="${btnSt('#0d9488', true)}">Confirm Merge</button>
-                    <button id="tv-pbm-cancel" type="button" title="Revert" style="${btnSt(mutedCol)}">&#10005;</button>
+                    <button id="tv-pbm-merge-go" type="button" style="${btnSt('#0d9488', true)}">${_cCheckIco}<span>Confirm Merge</span></button>
+                    <button id="tv-pbm-cancel" type="button" title="Undo / Revert" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
                 `;
                 bar.querySelector('#tv-pbm-back').onclick = () => { pending.batchStep = 'choose'; renderCustomConfirmBar(ui, pending, renderOpts); };
                 bar.querySelector('#tv-pbm-merge-go').onclick = () => executePendingBatchMerge(ui, pending);
@@ -9313,9 +9325,9 @@
                     : '';
                 bar.innerHTML = `
                     ${hdrTxt}
-                    <button id="tv-pbm-move" type="button" style="${btnSt(pending.isMarketCross ? '#d97706' : sideCol, true)}">${moveBtnLbl}</button>
+                    <button id="tv-pbm-move" type="button" style="${btnSt(pending.isMarketCross ? '#d97706' : sideCol, true)}">${_cCheckIco}<span>${moveBtnLbl}</span></button>
                     ${mergeBtnHtml}
-                    <button id="tv-pbm-cancel" type="button" title="Revert" style="${btnSt(mutedCol)}">&#10005;</button>
+                    <button id="tv-pbm-cancel" type="button" title="Undo / Revert" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
                 `;
                 bar.querySelector('#tv-pbm-move').onclick = () => executePendingBatchMoveEach(ui, pending);
                 const mBtn = bar.querySelector('#tv-pbm-merge');

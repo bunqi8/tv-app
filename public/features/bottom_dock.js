@@ -1970,7 +1970,8 @@
         syncLayout() {
             if (!this.root) return;
             const ui = window.TradeUIInstance;
-            const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked');
+            const isMobOverlay = (window.innerWidth || 1200) <= 720;
+            const isSideDocked = Boolean(ui && ui.isOrderTicketOpen && ui.dockMode === 'docked' && !isMobOverlay);
             const sideWidth = isSideDocked ? 315 : 0;
             const hideForLandscape = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isLandscapeChromeHidden === 'function' && window.TVDraftOrderModes.isLandscapeChromeHidden());
             const winH = window.innerHeight || 800;

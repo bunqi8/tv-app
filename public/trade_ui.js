@@ -9771,11 +9771,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 : '#2962ff';
             const draftIsMktEarly = Boolean(draftInfoEarly && draftInfoEarly.isMarketNow);
 
+            const oui = window.TVOrderUI;
+            const slCol = (oui && oui.COLORS && oui.COLORS.sl) || '#f97316';
             const badgeColor = isClosePos
                 ? '#f23645'
                 : (isPendOrderEdit && draftInfoEarly
                     ? (draftIsMktEarly ? '#d97706' : draftSideColor)
-                    : (isEditBoth ? '#2962ff' : (isCancelOrder ? '#f59e0b' : (isDynActive || isDynLineEdit ? '#8b5cf6' : (pending.isTpEdit ? '#089981' : '#f23645')))));
+                    : (isEditBoth ? '#2962ff' : (isCancelOrder ? '#f59e0b' : (isDynActive || isDynLineEdit ? '#8b5cf6' : (pending.isTpEdit ? '#089981' : slCol)))));
 
             const prevStr = pending.prevPrice > 0 ? pending.prevPrice.toFixed(pending.decimals) : '';
             const nextStr = isClosePos
@@ -9889,12 +9891,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
             };
 
-            const iconCheckSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-            const iconTrashSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>`;
-            const iconUndoSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>`;
-            const iconEditSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
-            const iconRetrySvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
-            const iconStealthSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+            const iconCheckSvg = (oui && oui.ICONS && oui.ICONS.check) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+            const iconTrashSvg = (oui && oui.ICONS && oui.ICONS.trash) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>`;
+            const iconUndoSvg = (oui && oui.ICONS && oui.ICONS.undo) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>`;
+            const iconEditSvg = (oui && oui.ICONS && oui.ICONS.edit) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+            const iconRetrySvg = (oui && oui.ICONS && oui.ICONS.retry) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`;
+            const iconStealthSvg = (oui && oui.ICONS && oui.ICONS.stealth) || `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
             const pillInStyle = (col, wPx, bg = null) => `width:${wPx}px;height:18px;border:1px solid ${this._hexWithAlpha(col, 0.45)};border-radius:4px;padding:0 5px;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;outline:none;background:${bg || (isDark ? 'rgba(19,23,34,0.78)' : '#f8fafc')};color:${textColor};box-sizing:border-box;`;
             const seedChipStyle = (hasVal, col) => `height:18px;padding:0 5px;border:1px solid ${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.45)};border-radius:4px;background:${hasVal ? 'transparent' : this._hexWithAlpha(col, 0.12)};color:${col};font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;white-space:nowrap;`;
             const stealthBtnStyle = (on, extra = '') => `height:18px;padding:0 7px;border:none;background:${on ? 'rgba(13,148,136,0.16)' : 'transparent'};color:${on ? '#0d9488' : mutedColor};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;opacity:${on ? '1' : '0.78'};${extra}`;
@@ -10028,8 +10030,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         <button id="tv-prot-inline-hide-tp" type="button" class="tv-seg-stealth${hideTpOn ? ' is-on' : ''}" title="${hideTpOn ? 'Stealth ON: TP hidden from broker until arm zone' : 'Stealth OFF: TP visible on MT5 broker'}" style="${stealthBtnStyle(hideTpOn)}">${iconStealthSvg}</button>
                     </span>
                     <span class="tv-seg-group tv-seg-sl">
-                        <button id="tv-prot-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
-                        <input id="tv-prot-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 58)}" />
+                        <button id="tv-prot-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, slCol)}">${slInit ? 'SL' : '+SL'}</button>
+                        <input id="tv-prot-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle(slCol, 58)}" />
                         <button id="tv-prot-inline-hide-sl" type="button" class="tv-seg-stealth${hideSlOn ? ' is-on' : ''}" title="${hideSlOn ? 'Stealth ON: SL hidden from broker until arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
                     </span>
                     ${qtyNoteHtml}${errHint}
@@ -10210,8 +10212,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         <input id="tv-pend-inline-price" type="number" step="any" inputmode="decimal" value="${pxInit}" placeholder="Entry" style="${pillInStyle(pxBorderCol, 60, pxBgCol)}" />
                     </span>
                     <span class="tv-seg-group tv-seg-sl">
-                        <button id="tv-pend-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or re-drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, '#f23645')}">${slInit ? 'SL' : '+SL'}</button>
-                        <input id="tv-pend-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle('#f23645', 56)}" />
+                        <button id="tv-pend-inline-sl-seed" type="button" title="${slInit ? 'Focus SL or re-drop line' : 'Click to drop draggable SL line on chart (no typing)'}" style="${seedChipStyle(slInit, slCol)}">${slInit ? 'SL' : '+SL'}</button>
+                        <input id="tv-pend-inline-sl" type="number" step="any" inputmode="decimal" value="${slInit}" placeholder="None" style="${pillInStyle(slCol, 56)}" />
                         <button id="tv-pend-inline-hide-sl" type="button" class="tv-seg-stealth${hideSlOn ? ' is-on' : ''}" title="${hideSlOn ? 'Stealth ON: SL hidden until fill/arm zone' : 'Stealth OFF: SL visible on MT5 broker'}" style="${stealthBtnStyle(hideSlOn)}">${iconStealthSvg}</button>
                     </span>
                     <span class="tv-seg-group tv-seg-tp">
@@ -10602,7 +10604,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ? `<input id="tv-dyn-exit-input" type="number" step="any" inputmode="decimal" value="${pending.dynExitPrice > 0 ? pending.dynExitPrice.toFixed(pending.decimals) : ''}" placeholder="Exit Px" title="Target exit price after candle closes" style="${inStyle}" />`
                     : '';
                 const dynStealthOn = Boolean(pending.dynStealth);
-                const hardSlReqHtml = `<span class="tv-seg-group tv-seg-sl"><span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag red line or type to custom-lock)" style="padding:0 4px;color:#f23645;font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle('#f23645', 58)}" /><button id="tv-dyn-stealth-toggle" type="button" class="tv-seg-stealth${dynStealthOn ? ' is-on' : ''}" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button></span>`;
+                const hardSlReqHtml = `<span class="tv-seg-group tv-seg-sl"><span title="Backup Safety Hard MT5 SL active in ALL modes (1x default; drag orange line or type to custom-lock)" style="padding:0 4px;color:${slCol};font-size:10px;font-weight:700;">Safe</span><input id="tv-dyn-hardsl-input" type="number" step="any" inputmode="decimal" value="${pending.dynHardSl > 0 ? Number(pending.dynHardSl).toFixed(pending.decimals) : ''}" placeholder="Safe SL" title="Safety Hard MT5 SL (1x default; custom value locks for this order until SL is cancelled)" style="${pillInStyle(slCol, 58)}" /><button id="tv-dyn-stealth-toggle" type="button" class="tv-seg-stealth${dynStealthOn ? ' is-on' : ''}" title="${dynStealthOn ? 'Stealth ON: Hide Safety SL & Exit TP from MT5 until arm zone' : 'Stealth OFF: Visible on MT5 broker'}" style="${stealthBtnStyle(dynStealthOn)}">${iconStealthSvg}</button></span>`;
                 const dynErrHtml = (includeErr && pending.statusText) ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10px;font-weight:700;max-width:180px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
                 return `<span class="tv-seg-group tv-seg-dyn-cfg"><select id="tv-dyn-tf-select" title="Candle close timeframe" style="${selStyle}">${tfOpts}</select>${wickBtnHtml}<select id="tv-dyn-exit-select" title="Action once candle closes beyond SL" style="${selStyle}">${exitOpts}</select></span>${customExitHtml}${hardSlReqHtml}${dynErrHtml}`;
             };
@@ -13194,17 +13196,17 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             <div>
                                 <label style="display: block; margin-bottom: 4px; color: ${theme.textMuted}; font-weight: 600;">Take Profit</label>
                                 <input type="number" id="tv-prot-tp-in" step="any" value="${this._getEffectiveTargetPrice(pos, 'tp') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
-                                <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">
+                                <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
                                     <input type="checkbox" id="tv-prot-hide-tp" ${(() => { const sr = this._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_tp) : this._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
-                                    <span>🥷 Hide TP from broker</span>
+                                    ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide TP from broker</span>
                                 </label>
                             </div>
                             <div>
-                                <label id="tv-prot-sl-label" style="display: block; margin-bottom: 4px; color: ${theme.textMuted}; font-weight: 600;">Hard MT5 SL</label>
-                                <input type="number" id="tv-prot-sl-in" step="any" value="${this._getEffectiveTargetPrice(pos, 'sl') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
-                                <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">
+                                <label id="tv-prot-sl-label" style="display: block; margin-bottom: 4px; color: #f97316; font-weight: 600;">Hard MT5 SL</label>
+                                <input type="number" id="tv-prot-sl-in" step="any" value="${this._getEffectiveTargetPrice(pos, 'sl') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid #f97316; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
                                     <input type="checkbox" id="tv-prot-hide-sl" ${(() => { const sr = this._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_sl) : this._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
-                                    <span>🥷 Hide SL from broker</span>
+                                    ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide SL from broker</span>
                                 </label>
                             </div>
                         </div>
@@ -13270,8 +13272,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         </div>
 
                         <div style="display: flex; gap: 8px; margin-top: 4px;">
-                            <button type="button" id="tv-prot-cancel" style="flex: 1; padding: 7px; background: transparent; border: 1px solid ${theme.border}; border-radius: 4px; color: ${theme.text}; font-weight: 600; cursor: pointer;">Cancel</button>
-                            <button type="button" id="tv-prot-save" style="flex: 1.3; padding: 7px; background: #2962ff; border: none; border-radius: 4px; color: #fff; font-weight: 700; cursor: pointer;">Save Protection</button>
+                            <button type="button" id="tv-prot-cancel" style="flex: 1; padding: 7px; background: transparent; border: 1px solid ${theme.border}; border-radius: 4px; color: ${theme.text}; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.undo) || ''}<span>Cancel</span></button>
+                            <button type="button" id="tv-prot-save" style="flex: 1.3; padding: 7px; background: #2962ff; border: none; border-radius: 4px; color: #fff; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.check) || ''}<span>Save Protection</span></button>
                         </div>
                     </div>
                 </div>
@@ -14494,9 +14496,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         box-sizing: border-box;
                     ">
                         ${(this.isSlEnabled || this.isTpEnabled) ? `
-                            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;padding:6px 9px;border-radius:6px;border:1px solid ${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? '#0d9488' : theme.border};background:${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? 'rgba(13,148,136,0.12)' : 'transparent'};cursor:pointer;font-size:12px;font-weight:600;color:${theme.text};">
+                            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;padding:6px 9px;border-radius:6px;border:1px solid ${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? '#0d9488' : theme.border};background:${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? 'rgba(13,148,136,0.12)' : 'transparent'};cursor:pointer;font-size:12px;font-weight:600;color:${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? '#0d9488' : theme.text};">
                                 <span style="display:inline-flex;align-items:center;gap:6px;">
-                                    <span>🥷 Hide SL/TP from broker</span>
+                                    ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide SL/TP from broker</span>
                                 </span>
                                 <input type="checkbox" id="tv-ticket-stealth-check" ${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? 'checked' : ''} style="accent-color:#0d9488;width:14px;height:14px;cursor:pointer;" />
                             </label>
@@ -16226,10 +16228,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                     <td style="padding: 0 16px; text-align: center;">
                                         <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
                                             <button type="button" class="tv-btn-pos-protect" data-ticket="${p.ticket}" title="Protect / Modify Position" style="background: transparent; border: none; color: ${theme.textMuted}; cursor: pointer; padding: 2px;">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.edit) || '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>'}
                                             </button>
-                                            <button type="button" class="tv-btn-pos-close" data-ticket="${p.ticket}" title="Close Position at Market" style="background: transparent; border: none; color: ${theme.textMuted}; cursor: pointer; padding: 2px;">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                            <button type="button" class="tv-btn-pos-close" data-ticket="${p.ticket}" title="Close Position at Market" style="background: transparent; border: none; color: #f23645; cursor: pointer; padding: 2px;">
+                                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.trash) || '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>'}
                                             </button>
                                         </div>
                                     </td>
@@ -16312,10 +16314,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                     <td style="padding: 0 16px; text-align: center;">
                                         <div style="display: flex; align-items: center; justify-content: center; gap: 8px;">
                                             <button type="button" class="tv-btn-ord-edit" data-ticket="${o.ticket}" data-account="${o.account_id || ''}" title="Edit Pending Order (Qty / Price / TP / SL)" style="background: transparent; border: none; color: ${theme.textMuted}; cursor: pointer; padding: 2px;">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.edit) || '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>'}
                                             </button>
                                             <button type="button" class="tv-btn-ord-cancel" data-ticket="${o.ticket}" data-account="${o.account_id || ''}" title="Cancel Pending Order" style="background: transparent; border: none; color: #f23645; cursor: pointer; padding: 2px;">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.trash) || '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>'}
                                             </button>
                                         </div>
                                     </td>
@@ -16876,7 +16878,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const chartCont = document.getElementById('tv_chart_container');
             if (!chartCont) return;
 
-            const isSideDocked = this.isOrderTicketOpen && this.dockMode === 'docked';
+            const isMobOverlay = (window.innerWidth || 1200) <= 720;
+            const isSideDocked = this.isOrderTicketOpen && this.dockMode === 'docked' && !isMobOverlay;
             const sideWidth = isSideDocked ? 315 : 0;
 
             const isBottomOpen = this.isBottomPanelOpen && !this.isBottomPanelFullscreen;
