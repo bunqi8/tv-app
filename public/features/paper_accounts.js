@@ -3107,12 +3107,13 @@
         hot.stealthTargets = hot.stealthTargets || {};
         const key = String(ticket);
         const prev = hot.stealthTargets[key] || { ticket: Number(ticket), account_id: acc.id, symbol: item.symbol, sl: 0, tp: 0, hide_sl: false, hide_tp: false };
+        const { ts: stTs } = this._nowIso();
         const nextRule = {
             ...prev,
             ticket: Number(ticket),
             account_id: acc.id,
             symbol: item.symbol,
-            updated_at: Date.now()
+            updated_at: stTs
         };
         if (hideSl !== undefined) nextRule.hide_sl = Boolean(hideSl);
         if (hideTp !== undefined) nextRule.hide_tp = Boolean(hideTp);
@@ -3150,7 +3151,7 @@
             item.tp = Number(nextRule.tp);
             nextRule.tp = 0;
         }
-        item.update_ts = Date.now();
+        item.update_ts = stTs;
         if (!nextRule.hide_sl && !nextRule.hide_tp) {
             delete hot.stealthTargets[key];
         } else {
@@ -3174,7 +3175,7 @@
             if (restoreToBroker && item) {
                 if (existing.hide_sl && Number(existing.sl) > 0) item.sl = Number(existing.sl);
                 if (existing.hide_tp && Number(existing.tp) > 0) item.tp = Number(existing.tp);
-                item.update_ts = Date.now();
+                item.update_ts = this._nowIso().ts;
             }
             delete hot.stealthTargets[key];
             this._persistHot(hot.scopeKey, 'stealth_del');
@@ -3193,6 +3194,7 @@
         const { acc, hot, item } = this._findPaperItemScope(ticket, params.accountId || params.account_id);
         if (!item) return { success: false, error: 'Position/Order not found' };
         hot.dynRules = hot.dynRules || {};
+        const { ts: dynTs } = this._nowIso();
         const rule = {
             ticket: Number(ticket),
             account_id: acc.id,
@@ -3207,10 +3209,10 @@
             hard_sl_locked: Boolean(params.hardSlLocked || params.hard_sl_locked),
             hide_sl: Boolean(params.hideSl || params.hide_sl),
             state: 'active',
-            updated_at: Date.now()
+            updated_at: dynTs
         };
         hot.dynRules[String(ticket)] = rule;
-        item.update_ts = Date.now();
+        item.update_ts = dynTs;
         this._persistHot(hot.scopeKey, 'dyn_sl');
         return { success: true, rule: { ...rule } };
     };
@@ -3219,7 +3221,7 @@
         const { hot, item } = this._findPaperItemScope(ticket, accountId);
         if (hot && hot.dynRules && hot.dynRules[String(ticket)]) {
             delete hot.dynRules[String(ticket)];
-            if (item) item.update_ts = Date.now();
+            if (item) item.update_ts = this._nowIso().ts;
             this._persistHot(hot.scopeKey, 'dyn_sl_del');
         }
         return { success: true };
@@ -4221,11 +4223,59 @@
         await dbStore.deleteSymbolRowsAfterTs('ledger', accId, sc, cSym, cutoffMs);
     };
 
+    engine.getOtherTickersStateStats = function (symbol = null, accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { openCount: 0, pendingCount: 0, historyCount: 0, totalCount: 0, activeSymbols: [] };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || hot.replaySymbol || '');
+        const symSet = new Set();
+        let openCount = 0;
+        let pendingCount = 0;
+        for (const p of (hot.positions || [])) {
+            const ps = cleanSym(p?.symbol || '');
+            if (p && (!cSym || ps !== cSym)) {
+                openCount++;
+                if (ps) symSet.add(ps);
+            }
+        }
+        for (const o of (hot.orders || [])) {
+            const os = cleanSym(o?.symbol || '');
+            if (o && (!cSym || os !== cSym)) {
+                pendingCount++;
+                if (os) symSet.add(os);
+            }
+        }
+        const historyCount = (this._historyMemCache.get(hot.scopeKey) || []).filter(h => h && (!cSym || cleanSym(h.symbol) !== cSym)).length;
+        return {
+            openCount,
+            pendingCount,
+            historyCount,
+            totalCount: openCount + pendingCount + historyCount,
+            activeSymbols: Array.from(symSet)
+        };
+    };
+
     // Replay Rewind Guard Helpers (Per-Ticker Scoped + Time-Travel Queue Support)
     engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null, symbol = null) {
         const acc = this.getAccountById(accountId);
         if (!acc || !this.canTradeReplay(acc.id).ok) {
-            return { hasConflict: false, futureOpen: 0, futurePending: 0, futureClosed: 0, futureActions: 0, existingQueued: 0, otherTickersCount: 0, symbol: '' };
+            return {
+                hasConflict: false,
+                canTimeTravel: false,
+                futureOpen: 0,
+                futurePending: 0,
+                futureClosed: 0,
+                futureActions: 0,
+                existingQueued: 0,
+                otherTickersCount: 0,
+                otherTickersOpen: 0,
+                otherTickersPending: 0,
+                otherTickersHistory: 0,
+                otherActiveSymbols: [],
+                symbol: ''
+            };
         }
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
@@ -4234,8 +4284,8 @@
         const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || hot.replaySymbol || '');
         const matchSym = (sym) => !cSym || cleanSym(sym) === cSym;
 
-        const futureOpen = (hot.positions || []).filter(p => p && matchSym(p.symbol) && Math.max(Number(p.open_ts || Date.parse(p.open_time) || 0), Number(p.update_ts || 0)) > cutoffMs).length;
-        const futurePending = (hot.orders || []).filter(o => o && matchSym(o.symbol) && Math.max(Number(o.ts || Date.parse(o.time) || 0), Number(o.update_ts || 0)) > cutoffMs).length;
+        const futureOpen = (hot.positions || []).filter(p => p && matchSym(p.symbol) && Number(p.open_ts || Date.parse(p.open_time) || 0) > cutoffMs).length;
+        const futurePending = (hot.orders || []).filter(o => o && matchSym(o.symbol) && Number(o.ts || Date.parse(o.time) || 0) > cutoffMs).length;
         const futureClosed = cSym
             ? await dbStore.countSymbolHistoryAfterTs(acc.id, sc, cSym, cutoffMs)
             : await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
@@ -4244,23 +4294,23 @@
         const symQueue = cSym && hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym] : [];
         const existingQueued = symQueue.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
 
-        let otherTickersCount = 0;
-        if (cSym) {
-            otherTickersCount += (hot.positions || []).filter(p => p && cleanSym(p.symbol) !== cSym).length;
-            otherTickersCount += (hot.orders || []).filter(o => o && cleanSym(o.symbol) !== cSym).length;
-            const totalHist = (this._historyMemCache.get(hot.scopeKey) || []).filter(h => h && cleanSym(h.symbol) !== cSym).length;
-            otherTickersCount += totalHist;
-        }
+        const other = cSym ? this.getOtherTickersStateStats(cSym, acc.id, sc) : { openCount: 0, pendingCount: 0, historyCount: 0, totalCount: 0, activeSymbols: [] };
+        const canTimeTravel = (futureActions > 0 || futurePending > 0);
 
         return {
             symbol: cSym,
             hasConflict: (futureOpen + futurePending + futureClosed + futureActions) > 0,
+            canTimeTravel,
             futureOpen,
             futurePending,
             futureClosed,
             futureActions,
             existingQueued,
-            otherTickersCount
+            otherTickersCount: other.totalCount,
+            otherTickersOpen: other.openCount,
+            otherTickersPending: other.pendingCount,
+            otherTickersHistory: other.historyCount,
+            otherActiveSymbols: other.activeSymbols
         };
     };
 

@@ -8539,27 +8539,98 @@
 
             const wipeBtn = slot.querySelector('.tv-bp-paper-wipe');
             if (wipeBtn && window.PaperTrading) {
-                wipeBtn.onclick = () => {
+                wipeBtn.onclick = (ev) => {
+                    ev.stopPropagation();
                     const ex = document.getElementById('tv-paper-clean-modal');
-                    if (ex) ex.remove();
+                    if (ex) { ex.remove(); return; }
                     const curSymRaw = (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || window.TVBarReplay?.symbol || '';
                     const curSymClean = String(curSymRaw || '').split(':').pop().toUpperCase().trim();
+                    const other = typeof window.PaperTrading.getOtherTickersStateStats === 'function'
+                        ? window.PaperTrading.getOtherTickersStateStats(curSymRaw, targetPaperId, targetPaperScope)
+                        : { openCount: 0, pendingCount: 0, historyCount: 0, activeSymbols: [] };
+                    const hasOtherActive = (other.openCount + other.pendingCount) > 0;
+                    const otherSymsTxt = (other.activeSymbols && other.activeSymbols.length)
+                        ? other.activeSymbols.slice(0, 3).join(', ') + (other.activeSymbols.length > 3 ? '…' : '')
+                        : 'other tickers';
+
                     const thm = this.getTheme();
+                    const popBg = thm.isDark ? '#1e222d' : '#ffffff';
+                    const popBorder = thm.isDark ? '#2a2e39' : '#e0e3eb';
+                    const hoverBg = thm.isDark ? '#2a2e39' : '#f0f3fa';
+                    const fgCol = thm.isDark ? '#d1d4dc' : '#131722';
+                    const r = wipeBtn.getBoundingClientRect();
+                    const winW = window.innerWidth || 1200;
+                    const winH = window.innerHeight || 800;
+                    const estW = Math.min(316, Math.max(240, winW - 16));
+                    const leftPx = Math.max(8, Math.min(winW - estW - 8, Math.round(r.right - estW)));
+                    const showAbove = r.top > 190;
+                    const posStyle = showAbove
+                        ? `bottom:${Math.max(8, Math.round(winH - r.top + 6))}px;`
+                        : `top:${Math.min(winH - 180, Math.round(r.bottom + 6))}px;`;
+
                     const ov = document.createElement('div');
                     ov.id = 'tv-paper-clean-modal';
-                    ov.style.cssText = 'position:fixed;inset:0;z-index:100110;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+                    ov.setAttribute('role', 'dialog');
+                    ov.style.cssText = `
+                        position:fixed;left:${leftPx}px;${posStyle}z-index:100110;
+                        width:${estW}px;max-width:calc(100vw - 16px);
+                        background:${popBg};color:${fgCol};border:1px solid ${popBorder};border-radius:8px;
+                        padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);
+                        font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
+                        pointer-events:auto;box-sizing:border-box;
+                    `;
                     ov.innerHTML = `
-                        <div style="width:390px;max-width:100%;background:${thm.bg};color:${thm.text};border:1px solid ${thm.border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
-                            <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Clean Paper Record (${escHtml(snap.targetAccount?.name || targetPaperId)})</div>
-                            <div style="font-size:12px;color:${thm.muted};line-height:1.45;margin-bottom:12px;">Choose whether to clear only the active chart ticker or wipe all tickers in <strong>${escHtml(targetPaperScope)}</strong> scope:</div>
-                            <div style="display:flex;flex-direction:column;gap:7px;">
-                                ${curSymClean ? `<button type="button" id="tv-pc-sym" class="tv-bp-btn" style="padding:9px 11px;height:auto;justify-content:flex-start;border-color:#f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-weight:700;font-size:12px;">🗑 Clean ${escHtml(curSymClean)} Only (Fresh Ticker Start)</button>` : ''}
-                                <button type="button" id="tv-pc-all" class="tv-bp-btn" style="padding:9px 11px;height:auto;justify-content:flex-start;border-color:#f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;">🧹 Clean All Tickers (Fresh Full Scope)</button>
-                                <button type="button" id="tv-pc-cancel" class="tv-bp-btn" style="padding:7px 11px;height:auto;justify-content:center;border-color:${thm.border};background:transparent;color:${thm.text};font-weight:600;font-size:12px;">Cancel</button>
-                            </div>
+                        <style>
+                            #tv-paper-clean-modal .tv-pc-row {
+                                all:unset;box-sizing:border-box;width:100%;display:flex;align-items:flex-start;gap:8px;
+                                padding:7px 9px;border-radius:6px;cursor:pointer;text-align:left;color:${fgCol};
+                                transition:background-color 60ms ease;
+                            }
+                            #tv-paper-clean-modal .tv-pc-row:hover { background:${hoverBg}; }
+                            #tv-paper-clean-modal .tv-pc-x { all:unset;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${thm.muted};font-size:12px;flex-shrink:0; }
+                            #tv-paper-clean-modal .tv-pc-x:hover { background:${hoverBg};color:${fgCol}; }
+                        </style>
+                        <div style="padding:3px 6px 5px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <span style="font-size:11px;font-weight:600;letter-spacing:0.4px;color:${thm.muted};text-transform:uppercase;">Clean · ${escHtml(targetPaperScope)}</span>
+                            <button type="button" id="tv-pc-cancel" class="tv-pc-x" title="Close">✕</button>
                         </div>
+                        <div style="height:1px;background:${popBorder};margin:2px 4px 4px;"></div>
+                        ${curSymClean ? `
+                        <button type="button" id="tv-pc-sym" class="tv-pc-row">
+                            <span style="width:18px;text-align:center;flex-shrink:0;">🗑</span>
+                            <span style="flex:1;min-width:0;">
+                                <span style="display:block;font-size:12.5px;font-weight:600;">Clean ${escHtml(curSymClean)} Only</span>
+                                <span style="display:block;font-size:11px;color:${thm.muted};">Fresh start for this ticker</span>
+                            </span>
+                        </button>` : ''}
+                        <button type="button" id="tv-pc-all" class="tv-pc-row">
+                            <span style="width:18px;text-align:center;flex-shrink:0;color:#f23645;">🧹</span>
+                            <span style="flex:1;min-width:0;">
+                                <span id="tv-pc-all-title" style="display:block;font-size:12.5px;font-weight:600;color:#f23645;">Clean Full Record (All Tickers)</span>
+                                <span id="tv-pc-all-sub" style="display:block;font-size:11px;color:${thm.muted};">${hasOtherActive
+                                    ? `<span style="color:#f59e0b;font-weight:600;">⚠ Warns: ${other.openCount} open, ${other.pendingCount} pending on ${escHtml(otherSymsTxt)}</span>`
+                                    : `Fresh start across all tickers (${escHtml(targetPaperScope)})`}</span>
+                            </span>
+                        </button>
                     `;
                     document.body.appendChild(ov);
+
+                    const closePop = () => {
+                        document.removeEventListener('mousedown', onOut, true);
+                        document.removeEventListener('keydown', onKey, true);
+                        try { ov.remove(); } catch (_) {}
+                    };
+                    const onOut = (e) => {
+                        if (ov && !ov.contains(e.target) && e.target !== wipeBtn && !wipeBtn.contains(e.target)) closePop();
+                    };
+                    const onKey = (e) => {
+                        if (e.key === 'Escape') closePop();
+                    };
+                    setTimeout(() => {
+                        document.addEventListener('mousedown', onOut, true);
+                        document.addEventListener('keydown', onKey, true);
+                    }, 0);
+
                     const finishClean = async () => {
                         this.paperHistoryPage = 0;
                         this.paperLedgerPage = 0;
@@ -8571,13 +8642,23 @@
                     const symBtn = ov.querySelector('#tv-pc-sym');
                     if (symBtn) {
                         symBtn.onclick = async () => {
-                            ov.remove();
+                            closePop();
                             await window.PaperTrading.cleanWipeSymbol?.(curSymClean, targetPaperId, targetPaperScope);
                             await finishClean();
                         };
                     }
-                    ov.querySelector('#tv-pc-all').onclick = async () => {
-                        ov.remove();
+                    let allArmed = false;
+                    ov.querySelector('#tv-pc-all').onclick = async (e) => {
+                        e.stopPropagation();
+                        if (hasOtherActive && !allArmed) {
+                            allArmed = true;
+                            const tEl = ov.querySelector('#tv-pc-all-title');
+                            const sEl = ov.querySelector('#tv-pc-all-sub');
+                            if (tEl) tEl.textContent = `⚠ Confirm Wipe All (${other.openCount} open, ${other.pendingCount} pending)?`;
+                            if (sEl) sEl.innerHTML = `<span style="color:#f23645;font-weight:600;">Click again to wipe ${escHtml(otherSymsTxt)} too</span>`;
+                            return;
+                        }
+                        closePop();
                         if (typeof window.PaperTrading.cleanWipeAccount === 'function') {
                             await window.PaperTrading.cleanWipeAccount(targetPaperId, targetPaperScope);
                         } else {
@@ -8585,8 +8666,7 @@
                         }
                         await finishClean();
                     };
-                    ov.querySelector('#tv-pc-cancel').onclick = () => ov.remove();
-                    ov.onclick = (e) => { if (e.target === ov) ov.remove(); };
+                    ov.querySelector('#tv-pc-cancel').onclick = closePop;
                 };
             }
 

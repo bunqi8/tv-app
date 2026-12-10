@@ -1544,50 +1544,150 @@
                 const ex = document.getElementById('tv-replay-rewind-modal');
                 if (ex) ex.remove();
                 const { isDark } = this.getTheme();
-                const bg = isDark ? '#131722' : '#ffffff';
-                const border = isDark ? '#2a2e39' : '#d1d5db';
-                const fg = isDark ? '#e5e7eb' : '#131722';
-                const muted = isDark ? '#9ca3af' : '#64748b';
+                const bg = isDark ? '#1e222d' : '#ffffff';
+                const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+                const border = isDark ? '#2a2e39' : '#e0e3eb';
+                const fg = isDark ? '#d1d4dc' : '#131722';
+                const muted = '#787b86';
                 const symLabel = escHtml(conf?.symbol || cleanSymName(this.symbol) || 'This Ticker');
-                const otherTxt = Number(conf?.otherTickersCount || 0) > 0
-                    ? `<div style="margin-top:4px;font-size:11px;color:${muted};">Other tickers have <strong>${conf.otherTickersCount}</strong> record(s) — untouched unless you wipe All Tickers.</div>`
-                    : '';
+                const futureOrdersCnt = Number(conf?.futureActions || 0) || Number(conf?.futurePending || 0);
+                const canTT = conf?.canTimeTravel !== undefined ? Boolean(conf.canTimeTravel) : (futureOrdersCnt > 0);
+                const otherOpen = Number(conf?.otherTickersOpen || 0);
+                const otherPending = Number(conf?.otherTickersPending || 0);
+                const hasOtherActive = (otherOpen + otherPending) > 0;
+                const otherSyms = Array.isArray(conf?.otherActiveSymbols) && conf.otherActiveSymbols.length
+                    ? conf.otherActiveSymbols.slice(0, 3).join(', ') + (conf.otherActiveSymbols.length > 3 ? '…' : '')
+                    : 'other tickers';
+
+                const anchorEl = this._barEl?.querySelector('#tv-rp-cut') || this._barEl;
+                const winW = window.innerWidth || 1200;
+                const winH = window.innerHeight || 800;
+                const estW = Math.min(332, Math.max(240, winW - 16));
+                let leftPx = Math.round((winW - estW) / 2);
+                let bottomPx = 92;
+                if (anchorEl && anchorEl.getBoundingClientRect) {
+                    const r = anchorEl.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        leftPx = Math.max(8, Math.min(winW - estW - 8, Math.round(r.left)));
+                        bottomPx = Math.max(48, Math.min(winH - 120, Math.round(winH - r.top + 8)));
+                    }
+                }
+
+                const parts = [];
+                if (Number(conf?.futureOpen || 0) > 0) parts.push(`Open ${conf.futureOpen}`);
+                if (Number(conf?.futurePending || 0) > 0) parts.push(`Pending ${conf.futurePending}`);
+                if (Number(conf?.futureClosed || 0) > 0) parts.push(`Closed ${conf.futureClosed}`);
+                if (!parts.length && Number(conf?.futureActions || 0) > 0) parts.push(`Actions ${conf.futureActions}`);
+
                 const m = document.createElement('div');
                 m.id = 'tv-replay-rewind-modal';
-                m.style.cssText = 'position:fixed;inset:0;z-index:100100;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+                m.setAttribute('role', 'dialog');
+                m.style.cssText = `
+                    position:fixed;left:${leftPx}px;bottom:${bottomPx}px;z-index:100095;
+                    width:${estW}px;max-width:calc(100vw - 16px);max-height:min(390px,70vh);overflow-y:auto;
+                    background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
+                    padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);
+                    font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
+                    pointer-events:auto;box-sizing:border-box;
+                `;
                 m.innerHTML = `
-                    <div style="width:438px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
-                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind ${symLabel} Before Existing Trades?</div>
-                        <div style="font-size:12px;color:${muted};line-height:1.45;margin-bottom:12px;">
-                            Target cutoff <strong>${fmtIstClock(targetSec * 1000)}</strong> is earlier than <strong>${symLabel}</strong> trades:
-                            <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>${conf.futureActions > 0 ? ` · Actions: <strong>${conf.futureActions}</strong>` : ''}
-                            ${otherTxt}
+                    <style>
+                        #tv-replay-rewind-modal .tv-rr-row {
+                            all:unset;box-sizing:border-box;width:100%;display:flex;align-items:flex-start;gap:8px;
+                            padding:7px 9px;border-radius:6px;cursor:pointer;text-align:left;color:${fg};
+                            transition:background-color 60ms ease;
+                        }
+                        #tv-replay-rewind-modal .tv-rr-row:hover { background:${hoverBg}; }
+                        #tv-replay-rewind-modal .tv-rr-ico { width:18px;text-align:center;flex-shrink:0;font-size:13px;line-height:1.35; }
+                        #tv-replay-rewind-modal .tv-rr-main { flex:1;min-width:0; }
+                        #tv-replay-rewind-modal .tv-rr-title { font-size:12.5px;font-weight:600;line-height:1.3; }
+                        #tv-replay-rewind-modal .tv-rr-sub { font-size:11px;color:${muted};line-height:1.3;margin-top:2px; }
+                        #tv-replay-rewind-modal .tv-rr-x { all:unset;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:13px;flex-shrink:0; }
+                        #tv-replay-rewind-modal .tv-rr-x:hover { background:${hoverBg};color:${fg}; }
+                    </style>
+                    <div style="padding:3px 6px 5px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                        <div style="min-width:0;">
+                            <div style="font-size:11px;font-weight:600;letter-spacing:0.4px;color:${muted};text-transform:uppercase;">Rewind · ${symLabel}</div>
+                            <div style="font-size:11.5px;color:${muted};margin-top:2px;">${escHtml(fmtIstClock(targetSec * 1000))}${parts.length ? ` · ${parts.join(' · ')}` : ''}</div>
                         </div>
-                        <div style="display:flex;flex-direction:column;gap:7px;">
-                            <button type="button" id="tv-rr-timetravel" style="padding:9px 11px;border-radius:7px;border:1px solid #f59e0b;background:rgba(245,158,11,0.14);color:${isDark ? '#fbbf24' : '#b45309'};font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
-                                <div>⏳ Rewind &amp; Keep Future Orders (Time-Travel) · ${symLabel}</div>
-                                <div style="font-weight:500;font-size:11px;opacity:0.88;margin-top:2px;">Roll back execution cleanly, queue future orders to re-run at their times, &amp; place new orders alongside (adds/nets normally).</div>
-                            </button>
-                            <button type="button" id="tv-rr-revert" style="padding:8px 11px;border-radius:7px;border:1px solid #3b82f6;background:rgba(59,130,246,0.10);color:${isDark ? '#60a5fa' : '#2563eb'};font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
-                                <div>↺ Clean Orders After Target Date · ${symLabel} Only</div>
-                                <div style="font-weight:500;font-size:11px;opacity:0.88;margin-top:2px;">Erase ${symLabel} trades/orders after cutoff (restores positions open at cutoff); other tickers untouched.</div>
-                            </button>
-                            <button type="button" id="tv-rr-clean-sym" style="padding:8px 11px;border-radius:7px;border:1px solid #f97316;background:rgba(249,115,22,0.10);color:#ea580c;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
-                                <div>🗑 Clean Full ${symLabel} Record (Fresh Ticker Start)</div>
-                            </button>
-                            <button type="button" id="tv-rr-wipe" style="padding:8px 11px;border-radius:7px;border:1px solid #f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">
-                                <div>🧹 Clean Full Record (All Tickers — Fresh Account Start)</div>
-                            </button>
-                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:7px;border:1px solid ${border};background:transparent;color:${fg};font-weight:600;font-size:12px;cursor:pointer;transition:background-color 60ms ease,transform 60ms ease;">Cancel Jump</button>
-                        </div>
+                        <button type="button" id="tv-rr-cancel" class="tv-rr-x" title="Cancel jump (Esc)">✕</button>
                     </div>
+                    <div style="height:1px;background:${border};margin:2px 4px 4px;"></div>
+                    ${canTT ? `
+                    <button type="button" id="tv-rr-timetravel" class="tv-rr-row">
+                        <span class="tv-rr-ico" style="color:#f59e0b;">⏳</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title" style="color:${isDark ? '#fbbf24' : '#b45309'};">Keep &amp; Re-run Future Orders</span>
+                            <span class="tv-rr-sub" style="display:block;">Time-Travel ${futureOrdersCnt} order${futureOrdersCnt > 1 ? 's' : ''} · add/net new trades</span>
+                        </span>
+                    </button>` : ''}
+                    <button type="button" id="tv-rr-revert" class="tv-rr-row">
+                        <span class="tv-rr-ico">↺</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title">Clean After Target Date</span>
+                            <span class="tv-rr-sub" style="display:block;">Revert ${symLabel} only · keep pre-cutoff trades</span>
+                        </span>
+                    </button>
+                    <button type="button" id="tv-rr-clean-sym" class="tv-rr-row">
+                        <span class="tv-rr-ico">🗑</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title">Clean Full ${symLabel} Record</span>
+                            <span class="tv-rr-sub" style="display:block;">Fresh start for this ticker only</span>
+                        </span>
+                    </button>
+                    <div style="height:1px;background:${border};margin:4px 4px;"></div>
+                    <button type="button" id="tv-rr-wipe" class="tv-rr-row">
+                        <span class="tv-rr-ico" style="color:#f23645;">🧹</span>
+                        <span class="tv-rr-main">
+                            <span id="tv-rr-wipe-title" class="tv-rr-title" style="color:#f23645;">Clean Full Record (All Tickers)</span>
+                            <span id="tv-rr-wipe-sub" class="tv-rr-sub" style="display:block;">${hasOtherActive
+                                ? `<span style="color:#f59e0b;font-weight:600;">⚠ Warns: ${otherOpen} open, ${otherPending} pending on ${escHtml(otherSyms)}</span>`
+                                : 'Fresh start across every ticker'}</span>
+                        </span>
+                    </button>
                 `;
                 document.body.appendChild(m);
-                m.querySelector('#tv-rr-timetravel').onclick = () => { m.remove(); resolve('time_travel'); };
-                m.querySelector('#tv-rr-revert').onclick = () => { m.remove(); resolve('revert_ticker'); };
-                m.querySelector('#tv-rr-clean-sym').onclick = () => { m.remove(); resolve('clean_ticker'); };
-                m.querySelector('#tv-rr-wipe').onclick = () => { m.remove(); resolve('wipe_all'); };
-                m.querySelector('#tv-rr-cancel').onclick = () => { m.remove(); resolve(null); };
+
+                let settled = false;
+                let wipeArmed = false;
+                const finish = (val) => {
+                    if (settled) return;
+                    settled = true;
+                    document.removeEventListener('mousedown', onOut, true);
+                    document.removeEventListener('keydown', onKey, true);
+                    try { m.remove(); } catch (_) {}
+                    resolve(val);
+                };
+                const onOut = (ev) => {
+                    if (m && !m.contains(ev.target)) finish(null);
+                };
+                const onKey = (ev) => {
+                    if (ev.key === 'Escape') { ev.stopPropagation(); finish(null); }
+                };
+                setTimeout(() => {
+                    if (!settled) {
+                        document.addEventListener('mousedown', onOut, true);
+                        document.addEventListener('keydown', onKey, true);
+                    }
+                }, 0);
+
+                const ttBtn = m.querySelector('#tv-rr-timetravel');
+                if (ttBtn) ttBtn.onclick = () => finish('time_travel');
+                m.querySelector('#tv-rr-revert').onclick = () => finish('revert_ticker');
+                m.querySelector('#tv-rr-clean-sym').onclick = () => finish('clean_ticker');
+                m.querySelector('#tv-rr-wipe').onclick = (e) => {
+                    e.stopPropagation();
+                    if (hasOtherActive && !wipeArmed) {
+                        wipeArmed = true;
+                        const tEl = m.querySelector('#tv-rr-wipe-title');
+                        const sEl = m.querySelector('#tv-rr-wipe-sub');
+                        if (tEl) tEl.textContent = `⚠ Confirm Wipe All (${otherOpen} open, ${otherPending} pending)?`;
+                        if (sEl) sEl.innerHTML = `<span style="color:#f23645;font-weight:600;">Click again to erase ${escHtml(otherSyms)} too</span>`;
+                        return;
+                    }
+                    finish('wipe_all');
+                };
+                m.querySelector('#tv-rr-cancel').onclick = () => finish(null);
             });
         }
 
