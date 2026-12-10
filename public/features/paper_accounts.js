@@ -1771,10 +1771,23 @@
             });
         }
 
-        const findNetPosForOrder = (o) => (hot.positions || []).find(p =>
-            cleanSym(p.symbol) === cleanSym(o.symbol) &&
-            (acc.brokerBindMode !== 'strict_broker_server' || this._itemMatchesChartFeed(acc, p, feedCtx))
-        );
+        const findTargetPosForReduceOnly = (o) => {
+            const ordSide = String(o.type || '').toUpperCase().startsWith('BUY') ? 'BUY' : 'SELL';
+            const oppOpen = (hot.positions || []).filter(p =>
+                p &&
+                cleanSym(p.symbol) === cleanSym(o.symbol) &&
+                String(p.type || '').toUpperCase() !== ordSide &&
+                Number(p.lots || 0) > 1e-6 &&
+                (acc.brokerBindMode !== 'strict_broker_server' || this._itemMatchesChartFeed(acc, p, feedCtx))
+            );
+            if (!o._netUnpackedScope && o.netParentTicket) {
+                const exact = oppOpen.find(p => Number(p.ticket) === Number(o.netParentTicket));
+                if (exact) return { pos: exact, totalLots: Number(exact.lots || 0), list: [exact] };
+                if (execMode !== 'fyers') return { pos: null, totalLots: 0, list: [] };
+            }
+            const totalLots = oppOpen.reduce((s, p) => s + Number(p.lots || 0), 0);
+            return { pos: oppOpen[0] || null, totalLots, list: oppOpen };
+        };
         const nextOrders = [];
         for (const ord of (hot.orders || [])) {
             if (cleanSym(ord.symbol) !== cSym || (feedCtx && !this._itemMatchesChartFeed(acc, ord, feedCtx))) {
@@ -1782,9 +1795,8 @@
                 continue;
             }
             if (ord.reduceOnly) {
-                const parentNet = findNetPosForOrder(ord);
-                const ordSide = String(ord.type || '').startsWith('BUY') ? 'BUY' : 'SELL';
-                if (!parentNet || parentNet.type === ordSide || Number(parentNet.lots || 0) <= 1e-6) {
+                const tgtInfo = findTargetPosForReduceOnly(ord);
+                if (!tgtInfo.pos || !(tgtInfo.totalLots > 1e-6)) {
                     if (hot.stealthTargets) delete hot.stealthTargets[String(ord.ticket)];
                     dirty = true;
                     continue;
@@ -1799,8 +1811,9 @@
             if (trig) {
                 let execLots = Number(ord.lots || 0);
                 if (ord.reduceOnly) {
-                    const parentNet = findNetPosForOrder(ord);
-                    if (parentNet) execLots = Math.min(execLots, Number(parentNet.lots || 0));
+                    const tgtInfo = findTargetPosForReduceOnly(ord);
+                    if (tgtInfo && tgtInfo.totalLots > 0) execLots = Math.min(execLots, tgtInfo.totalLots);
+                    else execLots = 0;
                 }
                 if (execLots > 1e-6) {
                     this._executeFillOnScope(acc.id, sc, hot, {
@@ -1812,8 +1825,10 @@
                         sl: ord.reduceOnly ? 0 : ord.sl,
                         tp: ord.reduceOnly ? 0 : ord.tp,
                         _reduceOnly: Boolean(ord.reduceOnly),
+                        netParentTicket: ord.netParentTicket || null,
+                        _netUnpackedScope: ord._netUnpackedScope || '',
                         _closeReason: ord.netExitRole === 'tp' ? 'Partial TP' : (ord.netExitRole === 'sl' ? 'Partial SL' : undefined),
-                        comment: ord.reduceOnly ? (ord.netExitRole === 'tp' ? 'Partial Net TP' : (ord.netExitRole === 'sl' ? 'Partial Net SL' : 'Partial Net Exit')) : `Order #${ord.ticket} Filled`,
+                        comment: ord.reduceOnly ? (ord.netExitRole === 'tp' ? 'Partial Split TP' : (ord.netExitRole === 'sl' ? 'Partial Split SL' : 'Partial Split Exit')) : `Order #${ord.ticket} Filled`,
                         ts,
                         iso,
                         entryTimeframe: ord.entryTimeframe,
@@ -2162,6 +2177,237 @@
             pendingCount: openPend.length,
             reason: `Hybrid 1-Way Mode: ${lockedSide} blocked while ${activeSide} ${openPos.length ? 'position' : 'pending order'} is open on ${cSym}. Close all to 0 first.`
         };
+    };
+
+    engine._unpackNettedPositionsToHybrid = function (accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { unpackedCount: 0, createdTickets: [] };
+        const { ts, iso } = this._nowIso();
+        const feeMode = String(acc.feeMode || 'custom_lot');
+        const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+        let unpackedCount = 0;
+        const createdTickets = [];
+
+        for (const sc of ['main', 'replay']) {
+            const hot = this._ensureScopeHot(acc.id, sc);
+            if (!hot || !Array.isArray(hot.positions) || hot.positions.length === 0) continue;
+            const usedTickets = new Set(hot.positions.map(p => Number(p && p.ticket)).filter(Boolean));
+            const nextPositions = [];
+            let scopeChanged = false;
+
+            for (const pos of hot.positions) {
+                if (!pos || Number(pos.lots || 0) <= 1e-6) continue;
+                const posMode = String(pos.executionMode || '').toLowerCase();
+                if (posMode !== 'fyers') {
+                    if (posMode !== 'hybrid') {
+                        pos.executionMode = 'hybrid';
+                        scopeChanged = true;
+                    }
+                    nextPositions.push(pos);
+                    continue;
+                }
+
+                scopeChanged = true;
+                const sym = cleanSym(pos.symbol);
+                const spec = this.getSymbolSpec(sym, acc.id);
+                const contractSize = Number(pos.contractSize || spec.contractSize || 1);
+                const origTicket = Number(pos.ticket);
+                const fills = Array.isArray(pos.entryFills) ? pos.entryFills : [];
+                const fifo = [];
+                for (const f of fills) {
+                    if (!f) continue;
+                    const fLots = Number(f.lots || 0);
+                    if (!(fLots > 1e-6)) continue;
+                    const fType = String(f.type || (f.side === -1 ? 'SELL' : 'BUY')).toUpperCase();
+                    if (fType === pos.type) {
+                        fifo.push({
+                            lots: fLots,
+                            origLots: fLots,
+                            price: Number(f.tradePrice || f.price || pos.open_price),
+                            ts: Number(f.ts || f.time || pos.open_ts || ts),
+                            iso: f.orderDateTime || pos.open_time || iso,
+                            fillTicket: Number(f.orderNumber || f.tradeNumber || 0),
+                            charges: Number(f.charges || f._estCharge || 0),
+                            chargesBreakdown: f.chargesBreakdown || f._orderChargeBrk || null
+                        });
+                    } else {
+                        let remConsume = fLots;
+                        while (remConsume > 1e-6 && fifo.length > 0) {
+                            const head = fifo[0];
+                            if (head.lots <= remConsume + 1e-6) {
+                                remConsume = Math.round((remConsume - head.lots) * 1e6) / 1e6;
+                                fifo.shift();
+                            } else {
+                                head.lots = Math.round((head.lots - remConsume) * 1e6) / 1e6;
+                                remConsume = 0;
+                            }
+                        }
+                    }
+                }
+                const fifoSum = fifo.reduce((s, q) => s + Number(q.lots || 0), 0);
+                const legs = (fifo.length > 0 && Math.abs(fifoSum - Number(pos.lots || 0)) <= 1e-3)
+                    ? fifo
+                    : [{
+                        lots: Number(pos.lots || 0),
+                        origLots: Number(pos.lots || 0),
+                        price: Number(pos.open_price || 0),
+                        ts: Number(pos.open_ts || ts),
+                        iso: pos.open_time || iso,
+                        fillTicket: origTicket,
+                        charges: Number(pos.entryCharges?.total || Math.abs(Math.min(0, Number(pos.commission || 0))) || 0),
+                        chargesBreakdown: pos.entryCharges || null
+                    }];
+
+                const origSt = (hot.stealthTargets && hot.stealthTargets[String(origTicket)]) ? { ...hot.stealthTargets[String(origTicket)] } : null;
+                const origDyn = (hot.dynRules && hot.dynRules[String(origTicket)]) ? { ...hot.dynRules[String(origTicket)] } : null;
+                const tpHidden = Boolean(origSt && origSt.hide_tp && Number(origSt.tp) > 0);
+                const slHidden = Boolean(origSt && origSt.hide_sl && Number(origSt.sl) > 0);
+                const effTp = tpHidden ? Number(origSt.tp) : Number(pos.tp || 0);
+                const effSl = slHidden ? Number(origSt.sl) : Number(pos.sl || 0);
+                const childTickets = [];
+                let totalChildLots = 0;
+
+                for (let i = 0; i < legs.length; i++) {
+                    const leg = legs[i];
+                    const legLots = Math.round(Number(leg.lots || 0) * 1e6) / 1e6;
+                    if (!(legLots > 1e-6)) continue;
+                    let cTicket = origTicket;
+                    if (i > 0 || usedTickets.has(cTicket) && i > 0) {
+                        const cand = Number(leg.fillTicket || 0);
+                        if (cand > 0 && Number.isFinite(cand) && !usedTickets.has(cand)) {
+                            cTicket = cand;
+                        } else {
+                            cTicket = (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+                        }
+                    }
+                    usedTickets.add(cTicket);
+                    childTickets.push(cTicket);
+                    totalChildLots = Math.round((totalChildLots + legLots) * 1e6) / 1e6;
+
+                    const w = leg.origLots > 0 ? Math.min(1, legLots / leg.origLots) : 1;
+                    const legBrk = (usesFyersFees && leg.chargesBreakdown)
+                        ? (w < 0.999999 ? this._scaleFyersCharges(leg.chargesBreakdown, w) : { ...leg.chargesBreakdown })
+                        : null;
+                    const legFee = legBrk
+                        ? Number(legBrk.total || 0)
+                        : Math.round(Number(leg.charges || 0) * w * 100) / 100;
+                    const legComm = usesFyersFees
+                        ? (legFee > 0 ? -legFee : 0)
+                        : Math.round(legLots * Number(spec.commissionPerLot || 0) * 100) / 100;
+                    const curPx = Number(pos.current_price || leg.price);
+                    const childPnl = this._computePositionPnL({
+                        symbol: sym,
+                        rawSymbol: pos.rawSymbol || sym,
+                        type: pos.type,
+                        lots: legLots,
+                        contractSize,
+                        open_price: leg.price
+                    }, curPx, spec);
+
+                    const childPos = {
+                        ticket: cTicket,
+                        account_id: acc.id,
+                        scope: sc,
+                        executionMode: 'hybrid',
+                        productType: pos.productType || 'INTRADAY',
+                        symbol: sym,
+                        rawSymbol: pos.rawSymbol || sym,
+                        type: pos.type,
+                        lots: legLots,
+                        contractSize,
+                        open_price: leg.price,
+                        current_price: curPx,
+                        sl: slHidden ? 0 : effSl,
+                        tp: tpHidden ? 0 : effTp,
+                        profit: childPnl.profit,
+                        pips: childPnl.pips,
+                        commission: legComm,
+                        entryCharges: legBrk,
+                        feeMode,
+                        margin: this._computeMargin(sym, legLots, leg.price, spec),
+                        feedBroker: pos.feedBroker,
+                        feedServer: pos.feedServer,
+                        entryTimeframe: pos.entryTimeframe || null,
+                        open_ts: leg.ts,
+                        update_ts: ts,
+                        open_time: leg.iso,
+                        ownerTabId: pos.ownerTabId || null,
+                        comment: pos.comment || 'Hybrid Unpacked Order'
+                    };
+                    if (origSt && (tpHidden || slHidden)) {
+                        hot.stealthTargets = hot.stealthTargets || {};
+                        hot.stealthTargets[String(cTicket)] = {
+                            ...origSt,
+                            ticket: cTicket,
+                            updated_at: ts
+                        };
+                    }
+                    if (origDyn) {
+                        hot.dynRules = hot.dynRules || {};
+                        hot.dynRules[String(cTicket)] = {
+                            ...origDyn,
+                            ticket: cTicket
+                        };
+                    }
+                    nextPositions.push(childPos);
+                    createdTickets.push(cTicket);
+                    unpackedCount++;
+                }
+
+                if (childTickets.length >= 2) {
+                    hot.mergedTargets = hot.mergedTargets || {};
+                    if (effTp > 0) {
+                        const mtTpId = `MT_TP_UNPACK_${origTicket}_${ts}`;
+                        hot.mergedTargets[mtTpId] = {
+                            id: mtTpId,
+                            account_id: acc.id,
+                            scope: sc,
+                            symbol: sym,
+                            role: 'tp',
+                            side: pos.type,
+                            price: effTp,
+                            tickets: childTickets.slice(),
+                            lots: totalChildLots,
+                            avgSuggestedPrice: effTp,
+                            hideTarget: tpHidden,
+                            created_at: ts,
+                            updated_at: ts
+                        };
+                    }
+                    if (effSl > 0) {
+                        const mtSlId = `MT_SL_UNPACK_${origTicket}_${ts}`;
+                        hot.mergedTargets[mtSlId] = {
+                            id: mtSlId,
+                            account_id: acc.id,
+                            scope: sc,
+                            symbol: sym,
+                            role: 'sl',
+                            side: pos.type,
+                            price: effSl,
+                            tickets: childTickets.slice(),
+                            lots: totalChildLots,
+                            avgSuggestedPrice: effSl,
+                            hideTarget: slHidden,
+                            created_at: ts,
+                            updated_at: ts
+                        };
+                    }
+                }
+                if (Array.isArray(hot.orders) && hot.orders.length > 0 && childTickets.length > 1) {
+                    for (const o of hot.orders) {
+                        if (o && o.reduceOnly && cleanSym(o.symbol) === sym && Number(o.netParentTicket) === origTicket) {
+                            o._netUnpackedScope = 'symbol';
+                        }
+                    }
+                }
+            }
+
+            if (scopeChanged) {
+                hot.positions = nextPositions;
+                this._persistHot(hot.scopeKey, 'unpack_hybrid');
+            }
+        }
+        return { unpackedCount, createdTickets };
     };
 
     engine._pruneTicketFromMergedTargets = function (hot, ticket, unwrapSingle = true) {
@@ -2515,29 +2761,55 @@
         return rec;
     };
 
-    engine._syncReduceOnlyOrdersForScope = function (hot, symClean, remainingPos = null) {
+    engine._syncReduceOnlyOrdersForScope = function (hot, symClean, remainingPos = null, excludeTicket = null) {
         if (!hot || !Array.isArray(hot.orders)) return;
         const nextOrds = [];
-        const remLots = (remainingPos && Number(remainingPos.lots) > 1e-6) ? Number(remainingPos.lots) : 0;
-        const posSide = remainingPos ? String(remainingPos.type || '').toUpperCase() : '';
-        const roleBuckets = { tp: [], sl: [], other: [] };
+        const openSymPos = (hot.positions || []).filter(p =>
+            p &&
+            cleanSym(p.symbol) === symClean &&
+            Number(p.lots || 0) > 1e-6 &&
+            (excludeTicket == null || Number(p.ticket) !== Number(excludeTicket))
+        );
+        const remLotsFallback = (remainingPos && Number(remainingPos.lots) > 1e-6) ? Number(remainingPos.lots) : 0;
+        const posSideFallback = remainingPos ? String(remainingPos.type || '').toUpperCase() : '';
+        const bucketMap = new Map();
         for (const o of hot.orders) {
             if (!o || !o.reduceOnly || cleanSym(o.symbol) !== symClean) {
                 nextOrds.push(o);
                 continue;
             }
             const oSide = String(o.type || '').toUpperCase().startsWith('BUY') ? 'BUY' : 'SELL';
-            if (!(remLots > 1e-6) || (posSide && oSide === posSide)) {
+            const oppOpen = openSymPos.filter(p => String(p.type || '').toUpperCase() !== oSide);
+            let bucketKey = '';
+            let capLots = 0;
+            if (!o._netUnpackedScope && o.netParentTicket && openSymPos.length > 0) {
+                const parent = oppOpen.find(p => Number(p.ticket) === Number(o.netParentTicket));
+                if (parent) {
+                    bucketKey = `p:${parent.ticket}:${o.netExitRole || 'other'}`;
+                    capLots = Number(parent.lots || 0);
+                } else if (remainingPos && Number(remainingPos.ticket) === Number(o.netParentTicket) && posSideFallback !== oSide && remLotsFallback > 1e-6) {
+                    bucketKey = `p:${remainingPos.ticket}:${o.netExitRole || 'other'}`;
+                    capLots = remLotsFallback;
+                }
+            } else if (oppOpen.length > 0) {
+                bucketKey = `s:${oSide}:${o.netExitRole || 'other'}`;
+                capLots = oppOpen.reduce((s, p) => s + Number(p.lots || 0), 0);
+            } else if (remLotsFallback > 1e-6 && posSideFallback && oSide !== posSideFallback) {
+                bucketKey = `f:${o.netExitRole || 'other'}`;
+                capLots = remLotsFallback;
+            }
+
+            if (!(capLots > 1e-6) || !bucketKey) {
                 if (hot.stealthTargets) delete hot.stealthTargets[String(o.ticket)];
                 if (hot.dynRules) delete hot.dynRules[String(o.ticket)];
                 continue;
             }
-            const rKey = o.netExitRole === 'tp' ? 'tp' : (o.netExitRole === 'sl' ? 'sl' : 'other');
-            roleBuckets[rKey].push(o);
+            if (!bucketMap.has(bucketKey)) bucketMap.set(bucketKey, { cap: capLots, orders: [] });
+            bucketMap.get(bucketKey).orders.push(o);
         }
-        for (const rKey of ['tp', 'sl', 'other']) {
-            let cap = remLots;
-            for (const o of roleBuckets[rKey]) {
+        for (const { cap: initCap, orders } of bucketMap.values()) {
+            let cap = initCap;
+            for (const o of orders) {
                 if (cap <= 1e-6) {
                     if (hot.stealthTargets) delete hot.stealthTargets[String(o.ticket)];
                     if (hot.dynRules) delete hot.dynRules[String(o.ticket)];
@@ -2554,7 +2826,110 @@
         hot.orders = nextOrds;
     };
 
-    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, hideSl = false, hideTp = false, comment, ts, iso, entryTimeframe, productType, ownerTabId = null, _closeReason = null, _reduceOnly = false }) {
+    engine._executeReduceOnlyCloseOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, sideU, lots, price, ts, iso, comment, _closeReason, netParentTicket = null, _netUnpackedScope = '' }) {
+        const acc = this.getAccountById(accountId);
+        const spec = this.getSymbolSpec(symbol, accountId);
+        const feedCtx = this.getUnderlyingFeedContext(rawSymbol || symbol);
+        const cSym = cleanSym(symbol);
+        const rawSym = feedCtx.rawSymbol || rawSymbol || symbol;
+        const contractSize = Number(spec.contractSize || 1);
+        const feeMode = String((acc && acc.feeMode) || 'custom_lot');
+        const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+        const px = Number(price || 0);
+        const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+
+        let candidates = (hot.positions || []).filter(p =>
+            p &&
+            cleanSym(p.symbol) === cSym &&
+            String(p.type || '').toUpperCase() !== sideU &&
+            Number(p.lots || 0) > 1e-6 &&
+            (!acc || acc.brokerBindMode !== 'strict_broker_server' || this._itemMatchesChartFeed(acc, p, feedCtx))
+        );
+        if (!_netUnpackedScope && netParentTicket) {
+            candidates = candidates.filter(p => Number(p.ticket) === Number(netParentTicket));
+        } else {
+            candidates = candidates.slice().sort((a, b) => Number(a.open_ts || 0) - Number(b.open_ts || 0));
+        }
+
+        let remToClose = Number(lots || 0);
+        let closedTotal = 0;
+        let lastAffectedPos = null;
+        for (const p of candidates) {
+            if (!(remToClose > 1e-6)) break;
+            const curLots = Number(p.lots || 0);
+            if (!(curLots > 1e-6)) continue;
+            const takeLots = Math.min(curLots, remToClose);
+            const reason = _closeReason || comment || 'Split Target';
+            if (takeLots < curLots - 1e-6) {
+                const ratio = takeLots / curLots;
+                const origCharges = p.entryCharges ? { ...p.entryCharges } : null;
+                const partEntryCharges = (usesFyersFees && origCharges) ? this._scaleFyersCharges(origCharges, ratio) : null;
+                const partComm = usesFyersFees
+                    ? (partEntryCharges ? -Number(partEntryCharges.total || 0) : Math.round(Number(p.commission || 0) * ratio * 100) / 100)
+                    : Math.round(Number(p.commission || 0) * ratio * 100) / 100;
+                const partPnl = this._computePositionPnL({ ...p, lots: takeLots }, px, spec);
+                const partPos = {
+                    ...p,
+                    lots: takeLots,
+                    profit: partPnl.profit,
+                    pips: partPnl.pips,
+                    entryCharges: partEntryCharges,
+                    commission: partComm
+                };
+                p.lots = Math.round((curLots - takeLots) * 1e6) / 1e6;
+                if (origCharges) p.entryCharges = this._scaleFyersCharges(origCharges, 1 - ratio);
+                p.commission = Math.round((Number(p.commission || 0) - partComm) * 100) / 100;
+                p.margin = this._computeMargin(p.symbol, p.lots, p.open_price, spec);
+                p.current_price = px;
+                const remPnl = this._computePositionPnL(p, px, spec);
+                p.profit = remPnl.profit;
+                p.pips = remPnl.pips;
+                if (hot.mergedTargets) {
+                    for (const mt of Object.values(hot.mergedTargets)) {
+                        if (mt && Array.isArray(mt.tickets) && mt.tickets.includes(Number(p.ticket))) {
+                            mt.lots = (hot.positions || []).filter(hp => mt.tickets.includes(Number(hp.ticket))).reduce((s, hp) => s + Number(hp.lots || 0), 0);
+                        }
+                    }
+                }
+                this._finalizeClose(accountId, scope, hot, partPos, px, reason, ts, iso, { preserveTicketMeta: true, skipMergedPrune: true });
+                lastAffectedPos = p;
+            } else {
+                const pIdx = (hot.positions || []).indexOf(p);
+                if (pIdx >= 0) hot.positions.splice(pIdx, 1);
+                const fullPnl = this._computePositionPnL(p, px, spec);
+                p.profit = fullPnl.profit;
+                p.pips = fullPnl.pips;
+                this._finalizeClose(accountId, scope, hot, p, px, reason, ts, iso);
+                lastAffectedPos = p;
+            }
+            closedTotal = Math.round((closedTotal + takeLots) * 1e6) / 1e6;
+            remToClose = Math.round((remToClose - takeLots) * 1e6) / 1e6;
+        }
+        if (closedTotal > 1e-6) {
+            const qtyUnits = Math.round(closedTotal * contractSize * 1e6) / 1e6;
+            this._recordOrderEvent(hot, {
+                id: String(finalTicket),
+                ticket: finalTicket,
+                symbol: cSym,
+                rawSymbol: rawSym,
+                side: sideU,
+                orderType: `${sideU} REDUCE`,
+                qty: qtyUnits,
+                filledQty: qtyUnits,
+                remainingQuantity: 0,
+                tradedPrice: px,
+                statusCode: 2,
+                status: 'Filled',
+                message: _closeReason || comment || 'Split Target Executed',
+                ts,
+                orderDateTime: iso
+            });
+            this._syncReduceOnlyOrdersForScope(hot, cSym, null);
+        }
+        return lastAffectedPos || { ticket: finalTicket, symbol: cSym, closed: true, reduceOnly: true };
+    };
+
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, hideSl = false, hideTp = false, comment, ts, iso, entryTimeframe, productType, ownerTabId = null, _closeReason = null, _reduceOnly = false, netParentTicket = null, _netUnpackedScope = '' }) {
         const effOwnerTabId = ownerTabId || this.getTabId();
         const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
@@ -2567,8 +2942,12 @@
         const rawSym = feedCtx.rawSymbol || rawSymbol || symbol;
         const contractSize = Number(spec.contractSize || 1);
         const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
+        const hasLegacyFyersPos = Boolean(_closeReason) && (hot.positions || []).some(p =>
+            p && cleanSym(p.symbol) === cSym && String(p.executionMode || '').toLowerCase() === 'fyers' &&
+            (!acc || acc.brokerBindMode !== 'strict_broker_server' || this._itemMatchesChartFeed(acc, p, feedCtx))
+        );
 
-        if (execMode === 'fyers') {
+        if (execMode === 'fyers' || hasLegacyFyersPos) {
             const qtyUnits = Number(lots || 0) * contractSize;
             const px = Number(price || 0);
             let legCharges = null;
@@ -2967,6 +3346,23 @@
             return { ticket: pos.ticket, symbol: pos.symbol, closed: true, profit: campNet };
         }
 
+        if (_reduceOnly) {
+            return this._executeReduceOnlyCloseOnScope(accountId, scope, hot, {
+                ticket: finalTicket,
+                symbol: cSym,
+                rawSymbol: rawSym,
+                sideU,
+                lots,
+                price,
+                ts,
+                iso,
+                comment,
+                _closeReason,
+                netParentTicket,
+                _netUnpackedScope
+            });
+        }
+
         let entryCharges = null;
         let comm = 0;
         let posCommission = 0;
@@ -3041,10 +3437,13 @@
     };
 
     engine._finalizeClose = function (accountId, scope, hot, pos, exitPrice, reason, ts, iso, closeOpts = null) {
-        if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
-        if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
+        const preserveMeta = Boolean(closeOpts && closeOpts.preserveTicketMeta);
+        if (!preserveMeta) {
+            if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
+            if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
+        }
         if (!(closeOpts && closeOpts.skipMergedPrune)) this._pruneTicketFromMergedTargets(hot, pos.ticket, true);
-        this._syncReduceOnlyOrdersForScope(hot, cleanSym(pos.symbol), null);
+        if (!preserveMeta) this._syncReduceOnlyOrdersForScope(hot, cleanSym(pos.symbol), null, Number(pos.ticket));
         const acc = this.getAccountById(accountId);
         const grossPnl = Number(pos.profit || 0);
         const feeMode = String(pos.feeMode || (acc && acc.feeMode) || 'custom_lot');
@@ -3397,15 +3796,30 @@
         }
 
         if (closeLots && Number(closeLots) < Number(pos.lots)) {
-            const ratio = Number(closeLots) / Number(pos.lots);
-            const realizedPnl = Math.round((Number(pos.profit || 0) * ratio) * 100) / 100;
-            hot.balance = Math.round((Number(hot.balance) + realizedPnl) * 100) / 100;
-            const partPos = { ...pos, lots: Number(closeLots), profit: realizedPnl };
-            this._finalizeClose(acc.id, sc, hot, partPos, curPx, 'Partial Close', ts, iso);
-            pos.lots = Math.round((Number(pos.lots) - Number(closeLots)) * 100) / 100;
-            pos.profit = Math.round((Number(pos.profit || 0) * (1 - ratio)) * 100) / 100;
+            const spec = this.getSymbolSpec(pos.symbol, acc.id);
+            const curLots = Number(pos.lots || 0);
+            const takeLots = Number(closeLots);
+            const ratio = curLots > 0 ? (takeLots / curLots) : 0;
+            const partPnl = this._computePositionPnL({ ...pos, lots: takeLots }, curPx, spec);
+            const feeMode = String(pos.feeMode || acc.feeMode || 'custom_lot');
+            const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
+            const origCharges = pos.entryCharges ? { ...pos.entryCharges } : null;
+            const partEntryCharges = (usesFyersFees && origCharges) ? this._scaleFyersCharges(origCharges, ratio) : null;
+            const partComm = usesFyersFees
+                ? (partEntryCharges ? -Number(partEntryCharges.total || 0) : Math.round(Number(pos.commission || 0) * ratio * 100) / 100)
+                : Math.round(Number(pos.commission || 0) * ratio * 100) / 100;
+            const partPos = { ...pos, lots: takeLots, profit: partPnl.profit, pips: partPnl.pips, entryCharges: partEntryCharges, commission: partComm };
+            pos.lots = Math.round((curLots - takeLots) * 1e6) / 1e6;
+            if (origCharges) pos.entryCharges = this._scaleFyersCharges(origCharges, 1 - ratio);
+            pos.commission = Math.round((Number(pos.commission || 0) - partComm) * 100) / 100;
+            pos.margin = this._computeMargin(pos.symbol, pos.lots, pos.open_price, spec);
+            const remPnl = this._computePositionPnL(pos, curPx, spec);
+            pos.profit = remPnl.profit;
+            pos.pips = remPnl.pips;
+            this._finalizeClose(acc.id, sc, hot, partPos, curPx, 'Partial Close', ts, iso, { preserveTicketMeta: true, skipMergedPrune: true });
+            this._syncReduceOnlyOrdersForScope(hot, cleanSym(pos.symbol), pos);
             this._persistHot(hot.scopeKey, 'close');
-            return { success: true, partial: true, remainingLots: pos.lots, realized_profit: realizedPnl };
+            return { success: true, partial: true, remainingLots: pos.lots, realized_profit: partPnl.profit };
         }
 
         hot.positions.splice(idx, 1);
@@ -3777,6 +4191,9 @@
                 if (!chk.ok) return { success: false, blocked: true, code: 'HYBRID_MIXED_CLEANUP_REQUIRED', mixedSymbols: chk.mixedSymbols, error: chk.error };
             }
             acc.executionMode = reqMode;
+            if (reqMode === 'hybrid') {
+                this._unpackNettedPositionsToHybrid(acc.id);
+            }
         }
         if (patch.spreadPips != null) acc.spreadPips = Math.max(0, Number(patch.spreadPips));
         if (patch.replayPermission != null) acc.replayPermission = patch.replayPermission;
@@ -3796,8 +4213,14 @@
         this._syncEngineActiveState();
         this.notifyListeners();
         if (window.TradeUIInstance) {
-            window.TradeUIInstance.syncNativeChartLines?.();
-            window.TradeUIInstance.renderOnChartWidget?.();
+            const uiNow = window.TradeUIInstance;
+            if (window.TradingEngine?.getActiveBrokerKey?.(uiNow.currentSymbol) === 'paper') {
+                uiNow.positions = this.getPositionsForChart ? this.getPositionsForChart(uiNow.currentSymbol) : this.getPositions();
+                uiNow.orders = this.getOrdersForChart ? this.getOrdersForChart(uiNow.currentSymbol) : this.getOrders();
+            }
+            uiNow.syncNativeChartLines?.();
+            uiNow.renderOnChartWidget?.();
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => window.TVHoverPriceScale?.redrawVisibleOrderLines?.());
         }
         if (window.TVBrokerPanel) {
             window.TVBrokerPanel.renderOrPatch?.('paper', true);

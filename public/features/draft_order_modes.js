@@ -4158,10 +4158,16 @@
 
     function isNettingPosition(ui, pos) {
         if (!pos) return false;
-        if (pos.executionMode === 'fyers') return true;
+        const pMode = String(pos.executionMode || '').toLowerCase();
+        if (pMode === 'fyers' || pMode === 'hybrid') return true;
         const brokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(pos.symbol || (ui && ui.currentSymbol)) : 'paper';
         if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getExecutionMode === 'function') {
-            return window.PaperTrading.getExecutionMode(pos.account_id) === 'fyers';
+            const accMode = window.PaperTrading.getExecutionMode(pos.account_id);
+            return accMode === 'fyers' || accMode === 'hybrid';
+        }
+        if (window.TradingEngine && typeof window.TradingEngine.getExecutionMode === 'function') {
+            const teMode = window.TradingEngine.getExecutionMode(pos.symbol || (ui && ui.currentSymbol));
+            return teMode === 'fyers' || teMode === 'hybrid';
         }
         return false;
     }
@@ -4181,7 +4187,7 @@
             const halfLots = Math.max(minLots, Number((Number(curPos.lots) / 2).toFixed(4)));
             pending.netSplitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(halfLots, curPos.symbol) : halfLots;
         }
-        return `<button id="tv-net-split-toggle" type="button" class="tv-seg-btn tv-seg-mode${pending.netSplitMode ? ' is-on' : ''}" title="${pending.netSplitMode ? 'Split Leg ON: Adds partial TP/SL order without replacing full-position target' : 'Click to set a partial TP/SL leg at this price (Netting Split)'}" style="cursor:pointer;color:${pending.netSplitMode ? badgeColor : textColor};display:inline-flex;align-items:center;">${pending.netSplitMode ? 'Split' : 'All'}</button>${pending.netSplitMode ? `<input id="tv-net-split-qty" type="number" min="${minLots}" max="${Number(curPos.lots)}" step="${minLots}" value="${Number(pending.netSplitLots || minLots)}" title="Partial qty to close at this ${pending.isTpEdit ? 'TP' : 'SL'}" style="${pillInStyle(badgeColor, 40)}" />` : ''}`;
+        return `<button id="tv-net-split-toggle" type="button" class="tv-seg-btn tv-seg-mode${pending.netSplitMode ? ' is-on' : ''}" title="${pending.netSplitMode ? 'Split Leg ON: Adds partial TP/SL order without replacing full-position target' : 'Click to set a partial TP/SL leg at this price (Split Target)'}" style="cursor:pointer;color:${pending.netSplitMode ? badgeColor : textColor};display:inline-flex;align-items:center;">${pending.netSplitMode ? 'Split' : 'All'}</button>${pending.netSplitMode ? `<input id="tv-net-split-qty" type="number" min="${minLots}" max="${Number(curPos.lots)}" step="${minLots}" value="${Number(pending.netSplitLots || minLots)}" title="Partial qty to close at this ${pending.isTpEdit ? 'TP' : 'SL'}" style="${pillInStyle(badgeColor, 40)}" />` : ''}`;
     }
 
     function bindNetSplitControls(ui, bar, pending, curPos, syncTypedPrice) {
@@ -4253,9 +4259,10 @@
     function formatNetSplitOrderText(ui, ord, ordLike, ordPrice) {
         const netRole = ord.netExitRole;
         const ordSym = String(ord.symbol || '').split(':').pop().toUpperCase();
-        const parentPos = Array.isArray(ui.positions)
-            ? ui.positions.find(p => p && String(p.symbol || '').split(':').pop().toUpperCase() === ordSym)
-            : null;
+        const posList = Array.isArray(ui.positions) ? ui.positions : [];
+        const parentPos = (ord.netParentTicket != null && posList.find(p => p && Number(p.ticket) === Number(ord.netParentTicket)))
+            || posList.find(p => p && String(p.symbol || '').split(':').pop().toUpperCase() === ordSym)
+            || null;
         const refPos = parentPos ? { ...parentPos, lots: Number(ord.lots || 0) } : ordLike;
         const netPnl = ui._estimatePositionPnlAtPrice(refPos, ordPrice);
         const cSym = ui._getCurrencySymbol();
