@@ -4122,6 +4122,241 @@
         }
     }
 
+    function _perfNow() {
+        return (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+    }
+
+    function _stepCardHoverAnim(mgr, la, targetHover) {
+        if (!la) return targetHover ? 1 : 0;
+        if (mgr && mgr._tvDisableHoverAnim) {
+            la._tvHoverTarget = targetHover ? 1 : 0;
+            la._tvHoverProg = la._tvHoverTarget;
+            return la._tvHoverProg;
+        }
+        const tgt = targetHover ? 1 : 0;
+        const now = _perfNow();
+        if (la._tvHoverTarget !== tgt) {
+            la._tvHoverTarget = tgt;
+            la._tvHoverStartProg = Number.isFinite(la._tvHoverProg) ? la._tvHoverProg : 0;
+            la._tvHoverStartAt = now;
+            if (mgr && typeof requestAnimationFrame === 'function') {
+                if (!mgr._tvHoverAnimatingSet) mgr._tvHoverAnimatingSet = new Set();
+                mgr._tvHoverAnimatingSet.add(la);
+                if (!mgr._tvHoverAnimRaf) {
+                    const tickAnim = () => {
+                        mgr._tvHoverAnimRaf = null;
+                        const ts = _perfNow();
+                        let anyActive = false;
+                        for (const item of [...mgr._tvHoverAnimatingSet]) {
+                            const elapsed = Math.max(0, ts - (item._tvHoverStartAt || ts));
+                            const rawT = Math.min(1, elapsed / 135);
+                            const ease = 1 - Math.pow(1 - rawT, 3);
+                            const sp = Number.isFinite(item._tvHoverStartProg) ? item._tvHoverStartProg : 0;
+                            item._tvHoverProg = sp + (item._tvHoverTarget - sp) * ease;
+                            if (typeof mgr._forceLineRedraw === 'function') mgr._forceLineRedraw(item);
+                            if (rawT < 1) {
+                                anyActive = true;
+                            } else {
+                                item._tvHoverProg = item._tvHoverTarget;
+                                mgr._tvHoverAnimatingSet.delete(item);
+                            }
+                        }
+                        if (anyActive) {
+                            mgr._tvHoverAnimRaf = requestAnimationFrame(tickAnim);
+                        }
+                    };
+                    mgr._tvHoverAnimRaf = requestAnimationFrame(tickAnim);
+                }
+            } else {
+                la._tvHoverProg = tgt;
+            }
+        }
+        return Number.isFinite(la._tvHoverProg) ? la._tvHoverProg : tgt;
+    }
+
+    function _findEntryForAdapter(mgr, la) {
+        if (!mgr || !la || typeof mgr._getAllChartGroupEntries !== 'function') return null;
+        const t = la._tvGroupTicket != null ? String(la._tvGroupTicket) : '';
+        if (t) {
+            for (const [k, d] of mgr._getAllChartGroupEntries()) {
+                if (d && !d.destroyed && String(k) === t) return [k, d];
+            }
+        }
+        for (const [k, d] of mgr._getAllChartGroupEntries()) {
+            if (!d || d.destroyed) continue;
+            if (d.posLine === la || d.line === la || d.tpLine === la || d.slLine === la || d.dynSlLine === la) {
+                return [k, d];
+            }
+        }
+        return null;
+    }
+
+    function _buildCardHoverChips(ctx, mgr, la, isDark) {
+        if (!ctx || !mgr || !la) return { chips: [], totalW: 0 };
+        const pair = _findEntryForAdapter(mgr, la);
+        if (!pair) return { chips: [], totalW: 0 };
+        const [ticket, data] = pair;
+        const isPend = Boolean(data.isPendingOrderData && data.ord);
+        const ord = isPend ? data.ord : null;
+        const pos = !isPend ? data.pos : null;
+        const subj = ord || pos;
+        if (!subj) return { chips: [], totalW: 0 };
+
+        const sym = subj.symbol || mgr.currentSymbol || '';
+        const dec = typeof mgr._getSymbolDecimals === 'function' ? mgr._getSymbolDecimals(sym) : 2;
+        const role = (la === data.tpLine) ? 'tp' : ((la === data.slLine) ? 'sl' : ((la === data.dynSlLine) ? 'dyn' : (la._tvCardRole || 'main')));
+        const chipFont = "700 10px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', Roboto, sans-serif";
+        ctx.save();
+        ctx.font = chipFont;
+        const measureChip = (text, hasIcon) => Math.ceil(ctx.measureText(text).width) + (hasIcon ? 11 : 0) + 11;
+
+        const chips = [];
+        if (role === 'main') {
+            const effSl = ord
+                ? Number((data.pendingSlPrice != null ? data.pendingSlPrice : ord.sl) || 0)
+                : (typeof mgr._getEffectiveTargetPrice === 'function' ? Number(mgr._getEffectiveTargetPrice(pos, 'sl') || 0) : Number((pos && pos.sl) || 0));
+            const sMode = ord
+                ? (mgr._getPendingOrderTargetMode ? mgr._getPendingOrderTargetMode(ord, 'sl') : 'mt5')
+                : (mgr._getTargetStealthMode ? mgr._getTargetStealthMode(pos, 'sl') : 'mt5');
+            const hasSl = effSl > 0;
+            const slPrefix = sMode === 'gapped' ? '! ' : (sMode === 'armed' ? 'Arm ' : '');
+            const slLabel = hasSl ? `SL ${slPrefix}${effSl.toFixed(dec)}` : '+SL';
+            chips.push({ kind: 'sl', ticket: String(ticket), label: slLabel, col: '#f97316', isSet: hasSl, stealth: Boolean(hasSl && sMode === 'hidden'), w: measureChip(slLabel, hasSl && sMode === 'hidden') });
+
+            const effTp = ord
+                ? Number((data.pendingTpPrice != null ? data.pendingTpPrice : ord.tp) || 0)
+                : (typeof mgr._getEffectiveTargetPrice === 'function' ? Number(mgr._getEffectiveTargetPrice(pos, 'tp') || 0) : Number((pos && pos.tp) || 0));
+            const tMode = ord
+                ? (mgr._getPendingOrderTargetMode ? mgr._getPendingOrderTargetMode(ord, 'tp') : 'mt5')
+                : (mgr._getTargetStealthMode ? mgr._getTargetStealthMode(pos, 'tp') : 'mt5');
+            const hasTp = effTp > 0;
+            const tpPrefix = tMode === 'armed' ? 'Arm ' : '';
+            const tpLabel = hasTp ? `TP ${tpPrefix}${effTp.toFixed(dec)}` : '+TP';
+            chips.push({ kind: 'tp', ticket: String(ticket), label: tpLabel, col: '#089981', isSet: hasTp, stealth: Boolean(hasTp && tMode === 'hidden'), w: measureChip(tpLabel, hasTp && tMode === 'hidden') });
+
+            const dynSubj = (isPend && typeof mgr._asPositionLikeForOrd === 'function') ? mgr._asPositionLikeForOrd(ord) : subj;
+            const dynRule = typeof mgr._getDynamicSlRuleForPos === 'function' ? mgr._getDynamicSlRuleForPos(dynSubj) : null;
+            const dynPx = data.pendingDynSlPrice > 0
+                ? Number(data.pendingDynSlPrice)
+                : Number((dynRule && (dynRule.state === 'awaiting_exit_price' && Number(dynRule.resolved_exit_price) > 0 ? dynRule.resolved_exit_price : dynRule.trigger_price)) || 0);
+            const hasDyn = Boolean(dynRule && dynPx > 0);
+            const tfLbl = (dynRule && dynRule.timeframe && mgr._formatDynTfLabel) ? mgr._formatDynTfLabel(dynRule.timeframe) : 'Dyn';
+            const dynLabel = hasDyn ? `${tfLbl} ${dynPx.toFixed(dec)}` : '+Dyn';
+            chips.push({ kind: 'dyn_sl', ticket: String(ticket), label: dynLabel, col: '#8b5cf6', isSet: hasDyn, bolt: true, stealth: Boolean(hasDyn && dynRule && dynRule.stealth), w: measureChip(dynLabel, true) });
+        } else if (role === 'tp' || role === 'sl') {
+            const isTpR = role === 'tp';
+            const colR = isTpR ? '#089981' : '#f97316';
+            const pxR = isTpR
+                ? (data.pendingTpPrice > 0 ? Number(data.pendingTpPrice) : (ord ? Number(ord.tp || 0) : Number(mgr._getEffectiveTargetPrice ? mgr._getEffectiveTargetPrice(pos, 'tp') : (pos && pos.tp) || 0)))
+                : (data.pendingSlPrice > 0 ? Number(data.pendingSlPrice) : (ord ? Number(ord.sl || 0) : Number(mgr._getEffectiveTargetPrice ? mgr._getEffectiveTargetPrice(pos, 'sl') : (pos && pos.sl) || 0)));
+            const modeR = ord
+                ? (mgr._getPendingOrderTargetMode ? mgr._getPendingOrderTargetMode(ord, role) : 'mt5')
+                : (mgr._getTargetStealthMode ? mgr._getTargetStealthMode(pos, role) : 'mt5');
+            const rrObj = (typeof mgr._computeRRGuideTargets === 'function' && pxR > 0)
+                ? mgr._computeRRGuideTargets((isPend && mgr._asPositionLikeForOrd) ? mgr._asPositionLikeForOrd(ord) : pos, data, role, pxR)
+                : null;
+            const rrTxt = (rrObj && Number.isFinite(rrObj.liveRatio) && rrObj.liveRatio > 0) ? ` · ${rrObj.liveRatio.toFixed(1)}x` : '';
+            const lbl = `${isTpR ? 'TP' : 'SL'}${pxR > 0 ? ` ${pxR.toFixed(dec)}` : ''}${rrTxt}`;
+            chips.push({ kind: role, ticket: String(ticket), label: lbl, col: colR, isSet: true, stealth: modeR === 'hidden', w: measureChip(lbl, modeR === 'hidden') });
+        } else if (role === 'dyn') {
+            const dynSubj = (isPend && typeof mgr._asPositionLikeForOrd === 'function') ? mgr._asPositionLikeForOrd(ord) : subj;
+            const dynRule = typeof mgr._getDynamicSlRuleForPos === 'function' ? mgr._getDynamicSlRuleForPos(dynSubj) : null;
+            const dynPx = data.pendingDynSlPrice > 0
+                ? Number(data.pendingDynSlPrice)
+                : Number((dynRule && (dynRule.state === 'awaiting_exit_price' && Number(dynRule.resolved_exit_price) > 0 ? dynRule.resolved_exit_price : dynRule.trigger_price)) || 0);
+            const tfLbl = (dynRule && dynRule.timeframe && mgr._formatDynTfLabel) ? mgr._formatDynTfLabel(dynRule.timeframe) : 'Dyn';
+            const lbl = `${tfLbl}${dynPx > 0 ? ` ${dynPx.toFixed(dec)}` : ''}`;
+            chips.push({ kind: 'dyn_sl', ticket: String(ticket), label: lbl, col: '#8b5cf6', isSet: true, bolt: true, stealth: Boolean(dynRule && dynRule.stealth), w: measureChip(lbl, true) });
+        }
+        ctx.restore();
+        if (!chips.length) return { chips: [], totalW: 0 };
+        const gap = 4;
+        const padX = 5;
+        const totalW = padX * 2 + chips.reduce((s, ch) => s + ch.w, 0) + gap * (chips.length - 1);
+        return { chips, totalW, gap, padX, font: chipFont };
+    }
+
+    function _drawCardHoverChips(ctx, wingX, top, h, availW, spec, isDark, alpha, chipHitsOut) {
+        if (!spec || !spec.chips || !spec.chips.length || !(availW > 12) || !(alpha > 0.02)) return;
+        const pillH = Math.min(16, Math.max(12, h - 8));
+        const pillY = top + (h - pillH) / 2;
+        const midY = top + h / 2;
+        let cx = wingX + (spec.padX || 5);
+        const maxRight = wingX + availW - 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(wingX, top, availW, h);
+        ctx.clip();
+        ctx.globalAlpha *= alpha;
+        ctx.font = spec.font;
+        ctx.textBaseline = 'middle';
+        for (const ch of spec.chips) {
+            if (cx + ch.w > maxRight + 2) break;
+            const r = 4;
+            buildRoundRectPath(ctx, cx + 0.5, pillY + 0.5, ch.w - 1, pillH - 1, [r, r, r, r]);
+            if (ch.isSet) {
+                ctx.fillStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)';
+                ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)';
+            } else {
+                const rgb = ch.col === '#089981' ? '8,153,129' : (ch.col === '#8b5cf6' ? '139,92,246' : '249,115,22');
+                ctx.fillStyle = `rgba(${rgb},${isDark ? 0.16 : 0.10})`;
+                ctx.strokeStyle = `rgba(${rgb},${isDark ? 0.48 : 0.42})`;
+            }
+            ctx.lineWidth = 1;
+            ctx.fill();
+            ctx.stroke();
+
+            let tx = cx + 5.5;
+            if (ch.bolt) {
+                // Minimal crisp lightning glyph
+                ctx.save();
+                ctx.fillStyle = ch.col;
+                ctx.beginPath();
+                ctx.moveTo(tx + 4.8, midY - 4.5);
+                ctx.lineTo(tx + 0.6, midY + 0.4);
+                ctx.lineTo(tx + 3.6, midY + 0.4);
+                ctx.lineTo(tx + 2.4, midY + 4.5);
+                ctx.lineTo(tx + 6.8, midY - 0.5);
+                ctx.lineTo(tx + 3.8, midY - 0.5);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+                tx += 9;
+            } else if (ch.stealth) {
+                ctx.save();
+                ctx.fillStyle = '#0d9488';
+                ctx.beginPath();
+                ctx.arc(tx + 3, midY, 2.4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+                tx += 8;
+            }
+            ctx.textAlign = 'left';
+            ctx.fillStyle = ch.isSet ? (isDark ? '#e2e8f0' : '#1e293b') : ch.col;
+            if (ch.isSet) {
+                const spIdx = ch.label.indexOf(' ');
+                if (spIdx > 0 && !ch.bolt) {
+                    const kw = ch.label.slice(0, spIdx);
+                    const rest = ch.label.slice(spIdx);
+                    ctx.fillStyle = ch.col;
+                    ctx.fillText(kw, tx, midY + 0.5);
+                    tx += ctx.measureText(kw).width;
+                    ctx.fillStyle = isDark ? '#e2e8f0' : '#1e293b';
+                    ctx.fillText(rest, tx, midY + 0.5);
+                } else {
+                    ctx.fillText(ch.label, tx, midY + 0.5);
+                }
+            } else {
+                ctx.fillText(ch.label, tx, midY + 0.5);
+            }
+            if (Array.isArray(chipHitsOut)) {
+                chipHitsOut.push({ field: ch.kind, kind: ch.kind, isSet: Boolean(ch.isSet), ticket: ch.ticket, x1: cx, x2: cx + ch.w, y1: top, y2: top + h });
+            }
+            cx += ch.w + (spec.gap || 4);
+        }
+        ctx.restore();
+    }
+
     function patchRoundedCardRenderer(r) {
         if (!r) return false;
         const isOrder = typeof r._drawCancelButton === 'function';
@@ -4147,16 +4382,24 @@
             if (mgr._hoveredOrderTicket != null && String(la._tvGroupTicket) === String(mgr._hoveredOrderTicket) && la._tvCardRole === 'main') return true;
             return false;
         };
+        const getHoverProg = (rndr) => {
+            if (isEditExpanded(rndr)) return 1;
+            const la = rndr && rndr._tvLineAdapter;
+            const active = isHoverExpanded(rndr);
+            if (!la) return active ? 1 : 0;
+            if (Number.isFinite(la._tvHoverProg)) return la._tvHoverProg;
+            return active ? 1 : 0;
+        };
         const getEffBodyFont = (rndr, la) => {
             const base = (rndr && rndr._adapter && rndr._adapter.getBodyFont && rndr._adapter.getBodyFont()) || 'bold 11px Verdana';
-            if (isHoverExpanded(rndr)) {
+            if (getHoverProg(rndr) >= 0.45) {
                 return (la && la._tvOrigBodyFont) || (base.includes('9px') ? base.replace('9px', '10.5px') : base);
             }
             return base;
         };
         const getEffQtyFont = (rndr, la) => {
             const base = (rndr && rndr._adapter && rndr._adapter.getQuantityFont && rndr._adapter.getQuantityFont()) || 'bold 11px Verdana';
-            if (isHoverExpanded(rndr)) {
+            if (getHoverProg(rndr) >= 0.45) {
                 return (la && la._tvOrigQtyFont) || (base.includes('9px') ? base.replace('9px', '10.5px') : base);
             }
             return base;
@@ -4166,13 +4409,15 @@
             const measure = (ctx, f, t) => { ctx.save(); ctx.font = f; const w = ctx.measureText(t).width; ctx.restore(); return w; };
             r._tvPatchedCompactSize = true;
             r._height = function () {
-                if (isHoverExpanded(this)) return Math.max(24, Number(oH.apply(this, arguments)) || 24);
                 const la = this._tvLineAdapter;
                 const tier = (la && la._tvSqueezeTier) || 0;
                 const isCmp = Boolean(la && la._tvCompactTarget);
-                if (tier >= 2) return 14;
-                if (tier === 1) return 15;
-                return isCmp ? 16 : oH.apply(this, arguments);
+                const baseH = tier >= 2 ? 14 : (tier === 1 ? 15 : (isCmp ? 16 : (Number(oH.apply(this, arguments)) || 20)));
+                const expH = Math.max(24, Number(oH.apply(this, arguments)) || 24);
+                const prog = getHoverProg(this);
+                if (prog <= 0.005) return baseH;
+                if (prog >= 0.995) return expH;
+                return Math.round(baseH + (expH - baseH) * prog);
             };
             if (oB) r._bodyWidth = function (c) {
                 const la = this._tvLineAdapter;
@@ -4189,11 +4434,12 @@
                 const t = this._adapter?.getText?.() || '';
                 if (!t) return 0;
                 const effFont = getEffBodyFont(this, la);
+                const prog = getHoverProg(this);
                 if (isOrder) {
-                    const pad = isHoverExpanded(this) ? 14 : (tier >= 2 ? 9 : (tier === 1 ? 11 : 13));
+                    const pad = (prog >= 0.45 || (!isCmp && tier === 0)) ? 14 : (tier >= 2 ? 9 : (tier === 1 ? 11 : 13));
                     return Math.round(pad + measure(c, effFont, t));
                 }
-                if (isHoverExpanded(this) || (!isCmp && tier === 0)) return oB.apply(this, arguments);
+                if (prog >= 0.45 || (!isCmp && tier === 0)) return oB.apply(this, arguments);
                 const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 14);
                 return Math.round(pad + measure(c, effFont, t));
             };
@@ -4211,12 +4457,13 @@
                 const isCmp = Boolean(la && la._tvCompactTarget);
                 const q = this._getQuantity?.() || '';
                 if (!q) return 0;
+                if (!isCmp && tier === 0) return oQ.apply(this, arguments);
                 const effFont = getEffQtyFont(this, la);
-                if (isHoverExpanded(this)) {
+                const prog = getHoverProg(this);
+                if (prog >= 0.45) {
                     const measuredQ = Math.round(10 + measure(c, effFont, q));
                     return Math.max(24, measuredQ);
                 }
-                if (!isCmp && tier === 0) return oQ.apply(this, arguments);
                 const pad = tier >= 2 ? 5 : (tier === 1 ? 6 : 8);
                 return Math.round(Math.max(this._height(), pad + measure(c, effFont, q)));
             };
@@ -4228,23 +4475,29 @@
             r._tvOrigCancelWidth = r._cancelButtonWidth;
             r._cancelButtonWidth = function () {
                 if (!this._adapter?.isOnCancelCallbackPresent?.()) return 0;
-                if (!isCardHoveredForClose(this)) return 0;
-                return isHoverExpanded(this) ? 22 : Math.max(18, Math.round(Number(this._tvOrigCancelWidth.apply(this, arguments)) || 20));
+                const la = this._tvLineAdapter;
+                const isDraft = Boolean(la && String(la._tvGroupTicket) === '__DRAFT__');
+                if (isDraft) return 22;
+                const prog = getHoverProg(this);
+                if (!isCardHoveredForClose(this) && prog <= 0.01) return 0;
+                return Math.round(22 * Math.max(isCardHoveredForClose(this) ? 0.01 : 0, prog));
             };
         }
         if (typeof r._closeButtonWidth === 'function' && !r._tvOrigCloseWidth) {
             r._tvOrigCloseWidth = r._closeButtonWidth;
             r._closeButtonWidth = function () {
                 if (!this._adapter?.isOnCloseCallbackPresent?.()) return 0;
-                if (!isCardHoveredForClose(this)) return 0;
-                return isHoverExpanded(this) ? 22 : Math.max(18, Math.round(Number(this._tvOrigCloseWidth.apply(this, arguments)) || 20));
+                const prog = getHoverProg(this);
+                if (!isCardHoveredForClose(this) && prog <= 0.01) return 0;
+                return Math.round(22 * Math.max(isCardHoveredForClose(this) ? 0.01 : 0, prog));
             };
         }
         if (!r._tvPatchedRevWidth) {
             r._tvPatchedRevWidth = true;
             r._reverseButtonWidth = function () {
-                if (!isCardHoveredForReverse(this)) return 0;
-                return isHoverExpanded(this) ? 22 : 19;
+                const prog = getHoverProg(this);
+                if (!isCardHoveredForReverse(this) && !(this._tvLastHadRev && prog > 0.01)) return 0;
+                return Math.round(22 * prog);
             };
         }
         if (typeof r._drawImpl === 'function' && !r._tvOrigDrawImpl) {
@@ -4257,30 +4510,36 @@
                     : Number(this._data.width || 0);
                 if (!(availW > 0)) return;
                 const la = this._adapter;
+                const mgrDraw = this._tvGroupMgr || window.TradeUI;
+                const laDraw = this._tvLineAdapter;
+                const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
+                const hoverActiveNow = isHoverExpanded(this);
+                const hoverT = isEditExpanded(this) ? 1 : _stepCardHoverAnim(mgrDraw, laDraw, hoverActiveNow);
+                const revActiveNow = isCardHoveredForReverse(this);
+                if (revActiveNow) this._tvLastHadRev = true;
+                else if (hoverT <= 0.01) this._tvLastHadRev = false;
                 const h = this._height();
                 const qtyW = this._quantityWidth(ctx);
                 const bodyW = this._bodyWidth(ctx);
                 const revW = (typeof this._reverseButtonWidth === 'function') ? this._reverseButtonWidth(ctx) : 0;
                 const closeW = isOrder ? this._cancelButtonWidth() : this._closeButtonWidth();
-                const mgrDraw = this._tvGroupMgr || window.TradeUI;
-                const laDraw = this._tvLineAdapter;
-                const pendDraw = mgrDraw && mgrDraw._pendingTargetConfirm;
-                const projSlot = mgrDraw && mgrDraw._hoverProjectionSlot;
                 const lenUnitDraw = la && typeof la.getLineLengthUnit === 'function' ? la.getLineLengthUnit() : 'pixel';
                 const lenValDraw = la && typeof la.getLineLength === 'function' ? Number(la.getLineLength()) : 16;
                 const isLeftCard = Boolean(lenUnitDraw === 'pixel' && lenValDraw < 0);
                 const isDraftCard = Boolean(laDraw && String(laDraw._tvGroupTicket) === '__DRAFT__');
-                let targetSlotW = 0;
+                const isDarkCardAll = Boolean(mgrDraw && mgrDraw.getTheme && mgrDraw.getTheme().isDark);
+                let targetEditSlotW = 0;
+                let chipsSpec = null;
                 let slotSide = isLeftCard ? 'after_body' : 'left_of_qty';
                 if (pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
-                    targetSlotW = Number(pendDraw._shiftRightPx) || 0;
-                } else if (projSlot && projSlot.width > 0 && laDraw && (projSlot.lineObj === laDraw || (projSlot.lineObj && projSlot.lineObj._line === la))) {
-                    targetSlotW = Number(projSlot.width) || 0;
+                    targetEditSlotW = Number(pendDraw._shiftRightPx) || 0;
+                } else if (hoverT > 0.01 && !(laDraw && laDraw._tvMixedBuySell)) {
+                    chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
                 }
 
-                // Determine unhovered core draggable block width and anchor position so [Qty | Body] never shifts on hover/expand
+                // Determine unhovered core draggable block width and anchor position so [Qty | Body] never shifts horizontally on hover/expand
                 const coreW = isDraftCard ? (qtyW + bodyW + closeW) : (qtyW + bodyW);
-                const isUnhoveredBase = (targetSlotW === 0) && (revW === 0) && (isDraftCard || closeW === 0) && !(laDraw && laDraw._tvMixedBuySell);
+                const isUnhoveredBase = (targetEditSlotW === 0) && !(chipsSpec && chipsSpec.totalW > 0) && (revW === 0) && (isDraftCard || closeW === 0) && hoverT <= 0.01 && !(laDraw && laDraw._tvMixedBuySell);
                 let pinRec = laDraw && laDraw._tvBasePin;
                 const pinValid = Boolean(
                     pinRec &&
@@ -4309,9 +4568,11 @@
                     ? Math.max(0, availW - 6 - (pinRec.left + qtyW + bodyW + revW + closeW))
                     : Math.max(0, pinRec.right - (coreW + (isDraftCard ? revW : (revW + closeW))) - 6);
                 const fallbackMaxSlot = Math.max(0, availW - (qtyW + bodyW + revW + closeW) - 24);
-                const slotCap = maxExpandSpace >= 80 ? maxExpandSpace : fallbackMaxSlot;
-                const slotW = targetSlotW > 0 ? Math.min(targetSlotW, slotCap) : 0;
-                if (laDraw) laDraw._tvAppliedSlotPx = slotW;
+                const slotCap = maxExpandSpace >= 60 ? maxExpandSpace : fallbackMaxSlot;
+                const rawTargetWingW = targetEditSlotW > 0 ? targetEditSlotW : (chipsSpec ? chipsSpec.totalW : 0);
+                const clampedWingW = rawTargetWingW > 0 ? Math.min(rawTargetWingW, slotCap) : 0;
+                const slotW = targetEditSlotW > 0 ? clampedWingW : Math.round(clampedWingW * hoverT);
+                if (laDraw) laDraw._tvAppliedSlotPx = targetEditSlotW > 0 ? slotW : 0;
                 const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
 
@@ -4494,6 +4755,9 @@
                     return;
                 }
 
+                const hoverFeatAlpha = Math.max(0, Math.min(1, (hoverT - 0.1) / 0.9));
+                const chipHits = [];
+                this._cache._uiChipHits = chipHits;
                 const drawSegDividers = (segs, divCol, divAlpha, skipBordersFn = null) => {
                     const vis = segs.filter(s => s && s.w > 0);
                     if (vis.length < 2) return;
@@ -4581,15 +4845,24 @@
                             ? [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }, { k: 'close', x: xClose, w: closeW }]
                             : [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }]);
                     drawSegDividers(ordSegs, borderColor, 0.3);
+                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0) {
+                        _drawCardHoverChips(ctx, xSlot, top, h, slotW, chipsSpec, isDarkCardAll, hoverFeatAlpha, chipHits);
+                    }
                     if (revW > 0) {
                         const revAtRightEdge = (xRev + revW) >= right - 1;
+                        ctx.save();
+                        ctx.globalAlpha *= hoverFeatAlpha;
                         drawReverseIcon(ctx, revAtRightEdge ? (xRev - Math.round(tipW * 0.15)) : xRev, top, revW, h, la.getCancelButtonIconColor());
+                        ctx.restore();
                     }
                     if (closeW > 0) {
                         const closeAtRightEdge = (xClose + closeW) >= right - 1;
                         const isHiddenOp = laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01;
                         const trashCol = isHiddenOp ? 'rgba(0, 0, 0, 0)' : (la.getBlocked && la.getBlocked() ? '#94a3b8' : '#f23645');
+                        ctx.save();
+                        if (!isDraftCard) ctx.globalAlpha *= hoverFeatAlpha;
                         drawCrossIcon(ctx, closeAtRightEdge ? (xClose - Math.round(tipW * 0.2)) : xClose, top, closeW, h, trashCol);
+                        ctx.restore();
                         if (la.getBlocked && la.getBlocked()) {
                             ctx.save();
                             buildChevronTagPath(ctx, bx, by, bw, bh, rad, tipW);
@@ -4660,13 +4933,22 @@
                         ? [{ k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }, { k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }]
                         : [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }];
                     drawSegDividers(posSegs, borderColor, 0.28, (a, b) => a.k === 'qty' || b.k === 'qty');
+                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0) {
+                        _drawCardHoverChips(ctx, xSlot, top, h, slotW, chipsSpec, isDarkCardAll, hoverFeatAlpha, chipHits);
+                    }
                     if (revW > 0) {
+                        ctx.save();
+                        ctx.globalAlpha *= hoverFeatAlpha;
                         drawReverseIcon(ctx, xRev, top, revW, h, la.getCloseButtonIconColor());
+                        ctx.restore();
                     }
                     if (closeW > 0) {
                         const isHiddenPosOp = laDraw && Number(laDraw._tvGroupOpacity ?? 1) <= 0.01;
                         const trashPosCol = isHiddenPosOp ? 'rgba(0, 0, 0, 0)' : (la._blocked ? '#94a3b8' : '#f23645');
+                        ctx.save();
+                        ctx.globalAlpha *= hoverFeatAlpha;
                         drawCrossIcon(ctx, xClose, top, closeW, h, trashPosCol);
+                        ctx.restore();
                         if (la._blocked) {
                             ctx.save();
                             buildRoundRectPath(ctx, bx, by, bw, bh, [rad, rad, rad, rad]);
@@ -4715,6 +4997,13 @@
                 if (pt.x >= bodyL && pt.x < c._uiBodyRight) {
                     const mapped = { x: Math.min(c.bodyRight - 1, c.left + Math.max(2, pt.x - bodyL)), y: pt.y };
                     return origHit.call(this, mapped);
+                }
+                if (Array.isArray(c._uiChipHits)) {
+                    for (const ch of c._uiChipHits) {
+                        if (pt.x >= ch.x1 && pt.x <= ch.x2 && pt.y >= ch.y1 && pt.y <= ch.y2) {
+                            return origHit.call(this, { x: c.left + 2, y: pt.y });
+                        }
+                    }
                 }
                 if (Number.isFinite(c._uiSlotLeft) && Number.isFinite(c._uiSlotRight) && pt.x >= c._uiSlotLeft && pt.x < c._uiSlotRight) {
                     return origHit.call(this, { x: c.left + 2, y: pt.y });
@@ -7182,343 +7471,27 @@
     }
 
     function renderLineHoverProjection(ui, hoverTarget) {
-        if (!ui || !hoverTarget || !hoverTarget.pos || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || (ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(hoverTarget.pos.ticket))) {
-            ui?._hideLineHoverProjection?.();
-            return;
+        // Desktop canvas hover cards render protection info & quick-set buttons natively inside the animated card;
+        // keep DOM projection overlay hidden cleanly to avoid frame lag / pop-in flicker.
+        if (ui && typeof ui._hideLineHoverProjection === 'function') {
+            ui._hideLineHoverProjection();
         }
-
-        const elId = 'tv-line-hover-projection';
-        let el = document.getElementById(elId);
-        if (!el) {
-            el = document.createElement('div');
-            el.id = elId;
-            document.body.appendChild(el);
-        }
-
-        const { kind, data, pos, lineObj } = hoverTarget;
-        const decimals = ui._getSymbolDecimals(pos.symbol);
-        const theme = ui.getTheme ? ui.getTheme() : { isDark: false };
-        const isDark = Boolean(theme && theme.isDark);
-        const side = String(pos.type || 'BUY').toUpperCase();
-
-        const bgColor = isDark ? '#1e222d' : '#ffffff';
-        const textColor = isDark ? '#d1d4dc' : '#131722';
-        const mutedColor = isDark ? '#787b86' : '#6a6d78';
-        const hairC = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.10)';
-        const ouiProj = window.TVOrderUI;
-        const stealthSvgSmall = (ouiProj && typeof ouiProj.svgSized === 'function')
-            ? ouiProj.svgSized('stealth', 10)
-            : ((ouiProj && ouiProj.ICONS && ouiProj.ICONS.stealth) || '');
-        const boltSvgSmall = (ouiProj && typeof ouiProj.svgSized === 'function')
-            ? ouiProj.svgSized('bolt', 10)
-            : ((ouiProj && ouiProj.ICONS && ouiProj.ICONS.bolt) || '');
-        let accentColor = side === 'BUY' ? '#2962ff' : '#f23645';
-
-        const rawT = String(pos.ticket || '');
-        const isDraftProj = Boolean(pos.isDraft || rawT === '__DRAFT__');
-        const shortT = isDraftProj ? 'DRAFT' : (rawT.length > 4 ? rawT.slice(-4) : rawT);
-        const posCntAll = Math.max(ui._symPositionCount || 0, ui.nativeLines ? ui.nativeLines.size : 0);
-        const ordCntAll = ui.nativeOrderLines ? ui.nativeOrderLines.size : 0;
-        const showTicketChip = Boolean(isDraftProj || (shortT && (posCntAll + ordCntAll > 1)));
-
-        const ordObj = data && data.isPendingOrderData && data.ord ? data.ord : null;
-        const needSeedSl = Boolean(!isDraftProj && (kind === 'pos' || kind === 'ord_hover') && ((ordObj ? !(Number(ordObj.sl || 0) > 0) : !(Number(ui._getEffectiveTargetPrice(pos, 'sl') || 0) > 0))));
-        const needSeedTp = Boolean(!isDraftProj && (kind === 'pos' || kind === 'ord_hover') && ((ordObj ? !(Number(ordObj.tp || 0) > 0) : !(Number(ui._getEffectiveTargetPrice(pos, 'tp') || 0) > 0))));
-
-        let projSig = '';
-        let bodyHtml = '';
-
-        if (kind === 'tp' || kind === 'sl' || kind === 'dyn') {
-            let targetPrice = 0;
-            if (kind === 'tp') {
-                targetPrice = data.pendingTpPrice > 0 ? Number(data.pendingTpPrice) : ui._getEffectiveTargetPrice(pos, 'tp');
-            } else if (kind === 'sl') {
-                targetPrice = data.pendingSlPrice > 0 ? Number(data.pendingSlPrice) : ui._getEffectiveTargetPrice(pos, 'sl');
-            } else {
-                const dynRule = ui._getDynamicSlRuleForPos(pos);
-                targetPrice = data.pendingDynSlPrice > 0
-                    ? Number(data.pendingDynSlPrice)
-                    : Number((dynRule && dynRule.trigger_price) || 0);
-            }
-            if (!(targetPrice > 0)) {
-                ui._hideLineHoverProjection();
-                return;
-            }
-            const { balance, currencySym, totalPnl, projBal, posCount } = ui._computeAccountProjectionAtPrice(pos, targetPrice);
-            const pct = balance > 0 ? (totalPnl / balance) * 100 : 0;
-            const pctStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-            const sMode = (kind === 'tp' || kind === 'sl') ? ui._getTargetStealthMode(pos, kind) : 'none';
-            accentColor = kind === 'dyn' ? '#8b5cf6' : (kind === 'tp' ? (sMode === 'hidden' ? '#0d9488' : '#089981') : '#f97316');
-            const dr = kind === 'dyn' ? ui._getDynamicSlRuleForPos(pos) : null;
-            const tfLbl = (dr && dr.timeframe) ? ui._formatDynTfLabel(dr.timeframe) : 'Dyn';
-            const isTpSync = Boolean(dr && dr.state === 'awaiting_exit_price' && (ui._isBrokerTpManagedByDynSl(pos, dr) || Number(dr.broker_tp_synced) > 0));
-            projSig = `${kind}:${rawT}:${isDark ? 1 : 0}:${showTicketChip ? 1 : 0}:${targetPrice.toFixed(decimals)}:${projBal.toFixed(2)}:${sMode}:${posCount}:${tfLbl}:${isTpSync ? 1 : 0}`;
-            if (el.dataset && el.dataset.projSig === projSig && el.style.display === 'inline-flex') {
-                positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor);
-                return;
-            }
-            const balColor = totalPnl >= 0 ? '#089981' : '#f23645';
-            const pctSpan = balance > 0
-                ? `<span style="color:${balColor};font-weight:700;">(${pctStr})</span>`
-                : '';
-            const countTag = posCount > 1
-                ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
-                : '';
-            const stealthBadge = sMode === 'hidden'
-                ? `<span title="Stealth hidden on server" style="color:#0d9488;display:inline-flex;align-items:center;">${stealthSvgSmall}</span>`
-                : (sMode === 'armed' ? `<span title="Stealth armed on MT5" style="color:#0ea5e9;font-size:9.5px;font-weight:800;">ARM</span>` : '');
-            const kindTag = kind === 'dyn'
-                ? `<span style="display:inline-flex;align-items:center;gap:2px;">${boltSvgSmall}<span>${isTpSync ? `TP ${tfLbl}` : tfLbl}</span></span>`
-                : (kind === 'tp' ? 'TP' : 'SL');
-            const rrObj = (typeof ui._computeRRGuideTargets === 'function')
-                ? ui._computeRRGuideTargets(pos, data || {}, kind === 'tp' ? 'tp' : 'sl', targetPrice)
-                : null;
-            const rrChip = (rrObj && Number.isFinite(rrObj.liveRatio) && rrObj.liveRatio > 0)
-                ? `<span style="color:${accentColor};font-weight:700;font-variant-numeric:tabular-nums;">${rrObj.liveRatio.toFixed(1)}x</span>`
-                : '';
-            const leftChip = showTicketChip
-                ? `<span style="display:inline-flex;align-items:center;gap:4px;height:100%;padding:0 6px;border-right:1px solid ${hairC};color:${mutedColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;"><span style="width:5px;height:5px;border-radius:50%;background:${accentColor};flex-shrink:0;"></span><span>${isDraftProj ? 'DRAFT' : `#${shortT}`}</span>${stealthBadge}</span>`
-                : '';
-
-            bodyHtml = `
-                ${leftChip}
-                <span style="display:inline-flex;align-items:center;gap:5px;padding:0 6px;min-width:0;overflow:hidden;text-overflow:ellipsis;">
-                    <span style="font-weight:800;color:${accentColor};font-size:10px;flex-shrink:0;">${kindTag}</span>
-                    ${!leftChip && stealthBadge ? `${stealthBadge}` : ''}
-                    <span style="font-variant-numeric:tabular-nums;color:${mutedColor};flex-shrink:0;">${targetPrice.toFixed(decimals)}</span>
-                    ${rrChip}
-                    <span style="color:${mutedColor};flex-shrink:0;">&middot;</span>
-                    <span style="font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;">${countTag}<strong style="color:${textColor};">${ui._formatMoneyPlain(projBal, currencySym)}</strong>${pctSpan ? ` ${pctSpan}` : ''}</span>
-                </span>
-            `;
-        } else {
-            const entryPrice = Number(pos.open_price || 0);
-            const { balance, currencySym, nowTotalPnl, nowBal, posCount } = ui._computeAccountProjectionAtPrice(pos, 0);
-            const protSummary = typeof ui._getOrderProtectionTag === 'function' ? ui._getOrderProtectionTag(pos) : '';
-            projSig = `${kind}:${rawT}:${isDark ? 1 : 0}:${showTicketChip ? 1 : 0}:${entryPrice.toFixed(decimals)}:${nowBal.toFixed(2)}:${posCount}:${protSummary}:${needSeedSl ? 1 : 0}:${needSeedTp ? 1 : 0}`;
-            if (el.dataset && el.dataset.projSig === projSig && el.style.display === 'inline-flex') {
-                positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor);
-                return;
-            }
-            const curColor = nowTotalPnl >= 0 ? '#089981' : '#f23645';
-            const pctNow = balance > 0 ? (nowTotalPnl / balance) * 100 : 0;
-            const pctNowSpan = balance > 0
-                ? ` <span style="color:${curColor};font-weight:700;">(${pctNow >= 0 ? '+' : ''}${pctNow.toFixed(2)}%)</span>`
-                : '';
-            const countTag = posCount > 1
-                ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
-                : '';
-            const protHtml = protSummary
-                ? `<span style="color:${mutedColor};flex-shrink:0;">&middot;</span><span style="color:${mutedColor};font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;">${protSummary}</span>`
-                : '';
-            const leftChip = showTicketChip
-                ? `<span style="display:inline-flex;align-items:center;gap:4px;height:100%;padding:0 6px;border-right:1px solid ${hairC};color:${mutedColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;"><span style="width:5px;height:5px;border-radius:50%;background:${accentColor};flex-shrink:0;"></span><span>${isDraftProj ? 'DRAFT' : `#${shortT}`}</span></span>`
-                : '';
-
-            bodyHtml = `
-                ${leftChip}
-                <span style="display:inline-flex;align-items:center;gap:5px;padding:0 6px;min-width:0;overflow:hidden;text-overflow:ellipsis;">
-                    <span style="font-variant-numeric:tabular-nums;color:${mutedColor};flex-shrink:0;">${entryPrice.toFixed(decimals)}</span>
-                    <span style="color:${mutedColor};flex-shrink:0;">&middot;</span>
-                    <span style="font-variant-numeric:tabular-nums;flex-shrink:0;"><span style="color:${mutedColor};">Eq</span> ${countTag}<strong style="color:${textColor};">${ui._formatMoneyPlain(nowBal, currencySym)}</strong>${pctNowSpan}</span>
-                    ${protHtml}
-                </span>
-            `;
-        }
-
-        el.style.cssText = `
-            position: fixed;
-            pointer-events: none;
-            z-index: 10040;
-            display: inline-flex;
-            align-items: center;
-            gap: 0;
-            height: 20px;
-            padding: 0;
-            border-radius: 4px;
-            background: ${bgColor};
-            border: 1px solid ${accentColor};
-            box-shadow: ${isDark ? '0 2px 8px rgba(0, 0, 0, 0.36)' : '0 2px 6px rgba(19, 23, 34, 0.10)'};
-            color: ${textColor};
-            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Trebuchet MS', Roboto, sans-serif;
-            font-size: 11px;
-            line-height: 1;
-            white-space: nowrap;
-            max-width: calc(100vw - 16px);
-            box-sizing: border-box;
-            overflow: hidden;
-        `;
-        el.style.display = 'inline-flex';
-        el.innerHTML = bodyHtml;
-        if (el.dataset) el.dataset.projSig = projSig;
-        enhanceHoverProjection(ui, el, hoverTarget);
-
-        if (!positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor)) {
-            el.style.bottom = '96px';
-            el.style.left = '50%';
-            el.style.transform = 'translateX(-50%)';
-            el.style.top = 'auto';
-            el.style.height = '24px';
-            el.style.borderRadius = '3px';
-        }
+        return false;
     }
 
-    function positionHoverProjectionInCard(ui, el, hoverTarget, lineObj, accentColor) {
-        if (!ui || !el || !hoverTarget || !hoverTarget.pos) return false;
-        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-        const hairC = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
-        const isWide = (window.innerWidth || 1200) > 680;
-        const pCtx = (lineObj && ui._getLinePaneContext) ? ui._getLinePaneContext(lineObj) : null;
-        const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
-        const sm = _getSlotMetricsFromCard(ui, lineObj, null, 24);
-        const clearPrevProjSlot = () => {
-            const prevSlot = ui._hoverProjectionSlot;
-            ui._hoverProjectionSlot = null;
-            if (prevSlot && prevSlot.lineObj) ui._forceLineRedraw(prevSlot.lineObj);
-        };
-        if (!isWide || !lineObj) {
-            el.classList.remove('tv-hover-proj-in-card');
-            clearPrevProjSlot();
-            if (ui._touchHoverPinned) {
-                el.style.display = 'none';
-                syncMobileOrderHud(ui);
-                return true;
-            }
-            return false;
-        }
-        el.classList.add('tv-hover-proj-in-card');
-        const curSig = (el.dataset && el.dataset.projSig) || '';
-        const prevSlot = ui._hoverProjectionSlot;
-        const alreadyMeasured = Boolean(
-            curSig &&
-            el.dataset.measuredSig === curSig &&
-            Number(el.dataset.measuredW) > 0 &&
-            prevSlot &&
-            prevSlot.lineObj === lineObj &&
-            String(prevSlot.ticket) === String(hoverTarget.pos.ticket)
-        );
-        let needW;
-        if (alreadyMeasured) {
-            needW = Number(el.dataset.measuredW);
-        } else {
-            if (el.style.fontSize !== `${sm.fs}px`) el.style.fontSize = `${sm.fs}px`;
-            el.style.padding = '0';
-            el.style.width = 'auto';
-            const rawMeasure = Math.ceil(el.scrollWidth || (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect().width : 0) || 0);
-            needW = rawMeasure > 0 ? (rawMeasure + 2) : 0;
-            if (el.dataset && curSig && needW > 0) {
-                el.dataset.measuredSig = curSig;
-                el.dataset.measuredW = String(needW);
-            }
-        }
-        if (!(needW > 0) || (needW + 180 > paneW)) {
-            el.classList.remove('tv-hover-proj-in-card');
-            clearPrevProjSlot();
-            return false;
-        }
-        const prevW = Number(prevSlot && prevSlot.width || 0);
-        const changedSlot = !prevSlot
-            || prevSlot.lineObj !== lineObj
-            || String(prevSlot.ticket) !== String(hoverTarget.pos.ticket)
-            || Math.abs(needW - prevW) > 2;
-        if (changedSlot) {
-            if (prevSlot && prevSlot.lineObj && prevSlot.lineObj !== lineObj) {
-                ui._forceLineRedraw(prevSlot.lineObj);
-            }
-            ui._hoverProjectionSlot = { ticket: hoverTarget.pos.ticket, lineObj, width: needW };
-            if (el.dataset) el.dataset.slotSnapPending = '1';
-            ui._forceLineRedraw(lineObj);
-        }
-        const coords = ui._getConfirmBarAnchor(lineObj, el, { dock: true, dockGap: 5, matchCardHeight: true });
-        if (coords && coords.hidden) {
-            if (el.style.display !== 'none') el.style.display = 'none';
-            return true;
-        }
-        const setStyleIf = (prop, val) => { if (el.style[prop] !== val) el.style[prop] = val; };
-        if (coords && Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16) {
-            const smLive = _getSlotMetricsFromCard(ui, lineObj, coords, 24);
-            const bTop = Number.isFinite(smLive.boxTop) ? smLive.boxTop : coords.boxTop;
-            const slotWExact = Math.round(coords.slotRight - coords.slotLeft);
-            if (el.dataset) el.dataset.slotSnapPending = '0';
-            setStyleIf('top', `${Math.round(bTop + 1)}px`);
-            setStyleIf('left', `${Math.round(coords.slotLeft)}px`);
-            setStyleIf('width', `${slotWExact}px`);
-            setStyleIf('height', `${smLive.innerH}px`);
-            setStyleIf('bottom', 'auto');
-            setStyleIf('transform', 'none');
-            setStyleIf('borderRadius', '0px');
-            setStyleIf('border', 'none');
-            setStyleIf('borderLeft', 'none');
-            setStyleIf('borderRight', 'none');
-            setStyleIf('padding', '0 3px');
-            setStyleIf('background', 'transparent');
-            setStyleIf('boxShadow', 'none');
-            setStyleIf('fontSize', `${smLive.fs}px`);
-            return true;
-        }
-        // Frame 0: canvas redraw requested once via _forceLineRedraw; snap cleanly inside slot on next animation frame
-        el.classList.remove('tv-hover-proj-in-card');
-        if (el.dataset && el.dataset.slotSnapPending === '1' && !ui._hoverProjRaf && typeof requestAnimationFrame === 'function') {
-            el.dataset.slotSnapPending = '0';
-            ui._hoverProjRaf = requestAnimationFrame(() => {
-                ui._hoverProjRaf = null;
-                if (ui._hoveredLineTarget && String(ui._hoveredLineTarget.pos ? ui._hoveredLineTarget.pos.ticket : '') === String(hoverTarget.pos.ticket)) {
-                    ui._renderLineHoverProjection(ui._hoveredLineTarget);
-                }
-            });
-        }
-        if (coords) {
-            const lineH = coords.lineH || 20;
-            let top = coords.top;
-            let left = coords.left;
-            const dockSide = coords.dockSide || 'left';
-            el.style.height = `${lineH}px`;
-            el.style.fontSize = lineH <= 17 ? '10px' : '11px';
-            if (dockSide === 'left' && Number.isFinite(coords.badgeLeft)) {
-                const mRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-                if (mRect && mRect.width > 0) left = Math.max(coords.minLeft || 6, Math.round(coords.badgeLeft - mRect.width - 5));
-            }
-            const confirmBar = document.getElementById('tv-target-confirm-bar');
-            if (confirmBar && confirmBar.style.display !== 'none') {
-                const cTop = parseInt(confirmBar.style.top, 10);
-                if (Number.isFinite(cTop) && Math.abs(cTop - top) < lineH) {
-                    const boxTop = Number.isFinite(coords.boxTop) ? coords.boxTop : top;
-                    const boxBottom = Number.isFinite(coords.boxBottom) ? coords.boxBottom : (top + lineH);
-                    const minTop = coords.minTop || 6;
-                    top = (boxTop - lineH - 3 >= minTop) ? Math.round(boxTop - lineH - 3) : Math.round(boxBottom + 3);
-                    const elRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-                    const elW = (elRect && elRect.width > 0) ? elRect.width : 220;
-                    const viewRight = coords.viewRight || (window.innerWidth || 1200);
-                    const minLeft = coords.minLeft || 6;
-                    const anchorX = Number.isFinite(coords.badgeLeft) ? coords.badgeLeft : left;
-                    left = Math.round(Math.max(minLeft, Math.min(viewRight - elW - 6, anchorX - elW - 5)));
-                }
-            }
-            el.style.top = `${Math.round(top)}px`;
-            el.style.left = `${Math.round(left)}px`;
-            el.style.bottom = 'auto';
-            el.style.transform = 'none';
-            el.style.borderRadius = '4px';
-            el.style.border = `1px solid ${accentColor}`;
-        } else {
-            el.style.bottom = '96px';
-            el.style.left = '50%';
-            el.style.transform = 'translateX(-50%)';
-            el.style.top = 'auto';
-            el.style.height = '24px';
-            el.style.borderRadius = '3px';
-        }
-        return true;
+    function positionHoverProjectionInCard(ui, el) {
+        if (el) el.style.display = 'none';
+        return false;
     }
 
     function detectBadgeHit(ui, adapter, localX, localY) {
-        if (!adapter) return { inPill: false, inQty: false, inAction: false, inSlot: false };
-        if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false, inAction: false, inSlot: false };
+        if (!adapter) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
+        if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         const m = ui._getLineCanvasHitMetrics(adapter);
-        if (!m || !m.cache) return { inPill: false, inQty: false, inAction: false, inSlot: false };
+        if (!m || !m.cache) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         const c = m.cache;
         if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 2 || localY > c.bottom + 2) {
-            return { inPill: false, inQty: false, inAction: false, inSlot: false };
+            return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         }
         const inPill = Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left && localX <= c.right;
         const qtyLeft = Number.isFinite(c._uiQtyLeft) ? c._uiQtyLeft : c.left;
@@ -7527,8 +7500,9 @@
             : (Number.isFinite(c.bodyRight) && Number.isFinite(c.quantityRight) && localX >= c.bodyRight && localX < c.quantityRight);
         const inRev = Number.isFinite(c._uiRevLeft) && Number.isFinite(c._uiRevRight) && localX >= c._uiRevLeft && localX <= c._uiRevRight;
         const inClose = Number.isFinite(c._uiCloseLeft) && Number.isFinite(c._uiCloseRight) && localX >= c._uiCloseLeft && localX <= c._uiCloseRight;
+        const inChip = Array.isArray(c._uiChipHits) && c._uiChipHits.some((ch) => ch && Number.isFinite(ch.x1) && Number.isFinite(ch.x2) && localX >= ch.x1 - 1 && localX <= ch.x2 + 1);
         const inSlot = Number.isFinite(c._uiSlotLeft) && Number.isFinite(c._uiSlotRight) && localX >= c._uiSlotLeft && localX <= c._uiSlotRight;
-        return { inPill, inQty, inAction: Boolean(inRev || inClose), inSlot };
+        return { inPill, inQty, inAction: Boolean(inRev || inClose || inChip), inChip, inSlot };
     }
 
     function findQtyTargetAtPoint(ui, localX, localY) {
@@ -8124,6 +8098,11 @@
                         if (ui._resolveStealthTriggerLineInfo(posLike, 'sl')) foundStealthTarget = { ticket, field: 'sl' };
                     }
                 }
+                if (tpHit.inAction || slHit.inAction || dynSlHit.inAction || posHit.inAction) {
+                    if (e && e.target && e.target.style) e.target.style.cursor = 'pointer';
+                } else if (e && e.target && e.target.style && e.target.style.cursor === 'pointer') {
+                    e.target.style.cursor = '';
+                }
                 if (tpHit.inPill && !tpHit.inAction && posLike) {
                     hoveredQtyTarget = { kind: 'tp', data, pos: posLike, lineObj: data.tpLine };
                     break;
@@ -8256,92 +8235,20 @@
                 hoverSource = 'corridor';
             }
 
-            const prevHover = ui._hoveredLineTarget;
-            if (hoveredQtyTarget && hoveredQtyTarget.lineObj) {
-                const samePrevKey = prevHover && prevHover.pos && hoveredQtyTarget.pos
-                    && prevHover.kind === hoveredQtyTarget.kind
-                    && String(prevHover.pos.ticket) === String(hoveredQtyTarget.pos.ticket);
-                if (!samePrevKey || !ui._hoverProjOrigQtyRect) {
-                    const mQ = ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(hoveredQtyTarget.lineObj) : null;
-                    if (mQ && mQ.cache && Number.isFinite(mQ.cache.left) && Number.isFinite(mQ.cache.top)) {
-                        const qR = Number.isFinite(mQ.cache._uiQtyRight) ? mQ.cache._uiQtyRight : (mQ.cache.left + 44);
-                        ui._hoverProjOrigQtyRect = {
-                            ticket: hoveredQtyTarget.pos.ticket,
-                            kind: hoveredQtyTarget.kind,
-                            left: mQ.cache.left,
-                            right: qR,
-                            top: mQ.cache.top,
-                            bottom: mQ.cache.bottom
-                        };
-                    }
-                }
-            } else if (!hoveredQtyTarget && prevHover && prevHover.pos && prevHover.lineObj && (ui._hoverProjectionSlot || ui._hoverProjTimer)) {
-                // Keep Qty hover projection steady when card expansion shifts [Qty] leftward under a stationary cursor
-                const pillStillHit = detectBadgeHit(ui, prevHover.lineObj, localX, localY).inPill;
-                const qr = ui._hoverProjOrigQtyRect;
-                const origQtyStillHit = Boolean(
-                    qr &&
-                    String(qr.ticket) === String(prevHover.pos.ticket) &&
-                    localX >= qr.left - 4 && localX <= qr.right + 4 &&
-                    localY >= qr.top - 4 && localY <= qr.bottom + 4
-                );
-                if (pillStillHit || origQtyStillHit) {
-                    hoveredQtyTarget = prevHover;
-                    if (foundTicket == null) {
-                        foundTicket = prevHover.pos.ticket;
-                        hoverSource = 'pill';
-                    }
-                }
+            if (ui._hoverProjTimer) {
+                clearTimeout(ui._hoverProjTimer);
+                ui._hoverProjTimer = null;
             }
-
-            const sameQtyHover = Boolean(
-                hoveredQtyTarget &&
-                prevHover &&
-                prevHover.kind === hoveredQtyTarget.kind &&
-                String(prevHover.pos ? prevHover.pos.ticket : '') === String(hoveredQtyTarget.pos ? hoveredQtyTarget.pos.ticket : '')
-            );
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
             if (!hoveredQtyTarget) {
-                const pinned = ui._hoverProjPinnedTarget;
-                const keepPinned = Boolean(pinned && pinned.pos && foundTicket != null && String(foundTicket) === String(pinned.pos.ticket));
-                if (!keepPinned) {
-                    ui._hoverProjPinnedTarget = null;
-                    ui._hoverProjOrigQtyRect = null;
-                    ui._hideLineHoverProjection();
-                    ui._hoveredLineTarget = null;
-                } else {
-                    const existingProjEl = document.getElementById('tv-line-hover-projection');
-                    if (existingProjEl && existingProjEl.style.display !== 'none') {
-                        ui._renderLineHoverProjection(pinned);
-                    }
-                }
-            } else if (sameQtyHover) {
-                ui._hoveredLineTarget = hoveredQtyTarget;
-                const existingProjEl = document.getElementById('tv-line-hover-projection');
-                if (existingProjEl && existingProjEl.style.display !== 'none') {
-                    ui._renderLineHoverProjection(hoveredQtyTarget);
-                }
+                ui._hoverProjPinnedTarget = null;
+                ui._hoverProjOrigQtyRect = null;
+                ui._hoveredLineTarget = null;
             } else {
-                ui._hideLineHoverProjection();
-                const mQNew = hoveredQtyTarget.lineObj && ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(hoveredQtyTarget.lineObj) : null;
-                if (mQNew && mQNew.cache && Number.isFinite(mQNew.cache.left)) {
-                    const qRNew = Number.isFinite(mQNew.cache._uiQtyRight) ? mQNew.cache._uiQtyRight : (mQNew.cache.left + 44);
-                    ui._hoverProjOrigQtyRect = {
-                        ticket: hoveredQtyTarget.pos.ticket,
-                        kind: hoveredQtyTarget.kind,
-                        left: mQNew.cache.left,
-                        right: qRNew,
-                        top: mQNew.cache.top,
-                        bottom: mQNew.cache.bottom
-                    };
-                }
                 ui._hoveredLineTarget = hoveredQtyTarget;
-                const snap = hoveredQtyTarget;
-                ui._hoverProjTimer = setTimeout(() => {
-                    ui._hoverProjTimer = null;
-                    if (ui._hoveredLineTarget && ui._hoveredLineTarget.kind === snap.kind && String(ui._hoveredLineTarget.pos ? ui._hoveredLineTarget.pos.ticket : '') === String(snap.pos ? snap.pos.ticket : '') && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
-                        ui._renderLineHoverProjection(ui._hoveredLineTarget);
-                    }
-                }, 110);
+            }
+            if (foundTicket == null && e && e.target && e.target.style && e.target.style.cursor === 'pointer') {
+                e.target.style.cursor = '';
             }
 
             const nextTicketStr = foundTicket != null ? String(foundTicket) : '';
@@ -8385,7 +8292,7 @@
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverExit();
                 const effSource = hoverSource || 'pill';
-                const dwellMs = 150;
+                const dwellMs = curTicketStr !== '' ? 0 : 75;
                 const maxJitter = 12;
                 const p = ui._orderHoverPending;
                 const movedDist = p ? Math.hypot(localX - p.anchorX, localY - p.anchorY) : Infinity;
@@ -8787,6 +8694,55 @@
             } catch (_) {}
         }
         return views;
+    }
+
+    function findCardChipHit(ui, e) {
+        if (!ui || !e || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return null;
+        if (!e.target || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) return null;
+        const rect = e.target.getBoundingClientRect ? e.target.getBoundingClientRect() : null;
+        if (!rect) return null;
+        const localX = e.clientX - rect.left;
+        const localY = e.clientY - rect.top;
+        for (const [ticket, data] of ui._getAllChartGroupEntries()) {
+            if (!data || data.destroyed) continue;
+            for (const ad of [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine]) {
+                if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                const m = ui._getLineCanvasHitMetrics(ad);
+                const c = m && m.cache;
+                if (!c || !Array.isArray(c._uiChipHits) || c._uiChipHits.length === 0) continue;
+                if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 4 || localY > c.bottom + 4) continue;
+                for (const ch of c._uiChipHits) {
+                    if (ch && Number.isFinite(ch.x1) && Number.isFinite(ch.x2) && localX >= ch.x1 - 1 && localX <= ch.x2 + 1) {
+                        return { ticket: String(ticket), field: ch.field, isSet: Boolean(ch.isSet), data, adapter: ad };
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function triggerCardChipAction(ui, hit) {
+        if (!ui || !hit || hit.ticket == null || !hit.field) return false;
+        const field = String(hit.field);
+        if (field !== 'tp' && field !== 'sl' && field !== 'dyn_sl') return false;
+        const data = hit.data;
+        if (data && !data.destroyed && hit.isSet) {
+            const curOrd = (data.isPendingOrderData && data.ord) ? data.ord : null;
+            const curPos = !curOrd ? data.pos : null;
+            ui._touchHoverPinned = false;
+            hideMobileOrderHud(ui);
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            const tgtAd = field === 'tp' ? data.tpLine : (field === 'sl' ? data.slLine : data.dynSlLine);
+            if (curOrd && typeof ui._openPendingTargetPriceEditor === 'function') {
+                ui._openPendingTargetPriceEditor(data, curOrd, field, tgtAd || data.line);
+                return true;
+            }
+            if (curPos && typeof ui._openTargetPriceEditor === 'function') {
+                ui._openTargetPriceEditor(data, curPos, field, tgtAd || data.posLine);
+                return true;
+            }
+        }
+        return triggerSeedPendingTarget(ui, hit.ticket, field);
     }
 
     function isReverseBtnHit(ui, e) {
@@ -9380,17 +9336,37 @@
     }
 
     function triggerSeedPendingTarget(ui, ticket, field) {
-        if (!ui || ticket == null || (field !== 'tp' && field !== 'sl')) return false;
+        if (!ui || ticket == null || (field !== 'tp' && field !== 'sl' && field !== 'dyn_sl')) return false;
         const entries = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries() : [];
         const pair = entries.find(([t, d]) => d && !d.destroyed && String(t) === String(ticket));
         const data = pair && pair[1];
         if (!data) return false;
-        const curOrd = data.ord || null;
-        const curPos = data.pos || null;
+        const curOrd = (data.isPendingOrderData && data.ord) ? data.ord : null;
+        const curPos = !curOrd ? data.pos : null;
         const subj = curOrd || curPos;
         if (!subj) return false;
         const lineObj = data.line || data.posLine || null;
         const entryPx = Number((curOrd && curOrd.price) || (curPos && curPos.open_price) || 0);
+        if (field === 'dyn_sl') {
+            const effSl = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'sl') || 0) : Number(subj.sl || 0);
+            const oppTp = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'tp') || 0) : Number(subj.tp || 0);
+            const seedTrig = (effSl > 0)
+                ? effSl
+                : (typeof ui._computeQuickSeedPendingTargetPrice === 'function' ? ui._computeQuickSeedPendingTargetPrice(subj, 'sl', entryPx, oppTp, lineObj) : 0);
+            ui._touchHoverPinned = false;
+            hideMobileOrderHud(ui);
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            const opts = seedTrig > 0 ? { seedTriggerPrice: seedTrig } : {};
+            if (curOrd && typeof ui._openPendingTargetPriceEditor === 'function') {
+                ui._openPendingTargetPriceEditor(data, curOrd, 'dyn_sl', data.dynSlLine || lineObj, opts);
+                return true;
+            }
+            if (curPos && typeof ui._openTargetPriceEditor === 'function') {
+                ui._openTargetPriceEditor(data, curPos, 'dyn_sl', data.dynSlLine || lineObj, opts);
+                return true;
+            }
+            return false;
+        }
         const oppVal = field === 'tp' ? Number(subj.sl || 0) : Number(subj.tp || 0);
         const seededPx = typeof ui._computeQuickSeedPendingTargetPrice === 'function'
             ? ui._computeQuickSeedPendingTargetPrice(subj, field, entryPx, oppVal, lineObj)
@@ -9752,6 +9728,7 @@
         }
         let downEmptyPt = null;
         let downRevHit = null;
+        let downChipHit = null;
         let downExecHit = null;
         iframeDoc.addEventListener('wheel', () => {
             ui._lastWheelAt = Date.now();
@@ -9769,6 +9746,7 @@
             if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
                 || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
                 downRevHit = null;
+                downChipHit = null;
                 downEmptyPt = null;
                 return;
             }
@@ -9778,6 +9756,20 @@
                 const cvR = e.target.getBoundingClientRect();
                 const exHit = findExecMarkerAtPoint(ui, e.clientX - cvR.left, e.clientY - cvR.top);
                 if (exHit) downExecHit = { hit: exHit, x: e.clientX, y: e.clientY, rect: cvR };
+            }
+            downChipHit = onMain ? findCardChipHit(ui, e) : null;
+            if (downChipHit) {
+                downExecHit = null;
+                downRevHit = null;
+                downChipHit.x = e.clientX;
+                downChipHit.y = e.clientY;
+                downEmptyPt = null;
+                ui._pendingLineClick = null;
+                ui._pendingQtyClick = null;
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                return;
             }
             downRevHit = onMain ? isReverseBtnHit(ui, e) : null;
             if (downRevHit) {
@@ -9828,6 +9820,18 @@
                     ui._hoverFromDock = false;
                     ui._applyChartHoverState(ex.leaderTicket, null, iframeDoc, ex.adapter || null);
                 }
+                return;
+            }
+            const chipClick = downChipHit;
+            downChipHit = null;
+            if (chipClick && e && e.button === 0 && Math.abs((e.clientX || 0) - chipClick.x) < 8 && Math.abs((e.clientY || 0) - chipClick.y) < 8) {
+                downEmptyPt = null;
+                ui._pendingLineClick = null;
+                ui._pendingQtyClick = null;
+                if (e.preventDefault) e.preventDefault();
+                if (e.stopPropagation) e.stopPropagation();
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                triggerCardChipAction(ui, chipClick);
                 return;
             }
             const rHit = downRevHit;
@@ -10379,6 +10383,8 @@
         patchPriceAxisViews,
         bindIframeInteractions,
         isReverseBtnHit,
+        findCardChipHit,
+        triggerCardChipAction,
         openReverseFlow,
         executeReverseOrder,
         renderCustomConfirmBar,

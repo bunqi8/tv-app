@@ -1843,7 +1843,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         return;
                     }
-                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.isReverseBtnHit === 'function' && window.TVHoverPriceScale.isReverseBtnHit(this, e)) {
+                    if (window.TVHoverPriceScale && ((typeof window.TVHoverPriceScale.isReverseBtnHit === 'function' && window.TVHoverPriceScale.isReverseBtnHit(this, e))
+                        || (typeof window.TVHoverPriceScale.findCardChipHit === 'function' && window.TVHoverPriceScale.findCardChipHit(this, e)))) {
                         return;
                     }
                     this._onPosLineDragStart(e, iframeDoc);
@@ -2733,6 +2734,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!c || !Number.isFinite(localX)) return false;
             if (Number.isFinite(c._uiRevLeft) && Number.isFinite(c._uiRevRight) && localX >= c._uiRevLeft - 1 && localX <= c._uiRevRight + 1) return true;
             if (Number.isFinite(c._uiCloseLeft) && Number.isFinite(c._uiCloseRight) && localX >= c._uiCloseLeft - 1 && localX <= c._uiCloseRight + 1) return true;
+            if (Array.isArray(c._uiChipHits) && c._uiChipHits.some((ch) => ch && Number.isFinite(ch.x1) && Number.isFinite(ch.x2) && localX >= ch.x1 - 1 && localX <= ch.x2 + 1)) return true;
             if (!Number.isFinite(c._uiCloseLeft) && c._uiHasClose && Number.isFinite(c.right) && localX >= c.right - 22) return true;
             return false;
         }
