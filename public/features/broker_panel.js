@@ -4107,6 +4107,16 @@
                 ? `<div id="tv-bp-exit-ticker-bar" data-open="true" class="${this._suppressExitBarEntry ? 'tv-bp-exit-no-anim' : ''}" style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};border-top-color:${theme.border};"><div class="tv-bp-exit-bar-inner">${exitDrawerInnerHtml}</div></div>`
                 : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};"><div class="tv-bp-exit-bar-inner"></div></div>`;
 
+            const EXEC_MODE_META = {
+                mt5: { label: 'MT5 Hedge', cls: 'tv-bp-btn-ghost', next: 'fyers', tip: 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting' },
+                fyers: { label: 'FYERS Net', cls: 'tv-bp-btn-primary', next: 'hybrid', tip: 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to Hybrid 1-Way' },
+                hybrid: { label: 'Hybrid 1-Way', cls: 'tv-bp-btn-soft-accent', next: 'mt5', tip: 'Hybrid 1-Way Hedging (Independent Tickets · Same-Direction Only · Mergeable TP/SL) — click to switch to MT5 Hedging' }
+            };
+            const curBrokerExec = (window.TradingEngine && typeof window.TradingEngine.getBrokerExecutionMode === 'function')
+                ? window.TradingEngine.getBrokerExecutionMode(brokerKey)
+                : (brokerKey === 'fyers' ? 'fyers' : (brokerKey === 'mt5' ? 'mt5' : 'hybrid'));
+            const curExecMeta = EXEC_MODE_META[curBrokerExec] || EXEC_MODE_META.hybrid;
+
             let controlsRight = '';
             if (snap.isArchivedReadOnly) {
                 controlsRight = `
@@ -4120,6 +4130,7 @@
                     ? `<button type="button" aria-pressed="${isAlgoOn ? 'true' : 'false'}" class="tv-bp-btn ${isAlgoOn ? 'tv-bp-btn-ok' : 'tv-bp-btn-danger'} tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? 'MT5 Algo Trading is ON — click to disable' : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}">${svgBolt}<span>${isAlgoOn ? 'Algo ON' : 'Algo OFF'}</span></button>`
                     : '';
                 controlsRight = `
+                    <button type="button" class="tv-bp-btn ${curExecMeta.cls} tv-bp-broker-execmode" data-broker="mt5" data-next-mode="${curExecMeta.next}" title="${escHtml(curExecMeta.tip)}">${BP_SVG.layers}<span>${curExecMeta.label}</span></button>
                     ${algoBtnHtml}
                     <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-refresh" title="Refresh positions & orders">${svgSync}<span>Sync</span></button>
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
@@ -4127,7 +4138,10 @@
                 `;
             } else if (brokerKey === 'paper') {
                 const isTabPaper = Boolean(window.PaperTrading && window.PaperTrading.isTabPaperMode && window.PaperTrading.isTabPaperMode() && targetId === snap.activeAccountId);
-                const paperMode = snap.executionMode || 'mt5';
+                const paperMode = (window.TradingEngine && window.TradingEngine.normalizeExecutionMode)
+                    ? window.TradingEngine.normalizeExecutionMode(snap.executionMode, 'hybrid')
+                    : (snap.executionMode || 'hybrid');
+                const pMeta = EXEC_MODE_META[paperMode] || EXEC_MODE_META.hybrid;
                 const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
                     ? `<button type="button" class="tv-bp-btn ${snap.paperScope === 'replay' ? 'tv-bp-btn-soft-accent' : 'tv-bp-btn-ghost'} tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger"><span>${snap.paperScope === 'replay' ? 'Replay Ledger' : 'Live Ledger'}</span></button>`
                     : '';
@@ -4138,7 +4152,7 @@
                 controlsRight = `
                     <span class="tv-bp-tag tv-bp-tag-paper"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>PAPER</span></span>
                     ${conflictBadgeHtml}
-                    <button type="button" class="tv-bp-btn ${paperMode === 'fyers' ? 'tv-bp-btn-primary' : 'tv-bp-btn-ghost'} tv-bp-paper-execmode" data-next-mode="${paperMode === 'fyers' ? 'mt5' : 'fyers'}" title="${paperMode === 'fyers' ? 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to MT5 Hedging' : 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting'}">${BP_SVG.layers}<span>${paperMode === 'fyers' ? 'FYERS Net' : 'MT5 Hedge'}</span></button>
+                    <button type="button" class="tv-bp-btn ${pMeta.cls} tv-bp-paper-execmode" data-next-mode="${pMeta.next}" title="${escHtml(pMeta.tip)}">${BP_SVG.layers}<span>${pMeta.label}</span></button>
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : 'Use Tab Here'}</span></button>
                     ${scopeBtnHtml}
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
@@ -4168,6 +4182,7 @@
                     : 'FYERS API Rate Limiter Active';
                 controlsRight = `
                     <span class="tv-bp-tag" title="${escHtml(rlTip)}" style="background:${wsBg};color:${wsCol};border:1px solid ${wsCol}33;"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>${escHtml(wsLbl)}</span></span>
+                    <button type="button" class="tv-bp-btn ${curExecMeta.cls} tv-bp-broker-execmode" data-broker="fyers" data-next-mode="${curExecMeta.next}" title="${escHtml(curExecMeta.tip)}">${BP_SVG.layers}<span>${curExecMeta.label}</span></button>
                     ${snap.hasApiToken ? `<button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-fyers-sync" title="Sync account funds, positions, orders, trades & holdings (rate-limit guarded)">${svgSync}<span>Sync</span></button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary tv-bp-open-fyers">Manage Session</button>
                 `;
@@ -6417,8 +6432,11 @@
                         <tbody>
                             ${(snap.accounts || []).map((a) => {
                                 const aid = String(a.id);
-                                const mode = (pt && typeof pt.getExecutionMode === 'function') ? pt.getExecutionMode(aid) : ((a.executionMode === 'fyers') ? 'fyers' : 'mt5');
-                                const isFMode = mode === 'fyers';
+                                const mode = (pt && typeof pt.getExecutionMode === 'function') ? pt.getExecutionMode(aid) : (a.executionMode || 'hybrid');
+                                const modeLabel = mode === 'fyers' ? 'FYERS Net' : (mode === 'hybrid' ? 'Hybrid 1-Way' : 'MT5 Hedge');
+                                const modeBg = mode === 'fyers' ? 'rgba(41,98,255,0.12)' : (mode === 'hybrid' ? 'rgba(124,58,237,0.12)' : theme.pillBg);
+                                const modeCol = mode === 'fyers' ? theme.accent : (mode === 'hybrid' ? '#7c3aed' : theme.text);
+                                const modeBd = mode === 'fyers' ? 'rgba(41,98,255,0.35)' : (mode === 'hybrid' ? 'rgba(124,58,237,0.35)' : theme.border);
                                 const isTabAct = aid === activeId;
                                 const isInsp = aid === targetId;
                                 const pSum = (pt && typeof pt.getAccountSummary === 'function') ? pt.getAccountSummary(aid) : null;
@@ -6433,7 +6451,7 @@
                                 return `
                                     <tr style="background:${isInsp ? (theme.isDark ? 'rgba(41,98,255,0.08)' : 'rgba(41,98,255,0.04)') : 'transparent'};">
                                         <td data-col="acct" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(a.name || a.nickname || aid)}</strong> ${isTabAct ? `<span class="tv-bp-pill" style="background:rgba(124,58,237,0.14);color:#7c3aed;">Tab Active</span>` : ''}</td>
-                                        <td data-col="mode" style="border-bottom:1px solid ${theme.border};"><button type="button" class="tv-bp-btn tv-bp-paper-acc-mode" data-account="${escHtml(aid)}" style="height:22px;min-block-size:22px;padding:0 8px;background:${isFMode ? 'rgba(41,98,255,0.12)' : theme.pillBg};color:${isFMode ? theme.accent : theme.text};border-color:${isFMode ? 'rgba(41,98,255,0.35)' : theme.border};font-weight:700;" title="Toggle MT5 Hedging vs FYERS Netting">${isFMode ? 'FYERS Net' : 'MT5 Hedge'}</button></td>
+                                        <td data-col="mode" style="border-bottom:1px solid ${theme.border};"><button type="button" class="tv-bp-btn tv-bp-paper-acc-mode" data-account="${escHtml(aid)}" style="height:22px;min-block-size:22px;padding:0 8px;background:${modeBg};color:${modeCol};border-color:${modeBd};font-weight:700;" title="Cycle MT5 Hedge / FYERS Net / Hybrid 1-Way">${modeLabel}</button></td>
                                         <td data-col="curr" style="border-bottom:1px solid ${theme.border};color:${theme.muted};">${escHtml(cur)} · 1:${escHtml(a.leverage || 100)}</td>
                                         <td data-col="status" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:rgba(124,58,237,0.12);color:#7c3aed;">PAPER</span></td>
                                         <td data-col="bal" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${curSym}${fmtNum(bal)}</td>
@@ -8382,14 +8400,30 @@
             const editAccBtn = slot.querySelector('.tv-bp-paper-edit');
             if (editAccBtn) editAccBtn.onclick = () => window.PaperAccountsUI?.openAccountModal?.(targetPaperId);
 
+            const modeToastLabels = { mt5: 'MT5 Hedging (Tickets)', fyers: 'FYERS Netting (Merged 0→0)', hybrid: 'Hybrid 1-Way Hedging (Same-Dir · Mergeable TP/SL)' };
+            const cycleExecMode = (m) => m === 'mt5' ? 'fyers' : (m === 'fyers' ? 'hybrid' : 'mt5');
+
+            const brokerExecBtn = slot.querySelector('.tv-bp-broker-execmode');
+            if (brokerExecBtn && window.TradingEngine && typeof window.TradingEngine.setBrokerExecutionMode === 'function') {
+                brokerExecBtn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const bKey = brokerExecBtn.getAttribute('data-broker') || brokerKey;
+                    const nextM = brokerExecBtn.getAttribute('data-next-mode') || cycleExecMode(window.TradingEngine.getBrokerExecutionMode(bKey));
+                    await window.TradingEngine.setBrokerExecutionMode(nextM, bKey);
+                    window.FyersAPI?.showToast?.(`${bKey.toUpperCase()} Execution Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
+                    this.renderOrPatch(bKey, true);
+                    this.syncBadgesToDock();
+                };
+            }
+
             const execModeBtn = slot.querySelector('.tv-bp-paper-execmode');
             if (execModeBtn && window.PaperTrading && typeof window.PaperTrading.setExecutionMode === 'function') {
                 execModeBtn.onclick = async (e) => {
                     e.stopPropagation();
                     const curM = window.PaperTrading.getExecutionMode(targetPaperId);
-                    const nextM = curM === 'fyers' ? 'mt5' : 'fyers';
+                    const nextM = execModeBtn.getAttribute('data-next-mode') || cycleExecMode(curM);
                     await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
-                    window.FyersAPI?.showToast?.(`Paper Accounting Mode: ${nextM === 'fyers' ? 'FYERS Netting (Merged 0→0)' : 'MT5 Hedging (Tickets)'}`, 'info');
+                    window.FyersAPI?.showToast?.(`Paper Accounting Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
                 };
@@ -8401,7 +8435,7 @@
                     const aid = btn.getAttribute('data-account');
                     if (!aid || !window.PaperTrading || typeof window.PaperTrading.setExecutionMode !== 'function') return;
                     const curM = window.PaperTrading.getExecutionMode(aid);
-                    const nextM = curM === 'fyers' ? 'mt5' : 'fyers';
+                    const nextM = cycleExecMode(curM);
                     await window.PaperTrading.setExecutionMode(nextM, aid);
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();

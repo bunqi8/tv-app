@@ -4264,6 +4264,1063 @@
         return `${netRole.toUpperCase()} ${isSt ? '🥷 ' : ''}${netSign}${cSym}${Math.abs(netPnl).toFixed(2)}`;
     }
 
+    // ======================== HYBRID 1-WAY MODE & MERGED TP/SL UI ========================
+    function _getPriceToCoordFn(ui) {
+        try {
+            const chart = ui && ui.widget && typeof ui.widget.activeChart === 'function' ? ui.widget.activeChart() : null;
+            const panes = chart && chart._chartWidget && typeof chart._chartWidget.paneWidgets === 'function'
+                ? chart._chartWidget.paneWidgets() : null;
+            const pw = Array.isArray(panes) ? panes[0] : null;
+            const ps = pw && typeof pw.defaultPriceScale === 'function' ? pw.defaultPriceScale() : null;
+            const mainSrc = chart && chart._chartWidget?.model?.()?.mainSeries?.();
+            if (ps && typeof ps.priceToCoordinate === 'function' && mainSrc && typeof mainSrc.firstValue === 'function') {
+                const firstVal = mainSrc.firstValue();
+                if (firstVal != null) return (p) => ps.priceToCoordinate(Number(p), firstVal);
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function syncHybridDomDirectionLocks(ui) {
+        if (!ui || !window.TradingEngine) return;
+        const sym = ui.currentSymbol || '';
+        const isHybrid = Boolean(window.TradingEngine.isHybridMode && window.TradingEngine.isHybridMode(sym));
+        const lock = isHybrid && window.TradingEngine.getHybridDirectionalLock
+            ? window.TradingEngine.getHybridDirectionalLock(sym)
+            : { lockedSide: null, reason: '' };
+        const lockedSide = lock && lock.lockedSide ? String(lock.lockedSide).toUpperCase() : null;
+        const lockReason = (lock && lock.reason) || '';
+        const tradeAvail = typeof ui._getTradeAvailability === 'function' ? ui._getTradeAvailability(sym) : { enabled: true };
+
+        const applyLockStateToDoc = (doc) => {
+            if (!doc) return;
+            doc.querySelectorAll('.tv-dom-action-btn[data-side], #tv-dom-btn-buy-mkt, #tv-dom-btn-sell-mkt').forEach((btn) => {
+                const side = String(btn.getAttribute('data-side') || (btn.id === 'tv-dom-btn-sell-mkt' ? 'SELL' : 'BUY')).toUpperCase();
+                const isSideLocked = Boolean(lockedSide && side === lockedSide);
+                btn.dataset.tvHybridLocked = isSideLocked ? '1' : '0';
+                if (isSideLocked) {
+                    btn.disabled = true;
+                    btn.setAttribute('aria-disabled', 'true');
+                    btn.classList.add('tv-dom-btn-disabled');
+                    btn.style.opacity = '0.35';
+                    btn.style.cursor = 'not-allowed';
+                    btn.style.filter = 'grayscale(0.75)';
+                    btn.title = lockReason;
+                } else {
+                    const baseDisabled = !tradeAvail.enabled;
+                    btn.disabled = baseDisabled;
+                    if (baseDisabled) {
+                        btn.setAttribute('aria-disabled', 'true');
+                        btn.classList.add('tv-dom-btn-disabled');
+                        btn.style.opacity = '0.42';
+                        btn.style.cursor = 'not-allowed';
+                        btn.style.filter = 'grayscale(0.8)';
+                    } else {
+                        btn.removeAttribute('aria-disabled');
+                        btn.classList.remove('tv-dom-btn-disabled');
+                        btn.style.opacity = '';
+                        btn.style.cursor = '';
+                        btn.style.filter = '';
+                        if (btn.title === lockReason || String(btn.title || '').startsWith('Hybrid 1-Way Mode:')) {
+                            btn.title = '';
+                        }
+                    }
+                }
+            });
+            const revBtn = doc.getElementById('tv-dom-btn-reverse');
+            if (revBtn) {
+                if (isHybrid) {
+                    revBtn.disabled = true;
+                    revBtn.style.opacity = '0.35';
+                    revBtn.style.cursor = 'not-allowed';
+                    revBtn.title = 'Reverse is disabled in Hybrid 1-Way Mode';
+                } else {
+                    const hasPos = Array.isArray(ui.positions) && ui.positions.some(p =>
+                        p && String(p.symbol || '').split(':').pop().toUpperCase().trim() === String(sym || '').split(':').pop().toUpperCase().trim()
+                    );
+                    revBtn.disabled = !hasPos;
+                    revBtn.style.opacity = hasPos ? '1' : '0.5';
+                    revBtn.style.cursor = hasPos ? 'pointer' : 'not-allowed';
+                }
+            }
+        };
+
+        try {
+            const iframe = document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe');
+            const iframeDoc = iframe && (iframe.contentDocument || iframe.contentWindow?.document);
+            if (iframeDoc) applyLockStateToDoc(iframeDoc);
+        } catch (_) {}
+        applyLockStateToDoc(document);
+    }
+
+    function findHybridProximityMergeCandidates(ui, { ticket, role, targetPrice, symbol } = {}) {
+        if (!ui || !window.TradingEngine || !window.TradingEngine.isHybridMode || !window.TradingEngine.isHybridMode(symbol)) return null;
+        const cleanRole = String(role || '').toLowerCase();
+        if (cleanRole !== 'tp' && cleanRole !== 'sl') return null;
+        const refPx = Number(targetPrice || 0);
+        if (!(refPx > 0)) return null;
+        const cleanSymName = (s) => String(s || '').split(':').pop().toUpperCase().trim();
+        const cSym = cleanSymName(symbol || ui.currentSymbol);
+        const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter(p => p && cleanSymName(p.symbol) === cSym && Number(p.lots || 0) > 1e-6);
+        if (symPos.length < 2) return null;
+
+        const priceToY = _getPriceToCoordFn(ui);
+        const refY = priceToY ? priceToY(refPx) : null;
+        const isNear = (px) => {
+            if (!(px > 0)) return false;
+            const relDiff = Math.abs(px - refPx) / refPx;
+            if (relDiff <= 0.0015) return true; // <= 0.15%
+            if (priceToY && Number.isFinite(refY)) {
+                const y2 = priceToY(px);
+                if (Number.isFinite(y2) && Math.abs(y2 - refY) <= 14) return true;
+            }
+            return false;
+        };
+
+        const refPos = symPos.find(p => String(p.ticket) === String(ticket));
+        const refSide = refPos ? String(refPos.type || 'BUY').toUpperCase() : String(symPos[0].type || 'BUY').toUpperCase();
+        const existingMts = typeof window.TradingEngine.getMergedTargets === 'function'
+            ? (window.TradingEngine.getMergedTargets(cSym) || []).filter(m => m && m.role === cleanRole)
+            : [];
+        const mtByTicket = new Map();
+        for (const mt of existingMts) {
+            for (const t of (mt.tickets || [])) mtByTicket.set(String(t), mt);
+        }
+
+        const matchedTickets = new Set();
+        const candidates = [];
+        let matchedExistingMtId = null;
+
+        if (refPos) {
+            matchedTickets.add(String(refPos.ticket));
+            candidates.push({
+                pos: refPos,
+                ticket: refPos.ticket,
+                lots: Number(refPos.lots || 0),
+                openPrice: Number(refPos.open_price || 0),
+                targetPrice: refPx,
+                isTriggerTicket: true
+            });
+        }
+
+        for (const p of symPos) {
+            if (String(p.ticket) === String(ticket)) continue;
+            if (String(p.type || '').toUpperCase() !== refSide) continue;
+            const existingMt = mtByTicket.get(String(p.ticket));
+            const pTarget = existingMt
+                ? Number(existingMt.price || 0)
+                : (typeof ui._getEffectiveTargetPrice === 'function'
+                    ? ui._getEffectiveTargetPrice(p, cleanRole)
+                    : Number(cleanRole === 'tp' ? (p.tp || 0) : (p.sl || 0)));
+            if (!(pTarget > 0) || !isNear(pTarget)) continue;
+            if (existingMt && !matchedExistingMtId) matchedExistingMtId = existingMt.id;
+            if (!matchedTickets.has(String(p.ticket))) {
+                matchedTickets.add(String(p.ticket));
+                candidates.push({
+                    pos: p,
+                    ticket: p.ticket,
+                    lots: Number(p.lots || 0),
+                    openPrice: Number(p.open_price || 0),
+                    targetPrice: pTarget,
+                    isTriggerTicket: false
+                });
+            }
+        }
+
+        if (candidates.length < 2) return null;
+        return _buildHybridMergePayload(ui, {
+            role: cleanRole,
+            side: refSide,
+            symbol: cSym,
+            candidates,
+            existingMtId: matchedExistingMtId
+        });
+    }
+
+    function _buildHybridMergePayload(ui, { role, side, symbol, candidates, existingMtId = null }) {
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(symbol) : 2;
+        const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
+            ? ui._roundTargetPrice(px, symbol)
+            : Number(Number(px || 0).toFixed(dec));
+        let sumLots = 0;
+        let sumWeighted = 0;
+        const uniquePrices = [];
+        const seenPx = new Set();
+        for (const c of candidates) {
+            const w = Math.max(1e-6, Number(c.lots || 0));
+            const px = Number(c.targetPrice || 0);
+            if (!(px > 0)) continue;
+            sumLots += w;
+            sumWeighted += w * px;
+            const pxKey = roundPx(px).toFixed(dec);
+            if (!seenPx.has(pxKey)) {
+                seenPx.add(pxKey);
+                uniquePrices.push({ ticket: c.ticket, price: roundPx(px) });
+            }
+        }
+        const weightedAvgPrice = sumLots > 0 ? roundPx(sumWeighted / sumLots) : roundPx(candidates[0]?.targetPrice || 0);
+        let feeLabel = `${candidates.length} exits → 1 exit order`;
+        try {
+            const acc = window.PaperTrading && window.PaperTrading.getAccountById ? window.PaperTrading.getAccountById() : null;
+            const feeMode = String(acc?.feeMode || '');
+            if (feeMode === 'fyers_standard' || feeMode === 'fyers_prime') {
+                const brokCap = feeMode === 'fyers_prime' ? 15 : 20;
+                const savedTotal = Math.round((candidates.length - 1) * brokCap * 1.18 * 100) / 100;
+                feeLabel = `Save ~₹${savedTotal.toFixed(2)} exit brokerage+GST`;
+            }
+        } catch (_) {}
+        return {
+            role,
+            side,
+            symbol,
+            decimals: dec,
+            candidates,
+            existingMtId,
+            weightedAvgPrice,
+            uniquePrices,
+            feeLabel
+        };
+    }
+
+    function openHybridMergePrompt(ui, rawInput) {
+        if (!ui || !rawInput || !Array.isArray(rawInput.candidates) || rawInput.candidates.length < 2) return;
+        const payload = rawInput.weightedAvgPrice
+            ? rawInput
+            : _buildHybridMergePayload(ui, rawInput);
+        const existing = document.getElementById('tv-hybrid-merge-modal');
+        if (existing) existing.remove();
+
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const bg = isDark ? '#1e222d' : '#ffffff';
+        const cardBg = isDark ? '#252a38' : '#f8fafc';
+        const text = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#8a91a2' : '#64748b';
+        const border = isDark ? '#363a45' : '#e2e8f0';
+        const roleCol = payload.role === 'tp' ? '#089981' : '#f97316';
+        const roleLbl = payload.role === 'tp' ? 'Take Profit' : 'Stop Loss';
+        const dec = payload.decimals || 2;
+        const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
+            ? ui._roundTargetPrice(px, payload.symbol)
+            : Number(Number(px || 0).toFixed(dec));
+
+        const modal = document.createElement('div');
+        modal.id = 'tv-hybrid-merge-modal';
+        modal.style.cssText = 'position:fixed;inset:0;z-index:10065;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,0.52);backdrop-filter:blur(4px);padding:14px;';
+        modal.innerHTML = `
+            <div style="width:100%;max-width:410px;background:${bg};color:${text};border:1px solid ${border};border-radius:10px;box-shadow:0 16px 40px rgba(0,0,0,0.35);padding:14px 16px;font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+                    <div>
+                        <div style="font-size:13.5px;font-weight:800;display:flex;align-items:center;gap:6px;">
+                            <span style="padding:1px 6px;border-radius:4px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:11px;">MERGE ${payload.role.toUpperCase()}</span>
+                            <span>${payload.candidates.length} Close Targets Near Each Other</span>
+                        </div>
+                        <div style="font-size:11px;color:${muted};margin-top:3px;">${roleLbl}s on ${payload.symbol} can close as <strong>1 combined order</strong> · <strong style="color:#089981;">${payload.feeLabel}</strong></div>
+                    </div>
+                    <button id="tv-hm-x" type="button" style="border:none;background:transparent;color:${muted};font-size:15px;cursor:pointer;padding:2px 6px;">✕</button>
+                </div>
+                <div id="tv-hm-list" style="display:flex;flex-direction:column;gap:4px;max-height:150px;overflow-y:auto;padding:6px;background:${cardBg};border:1px solid ${border};border-radius:6px;margin-bottom:10px;">
+                    ${payload.candidates.map((c, idx) => `
+                        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;cursor:pointer;padding:2px 4px;border-radius:4px;">
+                            <span style="display:inline-flex;align-items:center;gap:6px;">
+                                <input type="checkbox" class="tv-hm-chk" data-idx="${idx}" checked style="accent-color:#7c3aed;cursor:pointer;">
+                                <strong>#${c.ticket}</strong>
+                                <span style="color:${muted};">${payload.side === 'BUY' ? '+' : '-'}${c.lots}</span>
+                            </span>
+                            <span style="font-variant-numeric:tabular-nums;font-weight:700;color:${roleCol};">${Number(c.targetPrice).toFixed(dec)}</span>
+                        </label>
+                    `).join('')}
+                </div>
+                <div style="margin-bottom:8px;">
+                    <div style="font-size:11px;font-weight:700;color:${muted};margin-bottom:5px;">Choose Consolidated ${payload.role.toUpperCase()} Price:</div>
+                    <div id="tv-hm-choices" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;">
+                        <button type="button" class="tv-hm-pick is-active" data-px="${payload.weightedAvgPrice}" style="padding:3px 8px;border-radius:4px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:11px;font-weight:800;cursor:pointer;">Avg ${payload.weightedAvgPrice.toFixed(dec)}</button>
+                        ${payload.uniquePrices.map(up => `
+                            <button type="button" class="tv-hm-pick" data-px="${up.price}" style="padding:3px 8px;border-radius:4px;border:1px solid ${border};background:${cardBg};color:${text};font-size:11px;font-weight:700;cursor:pointer;">#${up.ticket} · ${up.price.toFixed(dec)}</button>
+                        `).join('')}
+                    </div>
+                    <input id="tv-hm-price" type="number" step="any" value="${payload.weightedAvgPrice}" style="width:100%;height:32px;padding:0 10px;border:1px solid ${border};border-radius:6px;background:${cardBg};color:${text};font-size:13px;font-weight:700;box-sizing:border-box;outline:none;font-variant-numeric:tabular-nums;">
+                </div>
+                <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:10px;">
+                    <button id="tv-hm-cancel" type="button" style="height:30px;padding:0 12px;border-radius:6px;border:1px solid ${border};background:transparent;color:${text};font-size:12px;font-weight:700;cursor:pointer;">Keep Separate</button>
+                    <button id="tv-hm-confirm" type="button" style="height:30px;padding:0 14px;border-radius:6px;border:none;background:#7c3aed;color:#ffffff;font-size:12px;font-weight:800;cursor:pointer;">Merge ${payload.candidates.length} Orders</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+
+        const priceIn = modal.querySelector('#tv-hm-price');
+        const btnOk = modal.querySelector('#tv-hm-confirm');
+        const btnCancel = modal.querySelector('#tv-hm-cancel');
+        const btnX = modal.querySelector('#tv-hm-x');
+        const pickBtns = Array.from(modal.querySelectorAll('.tv-hm-pick'));
+        const closeModal = () => modal.remove();
+
+        const setPicked = (pxVal, activeBtn = null) => {
+            if (priceIn) priceIn.value = String(pxVal);
+            pickBtns.forEach((b) => {
+                const on = activeBtn ? (b === activeBtn) : (Number(b.getAttribute('data-px')) === Number(pxVal));
+                b.style.borderColor = on ? '#7c3aed' : border;
+                b.style.background = on ? 'rgba(124,58,237,0.14)' : cardBg;
+                b.style.color = on ? '#7c3aed' : text;
+            });
+        };
+
+        pickBtns.forEach((b) => {
+            b.onclick = () => setPicked(Number(b.getAttribute('data-px')), b);
+        });
+
+        modal.querySelectorAll('.tv-hm-chk').forEach((chk) => {
+            chk.onchange = () => {
+                const selected = payload.candidates.filter((_, idx) => modal.querySelector(`.tv-hm-chk[data-idx="${idx}"]`)?.checked);
+                if (btnOk) {
+                    btnOk.disabled = selected.length < 2;
+                    btnOk.style.opacity = selected.length < 2 ? '0.45' : '1';
+                    btnOk.textContent = selected.length >= 2 ? `Merge ${selected.length} Orders` : 'Select 2+ Orders';
+                }
+                if (selected.length > 0) {
+                    const lotsSum = selected.reduce((s, c) => s + Math.max(1e-6, c.lots), 0);
+                    const avgPx = roundPx(selected.reduce((s, c) => s + Math.max(1e-6, c.lots) * c.targetPrice, 0) / lotsSum);
+                    const avgBtn = pickBtns[0];
+                    if (avgBtn) {
+                        avgBtn.setAttribute('data-px', String(avgPx));
+                        avgBtn.textContent = `Avg ${avgPx.toFixed(dec)}`;
+                    }
+                    setPicked(avgPx, avgBtn);
+                }
+            };
+        });
+
+        btnX.onclick = closeModal;
+        btnCancel.onclick = closeModal;
+        modal.onclick = (e) => { if (e.target === modal) closeModal(); };
+        btnOk.onclick = async () => {
+            const selected = payload.candidates.filter((_, idx) => modal.querySelector(`.tv-hm-chk[data-idx="${idx}"]`)?.checked);
+            const chosenPx = Number(priceIn && priceIn.value ? priceIn.value : payload.weightedAvgPrice);
+            if (selected.length < 2 || !(chosenPx > 0)) return;
+            btnOk.disabled = true;
+            btnOk.textContent = 'Merging…';
+            try {
+                const res = await window.TradingEngine.setMergedTarget({
+                    id: payload.existingMtId,
+                    symbol: payload.symbol,
+                    role: payload.role,
+                    price: chosenPx,
+                    tickets: selected.map(c => c.ticket),
+                    avgSuggestedPrice: payload.weightedAvgPrice
+                });
+                if (res && res.success === false) throw new Error(res.error || 'Merge failed');
+                closeModal();
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                ui.logActivity?.(`Merged ${payload.role.toUpperCase()}`, `${selected.length} tickets @ ${chosenPx.toFixed(dec)} (${payload.feeLabel})`);
+                window.FyersAPI?.showToast?.(`Merged ${selected.length} ${payload.role.toUpperCase()} orders into 1 exit @ ${chosenPx.toFixed(dec)}`, 'success');
+            } catch (err) {
+                btnOk.disabled = false;
+                btnOk.textContent = `Merge ${selected.length} Orders`;
+                window.FyersAPI?.showToast?.(String(err?.message || err), 'error');
+            }
+        };
+    }
+
+    function maybePromptHybridProximityMerge(ui, { ticket, role, targetPrice, symbol } = {}) {
+        const match = findHybridProximityMergeCandidates(ui, { ticket, role, targetPrice, symbol });
+        if (!match) return false;
+        openHybridMergePrompt(ui, match);
+        return true;
+    }
+
+    function _formatMergedTargetCardText(ui, mt, symPositions) {
+        const roleTag = mt.role === 'sl' ? 'SL' : 'TP';
+        const tSet = new Set((mt.tickets || []).map(String));
+        let estPnl = 0;
+        for (const p of (symPositions || [])) {
+            if (!tSet.has(String(p.ticket))) continue;
+            if (typeof ui._estimatePositionPnlAtPrice === 'function') {
+                estPnl += Number(ui._estimatePositionPnlAtPrice(p, mt.price) || 0);
+            }
+        }
+        const cSym = typeof ui._getCurrencySymbol === 'function' ? ui._getCurrencySymbol() : '$';
+        const sign = estPnl >= 0 ? '+' : '-';
+        return `MT ${roleTag} ×${tSet.size} (${sign}${cSym}${Math.abs(estPnl).toFixed(2)})`;
+    }
+
+    function syncMergedTargetChartLines(ui, chart, epoch, symClean) {
+        if (!ui) return;
+        if (!ui._mergedTargetLines) ui._mergedTargetLines = new Map();
+        const isHybrid = Boolean(window.TradingEngine && window.TradingEngine.isHybridMode && window.TradingEngine.isHybridMode(ui.currentSymbol));
+        const activeMts = (isHybrid && window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(ui.currentSymbol) || [])
+            : [];
+        const activeKeys = new Set(activeMts.map(mt => `mt_${mt.id}`));
+
+        for (const [k, data] of ui._mergedTargetLines.entries()) {
+            if (!activeKeys.has(k) || !chart) {
+                data.destroyed = true;
+                try { if (data.tpLine) data.tpLine.remove(); } catch (_) {}
+                try { if (data.slLine) data.slLine.remove(); } catch (_) {}
+                ui._mergedTargetLines.delete(k);
+            }
+        }
+        if (!chart || activeMts.length === 0) return;
+
+        const symPos = Array.isArray(ui.positions) ? ui.positions : [];
+        for (const mt of activeMts) {
+            const mtKey = `mt_${mt.id}`;
+            const isTp = mt.role !== 'sl';
+            const lineRoleProp = isTp ? 'tpLine' : 'slLine';
+            const repPos = symPos.find(p => (mt.tickets || []).map(String).includes(String(p.ticket))) || {};
+            const synthPos = {
+                ...repPos,
+                ticket: mtKey,
+                symbol: mt.symbol || ui.currentSymbol,
+                type: mt.side || repPos.type || 'BUY',
+                lots: Number(mt.lots || 0),
+                tp: isTp ? Number(mt.price) : 0,
+                sl: isTp ? 0 : Number(mt.price),
+                _mergedTarget: mt
+            };
+            let data = ui._mergedTargetLines.get(mtKey);
+            if (!data) {
+                data = {
+                    isMergedTargetEntry: true,
+                    mergedTarget: mt,
+                    pos: synthPos,
+                    posLine: null,
+                    tpLine: null,
+                    slLine: null,
+                    dynSlLine: null,
+                    destroyed: false,
+                    creating: false,
+                    configured: false
+                };
+                ui._mergedTargetLines.set(mtKey, data);
+            } else {
+                data.mergedTarget = mt;
+                data.pos = synthPos;
+            }
+
+            const applyMtProps = (lineObj) => {
+                if (!lineObj || data.destroyed) return;
+                const col = isTp ? '#089981' : '#f97316';
+                const qtyStr = typeof ui._formatPositionQuantityLabel === 'function'
+                    ? ui._formatPositionQuantityLabel(synthPos)
+                    : `${mt.side === 'SELL' ? '-' : '+'}${mt.lots}`;
+                const txt = _formatMergedTargetCardText(ui, mt, symPos);
+                const tip = `Merged ${mt.role.toUpperCase()} (${mt.tickets.length} tickets · ${mt.lots} lots) — Closes as 1 order · Drag to move`;
+                if (!data.configured) {
+                    data.configured = true;
+                    lineObj
+                        .setDirection(mt.side === 'BUY' ? 'sell' : 'buy')
+                        .setLineStyle(1)
+                        .setLineWidth(1)
+                        .setExtendLeft(true);
+                    try { if (typeof lineObj.setLineLength === 'function') lineObj.setLineLength(16, 'pixel'); } catch (_) {}
+                    lineObj
+                        .setCancelTooltip('')
+                        .setModifyTooltip(tip)
+                        .setCancellable(true)
+                        .setEditable(true)
+                        .onMove(() => {
+                            const np = Number(lineObj.getPrice() || 0);
+                            if (np > 0 && window.TradingEngine?.modifyMergedTarget) {
+                                window.TradingEngine.modifyMergedTarget({ id: mt.id, price: np, symbol: mt.symbol });
+                                ui.syncNativeChartLines?.();
+                            }
+                        })
+                        .onCancel(() => {
+                            openMergedTargetEditor(ui, data, lineObj, { isDelete: true });
+                        });
+                    ui._styleOrderTargetLine?.(lineObj, col, 1);
+                }
+                try {
+                    lineObj._tvMergedTargetId = mt.id;
+                    if (data.lastPx !== mt.price) { lineObj.setPrice(mt.price); data.lastPx = mt.price; }
+                    if (data.lastTxt !== txt) { lineObj.setText(txt); data.lastTxt = txt; }
+                    if (data.lastQty !== qtyStr) { lineObj.setQuantity(qtyStr); data.lastQty = qtyStr; }
+                } catch (_) {}
+                if (!lineObj._tvOrderRendererPatched || String(lineObj._tvGroupTicket) !== mtKey) {
+                    ui._patchLineOrderIdCanvasRenderer?.(lineObj, mtKey, null, mt.role);
+                }
+            };
+
+            const existingLine = data[lineRoleProp];
+            if (!existingLine && !data.creating) {
+                data.creating = true;
+                chart.createOrderLine().then((lineObj) => {
+                    data.creating = false;
+                    if (!lineObj) return;
+                    if (data.destroyed || epoch !== ui._lineEpoch || ui._mergedTargetLines.get(mtKey) !== data) {
+                        try { lineObj.remove(); } catch (_) {}
+                        return;
+                    }
+                    ui._markLineNonPersistent?.(lineObj);
+                    data[lineRoleProp] = lineObj;
+                    applyMtProps(lineObj);
+                    ui._refreshOrderGroupHighlight?.();
+                    ui._scheduleLayoutOverlappingLines?.(40);
+                }).catch(() => { data.creating = false; });
+            } else if (existingLine) {
+                applyMtProps(existingLine);
+            }
+        }
+    }
+
+    function openMergedTargetEditor(ui, data, lineObj, opts = {}) {
+        if (!ui || !data || !data.mergedTarget) return;
+        const mt = data.mergedTarget;
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(mt.symbol) : 2;
+        const isDel = Boolean(opts.isDelete);
+        ui._pendingTargetConfirm = {
+            actionType: isDel ? 'delete_merged_target' : 'modify_merged_target',
+            _openedAt: Date.now(),
+            key: `mt:${mt.id}:${isDel ? 'del' : 'edit'}`,
+            ticket: `mt_${mt.id}`,
+            mergedTargetId: mt.id,
+            mergedTarget: mt,
+            data,
+            fallbackPos: data.pos,
+            lineObj: lineObj || data.tpLine || data.slLine,
+            field: mt.role,
+            isTpEdit: mt.role !== 'sl',
+            isDelete: isDel,
+            prevPrice: Number(mt.price || 0),
+            nextPrice: isDel ? 0 : Number(mt.price || 0),
+            mode: 'edit',
+            status: 'idle',
+            statusText: '',
+            decimals: dec
+        };
+        ui._renderTargetConfirmBar?.();
+    }
+
+    async function executeMergedTargetConfirmAction(ui, pending) {
+        if (!ui || !pending || !pending.mergedTargetId || !window.TradingEngine) return false;
+        pending.status = 'sending';
+        pending.statusText = pending.isDelete || pending.nextPrice === 0 ? 'Clearing…' : 'Updating…';
+        ui._renderTargetConfirmBar?.();
+        try {
+            if (pending.isDelete || pending.nextPrice === 0) {
+                await window.TradingEngine.deleteMergedTarget({ id: pending.mergedTargetId, symbol: pending.mergedTarget?.symbol });
+                pending.status = 'done';
+                pending.statusText = 'Cleared';
+            } else {
+                const sym = pending.mergedTarget?.symbol || ui.currentSymbol;
+                const rounded = ui._roundTargetPrice?.(pending.nextPrice, sym) || Number(pending.nextPrice);
+                await window.TradingEngine.modifyMergedTarget({ id: pending.mergedTargetId, price: rounded, symbol: sym });
+                pending.status = 'done';
+                pending.statusText = 'Updated';
+            }
+            ui.syncNativeChartLines?.();
+            ui._renderTargetConfirmBar?.();
+            setTimeout(() => {
+                if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar?.({ revert: false });
+            }, 900);
+            return true;
+        } catch (err) {
+            pending.status = 'error';
+            pending.statusText = String(err?.message || err);
+            ui._renderTargetConfirmBar?.();
+            return false;
+        }
+    }
+
+    function openProtectionModalImpl(ui, pos, opts = {}) {
+        let modal = document.getElementById(ui.settingsModalId);
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = ui.settingsModalId;
+            document.body.appendChild(modal);
+        }
+
+        const theme = ui.getTheme();
+        const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+        const decimals = ui._getSymbolDecimals(pos.symbol);
+        const curRule = ui._getDynamicSlRuleForPos(pos);
+        const defTfInfo = ui._getDefaultDynamicSlTimeframe(pos);
+        const selectedTf = (curRule && curRule.timeframe) ? ui._normalizeDynTf(curRule.timeframe) : defTfInfo.timeframe;
+        const dynEnabledInit = Boolean(curRule || opts.focusDynSl);
+        let exitMode = (curRule && curRule.exit_mode === 'specific_price') ? 'specific_price' : 'market';
+        let exitPreset = (curRule && curRule.exit_preset && curRule.exit_preset !== 'market') ? curRule.exit_preset : 'last_candle_close';
+        let wickTrailInit = curRule ? (curRule.wick_trail !== false) : true;
+        if (!wickTrailInit && exitPreset === 'final_trigger') exitPreset = 'initial_trigger';
+        const initTriggerVal = (curRule && Number(curRule.trigger_price) > 0)
+            ? Number(curRule.trigger_price).toFixed(decimals)
+            : (Number(pos.sl) > 0 ? Number(pos.sl).toFixed(decimals) : '');
+        const c2cPrice = ui._estimateCostToCostPrice(pos);
+        const openPriceRounded = ui._roundTargetPrice(Number(pos.open_price || 0), pos.symbol);
+        const initExitCustomVal = (curRule && Number(curRule.exit_price) > 0)
+            ? Number(curRule.exit_price).toFixed(decimals)
+            : (openPriceRounded > 0 ? openPriceRounded.toFixed(decimals) : '');
+
+        const tfList = [
+            ['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'],
+            ['60', '1H'], ['240', '4H'], ['D', '1D']
+        ];
+        if (!tfList.some(([v]) => v === selectedTf)) tfList.unshift([selectedTf, ui._formatDynTfLabel(selectedTf)]);
+        const tfSourceHint = defTfInfo.source === 'entry'
+            ? `Default: Entry TF (${ui._formatDynTfLabel(defTfInfo.timeframe)})`
+            : `Default: Chart TF (${ui._formatDynTfLabel(defTfInfo.timeframe)})`;
+
+        modal.style.cssText = `
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100000;
+            font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+        `;
+
+        modal.innerHTML = `
+            <div style="
+                background: ${theme.panelBg};
+                border: 1px solid ${theme.border};
+                border-radius: 10px;
+                width: 390px;
+                max-width: calc(100vw - 24px);
+                box-shadow: 0 12px 32px rgba(0,0,0,0.3);
+                overflow: hidden;
+            ">
+                <div style="padding: 12px 16px; border-bottom: 1px solid ${theme.border}; display: flex; justify-content: space-between; align-items: center;">
+                    <strong style="color: ${theme.text}; font-size: 13.5px;">Modify Position Protection</strong>
+                    <button id="tv-prot-close" style="background: transparent; border: none; font-size: 14px; color: ${theme.textMuted}; cursor: pointer;">✕</button>
+                </div>
+                <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; max-height: 82vh; overflow-y: auto;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span style="color: ${theme.textMuted};">Ticket #${pos.ticket} · Entry ${openPriceRounded.toFixed(decimals)}</span>
+                        <strong style="color: ${isBuy ? '#2962ff' : '#f23645'};">${pos.type} ${pos.lots} ${pos.symbol}</strong>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <div>
+                            <label style="display: block; margin-bottom: 4px; color: ${theme.textMuted}; font-weight: 600;">Take Profit</label>
+                            <input type="number" id="tv-prot-tp-in" step="any" value="${ui._getEffectiveTargetPrice(pos, 'tp') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                            <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
+                                <input type="checkbox" id="tv-prot-hide-tp" ${(() => { const sr = ui._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_tp) : ui._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
+                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide TP from broker</span>
+                            </label>
+                        </div>
+                        <div>
+                            <label id="tv-prot-sl-label" style="display: block; margin-bottom: 4px; color: #f97316; font-weight: 600;">Hard MT5 SL</label>
+                            <input type="number" id="tv-prot-sl-in" step="any" value="${ui._getEffectiveTargetPrice(pos, 'sl') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid #f97316; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                            <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
+                                <input type="checkbox" id="tv-prot-hide-sl" ${(() => { const sr = ui._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_sl) : ui._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
+                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide SL from broker</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 2px; padding: 10px; border: 1px solid rgba(139,92,246,0.4); border-radius: 6px; background: rgba(139,92,246,0.06);">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; color: ${theme.text};">
+                                <input type="checkbox" id="tv-prot-dyn-enable" ${dynEnabledInit ? 'checked' : ''} style="accent-color: #8b5cf6; width: 14px; height: 14px; cursor: pointer;" />
+                                <span>Dynamic SL (Candle Close)</span>
+                            </label>
+                            ${curRule ? `<span style="font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 3px; background: rgba(139,92,246,0.18); color: #8b5cf6;">${curRule.state === 'awaiting_exit_price' ? 'Awaiting Exit' : 'Armed'}</span>` : ''}
+                        </div>
+                        <div id="tv-prot-dyn-body" style="display: ${dynEnabledInit ? 'flex' : 'none'}; flex-direction: column; gap: 8px; margin-top: 9px;">
+                            <div style="display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 8px;">
+                                <div>
+                                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">Close ${isBuy ? 'Below' : 'Above'} Trigger Price</label>
+                                    <input type="number" id="tv-prot-dyn-trigger" step="any" value="${initTriggerVal}" placeholder="Trigger price" style="width: 100%; box-sizing: border-box; border: 1px solid #8b5cf6; border-radius: 4px; padding: 5px 8px; font-size: 12px; font-weight: 600; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                </div>
+                                <div>
+                                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">Timeframe</label>
+                                    <select id="tv-prot-dyn-tf" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 5px 6px; font-size: 12px; font-weight: 600; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                        ${tfList.map(([v, l]) => `<option value="${v}"${v === selectedTf ? ' selected' : ''}>${l}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+                            <div style="font-size: 10.5px; color: ${theme.textMuted}; margin-top: -4px;">${tfSourceHint}</div>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: ${theme.text};" title="If a candle wicks past trigger without closing beyond it, shift next trigger to that candle's low (BUY) / high (SELL) and adjust 1x Safety SL automatically">
+                                <input type="checkbox" id="tv-prot-dyn-wick" ${wickTrailInit ? 'checked' : ''} style="accent-color: #8b5cf6; width: 13px; height: 13px; cursor: pointer;" />
+                                <span>Follow Wick (shift trigger to lowest low / highest high until closed beyond)</span>
+                            </label>
+                            <div>
+                                <label style="display: block; margin-bottom: 4px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">When Candle Closes Beyond Trigger</label>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                                    <button type="button" id="tv-prot-mode-mkt" style="padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${exitMode === 'market' ? '#8b5cf6' : theme.border}; background: ${exitMode === 'market' ? '#8b5cf6' : 'transparent'}; color: ${exitMode === 'market' ? '#fff' : theme.text};">Execute at Market</button>
+                                    <button type="button" id="tv-prot-mode-px" style="padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${exitMode === 'specific_price' ? '#8b5cf6' : theme.border}; background: ${exitMode === 'specific_price' ? '#8b5cf6' : 'transparent'}; color: ${exitMode === 'specific_price' ? '#fff' : theme.text};">Specific Exit Price</button>
+                                </div>
+                            </div>
+                            <div id="tv-prot-dyn-px-wrap" style="display: ${exitMode === 'specific_price' ? 'flex' : 'none'}; flex-direction: column; gap: 6px;">
+                                <div id="tv-prot-dyn-presets" style="display: flex; flex-wrap: wrap; gap: 4px;">
+                                    ${[
+                                        ['last_candle_close', 'Last Close'],
+                                        ...(wickTrailInit ? [['initial_trigger', 'Init Trig'], ['final_trigger', 'Final Trig']] : [['initial_trigger', 'Trigger Price']]),
+                                        ['cost_to_cost', `Cost2Cost (${c2cPrice.toFixed(decimals)})`],
+                                        ['initial_entry', `Entry (${openPriceRounded.toFixed(decimals)})`],
+                                        ['custom', 'Custom']
+                                    ].map(([pKey, pLbl]) => `<button type="button" class="tv-prot-preset-btn" data-preset="${pKey}" style="padding: 3px 7px; border-radius: 3px; font-size: 10.5px; font-weight: 600; cursor: pointer; border: 1px solid ${exitPreset === pKey ? '#8b5cf6' : theme.border}; background: ${exitPreset === pKey ? 'rgba(139,92,246,0.2)' : 'transparent'}; color: ${exitPreset === pKey ? '#8b5cf6' : theme.text};">${pLbl}</button>`).join('')}
+                                </div>
+                                <div id="tv-prot-dyn-exit-custom-wrap" style="display: ${exitPreset === 'custom' ? 'block' : 'none'};">
+                                    <input type="number" id="tv-prot-dyn-exit-in" step="any" value="${initExitCustomVal}" placeholder="Custom exit price" style="width: 100%; box-sizing: border-box; border: 1px solid #8b5cf6; border-radius: 4px; padding: 5px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                </div>
+                                <div id="tv-prot-hardsl-note" style="font-size: 10.5px; color: #f59e0b; font-weight: 600;">Requires Safety Hard MT5 SL in "Hard MT5 SL" field above before saving.</div>
+                            </div>
+                            <div id="tv-prot-dyn-err" style="display: none; font-size: 11px; color: #f23645; font-weight: 600;"></div>
+                        </div>
+                    </div>
+
+                    <div id="tv-prot-stealth-logs-wrap" style="margin-top: 2px; padding: 8px 10px; border: 1px solid rgba(13,148,136,0.35); border-radius: 6px; background: rgba(13,148,136,0.05);">
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
+                            <span style="font-size: 11px; font-weight: 700; color: #0d9488;">🥷 Stealth Arm / Disarm History (#${pos.ticket})</span>
+                            <span id="tv-prot-stealth-vol" style="font-size: 10px; color: ${theme.textMuted};"></span>
+                        </div>
+                        <div id="tv-prot-stealth-logs" style="max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-size: 10.5px;"></div>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; margin-top: 4px;">
+                        <button type="button" id="tv-prot-cancel" style="flex: 1; padding: 7px; background: transparent; border: 1px solid ${theme.border}; border-radius: 4px; color: ${theme.text}; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.undo) || ''}<span>Cancel</span></button>
+                        <button type="button" id="tv-prot-save" style="flex: 1.3; padding: 7px; background: #2962ff; border: none; border-radius: 4px; color: #fff; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.check) || ''}<span>Save Protection</span></button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const close = () => { modal.style.display = 'none'; };
+        const dynCheck = modal.querySelector('#tv-prot-dyn-enable');
+        const dynBody = modal.querySelector('#tv-prot-dyn-body');
+        const btnMkt = modal.querySelector('#tv-prot-mode-mkt');
+        const btnPx = modal.querySelector('#tv-prot-mode-px');
+        const pxWrap = modal.querySelector('#tv-prot-dyn-px-wrap');
+        const customExitWrap = modal.querySelector('#tv-prot-dyn-exit-custom-wrap');
+        const slLabel = modal.querySelector('#tv-prot-sl-label');
+        const dynErrEl = modal.querySelector('#tv-prot-dyn-err');
+        const wickCheck = modal.querySelector('#tv-prot-dyn-wick');
+        const presetsWrap = modal.querySelector('#tv-prot-dyn-presets');
+
+        const rebuildDynPresetButtons = () => {
+            if (!presetsWrap) return;
+            const wickOn = Boolean(wickCheck && wickCheck.checked);
+            if (!wickOn && exitPreset === 'final_trigger') exitPreset = 'initial_trigger';
+            const items = [
+                ['last_candle_close', 'Last Close'],
+                ...(wickOn ? [['initial_trigger', 'Init Trig'], ['final_trigger', 'Final Trig']] : [['initial_trigger', 'Trigger Price']]),
+                ['cost_to_cost', `Cost2Cost (${c2cPrice.toFixed(decimals)})`],
+                ['initial_entry', `Entry (${openPriceRounded.toFixed(decimals)})`],
+                ['custom', 'Custom']
+            ];
+            presetsWrap.innerHTML = items.map(([pKey, pLbl]) => `<button type="button" class="tv-prot-preset-btn" data-preset="${pKey}" style="padding: 3px 7px; border-radius: 3px; font-size: 10.5px; font-weight: 600; cursor: pointer; border: 1px solid ${exitPreset === pKey ? '#8b5cf6' : theme.border}; background: ${exitPreset === pKey ? 'rgba(139,92,246,0.2)' : 'transparent'}; color: ${exitPreset === pKey ? '#8b5cf6' : theme.text};">${pLbl}</button>`).join('');
+            presetsWrap.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+                btn.onclick = () => {
+                    exitPreset = btn.getAttribute('data-preset') || 'custom';
+                    refreshDynModalState();
+                };
+            });
+        };
+
+        const refreshDynModalState = () => {
+            const enabled = Boolean(dynCheck && dynCheck.checked);
+            if (dynBody) dynBody.style.display = enabled ? 'flex' : 'none';
+            if (btnMkt) {
+                btnMkt.style.borderColor = exitMode === 'market' ? '#8b5cf6' : theme.border;
+                btnMkt.style.background = exitMode === 'market' ? '#8b5cf6' : 'transparent';
+                btnMkt.style.color = exitMode === 'market' ? '#fff' : theme.text;
+            }
+            if (btnPx) {
+                btnPx.style.borderColor = exitMode === 'specific_price' ? '#8b5cf6' : theme.border;
+                btnPx.style.background = exitMode === 'specific_price' ? '#8b5cf6' : 'transparent';
+                btnPx.style.color = exitMode === 'specific_price' ? '#fff' : theme.text;
+            }
+            if (pxWrap) pxWrap.style.display = exitMode === 'specific_price' ? 'flex' : 'none';
+            if (customExitWrap) customExitWrap.style.display = (exitMode === 'specific_price' && exitPreset === 'custom') ? 'block' : 'none';
+            if (slLabel) {
+                slLabel.textContent = (enabled && exitMode === 'specific_price') ? 'Safety Hard MT5 SL *' : 'Hard MT5 SL';
+                slLabel.style.color = (enabled && exitMode === 'specific_price') ? '#f23645' : theme.textMuted;
+            }
+            modal.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+                const active = btn.getAttribute('data-preset') === exitPreset;
+                btn.style.borderColor = active ? '#8b5cf6' : theme.border;
+                btn.style.background = active ? 'rgba(139,92,246,0.2)' : 'transparent';
+                btn.style.color = active ? '#8b5cf6' : theme.text;
+            });
+        };
+
+        const slIn = modal.querySelector('#tv-prot-sl-in');
+        const dynTrigIn = modal.querySelector('#tv-prot-dyn-trigger');
+        let slUserEdited = ui._isCustomHardSlLocked(pos);
+        const maybeAutofillSafetyHardSl = () => {
+            if (slUserEdited || !(dynCheck && dynCheck.checked)) return;
+            const curTrig = parseFloat((dynTrigIn || {}).value) || 0;
+            const defHard = ui._computeDefaultSafetyHardSl(pos, curTrig);
+            if (defHard > 0 && slIn) {
+                slIn.value = defHard.toFixed(decimals);
+            }
+        };
+        if (slIn) {
+            slIn.oninput = () => {
+                const v = parseFloat(slIn.value) || 0;
+                slUserEdited = v > 0;
+            };
+        }
+        if (dynTrigIn) dynTrigIn.oninput = () => maybeAutofillSafetyHardSl();
+
+        if (dynCheck) dynCheck.onchange = () => { maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        if (wickCheck) wickCheck.onchange = () => { rebuildDynPresetButtons(); refreshDynModalState(); };
+        if (btnMkt) btnMkt.onclick = () => { exitMode = 'market'; maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        if (btnPx) btnPx.onclick = () => { exitMode = 'specific_price'; maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        modal.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+            btn.onclick = () => {
+                exitPreset = btn.getAttribute('data-preset') || 'custom';
+                refreshDynModalState();
+            };
+        });
+        refreshDynModalState();
+
+        modal.querySelector('#tv-prot-close').onclick = close;
+        modal.querySelector('#tv-prot-cancel').onclick = close;
+
+        const renderModalStealthLogs = (logs) => {
+            const logsBox = modal.querySelector('#tv-prot-stealth-logs');
+            const volTag = modal.querySelector('#tv-prot-stealth-vol');
+            const wrap = modal.querySelector('#tv-prot-stealth-logs-wrap');
+            const sRuleCur = ui._getStealthRuleForPos(pos);
+            if (volTag) {
+                volTag.textContent = (sRuleCur && sRuleCur.arm_dist)
+                    ? `buf ±${sRuleCur.arm_dist} (${sRuleCur.vol_source || 'hybrid'})`
+                    : '';
+            }
+            const list = Array.isArray(logs) ? [...logs].reverse() : [];
+            if (wrap && !sRuleCur && list.length === 0) {
+                wrap.style.display = 'none';
+                return;
+            }
+            if (wrap) wrap.style.display = 'block';
+            if (!logsBox) return;
+            if (list.length === 0) {
+                logsBox.innerHTML = `<span style="color:${theme.textMuted};">No arm/disarm transitions recorded yet for #${pos.ticket}.</span>`;
+                return;
+            }
+            logsBox.innerHTML = list.slice(0, 30).map(ev => {
+                const tsMs = Number(ev.ts || 0) * 1000;
+                const tStr = tsMs > 0 ? new Date(tsMs).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--:--';
+                const eName = String(ev.event || '');
+                const col = eName.includes('armed') ? '#089981' : (eName.includes('rehidden') ? '#8b5cf6' : (eName.includes('fail') || eName.includes('gap') ? '#f23645' : theme.textMuted));
+                return `<div style="display:flex;gap:6px;align-items:flex-start;line-height:1.3;border-bottom:1px solid ${theme.border};padding-bottom:2px;">
+                    <span style="color:${theme.textMuted};font-variant-numeric:tabular-nums;flex-shrink:0;">${ui._escHtml(tStr)}</span>
+                    <span style="color:${col};font-weight:700;flex-shrink:0;">[${ui._escHtml(ev.leg || 'RULE')}]</span>
+                    <span style="color:${theme.text};word-break:break-word;">${ui._escHtml(ev.message || eName)}</span>
+                </div>`;
+            }).join('');
+        };
+        renderModalStealthLogs(window.MT5API && typeof window.MT5API.getStealthLogs === 'function' ? window.MT5API.getStealthLogs(pos.ticket) : []);
+        if (window.MT5API && typeof window.MT5API.fetchStealthLogs === 'function') {
+            window.MT5API.fetchStealthLogs({ ticket: pos.ticket, accountId: pos.account_id, limit: 80 })
+                .then(res => { if (modal.style.display !== 'none') renderModalStealthLogs(res && res.logs); })
+                .catch(() => {});
+        }
+        modal.querySelector('#tv-prot-save').onclick = async () => {
+            const saveBtn = modal.querySelector('#tv-prot-save');
+            const newTp = parseFloat(modal.querySelector('#tv-prot-tp-in').value) || 0;
+            const newSl = parseFloat(modal.querySelector('#tv-prot-sl-in').value) || 0;
+            const hideTpCheck = modal.querySelector('#tv-prot-hide-tp');
+            const hideSlCheck = modal.querySelector('#tv-prot-hide-sl');
+            const wantHideTp = newTp > 0 && Boolean(hideTpCheck && hideTpCheck.checked);
+            const wantHideSl = newSl > 0 && Boolean(hideSlCheck && hideSlCheck.checked);
+            const dynOn = Boolean(dynCheck && dynCheck.checked);
+            const dynTrig = parseFloat((modal.querySelector('#tv-prot-dyn-trigger') || {}).value) || 0;
+            const dynTf = (modal.querySelector('#tv-prot-dyn-tf') || {}).value || selectedTf;
+            const dynCustomExit = parseFloat((modal.querySelector('#tv-prot-dyn-exit-in') || {}).value) || 0;
+
+            if (dynErrEl) { dynErrEl.style.display = 'none'; dynErrEl.textContent = ''; }
+            if (dynOn) {
+                if (!(dynTrig > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Enter a valid Dynamic SL trigger price.'; }
+                    return;
+                }
+                if (exitMode === 'specific_price' && !(newSl > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Safety Hard MT5 SL is required when exiting at a specific price.'; }
+                    return;
+                }
+                if (exitMode === 'specific_price' && exitPreset === 'custom' && !(dynCustomExit > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Enter a valid custom exit price.'; }
+                    return;
+                }
+            }
+
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Updating...';
+            }
+            let didSave = false;
+            try {
+                if (window.TradingEngine) {
+                    const prevEffTp = ui._getEffectiveTargetPrice(pos, 'tp');
+                    const prevEffSl = ui._getEffectiveTargetPrice(pos, 'sl');
+                    const sRule = ui._getStealthRuleForPos(pos);
+                    const tpChanged = Math.abs(newTp - prevEffTp) > 1e-9 || (wantHideTp !== Boolean(sRule && sRule.hide_tp));
+                    const slChanged = Math.abs(newSl - prevEffSl) > 1e-9 || (wantHideSl !== Boolean(sRule && sRule.hide_sl));
+                    if (tpChanged || slChanged || (!dynOn && !curRule)) {
+                        const res = await window.TradingEngine.modifyPosition({
+                            ticket: pos.ticket,
+                            tp: newTp,
+                            sl: newSl,
+                            hideTp: wantHideTp,
+                            hideSl: wantHideSl,
+                            accountId: pos.account_id
+                        });
+                        if (!res || res.success === false) {
+                            throw new Error((res && res.error) ? res.error : 'Broker rejected SL/TP update');
+                        }
+                        const via = res.transport === 'websocket' ? `WS · ${res.latencyMs || 0}ms` : 'HTTP';
+                        ui.logActivity('Position Modified', `Ticket #${pos.ticket} TP: ${newTp || 'None'}${wantHideTp ? ' (🥷)' : ''}, SL: ${newSl || 'None'}${wantHideSl ? ' (🥷)' : ''} (${via})`);
+                        if (!dynOn && slChanged) {
+                            if (newSl > 0) ui._setCustomHardSlLocked(pos.ticket, true);
+                            else ui._setCustomHardSlLocked(pos.ticket, false);
+                        }
+                    }
+
+                    if (dynOn) {
+                        const dynRes = await window.TradingEngine.setDynamicSlRule({
+                            accountId: pos.account_id,
+                            ticket: pos.ticket,
+                            symbol: pos.symbol,
+                            triggerPrice: ui._roundTargetPrice(dynTrig, pos.symbol),
+                            timeframe: dynTf,
+                            fallbackTimeframe: ui._getActiveChartResolution(),
+                            exitMode,
+                            exitPreset: exitMode === 'specific_price' ? exitPreset : 'market',
+                            exitPrice: (exitMode === 'specific_price' && exitPreset === 'custom')
+                                ? ui._roundTargetPrice(dynCustomExit, pos.symbol)
+                                : 0,
+                            hardSl: newSl > 0 ? ui._roundTargetPrice(newSl, pos.symbol) : 0,
+                            digits: decimals,
+                            wickTrail: wickCheck ? Boolean(wickCheck.checked) : true,
+                            hardSlLocked: Boolean(slUserEdited && newSl > 0),
+                            hideSl: wantHideSl,
+                            hideTp: wantHideTp
+                        });
+                        if (!dynRes || !dynRes.success) {
+                            throw new Error((dynRes && (dynRes.error || dynRes.detail)) ? (dynRes.error || dynRes.detail) : 'Dynamic SL save failed');
+                        }
+                        if (slUserEdited && newSl > 0) ui._setCustomHardSlLocked(pos.ticket, true);
+                        else if (!(newSl > 0)) ui._setCustomHardSlLocked(pos.ticket, false);
+                        ui.logActivity('Dynamic SL', `Ticket #${pos.ticket} Armed ${ui._formatDynTfLabel(dynTf)} @ ${dynTrig}`);
+                    } else if (curRule) {
+                        const delRes = await window.TradingEngine.deleteDynamicSlRule(pos.ticket, pos.account_id, pos.symbol);
+                        if (delRes && !delRes.success) {
+                            throw new Error(delRes.error || delRes.detail || 'Dynamic SL remove failed');
+                        }
+                        ui.logActivity('Dynamic SL', `Ticket #${pos.ticket} Removed`);
+                    }
+
+                    ui.syncNativeChartLines();
+                    if (newTp > 0) {
+                        const didTpPrompt = maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'tp', targetPrice: newTp, symbol: pos.symbol });
+                        if (!didTpPrompt && newSl > 0) maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'sl', targetPrice: newSl, symbol: pos.symbol });
+                    } else if (newSl > 0) {
+                        maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'sl', targetPrice: newSl, symbol: pos.symbol });
+                    }
+                    if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                        window.FyersAPI.showToast(`✓ Protection updated`, 'success');
+                    }
+                }
+                didSave = true;
+                close();
+            } catch (err) {
+                if (dynErrEl) {
+                    dynErrEl.style.display = 'block';
+                    dynErrEl.textContent = err.message || String(err);
+                }
+                if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                    window.FyersAPI.showToast(`SL/TP update failed: ${err.message || err}`, 'error');
+                }
+            } finally {
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = didSave ? 'Save Protection' : 'Retry Save';
+                }
+            }
+        };
+    }
+
+    const liveMergedTargets = {
+        _load(key) {
+            try { const r = localStorage.getItem(`tv_merged_targets_${key}`); return r ? (JSON.parse(r) || {}) : {}; } catch (_) { return {}; }
+        },
+        _save(key, map) {
+            try { localStorage.setItem(`tv_merged_targets_${key}`, JSON.stringify(map || {})); } catch (_) {}
+        },
+        _cleanSym(sym = '') {
+            return String(sym || '').trim().toUpperCase().replace(/^(?:NSE|BSE|MCX|NFO|BFO|CDS):/, '');
+        },
+        getMergedTargets(key, symbol) {
+            const cSym = symbol ? this._cleanSym(symbol) : null;
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const posByTicket = new Map(((ui && ui.positions) || []).map(p => [String(p.ticket), p]));
+            const out = [];
+            for (const mt of Object.values(this._load(key))) {
+                if (!mt || (cSym && this._cleanSym(mt.symbol) !== cSym)) continue;
+                const validTickets = (mt.tickets || []).filter(t => posByTicket.size === 0 || posByTicket.has(String(t)));
+                if (validTickets.length === 0) continue;
+                const lots = posByTicket.size > 0
+                    ? Math.round(validTickets.reduce((s, t) => s + Number(posByTicket.get(String(t))?.lots || 0), 0) * 1e6) / 1e6
+                    : Number(mt.lots || 0);
+                out.push({ ...mt, tickets: validTickets, lots });
+            }
+            return out;
+        },
+        async setMergedTarget(engine, key, params = {}) {
+            const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(params.price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid price required' };
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const adapter = engine.getActiveAdapter(params.symbol);
+            const tSet = new Set((params.tickets || []).map(String));
+            const matchingPos = ((ui && ui.positions) || []).filter(p => tSet.has(String(p.ticket)));
+            for (const p of matchingPos) {
+                if (adapter && typeof adapter.modifyPosition === 'function') {
+                    await adapter.modifyPosition({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                }
+            }
+            const map = this._load(key);
+            const id = params.id ? String(params.id) : `MT_${cleanRole.toUpperCase()}_${Date.now()}`;
+            map[id] = {
+                id, symbol: this._cleanSym(params.symbol || ui?.currentSymbol || ''), role: cleanRole,
+                side: String(matchingPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px, tickets: (params.tickets || []).map(Number),
+                lots: matchingPos.reduce((s, p) => s + Number(p.lots || 0), 0),
+                avgSuggestedPrice: Number(params.avgSuggestedPrice || px),
+                hideTarget: Boolean(params.hideTarget), updated_at: Date.now()
+            };
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: map[id] };
+        },
+        modifyMergedTarget(key, { id, price } = {}) {
+            const map = this._load(key);
+            if (!map[String(id)]) return { success: false, error: 'Merged target not found' };
+            if (Number(price) > 0) map[String(id)].price = Number(price);
+            map[String(id)].updated_at = Date.now();
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: map[String(id)] };
+        },
+        deleteMergedTarget(key, { id } = {}) {
+            const map = this._load(key);
+            delete map[String(id)];
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
+            return { success: true };
+        },
+        async closeMergedTarget(engine, key, { id, symbol = null, accountId = null } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            const adapter = engine.getActiveAdapter(mt.symbol || symbol);
+            const tickets = mt.tickets || [];
+            delete map[String(id)];
+            this._save(key, map);
+            if (adapter && typeof adapter.closePosition === 'function') {
+                await Promise.all(tickets.map(t => adapter.closePosition({ ticket: t, accountId }).catch(() => null)));
+            }
+            return { success: true, closedCount: tickets.length };
+        }
+    };
+
+    window.TVDraftOrderModes.openProtectionModalImpl = openProtectionModalImpl;
+    window.TVDraftOrderModes.liveMergedTargets = liveMergedTargets;
     window.TVDraftOrderModes.isBrokerHiddenFallbackEligible = isBrokerHiddenFallbackEligible;
     window.TVDraftOrderModes.buildHiddenFallbackActionHtml = buildHiddenFallbackActionHtml;
     window.TVDraftOrderModes.formatBrokerRejectAskText = formatBrokerRejectAskText;
@@ -4273,6 +5330,13 @@
     window.TVDraftOrderModes.bindNetSplitControls = bindNetSplitControls;
     window.TVDraftOrderModes.confirmNetSplitOrder = confirmNetSplitOrder;
     window.TVDraftOrderModes.formatNetSplitOrderText = formatNetSplitOrderText;
+    window.TVDraftOrderModes.syncHybridDomDirectionLocks = syncHybridDomDirectionLocks;
+    window.TVDraftOrderModes.findHybridProximityMergeCandidates = findHybridProximityMergeCandidates;
+    window.TVDraftOrderModes.openHybridMergePrompt = openHybridMergePrompt;
+    window.TVDraftOrderModes.maybePromptHybridProximityMerge = maybePromptHybridProximityMerge;
+    window.TVDraftOrderModes.syncMergedTargetChartLines = syncMergedTargetChartLines;
+    window.TVDraftOrderModes.openMergedTargetEditor = openMergedTargetEditor;
+    window.TVDraftOrderModes.executeMergedTargetConfirmAction = executeMergedTargetConfirmAction;
 
     installCleanChartMode();
     installGlobalFullTooltips();

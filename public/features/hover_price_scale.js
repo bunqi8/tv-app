@@ -2880,6 +2880,16 @@
             </div>`
             : '';
 
+        const isHybridNow = Boolean(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(ui?.currentSymbol));
+        const mergeTpMembers = isHybridNow ? filteredMembers.filter(m => m && _getMemberRole(bundle, m) === 'tp' && m.data && m.data.pos) : [];
+        const mergeSlMembers = isHybridNow ? filteredMembers.filter(m => m && _getMemberRole(bundle, m) === 'sl' && m.data && m.data.pos) : [];
+        const mergeRole = mergeTpMembers.length >= 2 ? 'tp' : (mergeSlMembers.length >= 2 ? 'sl' : null);
+        const mergeMembers = mergeRole === 'tp' ? mergeTpMembers : (mergeRole === 'sl' ? mergeSlMembers : []);
+        const showMergeBtn = Boolean(isHybridNow && mergeRole && mergeMembers.length >= 2);
+        const mergeBtnHtml = showMergeBtn
+            ? `<button id="tv-cp-merge" type="button" title="Merge clustered ${mergeRole.toUpperCase()} targets into one fee-saving exit order" style="height:18px;padding:0 5px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;">Merge ${mergeRole.toUpperCase()}</button>`
+            : '';
+
         const prevLeft = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.left)) ? ui._clusterPickerLockPos.left : -9999;
         const prevTop = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.top)) ? ui._clusterPickerLockPos.top : -9999;
         picker.style.cssText = `
@@ -2907,6 +2917,7 @@
             <div id="tv-cp-hdr" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:1px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10.5px;flex-wrap:wrap;">
                 ${leftHeaderHtml}
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;">
+                    ${mergeBtnHtml}
                     <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${bundle.isUniversal ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
                     <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
                         <button id="tv-cp-closeall" type="button" ${actionBundle.count === 0 ? 'disabled' : ''} style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${actionBundle.count === 0 ? 0.45 : 1};">${(window.TVOrderUI && window.TVOrderUI.ICONS.trash) || ''}<span>${closeMainLabel}</span></button>
@@ -2986,6 +2997,21 @@
                         showInlineFooterConfirm(subB, dir);
                     };
                 });
+            }
+            const bMerge = picker.querySelector('#tv-cp-merge');
+            if (bMerge && showMergeBtn) {
+                bMerge.onclick = () => {
+                    const candidates = mergeMembers.map(m => ({
+                        pos: m.data.pos,
+                        ticket: m.data.pos.ticket,
+                        lots: Number(m.data.pos.lots || 0),
+                        targetPrice: Number(mergeRole === 'tp' ? (m.data.pos.tp || m.price || 0) : (m.data.pos.sl || m.price || 0))
+                    })).filter(c => c.targetPrice > 0);
+                    hideDesktopClusterPicker(ui);
+                    if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridMergePrompt === 'function') {
+                        window.TVDraftOrderModes.openHybridMergePrompt(ui, { role: mergeRole, candidates, symbol: ui.currentSymbol });
+                    }
+                };
             }
             const bFan = picker.querySelector('#tv-cp-fanout');
             if (bFan) {
@@ -4250,8 +4276,9 @@
     function isCardHoveredForReverse(r) {
         if (!isCardHoveredForClose(r)) return false;
         const mgr = (r && r._tvGroupMgr) || window.TradeUI;
+        if (window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(mgr?.currentSymbol)) return false;
         const la = r && r._tvLineAdapter;
-        if (!la || la._tvCardRole !== 'main') return false;
+        if (!la || la._tvCardRole !== 'main' || la._tvMergedTargetId) return false;
         const t = la._tvGroupTicket != null ? String(la._tvGroupTicket) : '';
         if (!t || t === '__DRAFT__' || la._tvMixedBuySell) return false;
         if (mgr && mgr._pendingTargetConfirm) return false;
@@ -6872,7 +6899,7 @@
                 ${chipsRowHtml}
                 <div style="display:flex;align-items:center;gap:8px;padding:8px 10px 10px;border-top:1px solid ${hairCol};">
                     <button id="tv-mob-hud-edit" type="button" style="flex:1.2 1 0;min-height:44px;border:none;border-radius:10px;background:${accent};color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;touch-action:manipulation;">${_hudEditIco}<span>${editTitle}</span></button>
-                    <button id="tv-mob-hud-reverse" type="button" style="flex:0.9 1 0;min-height:44px;border:1px solid ${accent}44;border-radius:10px;background:${accent}14;color:${accent};font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${_hudRevIco}<span>Reverse</span></button>
+                    ${(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(ui?.currentSymbol)) ? '' : `<button id="tv-mob-hud-reverse" type="button" style="flex:0.9 1 0;min-height:44px;border:1px solid ${accent}44;border-radius:10px;background:${accent}14;color:${accent};font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${_hudRevIco}<span>Reverse</span></button>`}
                     <button id="tv-mob-hud-close" type="button" style="flex:0.95 1 0;min-height:44px;border:1px solid rgba(242,54,69,0.35);border-radius:10px;background:rgba(242,54,69,0.12);color:#f23645;font-size:12.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;touch-action:manipulation;">${_hudTrashIco}<span>${closeTitle}</span></button>
                 </div>
             `;
@@ -8999,7 +9026,12 @@
         const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
         const editTicket = (ui._pendingTargetConfirm && !ui._pendingTargetConfirm.clusterBundle && ui._pendingTargetConfirm.ticket != null) ? ui._pendingTargetConfirm.ticket : null;
         const isolateTarget = editTicket ?? hoverTicket ?? dragActiveTicket ?? null;
-        const isolateExists = isolateTarget != null && entries.some(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget));
+        const isolateEntry = isolateTarget != null ? entries.find(([t, d]) => d && !d.destroyed && String(t) === String(isolateTarget)) : null;
+        const isolateData = isolateEntry ? isolateEntry[1] : null;
+        const isolateExists = Boolean(isolateEntry);
+        const isolateMergedChildSet = (isolateData && isolateData.isMergedTargetEntry && Array.isArray(isolateData.mergedTarget?.tickets))
+            ? new Set(isolateData.mergedTarget.tickets.map(String))
+            : null;
         if (isolateExists) {
             if (ui._hoverFromDock) {
                 ui._activeClusterSelection = null;
@@ -9037,7 +9069,13 @@
 
             const isHovered = hoverTicket != null && String(ticket) === String(hoverTicket);
             const isDragActive = dragActiveTicket != null && String(ticket) === String(dragActiveTicket);
-            const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget));
+            const isLinkedMergedParent = Boolean(
+                isolateExists && (
+                    (isolateMergedChildSet && isolateMergedChildSet.has(String(ticket))) ||
+                    (data.isMergedTargetEntry && Array.isArray(data.mergedTarget?.tickets) && data.mergedTarget.tickets.some(mt => String(mt) === String(isolateTarget)))
+                )
+            );
+            const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget) && !isLinkedMergedParent);
             const entryAd = data.posLine || data.line;
             const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
             const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
@@ -9471,6 +9509,10 @@
 
     function openReverseFlow(ui, ticket) {
         if (!ui || ticket == null || typeof ui._getAllChartGroupEntries !== 'function') return false;
+        if (window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(ui?.currentSymbol)) {
+            try { ui.showToast?.('Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.', 'info'); } catch (_) {}
+            return false;
+        }
         const found = ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(ticket));
         if (!found) return false;
         const data = found[1];
