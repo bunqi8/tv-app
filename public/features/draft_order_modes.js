@@ -4217,7 +4217,82 @@
     }
 
     function confirmNetSplitOrder(ui, pending, curPos, isTpEdit, nextPrice) {
-        if (!ui || !pending || !pending.netSplitMode || !(nextPrice > 0) || !curPos) return null;
+        if (!ui || !pending || !(nextPrice > 0) || !curPos) return null;
+        if (pending.hybridPoolCreate) {
+            if (!window.TradingEngine || typeof window.TradingEngine.createPoolExit !== 'function') return null;
+            const role = isTpEdit ? 'tp' : 'sl';
+            const sym = curPos.symbol || ui.currentSymbol;
+            const sum = typeof window.TradingEngine.getExitPoolSummary === 'function'
+                ? window.TradingEngine.getExitPoolSummary(sym, curPos.account_id)
+                : null;
+            const roleSum = sum && sum[role] ? sum[role] : null;
+            const freeLots = roleSum ? Number(roleSum.remainingFreeLots || 0) : Number(curPos.lots || 0);
+            if (!(freeLots > 1e-6)) {
+                ui._dismissTargetConfirmBar?.({ revert: true });
+                const firstEntry = roleSum && Array.isArray(roleSum.entries) && roleSum.entries[0] ? roleSum.entries[0] : null;
+                if (firstEntry) {
+                    window.FyersAPI?.showToast?.(`All ${role.toUpperCase()} qty allocated (${sum.totalOpenLots}). Split or adjust an existing exit.`, 'info');
+                    openHybridManageMergedTarget(ui, firstEntry, null, { openSplit: true, seedSplitPrice: nextPrice });
+                } else {
+                    window.FyersAPI?.showToast?.(`All ${role.toUpperCase()} qty already allocated.`, 'warning');
+                }
+                return Promise.resolve(false);
+            }
+            const reqRaw = pending.hybridPoolLots != null ? Number(pending.hybridPoolLots) : freeLots;
+            const reqSnapped = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(reqRaw, sym) : reqRaw;
+            const allocLots = Math.min(freeLots, Math.max(1e-6, Number(reqSnapped || freeLots)));
+            const dynRule = (!isTpEdit && pending.slMode === 'dyn')
+                ? {
+                    trigger_price: nextPrice,
+                    timeframe: pending.dynTf || ui._getDefaultDynamicSlTimeframe?.(curPos)?.timeframe || '15',
+                    fallback_timeframe: ui._getActiveChartResolution?.() || '15',
+                    exit_mode: pending.dynExitMode || 'market',
+                    exit_preset: pending.dynExitMode === 'specific_price' ? (pending.dynExitPreset || 'last_candle_close') : 'market',
+                    exit_price: (pending.dynExitMode === 'specific_price' && pending.dynExitPreset === 'custom') ? Number(pending.dynExitPrice || 0) : 0,
+                    hard_sl: Number(pending.dynHardSl || 0),
+                    wick_trail: pending.dynWickTrail !== false,
+                    hide_sl: Boolean(pending.dynStealth || pending.hideTarget)
+                }
+                : null;
+            pending.status = 'sending';
+            pending.statusText = `Adding Pool ${role.toUpperCase()} (${allocLots})…`;
+            ui._renderTargetConfirmBar();
+            return Promise.resolve(window.TradingEngine.createPoolExit({
+                symbol: sym,
+                accountId: curPos.account_id,
+                role,
+                price: nextPrice,
+                lots: allocLots,
+                pinnedTickets: Array.isArray(pending.pinnedTickets) ? pending.pinnedTickets : [],
+                dynSl: dynRule,
+                hideTarget: Boolean(pending.hideTarget)
+            })).then((res) => {
+                if (res && res.success === false) {
+                    if (res.code === 'POOL_QTY_EXCEEDED') {
+                        ui._dismissTargetConfirmBar?.({ revert: true });
+                        const existing = roleSum && Array.isArray(roleSum.entries) && roleSum.entries[0] ? roleSum.entries[0] : null;
+                        if (existing) openHybridManageMergedTarget(ui, existing, null, { openSplit: true, seedSplitPrice: nextPrice });
+                        window.FyersAPI?.showToast?.(res.error || 'Exit quantity exceeded.', 'info');
+                        return false;
+                    }
+                    throw new Error(res.error || 'Pool exit creation failed');
+                }
+                ui.logActivity?.(`Pool ${role.toUpperCase()} Added`, `${allocLots} @ ${nextPrice.toFixed(pending.decimals || 2)}`);
+                ui._dismissTargetConfirmBar?.({ revert: true });
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                if (res && res.mergedTarget && res.mergedTarget.id) {
+                    maybePromptHybridProximityMerge(ui, { poolId: res.mergedTarget.id, role, targetPrice: nextPrice, symbol: sym });
+                }
+                return true;
+            }).catch((err) => {
+                pending.status = 'error';
+                pending.statusText = String((err && err.message) || err);
+                ui._renderTargetConfirmBar?.();
+                return false;
+            });
+        }
+        if (!pending.netSplitMode) return null;
         if (!window.TradingEngine || typeof window.TradingEngine.placeOrder !== 'function') return null;
         const maxLots = Number(curPos.lots || 0);
         const splitLotsRaw = Math.min(maxLots, Number(pending.netSplitLots || 0));
@@ -4360,7 +4435,7 @@
         applyLockStateToDoc(document);
     }
 
-    function findHybridProximityMergeCandidates(ui, { ticket, role, targetPrice, symbol } = {}) {
+    function findHybridProximityMergeCandidates(ui, { ticket = null, poolId = null, role, targetPrice, symbol } = {}) {
         if (!ui || !window.TradingEngine || !window.TradingEngine.isHybridMode || !window.TradingEngine.isHybridMode(symbol)) return null;
         const cleanRole = String(role || '').toLowerCase();
         if (cleanRole !== 'tp' && cleanRole !== 'sl') return null;
@@ -4369,7 +4444,7 @@
         const cleanSymName = (s) => String(s || '').split(':').pop().toUpperCase().trim();
         const cSym = cleanSymName(symbol || ui.currentSymbol);
         const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter(p => p && cleanSymName(p.symbol) === cSym && Number(p.lots || 0) > 1e-6);
-        if (symPos.length < 2) return null;
+        if (symPos.length === 0) return null;
 
         const priceToY = _getPriceToCoordFn(ui);
         const refY = priceToY ? priceToY(refPx) : null;
@@ -4384,36 +4459,92 @@
             return false;
         };
 
-        const refPos = symPos.find(p => String(p.ticket) === String(ticket));
-        const refSide = refPos ? String(refPos.type || 'BUY').toUpperCase() : String(symPos[0].type || 'BUY').toUpperCase();
+        const refSide = (() => {
+            const rp = ticket != null ? symPos.find(p => String(p.ticket) === String(ticket)) : null;
+            return rp ? String(rp.type || 'BUY').toUpperCase() : String(symPos[0].type || 'BUY').toUpperCase();
+        })();
         const existingMts = typeof window.TradingEngine.getMergedTargets === 'function'
             ? (window.TradingEngine.getMergedTargets(cSym) || []).filter(m => m && m.role === cleanRole)
             : [];
         const mtByTicket = new Map();
         for (const mt of existingMts) {
+            if (mt.isPoolExit) continue;
             for (const t of (mt.tickets || [])) mtByTicket.set(String(t), mt);
         }
 
+        const matchedPoolIds = new Set();
         const matchedTickets = new Set();
         const candidates = [];
         let matchedExistingMtId = null;
+        let hasPoolCandidates = Boolean(poolId);
 
-        if (refPos) {
-            matchedTickets.add(String(refPos.ticket));
+        const trigMt = poolId ? existingMts.find(m => String(m.id) === String(poolId)) : null;
+        if (trigMt) {
+            hasPoolCandidates = true;
+            matchedPoolIds.add(String(trigMt.id));
             candidates.push({
-                pos: refPos,
-                ticket: refPos.ticket,
-                lots: Number(refPos.lots || 0),
-                openPrice: Number(refPos.open_price || 0),
+                isPool: Boolean(trigMt.isPoolExit),
+                poolId: trigMt.id,
+                ticket: trigMt.id,
+                label: trigMt.isPoolExit ? `POOL · ${trigMt.lots}` : `MT ×${(trigMt.tickets || []).length}`,
+                lots: Number(trigMt.lots || 0),
+                openPrice: 0,
                 targetPrice: refPx,
+                dynSl: cleanRole === 'sl' ? (trigMt.dynSl || null) : null,
                 isTriggerTicket: true
+            });
+        } else if (ticket != null) {
+            const refPos = symPos.find(p => String(p.ticket) === String(ticket));
+            if (refPos) {
+                const refDyn = cleanRole === 'sl' && typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(refPos) : null;
+                matchedTickets.add(String(refPos.ticket));
+                candidates.push({
+                    pos: refPos,
+                    isPool: false,
+                    ticket: refPos.ticket,
+                    label: `#${refPos.ticket}`,
+                    lots: Number(refPos.lots || 0),
+                    openPrice: Number(refPos.open_price || 0),
+                    targetPrice: refPx,
+                    dynSl: refDyn || null,
+                    isTriggerTicket: true
+                });
+            }
+        }
+
+        for (const mt of existingMts) {
+            if (matchedPoolIds.has(String(mt.id))) continue;
+            if (!mt.isPoolExit && ticket != null && (mt.tickets || []).some(t => String(t) === String(ticket))) continue;
+            const mtPx = Number(mt.price || 0);
+            if (!(mtPx > 0) || !isNear(mtPx)) continue;
+            hasPoolCandidates = hasPoolCandidates || Boolean(mt.isPoolExit);
+            if (!mt.isPoolExit && !matchedExistingMtId) matchedExistingMtId = mt.id;
+            matchedPoolIds.add(String(mt.id));
+            if (!mt.isPoolExit) {
+                for (const p of symPos) {
+                    if (!(mt.tickets || []).some(t => String(t) === String(p.ticket))) continue;
+                    matchedTickets.add(String(p.ticket));
+                }
+            }
+            candidates.push({
+                isPool: true,
+                poolId: mt.id,
+                ticket: mt.id,
+                label: mt.isPoolExit ? `POOL · ${mt.lots}` : `MT ×${(mt.tickets || []).length}`,
+                lots: Number(mt.lots || 0),
+                openPrice: 0,
+                targetPrice: mtPx,
+                dynSl: cleanRole === 'sl' ? (mt.dynSl || null) : null,
+                isTriggerTicket: false
             });
         }
 
         for (const p of symPos) {
-            if (String(p.ticket) === String(ticket)) continue;
+            if (ticket != null && String(p.ticket) === String(ticket)) continue;
             if (String(p.type || '').toUpperCase() !== refSide) continue;
+            if (matchedTickets.has(String(p.ticket))) continue;
             const existingMt = mtByTicket.get(String(p.ticket));
+            if (existingMt && matchedPoolIds.has(String(existingMt.id))) continue;
             const pTarget = existingMt
                 ? Number(existingMt.price || 0)
                 : (typeof ui._getEffectiveTargetPrice === 'function'
@@ -4421,17 +4552,19 @@
                     : Number(cleanRole === 'tp' ? (p.tp || 0) : (p.sl || 0)));
             if (!(pTarget > 0) || !isNear(pTarget)) continue;
             if (existingMt && !matchedExistingMtId) matchedExistingMtId = existingMt.id;
-            if (!matchedTickets.has(String(p.ticket))) {
-                matchedTickets.add(String(p.ticket));
-                candidates.push({
-                    pos: p,
-                    ticket: p.ticket,
-                    lots: Number(p.lots || 0),
-                    openPrice: Number(p.open_price || 0),
-                    targetPrice: pTarget,
-                    isTriggerTicket: false
-                });
-            }
+            const pDyn = cleanRole === 'sl' ? (existingMt?.dynSl || (typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(p) : null)) : null;
+            matchedTickets.add(String(p.ticket));
+            candidates.push({
+                pos: p,
+                isPool: false,
+                ticket: p.ticket,
+                label: `#${p.ticket}`,
+                lots: Number(p.lots || 0),
+                openPrice: Number(p.open_price || 0),
+                targetPrice: pTarget,
+                dynSl: pDyn || null,
+                isTriggerTicket: false
+            });
         }
 
         if (candidates.length < 2) return null;
@@ -4440,11 +4573,12 @@
             side: refSide,
             symbol: cSym,
             candidates,
-            existingMtId: matchedExistingMtId
+            existingMtId: hasPoolCandidates ? null : matchedExistingMtId,
+            hasPoolCandidates
         });
     }
 
-    function _buildHybridMergePayload(ui, { role, side, symbol, candidates, existingMtId = null }) {
+    function _buildHybridMergePayload(ui, { role, side, symbol, candidates, existingMtId = null, hasPoolCandidates = false }) {
         const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(symbol) : 2;
         const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
             ? ui._roundTargetPrice(px, symbol)
@@ -4453,6 +4587,8 @@
         let sumWeighted = 0;
         const uniquePrices = [];
         const seenPx = new Set();
+        const dynRules = [];
+        const dynSigs = new Set();
         for (const c of candidates) {
             const w = Math.max(1e-6, Number(c.lots || 0));
             const px = Number(c.targetPrice || 0);
@@ -4462,7 +4598,14 @@
             const pxKey = roundPx(px).toFixed(dec);
             if (!seenPx.has(pxKey)) {
                 seenPx.add(pxKey);
-                uniquePrices.push({ ticket: c.ticket, price: roundPx(px) });
+                uniquePrices.push({ ticket: c.label || `#${c.ticket}`, price: roundPx(px) });
+            }
+            if (role === 'sl' && c.dynSl && Number(c.dynSl.trigger_price || 0) > 0) {
+                const dSig = `${Number(c.dynSl.trigger_price || 0)}:${String(c.dynSl.timeframe || '')}:${String(c.dynSl.exit_mode || '')}`;
+                if (!dynSigs.has(dSig)) {
+                    dynSigs.add(dSig);
+                    dynRules.push(c.dynSl);
+                }
             }
         }
         const weightedAvgPrice = sumLots > 0 ? roundPx(sumWeighted / sumLots) : roundPx(candidates[0]?.targetPrice || 0);
@@ -4483,6 +4626,9 @@
             decimals: dec,
             candidates,
             existingMtId,
+            hasPoolCandidates,
+            dynRules,
+            hasDynSl: dynRules.length > 0,
             weightedAvgPrice,
             uniquePrices,
             feeLabel
@@ -4625,14 +4771,14 @@
         pop.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
     }
 
-    function openHybridManageMergedTarget(ui, rawMt, anchorRect = null) {
+    function openHybridManageMergedTarget(ui, rawMt, anchorRect = null, opts = {}) {
         if (!ui || !rawMt) return;
         const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
         const latestMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
             ? (window.TradingEngine.getMergedTargets(cSym) || [])
             : [];
         const mt = latestMts.find(m => m && String(m.id) === String(rawMt.id)) || rawMt;
-        if (!mt || !Array.isArray(mt.tickets) || mt.tickets.length === 0) {
+        if (!mt || !(Number(mt.lots || 0) > 1e-6 || (Array.isArray(mt.tickets) && mt.tickets.length > 0))) {
             hideHybridMergePopover(ui);
             return;
         }
@@ -4649,20 +4795,26 @@
         const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
             ? ui._roundTargetPrice(px, mt.symbol)
             : Number(Number(px || 0).toFixed(dec));
+        const snapLots = (v) => (typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(v, mt.symbol) : Math.max(0.01, Math.round(Number(v || 0) * 1e6) / 1e6));
+        const poolSummary = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+            ? window.TradingEngine.getExitPoolSummary(cSym)
+            : null;
+        const freeLots = poolSummary && poolSummary[role] ? Math.max(0, Number(poolSummary[role].remainingFreeLots || 0)) : 0;
+        const maxEditLots = Math.round((Number(mt.lots || 0) + freeLots) * 1e6) / 1e6;
         const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter(p => {
             if (!p || Number(p.lots || 0) <= 1e-6) return false;
             return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cSym;
-        });
+        }).sort((a, b) => Number(a.open_ts || 0) - Number(b.open_ts || 0) || Number(a.ticket || 0) - Number(b.ticket || 0));
+
+        const allocMap = new Map((Array.isArray(mt.allocations) ? mt.allocations : []).map(a => [String(a.ticket), Number(a.lots || 0)]));
+        const pinnedSet = new Set((Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets : []).map(String));
+        const isPoolMode = Boolean(mt.isPoolExit);
         const mergedSet = new Set((mt.tickets || []).map(String));
-        const mergedMembers = mt.tickets.map(t => {
-            const p = symPos.find(x => String(x.ticket) === String(t));
-            return { ticket: t, pos: p, lots: Number(p?.lots || 0), openPrice: Number(p?.open_price || 0) };
-        });
-        const attachable = symPos.filter(p => {
+        const otherRoleMts = latestMts.filter(m => m && m.role === role && String(m.id) !== String(mt.id));
+        const attachable = isPoolMode ? [] : symPos.filter(p => {
             if (mergedSet.has(String(p.ticket))) return false;
             if (mt.side && String(p.type || '').toUpperCase() !== String(mt.side).toUpperCase()) return false;
-            const hasOtherMt = latestMts.some(m => m && m.role === role && String(m.id) !== String(mt.id) && (m.tickets || []).some(t => String(t) === String(p.ticket)));
-            return !hasOtherMt;
+            return !otherRoleMts.some(m => !m.isPoolExit && (m.tickets || []).some(t => String(t) === String(p.ticket)));
         });
 
         let pop = document.getElementById('tv-hybrid-merge-popover');
@@ -4672,43 +4824,87 @@
             pop = document.createElement('div');
             pop.id = 'tv-hybrid-merge-popover';
             pop.setAttribute('role', 'region');
-            pop.setAttribute('aria-label', 'Manage merged target');
+            pop.setAttribute('aria-label', 'Manage pool exit');
             document.body.appendChild(pop);
         }
         pop._tvManageMode = true;
         ui._activeHybridMergeMtId = String(mt.id);
-        const structSig = `M:${mt.id}:${mt.price}:${mt.tickets.join(',')}:${attachable.map(p => `${p.ticket}:${p[role] || 0}`).join(',')}:${isDark ? 1 : 0}`;
+        const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${isDark ? 1 : 0}`;
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
         if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
             _positionHybridPopover(pop, effAnchor);
             return;
         }
         pop._tvStructSig = structSig;
-        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;width:max-content;min-width:262px;max-width:min(340px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:5px 6px;background:${wrapBg};border:1px solid ${roleCol};border-radius:5px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
+        const canSplitQty = Number(mt.lots || 0) > snapLots(0) + 1e-6;
+        const defSplitQty = snapLots(Number(mt.lots || 0) / 2);
+        const defSplitPx = roundPx(Number(opts.seedSplitPrice || mt.price || 0));
+        const dynInfo = (role === 'sl' && mt.dynSl && Number(mt.dynSl.trigger_price || 0) > 0) ? mt.dynSl : null;
+        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;width:max-content;min-width:278px;max-width:min(360px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:6px 7px;background:${wrapBg};border:1px solid ${roleCol};border-radius:5px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
         pop.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">MT ${roleTag} &#215;${mergedMembers.length}</span>
-                    <span style="color:${muted};font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${mt.lots} &middot; 1 exit</span>
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `POOL ${roleTag} · ${mt.lots}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
+                    <span style="color:${muted};font-weight:700;">${freeLots > 1e-6 ? `${freeLots} free` : 'Full'}</span>
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:4px;">
-                    <button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:18px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;">Split All</button>
+                    ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:18px;padding:0 5px;border:1px solid ${roleCol}55;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
+                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this exit to another price" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">Split</button>` : ''}
+                    ${(!isPoolMode && mergedSet.size >= 2) ? `<button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:18px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Unmerge</button>` : ''}
                     <button id="tv-hm-x" type="button" title="Close" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
                 </span>
             </div>
             <div style="display:flex;align-items:center;gap:4px;">
-                <input id="tv-hm-price" type="number" step="any" value="${Number(mt.price).toFixed(dec)}" style="flex:1;min-width:96px;height:22px;padding:0 6px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
-                <button id="tv-hm-setpx" type="button" style="height:22px;padding:0 8px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;">Set ${roleTag}</button>
+                <input id="tv-hm-price" type="number" step="any" value="${Number(mt.price).toFixed(dec)}" title="Exit Price" style="flex:1;min-width:86px;height:22px;padding:0 6px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
+                <input id="tv-hm-lots" type="number" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots})" style="width:58px;height:22px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
+                <button id="tv-hm-stealth" type="button" title="Toggle Stealth Hide" style="height:22px;padding:0 5px;border:1px solid ${mt.hideTarget ? '#0d9488' : hair};border-radius:4px;background:${mt.hideTarget ? 'rgba(13,148,136,0.16)' : cardBg};color:${mt.hideTarget ? '#0d9488' : muted};font-size:10.5px;cursor:pointer;">🥷</button>
+                <button id="tv-hm-setpx" type="button" style="height:22px;padding:0 8px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;">Save</button>
             </div>
-            <div style="display:flex;flex-direction:column;gap:2px;max-height:148px;overflow-y:auto;">
-                ${mergedMembers.map(m => `
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px solid ${hair};background:${cardBg};font-size:10.5px;">
+            <div id="tv-hm-split-box" style="display:${opts.openSplit && canSplitQty ? 'flex' : 'none'};align-items:center;gap:4px;padding:4px;border:1px dashed #7c3aed66;border-radius:4px;background:rgba(124,58,237,0.06);">
+                <span style="font-size:10px;font-weight:700;color:#7c3aed;">Split Qty</span>
+                <input id="tv-hm-split-qty" type="number" step="any" min="0" max="${Number(mt.lots)}" value="${defSplitQty}" style="width:52px;height:20px;padding:0 4px;border:1px solid ${hair};border-radius:3px;background:${cardBg};color:${text};font-size:10.5px;font-weight:700;" />
+                <span style="font-size:10px;color:${muted};">@</span>
+                <input id="tv-hm-split-px" type="number" step="any" value="${defSplitPx.toFixed(dec)}" style="flex:1;min-width:74px;height:20px;padding:0 4px;border:1px solid ${hair};border-radius:3px;background:${cardBg};color:${text};font-size:10.5px;font-weight:700;" />
+                <button id="tv-hm-split-go" type="button" style="height:20px;padding:0 7px;border:none;border-radius:3px;background:#7c3aed;color:#fff;font-size:10px;font-weight:800;cursor:pointer;">Split</button>
+            </div>
+            ${dynInfo ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 5px;border-radius:4px;border:1px solid rgba(139,92,246,0.35);background:rgba(139,92,246,0.08);font-size:10px;">
+                    <span style="color:#8b5cf6;font-weight:700;">⚡ DynSL ${ui._formatDynTfLabel?.(dynInfo.timeframe) || dynInfo.timeframe} @ ${Number(dynInfo.trigger_price).toFixed(dec)}</span>
+                    <button id="tv-hm-dyndrop" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.4);border-radius:3px;background:transparent;color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Discard DynSL</button>
+                </div>
+            ` : ''}
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:9.5px;color:${muted};padding-top:1px;">
+                <span>Order Match: <strong style="color:${pinnedSet.size ? '#7c3aed' : text};">${pinnedSet.size ? 'Pinned Override → FIFO' : 'FIFO (Oldest First)'}</strong></span>
+                ${pinnedSet.size ? `<button id="tv-hm-fifo-reset" type="button" style="border:none;background:transparent;color:#7c3aed;font-size:9.5px;font-weight:700;cursor:pointer;padding:0;">Reset FIFO</button>` : ''}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;max-height:140px;overflow-y:auto;">
+                ${symPos.map(p => {
+                    const tStr = String(p.ticket);
+                    const covered = allocMap.get(tStr) || 0;
+                    const isPinned = pinnedSet.has(tStr);
+                    return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px solid ${covered > 0 ? roleCol + '55' : hair};background:${cardBg};font-size:10.5px;">
+                            <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                                <span style="padding:0 4px;border-radius:3px;background:${mt.side === 'SELL' ? '#f23645' : '#2962ff'};color:#fff;font-size:9.5px;font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${p.lots}</span>
+                                <strong>#${p.ticket}</strong>
+                                <span style="color:${muted};font-variant-numeric:tabular-nums;">@ ${Number(p.open_price || 0).toFixed(dec)}</span>
+                                ${covered > 0 ? `<span style="color:${roleCol};font-weight:800;font-size:9.5px;">(${covered})</span>` : ''}
+                            </span>
+                            <span style="display:inline-flex;align-items:center;gap:3px;">
+                                <button type="button" class="tv-hm-pin" data-ticket="${p.ticket}" title="${isPinned ? 'Pinned Priority (click to return to FIFO)' : 'Pin this position first for this exit'}" style="height:18px;padding:0 6px;border:1px solid ${isPinned ? '#7c3aed' : hair};border-radius:3px;background:${isPinned ? 'rgba(124,58,237,0.16)' : 'transparent'};color:${isPinned ? '#7c3aed' : muted};font-size:9.5px;font-weight:800;cursor:pointer;">${isPinned ? 'Pinned' : 'Pin'}</button>
+                                ${(!isPoolMode && mergedSet.has(tStr)) ? `<button type="button" class="tv-hm-detach" data-ticket="${p.ticket}" style="height:18px;padding:0 5px;border:1px solid ${roleCol}66;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">Detach</button>` : ''}
+                            </span>
+                        </div>
+                    `;
+                }).join('')}
+                ${otherRoleMts.map(om => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px dashed #7c3aed55;background:transparent;font-size:10.5px;">
                         <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-                            <span style="padding:0 4px;border-radius:3px;background:${mt.side === 'SELL' ? '#f23645' : '#2962ff'};color:#fff;font-size:9.5px;font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${m.lots || '?'}</span>
-                            <strong>#${m.ticket}</strong>
-                            ${m.openPrice > 0 ? `<span style="color:${muted};font-variant-numeric:tabular-nums;">@ ${Number(m.openPrice).toFixed(dec)}</span>` : ''}
+                            <span style="padding:0 4px;border-radius:3px;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:9.5px;font-weight:800;">POOL ${om.lots}</span>
+                            <span style="color:${text};font-variant-numeric:tabular-nums;">@ ${Number(om.price).toFixed(dec)}</span>
+                            ${om.dynSl ? `<span style="color:#8b5cf6;font-size:9.5px;">⚡</span>` : ''}
                         </span>
-                        <button type="button" class="tv-hm-detach" data-ticket="${m.ticket}" title="Detach #${m.ticket} to its own ${roleTag} @ ${Number(mt.price).toFixed(dec)}" style="height:18px;padding:0 6px;border:1px solid ${roleCol}66;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">Detach</button>
+                        <button type="button" class="tv-hm-mergepool" data-poolid="${om.id}" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">+ Merge</button>
                     </div>
                 `).join('')}
                 ${attachable.map(p => {
@@ -4730,25 +4926,143 @@
         _installHybridPopoverGlobalGuards(ui, pop);
 
         const priceIn = pop.querySelector('#tv-hm-price');
+        const lotsIn = pop.querySelector('#tv-hm-lots');
+        const stealthBtn = pop.querySelector('#tv-hm-stealth');
+        const splitBox = pop.querySelector('#tv-hm-split-box');
+        let stealthState = Boolean(mt.hideTarget);
         pop.querySelector('#tv-hm-x').onclick = () => hideHybridMergePopover(ui);
-        pop.querySelector('#tv-hm-split').onclick = async () => {
-            const res = await window.TradingEngine?.splitMergedTarget?.({ id: mt.id, keepTarget: true, symbol: mt.symbol });
-            if (res && res.success === false) {
-                window.FyersAPI?.showToast?.(String(res.error || 'Split failed'), 'error');
-                return;
-            }
-            hideHybridMergePopover(ui);
-            ui.syncNativeChartLines?.();
-            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
-            window.FyersAPI?.showToast?.(`Split ${mt.tickets.length} ${roleTag} orders back to individual lines`, 'success');
-        };
+        if (stealthBtn) {
+            stealthBtn.onclick = () => {
+                stealthState = !stealthState;
+                stealthBtn.style.borderColor = stealthState ? '#0d9488' : hair;
+                stealthBtn.style.background = stealthState ? 'rgba(13,148,136,0.16)' : cardBg;
+                stealthBtn.style.color = stealthState ? '#0d9488' : muted;
+            };
+        }
+        const splitToggleBtn = pop.querySelector('#tv-hm-togglesplit');
+        if (splitToggleBtn && splitBox) {
+            splitToggleBtn.onclick = () => {
+                splitBox.style.display = splitBox.style.display === 'none' ? 'flex' : 'none';
+                _positionHybridPopover(pop, effAnchor);
+            };
+        }
+        const splitGoBtn = pop.querySelector('#tv-hm-split-go');
+        if (splitGoBtn) {
+            splitGoBtn.onclick = async () => {
+                const sQty = snapLots(Number(pop.querySelector('#tv-hm-split-qty')?.value || 0));
+                const sPx = roundPx(Number(pop.querySelector('#tv-hm-split-px')?.value || 0));
+                if (!(sQty > 0 && sPx > 0)) return;
+                const res = await window.TradingEngine?.splitPoolExit?.({ id: mt.id, splitLots: sQty, newPrice: sPx, symbol: mt.symbol });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Split failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Split ${sQty} lots to ${roleTag} @ ${sPx.toFixed(dec)}`, 'success');
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+                else hideHybridMergePopover(ui);
+            };
+        }
+        const addNewBtn = pop.querySelector('#tv-hm-addnew');
+        if (addNewBtn) {
+            addNewBtn.onclick = async () => {
+                const basePx = Number(mt.price || 0);
+                const offPx = roundPx(role === 'tp' ? basePx * (mt.side === 'SELL' ? 0.998 : 1.002) : basePx * (mt.side === 'SELL' ? 1.002 : 0.998));
+                const res = await window.TradingEngine?.createPoolExit?.({ symbol: mt.symbol, role, price: offPx > 0 ? offPx : basePx, lots: freeLots });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Add failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Added ${roleTag} · ${freeLots} @ ${(offPx || basePx).toFixed(dec)}`, 'success');
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+            };
+        }
+        const dynDropBtn = pop.querySelector('#tv-hm-dyndrop');
+        if (dynDropBtn) {
+            dynDropBtn.onclick = async () => {
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, dynSl: null, symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+            };
+        }
+        const fifoResetBtn = pop.querySelector('#tv-hm-fifo-reset');
+        if (fifoResetBtn) {
+            fifoResetBtn.onclick = async () => {
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: [], symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+            };
+        }
+        const unmergeBtn = pop.querySelector('#tv-hm-split');
+        if (unmergeBtn) {
+            unmergeBtn.onclick = async () => {
+                const res = await window.TradingEngine?.splitMergedTarget?.({ id: mt.id, keepTarget: true, symbol: mt.symbol });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Split failed'), 'error');
+                    return;
+                }
+                hideHybridMergePopover(ui);
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Split ${mt.tickets.length} ${roleTag} orders back to individual lines`, 'success');
+            };
+        }
         pop.querySelector('#tv-hm-setpx').onclick = async () => {
             const val = roundPx(Number(priceIn && priceIn.value ? priceIn.value : 0));
+            const nextLots = lotsIn ? snapLots(Math.min(maxEditLots, Math.max(0, Number(lotsIn.value || 0)))) : undefined;
             if (!(val > 0)) return;
-            await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: val, symbol: mt.symbol });
+            const res = await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: val, lots: nextLots, hideTarget: stealthState, symbol: mt.symbol });
+            if (res && res.success === false) {
+                window.FyersAPI?.showToast?.(String(res.error || 'Update failed'), 'error');
+                return;
+            }
             ui.syncNativeChartLines?.();
-            window.FyersAPI?.showToast?.(`Updated MT ${roleTag} to ${val.toFixed(dec)}`, 'success');
+            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+            window.FyersAPI?.showToast?.(`Updated ${roleTag} · ${nextLots ?? mt.lots} @ ${val.toFixed(dec)}`, 'success');
+            const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+            if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
         };
+        pop.querySelectorAll('.tv-hm-pin').forEach((btn) => {
+            btn.onclick = async () => {
+                const t = Number(btn.getAttribute('data-ticket'));
+                const curPins = Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets.map(Number) : [];
+                const nextPins = curPins.includes(t) ? curPins.filter(x => x !== t) : [t, ...curPins];
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: nextPins, symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+            };
+        });
+        pop.querySelectorAll('.tv-hm-mergepool').forEach((btn) => {
+            btn.onclick = async () => {
+                const otherId = btn.getAttribute('data-poolid');
+                const other = otherRoleMts.find(x => String(x.id) === String(otherId));
+                if (!other) return;
+                const candList = [mt, other].map((m, i) => ({
+                    isPool: true,
+                    poolId: m.id,
+                    ticket: m.id,
+                    label: m.isPoolExit ? `POOL · ${m.lots}` : `MT ×${(m.tickets || []).length}`,
+                    lots: Number(m.lots || 0),
+                    openPrice: 0,
+                    targetPrice: Number(m.price || 0),
+                    dynSl: role === 'sl' ? (m.dynSl || null) : null,
+                    isTriggerTicket: i === 0
+                }));
+                openHybridMergePrompt(ui, _buildHybridMergePayload(ui, {
+                    role,
+                    side: mt.side,
+                    symbol: cSym,
+                    candidates: candList,
+                    hasPoolCandidates: true
+                }));
+            };
+        });
         pop.querySelectorAll('.tv-hm-detach').forEach((btn) => {
             btn.onclick = async () => {
                 const t = btn.getAttribute('data-ticket');
@@ -4820,6 +5134,8 @@
             ? ui._roundTargetPrice(px, payload.symbol)
             : Number(Number(px || 0).toFixed(dec));
 
+        const dynRulesList = Array.isArray(payload.dynRules) ? payload.dynRules : [];
+        let dynChoice = dynRulesList.length > 1 ? 'modify' : 'keep';
         pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;width:max-content;min-width:268px;max-width:min(344px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:5px 6px;background:${wrapBg};border:1px solid ${roleCol};border-radius:5px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
         pop.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${border};font-size:10.5px;">
@@ -4834,17 +5150,28 @@
                     <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;cursor:pointer;padding:2px 4px;border-radius:4px;border:1px solid ${border};background:${cardBg};">
                         <span style="display:inline-flex;align-items:center;gap:5px;">
                             <input type="checkbox" class="tv-hm-chk" data-idx="${idx}" checked style="accent-color:#7c3aed;cursor:pointer;margin:0;">
-                            <strong>#${c.ticket}</strong>
+                            <strong>${c.label || `#${c.ticket}`}</strong>
                             <span style="color:${muted};">${payload.side === 'BUY' ? '+' : '-'}${c.lots}</span>
+                            ${c.dynSl ? `<span style="color:#8b5cf6;font-size:9.5px;font-weight:700;">⚡${Number(c.dynSl.trigger_price || 0).toFixed(dec)}</span>` : ''}
                         </span>
                         <span style="font-variant-numeric:tabular-nums;font-weight:700;color:${roleCol};">${Number(c.targetPrice).toFixed(dec)}</span>
                     </label>
                 `).join('')}
             </div>
+            ${(payload.role === 'sl' && dynRulesList.length > 0) ? `
+                <div style="display:flex;flex-direction:column;gap:3px;padding:4px 5px;border-radius:4px;border:1px solid rgba(139,92,246,0.35);background:rgba(139,92,246,0.07);font-size:10px;">
+                    <span style="color:#8b5cf6;font-weight:700;">⚡ Dynamic SL detected (${dynRulesList.length} rule${dynRulesList.length > 1 ? 's' : ''})</span>
+                    <div style="display:flex;gap:4px;">
+                        <button type="button" class="tv-hm-dynact" data-act="keep" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'keep' ? '#8b5cf6' : border};background:${dynChoice === 'keep' ? '#8b5cf6' : cardBg};color:${dynChoice === 'keep' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Keep</button>
+                        <button type="button" class="tv-hm-dynact" data-act="modify" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'modify' ? '#8b5cf6' : border};background:${dynChoice === 'modify' ? '#8b5cf6' : cardBg};color:${dynChoice === 'modify' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Align Px</button>
+                        <button type="button" class="tv-hm-dynact" data-act="discard" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'discard' ? '#f23645' : border};background:${dynChoice === 'discard' ? '#f23645' : cardBg};color:${dynChoice === 'discard' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Discard</button>
+                    </div>
+                </div>
+            ` : ''}
             <div style="display:flex;flex-wrap:wrap;gap:4px;">
                 <button type="button" class="tv-hm-pick is-active" data-px="${payload.weightedAvgPrice}" style="height:20px;padding:0 6px;border-radius:3px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;">Avg ${payload.weightedAvgPrice.toFixed(dec)}</button>
                 ${payload.uniquePrices.map(up => `
-                    <button type="button" class="tv-hm-pick" data-px="${up.price}" style="height:20px;padding:0 6px;border-radius:3px;border:1px solid ${border};background:${cardBg};color:${text};font-size:10px;font-weight:700;cursor:pointer;">#${up.ticket} &middot; ${up.price.toFixed(dec)}</button>
+                    <button type="button" class="tv-hm-pick" data-px="${up.price}" style="height:20px;padding:0 6px;border-radius:3px;border:1px solid ${border};background:${cardBg};color:${text};font-size:10px;font-weight:700;cursor:pointer;">${up.ticket} &middot; ${up.price.toFixed(dec)}</button>
                 `).join('')}
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding-top:2px;">
@@ -4855,6 +5182,19 @@
         `;
         _positionHybridPopover(pop, _resolveHybridPopoverAnchorRect(ui, rawInput));
         _installHybridPopoverGlobalGuards(ui, pop);
+        pop.querySelectorAll('.tv-hm-dynact').forEach((db) => {
+            db.onclick = () => {
+                dynChoice = db.getAttribute('data-act') || 'keep';
+                pop.querySelectorAll('.tv-hm-dynact').forEach((b) => {
+                    const act = b.getAttribute('data-act');
+                    const on = act === dynChoice;
+                    const c = act === 'discard' ? '#f23645' : '#8b5cf6';
+                    b.style.borderColor = on ? c : border;
+                    b.style.background = on ? c : cardBg;
+                    b.style.color = on ? '#fff' : text;
+                });
+            };
+        });
 
         const priceIn = pop.querySelector('#tv-hm-price');
         const btnOk = pop.querySelector('#tv-hm-confirm');
@@ -4937,19 +5277,36 @@
             btnOk.disabled = true;
             btnOk.textContent = 'Merging…';
             try {
-                const res = await window.TradingEngine.setMergedTarget({
-                    id: payload.existingMtId,
-                    symbol: payload.symbol,
-                    role: payload.role,
-                    price: chosenPx,
-                    tickets: selected.map(c => c.ticket),
-                    avgSuggestedPrice: payload.weightedAvgPrice
-                });
+                const poolIds = selected.filter(c => c.isPool && c.poolId).map(c => c.poolId);
+                const rawTickets = selected.filter(c => !c.isPool).map(c => c.ticket);
+                let res;
+                if ((poolIds.length > 0 || payload.hasDynSl) && typeof window.TradingEngine.mergePoolExits === 'function') {
+                    const selDyn = selected.find(c => c.dynSl)?.dynSl || dynRulesList[0] || null;
+                    res = await window.TradingEngine.mergePoolExits({
+                        symbol: payload.symbol,
+                        role: payload.role,
+                        ids: poolIds,
+                        sourceTickets: rawTickets,
+                        price: chosenPx,
+                        dynAction: payload.role === 'sl' ? dynChoice : 'discard',
+                        dynRule: selDyn,
+                        avgSuggestedPrice: payload.weightedAvgPrice
+                    });
+                } else {
+                    res = await window.TradingEngine.setMergedTarget({
+                        id: payload.existingMtId,
+                        symbol: payload.symbol,
+                        role: payload.role,
+                        price: chosenPx,
+                        tickets: selected.map(c => c.ticket),
+                        avgSuggestedPrice: payload.weightedAvgPrice
+                    });
+                }
                 if (res && res.success === false) throw new Error(res.error || 'Merge failed');
                 closePopover();
                 ui.syncNativeChartLines?.();
                 if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
-                ui.logActivity?.(`Merged ${payload.role.toUpperCase()}`, `${selected.length} tickets @ ${chosenPx.toFixed(dec)} (${payload.feeLabel})`);
+                ui.logActivity?.(`Merged ${payload.role.toUpperCase()}`, `${selected.length} exits @ ${chosenPx.toFixed(dec)} (${payload.feeLabel})`);
                 window.FyersAPI?.showToast?.(`Merged ${selected.length} ${payload.role.toUpperCase()} orders into 1 exit @ ${chosenPx.toFixed(dec)}`, 'success');
             } catch (err) {
                 btnOk.disabled = false;
@@ -4959,8 +5316,8 @@
         };
     }
 
-    function maybePromptHybridProximityMerge(ui, { ticket, role, targetPrice, symbol } = {}) {
-        const match = findHybridProximityMergeCandidates(ui, { ticket, role, targetPrice, symbol });
+    function maybePromptHybridProximityMerge(ui, { ticket = null, poolId = null, role, targetPrice, symbol } = {}) {
+        const match = findHybridProximityMergeCandidates(ui, { ticket, poolId, role, targetPrice, symbol });
         if (!match) return false;
         openHybridMergePrompt(ui, match);
         return true;
@@ -4968,17 +5325,36 @@
 
     function _formatMergedTargetCardText(ui, mt, symPositions) {
         const roleTag = mt.role === 'sl' ? 'SL' : 'TP';
+        const posByTicket = new Map((symPositions || []).map(p => [String(p.ticket), p]));
         const tSet = new Set((mt.tickets || []).map(String));
         let estPnl = 0;
-        for (const p of (symPositions || [])) {
-            if (!tSet.has(String(p.ticket))) continue;
-            if (typeof ui._estimatePositionPnlAtPrice === 'function') {
-                estPnl += Number(ui._estimatePositionPnlAtPrice(p, mt.price) || 0);
+        let fullTicketLots = 0;
+        if (Array.isArray(mt.allocations) && mt.allocations.length > 0) {
+            for (const al of mt.allocations) {
+                const p = posByTicket.get(String(al.ticket));
+                if (!p) continue;
+                fullTicketLots += Number(p.lots || 0);
+                if (typeof ui._estimatePositionPnlAtPrice === 'function') {
+                    estPnl += Number(ui._estimatePositionPnlAtPrice({ ...p, lots: Number(al.lots || p.lots || 0) }, mt.price) || 0);
+                }
+            }
+        } else {
+            for (const p of (symPositions || [])) {
+                if (!tSet.has(String(p.ticket))) continue;
+                fullTicketLots += Number(p.lots || 0);
+                if (typeof ui._estimatePositionPnlAtPrice === 'function') {
+                    estPnl += Number(ui._estimatePositionPnlAtPrice(p, mt.price) || 0);
+                }
             }
         }
         const cSym = typeof ui._getCurrencySymbol === 'function' ? ui._getCurrencySymbol() : '$';
         const sign = estPnl >= 0 ? '+' : '-';
-        return `MT ${roleTag} ×${tSet.size} (${sign}${cSym}${Math.abs(estPnl).toFixed(2)})`;
+        const dynBadge = (mt.role === 'sl' && mt.dynSl && Number(mt.dynSl.trigger_price || 0) > 0) ? ' ⚡' : '';
+        const stealthBadge = mt.hideTarget ? ' 🥷' : '';
+        const headLabel = mt.isPoolExit
+            ? `POOL ${roleTag} · ${Number(mt.lots || 0)}`
+            : `MT ${roleTag} ×${tSet.size}`;
+        return `${headLabel}${dynBadge}${stealthBadge} (${sign}${cSym}${Math.abs(estPnl).toFixed(2)})`;
     }
 
     function syncMergedTargetChartLines(ui, chart, epoch, symClean) {
@@ -5046,7 +5422,8 @@
                     ? ui._formatPositionQuantityLabel(synthPos)
                     : `${mt.side === 'SELL' ? '-' : '+'}${mt.lots}`;
                 const txt = _formatMergedTargetCardText(ui, mt, symPos);
-                const tip = `Merged ${mt.role.toUpperCase()} (${mt.tickets.length} tickets · ${mt.lots} lots) — Closes as 1 order · Drag to move`;
+                const matchLabel = (Array.isArray(mt.pinnedTickets) && mt.pinnedTickets.length > 0) ? 'Pinned → FIFO' : 'FIFO';
+                const tip = `${mt.isPoolExit ? 'Pool' : 'Merged'} ${mt.role.toUpperCase()} (${mt.lots} lots · ${matchLabel})${mt.dynSl ? ' ⚡ DynSL' : ''} — Drag to move · Click to split/pin`;
                 if (!data.configured) {
                     data.configured = true;
                     if (isTp) data.tpConfigured = true;
@@ -5067,6 +5444,7 @@
                             if (np > 0 && window.TradingEngine?.modifyMergedTarget) {
                                 window.TradingEngine.modifyMergedTarget({ id: mt.id, price: np, symbol: mt.symbol });
                                 ui.syncNativeChartLines?.();
+                                maybePromptHybridProximityMerge(ui, { poolId: mt.id, role: mt.role, targetPrice: np, symbol: mt.symbol });
                             }
                         })
                         .onCancel(() => {
@@ -5488,7 +5866,19 @@
             }
             let didSave = false;
             try {
-                if (window.TradingEngine) {
+                if (window.TradeUI && window.TradeUI.prototype && typeof window.TradeUI.prototype._executeDynSlConfirm === 'function' && !window.TradeUI.prototype._tvHybridPoolDynWrapped) {
+        const origDynExec = window.TradeUI.prototype._executeDynSlConfirm;
+        window.TradeUI.prototype._tvHybridPoolDynWrapped = true;
+        window.TradeUI.prototype._executeDynSlConfirm = function (pending) {
+            if (pending && pending.hybridPoolCreate) {
+                const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
+                return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
+            }
+            return origDynExec.apply(this, arguments);
+        };
+    }
+
+    if (window.TradingEngine) {
                     const prevEffTp = ui._getEffectiveTargetPrice(pos, 'tp');
                     const prevEffSl = ui._getEffectiveTargetPrice(pos, 'sl');
                     const sRule = ui._getStealthRuleForPos(pos);
@@ -5579,6 +5969,9 @@
     }
 
     const liveMergedTargets = {
+        _roundLots(v) {
+            return Math.round(Number(v || 0) * 1e6) / 1e6;
+        },
         _load(key) {
             try { const r = localStorage.getItem(`tv_merged_targets_${key}`); return r ? (JSON.parse(r) || {}) : {}; } catch (_) { return {}; }
         },
@@ -5588,26 +5981,252 @@
         _cleanSym(sym = '') {
             return String(sym || '').trim().toUpperCase().replace(/^(?:NSE|BSE|MCX|NFO|BFO|CDS):/, '');
         },
+        _symPositions(symbol) {
+            const cSym = symbol ? this._cleanSym(symbol) : null;
+            const ui = window.TradeUIInstance || window.TradeUI;
+            return ((ui && ui.positions) || [])
+                .filter(p => p && Number(p.lots || 0) > 1e-6 && (!cSym || this._cleanSym(p.symbol) === cSym))
+                .sort((a, b) => Number(a.open_ts || a.time || 0) - Number(b.open_ts || b.time || 0) || Number(a.ticket || 0) - Number(b.ticket || 0));
+        },
+        _resolveAllocations(mt, symPos) {
+            if (!mt || !Array.isArray(symPos) || symPos.length === 0) return [];
+            const sideU = mt.side ? String(mt.side).toUpperCase() : null;
+            const eligible = symPos.filter(p => !sideU || String(p.type || '').toUpperCase() === sideU);
+            const byT = new Map(eligible.map(p => [Number(p.ticket), p]));
+            const ordered = [];
+            const seen = new Set();
+            for (const pt of (Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets : [])) {
+                const n = Number(pt);
+                if (!seen.has(n) && byT.has(n)) { ordered.push(byT.get(n)); seen.add(n); }
+            }
+            if (mt.isPoolExit) {
+                for (const p of eligible) {
+                    const n = Number(p.ticket);
+                    if (!seen.has(n)) { ordered.push(p); seen.add(n); }
+                }
+            } else {
+                for (const t of (mt.tickets || [])) {
+                    const n = Number(t);
+                    if (!seen.has(n) && byT.has(n)) { ordered.push(byT.get(n)); seen.add(n); }
+                }
+            }
+            const out = [];
+            let need = mt.isPoolExit ? this._roundLots(mt.lots || 0) : Number.POSITIVE_INFINITY;
+            for (const p of ordered) {
+                if (!(need > 1e-6)) break;
+                const avail = this._roundLots(p.lots || 0);
+                const take = mt.isPoolExit ? this._roundLots(Math.min(avail, need)) : avail;
+                if (!(take > 1e-6)) continue;
+                out.push({ ticket: Number(p.ticket), lots: take, openPrice: Number(p.open_price || 0) });
+                if (mt.isPoolExit) need = this._roundLots(need - take);
+            }
+            return out;
+        },
         getMergedTargets(key, symbol) {
             const cSym = symbol ? this._cleanSym(symbol) : null;
             const ui = window.TradeUIInstance || window.TradeUI;
-            const posByTicket = new Map(((ui && ui.positions) || []).map(p => [String(p.ticket), p]));
+            const hasLivePos = Boolean(ui && Array.isArray(ui.positions));
+            const allPos = hasLivePos ? this._symPositions(null) : [];
             const out = [];
-            for (const mt of Object.values(this._load(key))) {
+            const map = this._load(key);
+            let dirty = false;
+            for (const [id, mt] of Object.entries(map)) {
                 if (!mt || (cSym && this._cleanSym(mt.symbol) !== cSym)) continue;
-                const validTickets = (mt.tickets || []).filter(t => posByTicket.size === 0 || posByTicket.has(String(t)));
-                if (validTickets.length === 0) continue;
-                const lots = posByTicket.size > 0
-                    ? Math.round(validTickets.reduce((s, t) => s + Number(posByTicket.get(String(t))?.lots || 0), 0) * 1e6) / 1e6
-                    : Number(mt.lots || 0);
-                out.push({ ...mt, tickets: validTickets, lots });
+                const symPos = hasLivePos ? allPos.filter(p => this._cleanSym(p.symbol) === this._cleanSym(mt.symbol)) : [];
+                if (hasLivePos && mt.isPoolExit) {
+                    const totalOpen = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+                    if (!(totalOpen > 1e-6)) { delete map[id]; dirty = true; continue; }
+                    if (Number(mt.lots || 0) > totalOpen + 1e-6) { mt.lots = totalOpen; dirty = true; }
+                    const allocs = this._resolveAllocations(mt, symPos);
+                    const covered = this._roundLots(allocs.reduce((s, a) => s + a.lots, 0));
+                    if (!(covered > 1e-6)) { delete map[id]; dirty = true; continue; }
+                    out.push({ ...mt, tickets: allocs.map(a => a.ticket), allocations: allocs, lots: covered });
+                } else {
+                    const posByTicket = new Map(symPos.map(p => [String(p.ticket), p]));
+                    const validTickets = (mt.tickets || []).filter(t => !hasLivePos || posByTicket.has(String(t)));
+                    if (validTickets.length === 0) continue;
+                    const lots = hasLivePos
+                        ? this._roundLots(validTickets.reduce((s, t) => s + Number(posByTicket.get(String(t))?.lots || 0), 0))
+                        : Number(mt.lots || 0);
+                    out.push({ ...mt, tickets: validTickets, lots });
+                }
             }
+            if (dirty) this._save(key, map);
             return out;
+        },
+        getExitPoolSummary(key, symbol) {
+            const cSym = this._cleanSym(symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '');
+            const symPos = this._symPositions(cSym);
+            const totalOpenLots = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+            const side = symPos[0] ? (String(symPos[0].type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY') : null;
+            const mts = this.getMergedTargets(key, cSym);
+            const buildRole = (role) => {
+                const entries = mts.filter(m => m && (m.role === 'sl' ? 'sl' : 'tp') === role);
+                const poolLots = this._roundLots(entries.reduce((s, m) => s + Number(m.lots || 0), 0));
+                let indLots = 0;
+                for (const p of symPos) {
+                    const inLegacy = entries.some(m => !m.isPoolExit && (m.tickets || []).map(Number).includes(Number(p.ticket)));
+                    if (inLegacy) continue;
+                    const px = Number(role === 'tp' ? (p.tp || 0) : (p.sl || 0));
+                    if (px > 0) indLots = this._roundLots(indLots + Number(p.lots || 0));
+                }
+                const allocatedLots = this._roundLots(poolLots + indLots);
+                return { allocatedLots, poolLots, individualLots: indLots, remainingFreeLots: Math.max(0, this._roundLots(totalOpenLots - allocatedLots)), entries };
+            };
+            return { symbol: cSym, side, totalOpenLots, tp: buildRole('tp'), sl: buildRole('sl') };
+        },
+        async createPoolExit(engine, key, params = {}) {
+            const cSym = this._cleanSym(params.symbol || window.TradeUIInstance?.currentSymbol || '');
+            const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(params.price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid exit price required' };
+            const summary = this.getExitPoolSummary(key, cSym);
+            if (!(summary.totalOpenLots > 1e-6)) return { success: false, error: 'No open position qty on symbol' };
+            const freeLots = summary[cleanRole].remainingFreeLots;
+            const reqLots = (params.lots != null && Number(params.lots) > 0) ? this._roundLots(params.lots) : freeLots;
+            if (!(freeLots > 1e-6) || reqLots > freeLots + 1e-6) {
+                return {
+                    success: false,
+                    code: 'POOL_QTY_EXCEEDED',
+                    remainingFreeLots: freeLots,
+                    totalOpenLots: summary.totalOpenLots,
+                    error: `Only ${freeLots} unallocated lot(s) free for ${cleanRole.toUpperCase()}.`
+                };
+            }
+            const symPos = this._symPositions(cSym);
+            const now = Date.now();
+            const id = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const map = this._load(key);
+            const mt = {
+                id,
+                symbol: cSym,
+                role: cleanRole,
+                side: summary.side || 'BUY',
+                price: px,
+                lots: reqLots,
+                isPoolExit: true,
+                pinnedTickets: Array.isArray(params.pinnedTickets) ? params.pinnedTickets.map(Number) : [],
+                tickets: [],
+                dynSl: (cleanRole === 'sl' && params.dynSl && typeof params.dynSl === 'object') ? { ...params.dynSl } : null,
+                avgSuggestedPrice: Number(params.avgSuggestedPrice || px),
+                hideTarget: Boolean(params.hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            const allocs = this._resolveAllocations(mt, symPos);
+            mt.allocations = allocs;
+            mt.tickets = allocs.map(a => a.ticket);
+            map[id] = mt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
+        splitPoolExit(key, { id, splitLots, newPrice, newDynSl = undefined, hideTarget = undefined } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Pool exit not found' };
+            const curLots = Number(mt.lots || 0);
+            const take = this._roundLots(splitLots);
+            const rem = this._roundLots(curLots - take);
+            const px = Number(newPrice || mt.price || 0);
+            if (!(take > 1e-6 && rem > 1e-6 && px > 0)) return { success: false, error: 'Invalid split quantity or price' };
+            mt.isPoolExit = true;
+            mt.lots = rem;
+            mt.updated_at = Date.now();
+            const now = Date.now();
+            const newId = `POOL_${String(mt.role || 'tp').toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const newMt = {
+                ...mt,
+                id: newId,
+                price: px,
+                lots: take,
+                isPoolExit: true,
+                dynSl: newDynSl !== undefined ? (newDynSl ? { ...newDynSl } : null) : (mt.dynSl ? { ...mt.dynSl } : null),
+                hideTarget: hideTarget !== undefined ? Boolean(hideTarget) : Boolean(mt.hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            const symPos = this._symPositions(mt.symbol);
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            newMt.allocations = this._resolveAllocations(newMt, symPos);
+            newMt.tickets = newMt.allocations.map(a => a.ticket);
+            map[newId] = newMt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt, splitTarget: newMt };
+        },
+        async mergePoolExits(engine, key, { symbol, role = 'tp', ids = [], sourceTickets = [], price, dynAction = null, dynRule = null, hideTarget = false, avgSuggestedPrice = null } = {}) {
+            const cSym = this._cleanSym(symbol || window.TradeUIInstance?.currentSymbol || '');
+            const cleanRole = String(role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid target price required' };
+            const map = this._load(key);
+            const idSet = new Set((ids || []).map(String));
+            const symPos = this._symPositions(cSym);
+            const adapter = engine.getActiveAdapter(cSym);
+            let combinedLots = 0;
+            const pinnedSet = new Set();
+            const dynList = [];
+            for (const [id, m] of Object.entries(map)) {
+                if (!m || !idSet.has(String(id)) || cleanSymCheck(m.symbol, cSym, this) || m.role !== cleanRole) continue;
+                combinedLots = this._roundLots(combinedLots + Number(m.lots || 0));
+                (m.pinnedTickets || []).forEach(t => pinnedSet.add(Number(t)));
+                if (cleanRole === 'sl' && m.dynSl) dynList.push(m.dynSl);
+                delete map[id];
+            }
+            function cleanSymCheck(a, b, self) { return self._cleanSym(a) !== b; }
+            for (const p of symPos) {
+                if (!(sourceTickets || []).map(Number).includes(Number(p.ticket))) continue;
+                combinedLots = this._roundLots(combinedLots + Number(p.lots || 0));
+                if (adapter && typeof adapter.modifyPosition === 'function') {
+                    await adapter.modifyPosition({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                }
+            }
+            if (!(combinedLots > 1e-6)) return { success: false, error: 'Select 2+ exits with quantity to merge' };
+            if (cleanRole === 'sl' && dynList.length > 0 && !dynAction) {
+                return { success: false, code: 'DYN_SL_CONFIRM_REQUIRED', dynRules: dynList, error: 'Choose Keep, Align, or Discard Dynamic SL before merging.' };
+            }
+            let mergedDyn = null;
+            if (cleanRole === 'sl' && (dynList.length > 0 || dynRule) && dynAction !== 'discard') {
+                const base = dynRule || dynList[0];
+                mergedDyn = { ...base, trigger_price: dynAction === 'modify' ? px : Number(base.trigger_price || px) };
+            }
+            const now = Date.now();
+            const newId = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const mt = {
+                id: newId,
+                symbol: cSym,
+                role: cleanRole,
+                side: String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px,
+                lots: combinedLots,
+                isPoolExit: true,
+                pinnedTickets: Array.from(pinnedSet),
+                tickets: [],
+                dynSl: mergedDyn,
+                avgSuggestedPrice: Number(avgSuggestedPrice || px),
+                hideTarget: Boolean(hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            map[newId] = mt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
         },
         async setMergedTarget(engine, key, params = {}) {
             const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
             const px = Number(params.price || 0);
             if (!(px > 0)) return { success: false, error: 'Valid price required' };
+            if (params.isPoolExit || (params.lots != null && Number(params.lots) > 0 && (params.tickets || []).length <= 1)) {
+                if (params.id && this._load(key)[String(params.id)]) {
+                    return this.modifyMergedTarget(key, { id: params.id, price: px, lots: params.lots, pinnedTickets: params.pinnedTickets, dynSl: params.dynSl, hideTarget: params.hideTarget });
+                }
+                return this.createPoolExit(engine, key, params);
+            }
             const ui = window.TradeUIInstance || window.TradeUI;
             const adapter = engine.getActiveAdapter(params.symbol);
             const tSet = new Set((params.tickets || []).map(String));
@@ -5624,6 +6243,9 @@
                 side: String(matchingPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
                 price: px, tickets: (params.tickets || []).map(Number),
                 lots: matchingPos.reduce((s, p) => s + Number(p.lots || 0), 0),
+                isPoolExit: false,
+                pinnedTickets: Array.isArray(params.pinnedTickets) ? params.pinnedTickets.map(Number) : [],
+                dynSl: params.dynSl || null,
                 avgSuggestedPrice: Number(params.avgSuggestedPrice || px),
                 hideTarget: Boolean(params.hideTarget), updated_at: Date.now()
             };
@@ -5631,14 +6253,31 @@
             try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
             return { success: true, mergedTarget: map[id] };
         },
-        modifyMergedTarget(key, { id, price } = {}) {
+        modifyMergedTarget(key, { id, price, lots = undefined, pinnedTickets = undefined, dynSl = undefined, hideTarget = undefined } = {}) {
             const map = this._load(key);
-            if (!map[String(id)]) return { success: false, error: 'Merged target not found' };
-            if (Number(price) > 0) map[String(id)].price = Number(price);
-            map[String(id)].updated_at = Date.now();
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            if (Number(price) > 0) mt.price = Number(price);
+            if (hideTarget !== undefined) mt.hideTarget = Boolean(hideTarget);
+            if (dynSl !== undefined) mt.dynSl = dynSl ? { ...dynSl } : null;
+            if (Array.isArray(pinnedTickets)) mt.pinnedTickets = pinnedTickets.map(Number);
+            if (lots != null && Number(lots) > 0) {
+                const reqLots = this._roundLots(lots);
+                const summary = this.getExitPoolSummary(key, mt.symbol);
+                const maxAllowed = this._roundLots(Number(mt.lots || 0) + Number(summary[mt.role]?.remainingFreeLots || 0));
+                if (reqLots > maxAllowed + 1e-6) return { success: false, code: 'POOL_QTY_EXCEEDED', error: `Max ${maxAllowed} lots allowed.` };
+                mt.isPoolExit = true;
+                mt.lots = reqLots;
+            }
+            const symPos = this._symPositions(mt.symbol);
+            if (mt.isPoolExit && symPos.length > 0) {
+                mt.allocations = this._resolveAllocations(mt, symPos);
+                mt.tickets = mt.allocations.map(a => a.ticket);
+            }
+            mt.updated_at = Date.now();
             this._save(key, map);
-            try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
-            return { success: true, mergedTarget: map[String(id)] };
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
         },
         deleteMergedTarget(key, { id } = {}) {
             const map = this._load(key);
@@ -5729,6 +6368,49 @@
         return Promise.resolve(te ? liveMergedTargets.splitMergedTarget(te, key, { id, keepTarget, symbol }) : { success: false });
     }
 
+    function openDynSlSwitchConflictPrompt(res, onChoose) {
+        if (!res || typeof onChoose !== 'function') return;
+        const old = document.getElementById('tv-dynsl-conflict-pop');
+        if (old) old.remove();
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const isDark = Boolean(ui?.getTheme?.().isDark);
+        const bg = isDark ? 'rgba(22,26,35,0.98)' : '#ffffff';
+        const txt = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#787b86' : '#64748b';
+        const border = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
+        const pop = document.createElement('div');
+        pop.id = 'tv-dynsl-conflict-pop';
+        pop.style.cssText = `position:fixed;right:18px;bottom:56px;z-index:10055;width:300px;max-width:calc(100vw - 24px);padding:10px 12px;border-radius:8px;border:1px solid #8b5cf6;background:${bg};color:${txt};box-shadow:0 8px 28px rgba(0,0,0,0.34);font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;font-size:11.5px;display:flex;flex-direction:column;gap:8px;`;
+        pop.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <strong style="color:#8b5cf6;">⚡ Dynamic SL Conflict on Netting Switch</strong>
+                <button type="button" id="tv-dsc-x" style="border:none;background:transparent;color:${muted};cursor:pointer;font-size:12px;">✕</button>
+            </div>
+            <div style="color:${muted};font-size:11px;line-height:1.35;">${String(res.error || 'Differing Dynamic SL rules found.')} Choose how to proceed:</div>
+            <div style="display:flex;gap:6px;">
+                <button type="button" id="tv-dsc-keep" style="flex:1;height:26px;border:none;border-radius:5px;background:#8b5cf6;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Align / Keep 1st</button>
+                <button type="button" id="tv-dsc-discard" style="flex:1;height:26px;border:1px solid rgba(242,54,69,0.5);border-radius:5px;background:rgba(242,54,69,0.09);color:#f23645;font-size:11px;font-weight:700;cursor:pointer;">Discard DynSL</button>
+            </div>
+        `;
+        document.body.appendChild(pop);
+        const close = () => { try { pop.remove(); } catch (_) {} };
+        pop.querySelector('#tv-dsc-x').onclick = close;
+        pop.querySelector('#tv-dsc-keep').onclick = async () => { close(); await onChoose('align'); };
+        pop.querySelector('#tv-dsc-discard').onclick = async () => { close(); await onChoose('discard'); };
+    }
+
+    if (window.TradeUI && window.TradeUI.prototype && typeof window.TradeUI.prototype._executeDynSlConfirm === 'function' && !window.TradeUI.prototype._tvHybridPoolDynWrapped) {
+        const origDynExec = window.TradeUI.prototype._executeDynSlConfirm;
+        window.TradeUI.prototype._tvHybridPoolDynWrapped = true;
+        window.TradeUI.prototype._executeDynSlConfirm = function (pending) {
+            if (pending && pending.hybridPoolCreate) {
+                const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
+                return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
+            }
+            return origDynExec.apply(this, arguments);
+        };
+    }
+
     if (window.TradingEngine) {
         window.TradingEngine.detachFromMergedTarget = detachFromMergedTarget;
         window.TradingEngine.splitMergedTarget = splitMergedTarget;
@@ -5738,6 +6420,7 @@
     window.TVDraftOrderModes.detachFromMergedTarget = detachFromMergedTarget;
     window.TVDraftOrderModes.splitMergedTarget = splitMergedTarget;
     window.TVDraftOrderModes.liveMergedTargets = liveMergedTargets;
+    window.TVDraftOrderModes.openDynSlSwitchConflictPrompt = openDynSlSwitchConflictPrompt;
     window.TVDraftOrderModes.isBrokerHiddenFallbackEligible = isBrokerHiddenFallbackEligible;
     window.TVDraftOrderModes.buildHiddenFallbackActionHtml = buildHiddenFallbackActionHtml;
     window.TVDraftOrderModes.formatBrokerRejectAskText = formatBrokerRejectAskText;

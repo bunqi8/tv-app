@@ -627,12 +627,12 @@
             return { ok: true, blocked: false, code: '', mixedSymbols: [], error: '' };
         }
 
-        async setBrokerExecutionMode(mode, brokerKey = null, accountId = null) {
+        async setBrokerExecutionMode(mode, brokerKey = null, accountId = null, opts = {}) {
             const key = brokerKey || this.getActiveBrokerKey();
             const def = key === 'fyers' ? 'fyers' : (key === 'mt5' ? 'mt5' : 'hybrid');
             const next = this.normalizeExecutionMode(mode, def);
             if (key === 'paper' && window.PaperTrading?.setExecutionMode) {
-                const res = await window.PaperTrading.setExecutionMode(next, accountId);
+                const res = await window.PaperTrading.setExecutionMode(next, accountId, opts);
                 if (res && res.success === false) return res;
             } else {
                 const ad = this.adapters[key] || this.getActiveAdapter(), ui = window.TradeUIInstance || window.TradeUI;
@@ -682,32 +682,32 @@
             return this._computeLockFromArrays(sym, positions, orders);
         }
 
-        getMergedTargets(symbol = null, accountId = null) {
-            const key = this.getActiveBrokerKey(symbol);
-            if (!this.isHybridMode(symbol)) return [];
-            return (key === 'paper' && window.PaperTrading?.getMergedTargets) ? window.PaperTrading.getMergedTargets(symbol, accountId) : (window.TVDraftOrderModes?.liveMergedTargets?.getMergedTargets(key, symbol) || []);
+        _poolSync(fn, sym, accId, defVal) {
+            const k = this.getActiveBrokerKey(sym);
+            if (!this.isHybridMode(sym)) return defVal;
+            const pt = k === 'paper' ? window.PaperTrading : null;
+            if (pt && pt[fn]) return pt[fn].call(pt, sym, accId);
+            const live = window.TVDraftOrderModes?.liveMergedTargets;
+            return (live && live[fn]) ? live[fn].call(live, k, sym) : defVal;
         }
-
-        async setMergedTarget(params = {}) {
-            const key = this.getActiveBrokerKey(params.symbol);
-            if (!this.isHybridMode(params.symbol)) return { success: false, error: 'Merged TP/SL requires Hybrid mode' };
-            return (key === 'paper' && window.PaperTrading?.setMergedTarget) ? window.PaperTrading.setMergedTarget(params) : (window.TVDraftOrderModes?.liveMergedTargets?.setMergedTarget(this, key, params) || { success: false, error: 'Feature loading' });
+        getMergedTargets(symbol = null, accountId = null) { return this._poolSync('getMergedTargets', symbol, accountId, []); }
+        getExitPoolSummary(symbol = null, accountId = null) { return this._poolSync('getExitPoolSummary', symbol, accountId, { symbol: symbol || '', totalOpenLots: 0, tp: { allocatedLots: 0, remainingFreeLots: 0, entries: [] }, sl: { allocatedLots: 0, remainingFreeLots: 0, entries: [] } }); }
+        async _poolAsync(fn, p = {}, reqHybrid = true) {
+            const k = this.getActiveBrokerKey(p.symbol);
+            if (reqHybrid && !this.isHybridMode(p.symbol)) return { success: false, error: 'Hybrid mode required' };
+            const pt = k === 'paper' ? window.PaperTrading : null;
+            if (pt && pt[fn]) return pt[fn].call(pt, p);
+            const live = window.TVDraftOrderModes?.liveMergedTargets;
+            if (!live || !live[fn]) return { success: false, error: 'Feature loading' };
+            return live[fn].length >= 3 ? live[fn].call(live, this, k, p) : live[fn].call(live, k, p);
         }
-
-        async modifyMergedTarget({ id, price, symbol = null, accountId = null } = {}) {
-            const key = this.getActiveBrokerKey(symbol);
-            return (key === 'paper' && window.PaperTrading?.modifyMergedTarget) ? window.PaperTrading.modifyMergedTarget({ id, price, accountId }) : (window.TVDraftOrderModes?.liveMergedTargets?.modifyMergedTarget(key, { id, price }) || { success: false });
-        }
-
-        async deleteMergedTarget({ id, symbol = null, accountId = null } = {}) {
-            const key = this.getActiveBrokerKey(symbol);
-            return (key === 'paper' && window.PaperTrading?.deleteMergedTarget) ? window.PaperTrading.deleteMergedTarget({ id, accountId }) : (window.TVDraftOrderModes?.liveMergedTargets?.deleteMergedTarget(key, { id }) || { success: true });
-        }
-
-        async closeMergedTarget({ id, closePrice = null, symbol = null, accountId = null } = {}) {
-            const key = this.getActiveBrokerKey(symbol);
-            return (key === 'paper' && window.PaperTrading?.closeMergedTarget) ? window.PaperTrading.closeMergedTarget({ id, closePrice, accountId }) : (window.TVDraftOrderModes?.liveMergedTargets?.closeMergedTarget(this, key, { id, symbol, accountId }) || { success: false });
-        }
+        createPoolExit(p = {}) { return this._poolAsync('createPoolExit', p, true); }
+        splitPoolExit(p = {}) { return this._poolAsync('splitPoolExit', p, false); }
+        mergePoolExits(p = {}) { return this._poolAsync('mergePoolExits', p, true); }
+        setMergedTarget(p = {}) { return this._poolAsync('setMergedTarget', p, true); }
+        modifyMergedTarget(p = {}) { return this._poolAsync('modifyMergedTarget', p, false); }
+        deleteMergedTarget(p = {}) { return this._poolAsync('deleteMergedTarget', p, false); }
+        closeMergedTarget(p = {}) { return this._poolAsync('closeMergedTarget', p, false); }
     }
 
     function roundPrice(price, symbol) {

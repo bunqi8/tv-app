@@ -9164,6 +9164,19 @@
                     if (window.TradingEngine.getBrokerExecutionMode(bKey) === nextM) return;
                     const res = await window.TradingEngine.setBrokerExecutionMode(nextM, bKey);
                     if (res && res.success === false) {
+                        if (res.code === 'NETTING_DYN_SL_CONFLICT' && window.TVDraftOrderModes?.openDynSlSwitchConflictPrompt) {
+                            window.TVDraftOrderModes.openDynSlSwitchConflictPrompt(res, async (dynConflictAction) => {
+                                const r2 = await window.TradingEngine.setBrokerExecutionMode(nextM, bKey, null, { dynConflictAction });
+                                if (r2 && r2.success !== false) {
+                                    window.FyersAPI?.showToast?.(`${bKey.toUpperCase()} Execution Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
+                                } else {
+                                    window.FyersAPI?.showToast?.(r2?.error || 'Mode switch blocked.', 'warning');
+                                }
+                                this.renderOrPatch(bKey, true);
+                                this.syncBadgesToDock();
+                            });
+                            return;
+                        }
                         window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked.', 'warning');
                         this.renderOrPatch(bKey, true);
                         return;
@@ -9182,6 +9195,19 @@
                     if (window.PaperTrading.getExecutionMode(targetPaperId) === nextM) return;
                     const res = await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
                     if (res && res.success === false) {
+                        if (res.code === 'NETTING_DYN_SL_CONFLICT' && window.TVDraftOrderModes?.openDynSlSwitchConflictPrompt) {
+                            window.TVDraftOrderModes.openDynSlSwitchConflictPrompt(res, async (dynConflictAction) => {
+                                const r2 = await window.PaperTrading.setExecutionMode(nextM, targetPaperId, { dynConflictAction });
+                                if (r2 && r2.success !== false) {
+                                    window.FyersAPI?.showToast?.(`Paper Accounting Mode: ${modeToastLabels[nextM] || nextM}`, 'info');
+                                } else {
+                                    window.FyersAPI?.showToast?.(r2?.error || 'Mode switch blocked.', 'warning');
+                                }
+                                this.renderOrPatch('paper', true);
+                                this.syncBadgesToDock();
+                            });
+                            return;
+                        }
                         window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked.', 'warning');
                         this.renderOrPatch('paper', true);
                         return;
@@ -9201,6 +9227,14 @@
                     const nextM = cycleExecMode(curM);
                     const res = await window.PaperTrading.setExecutionMode(nextM, aid);
                     if (res && res.success === false) {
+                        if (res.code === 'NETTING_DYN_SL_CONFLICT' && window.TVDraftOrderModes?.openDynSlSwitchConflictPrompt) {
+                            window.TVDraftOrderModes.openDynSlSwitchConflictPrompt(res, async (dynConflictAction) => {
+                                await window.PaperTrading.setExecutionMode(nextM, aid, { dynConflictAction });
+                                this.renderOrPatch('paper', true);
+                                this.syncBadgesToDock();
+                            });
+                            return;
+                        }
                         window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked — clean up conflicting positions/orders first.', 'warning');
                     }
                     this.renderOrPatch('paper', true);
