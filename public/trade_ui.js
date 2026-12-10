@@ -341,6 +341,12 @@
                         return { enabled: false, reasonCode: 'paper_live_denied', reason: liveCheck.reason || 'Replay-Dedicated account: start Bar Replay to trade' };
                     }
                 }
+                if (window.PaperTrading && typeof window.PaperTrading.getSameChartPendingConflict === 'function') {
+                    const chartConf = window.PaperTrading.getSameChartPendingConflict(symbol);
+                    if (chartConf && chartConf.hasConflict) {
+                        return { enabled: false, reasonCode: 'paper_chart_pending_conflict', reason: chartConf.reason, conflict: chartConf };
+                    }
+                }
                 return { enabled: true, reasonCode: 'ok', reason: '' };
             }
             if (activeKey === 'mt5') {
@@ -1067,6 +1073,7 @@
                     this._waitingForDataLoaded = false;
                     const activeBrokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(newSym) : 'mt5';
                     this._syncDefaultLotsForSymbol(newSym);
+                    window.PaperTrading?.onChartSymbolChanged?.(newSym);
                     if (activeBrokerKey === 'paper' && window.PaperTrading) {
                         this.positions = window.PaperTrading.getPositions();
                         this.orders = window.PaperTrading.getOrders();
@@ -2087,6 +2094,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         </div>
                     </div>
                 </div>
+                ${(tradeAvail.reasonCode === 'paper_chart_pending_conflict' && tradeAvail.conflict) ? `
+                <div id="tv-native-pending-banner" title="${this._escHtml(tradeAvail.reason || '')}" style="margin-top:4px;padding:3px 7px;border-radius:6px;background:${theme.isDark ? 'rgba(245,158,11,0.16)' : 'rgba(245,158,11,0.12)'};border:1px solid rgba(245,158,11,0.45);color:${theme.isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;align-items:center;gap:6px;max-width:340px;pointer-events:auto;backdrop-filter:blur(6px);">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠ Pending state for ${this._escHtml(tradeAvail.conflict.symbol || '')} (${this._escHtml(tradeAvail.conflict.shortLabel || '')})</span>
+                    ${(!tradeAvail.conflict.otherTabLive && tradeAvail.conflict.canTakeOver) ? `<button id="tv-native-pending-takeover" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.22);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Resume</button>` : ''}
+                </div>` : ''}
                 <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
             `;
 
@@ -2105,6 +2117,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const btnLotInc = widget.querySelector('#tv-native-lot-inc');
             const lotInput = widget.querySelector('#tv-native-lot-input');
             const accPill = widget.querySelector('#tv-native-acc-pill');
+            const takeoverBtn = widget.querySelector('#tv-native-pending-takeover');
+            if (takeoverBtn) {
+                takeoverBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    window.PaperTrading?.takeOverSameChartConflict?.(this.currentSymbol);
+                };
+            }
             const existingTips = Array.from(iframeDoc.querySelectorAll('#' + this.tooltipId));
             let tooltip = existingTips[0] || widget.querySelector('#' + this.tooltipId);
             for (let i = 1; i < existingTips.length; i++) existingTips[i].remove();
@@ -2710,6 +2729,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             return null;
         }
 
+        _isPointInCardActionButtons(c, localX) {
+            if (!c || !Number.isFinite(localX)) return false;
+            if (Number.isFinite(c._uiRevLeft) && Number.isFinite(c._uiRevRight) && localX >= c._uiRevLeft - 1 && localX <= c._uiRevRight + 1) return true;
+            if (Number.isFinite(c._uiCloseLeft) && Number.isFinite(c._uiCloseRight) && localX >= c._uiCloseLeft - 1 && localX <= c._uiCloseRight + 1) return true;
+            if (!Number.isFinite(c._uiCloseLeft) && c._uiHasClose && Number.isFinite(c.right) && localX >= c.right - 22) return true;
+            return false;
+        }
+
         _hitBtnLeft(c, fbW = 24) {
             if (Number.isFinite(c._uiRevLeft)) return c._uiRevLeft;
             if (Number.isFinite(c.reverseButtonRight)) return c.reverseButtonRight;
@@ -2730,7 +2757,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 let bestUnfocused = null;
                 let bestUnfocusedDist = 7;
 
-                // Pass 1: exact pill click on any visible TP / SL / Dyn SL / Entry badge of an unfocused order (ignoring Cancel/Close X button)
+                // Pass 1: exact pill click on any visible TP / SL / Dyn SL / Entry badge of an unfocused order (ignoring Cancel/Close Trash or Reverse button)
                 for (const [ticket, data] of this.nativeLines.entries()) {
                     if (!data || data.destroyed || !data.pos) continue;
                     if (String(ticket) === String(this._focusedOrderTicket)) continue;
@@ -2741,8 +2768,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         if (!m || !m.cache) continue;
                         const c = m.cache;
                         if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 4 || localY > c.bottom + 4) continue;
-                        const maxClickX = this._hitBtnLeft(c, 22);
-                        if (Number.isFinite(c.left) && localX >= c.left - 4 && localX < maxClickX) {
+                        if (Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left - 4 && localX <= c.right + 4 && !this._isPointInCardActionButtons(c, localX)) {
                             bestUnfocused = ticket;
                             break;
                         }
@@ -2760,10 +2786,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01) continue;
                             const m = this._getLineCanvasHitMetrics(adapter);
                             if (!m || !Number.isFinite(m.y)) continue;
-                            // Do not intercept clicks inside a badge's Cancel / Close X button
+                            // Do not intercept clicks inside a badge's Cancel / Close Trash or Reverse button
                             if (m.cache && Number.isFinite(m.cache.right) && localY >= (m.cache.top - 4) && localY <= (m.cache.bottom + 4)) {
-                                const maxClickX = this._hitBtnLeft(m.cache, 22);
-                                if (Number.isFinite(m.cache.left) && localX >= maxClickX && localX <= m.cache.right + 4) {
+                                if (Number.isFinite(m.cache.left) && localX >= m.cache.left - 4 && localX <= m.cache.right + 4 && this._isPointInCardActionButtons(m.cache, localX)) {
                                     continue;
                                 }
                             }
@@ -2836,15 +2861,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     visiblePosEntries.sort((a, b) => (String(a.pos.ticket) === priTicket ? -1 : (String(b.pos.ticket) === priTicket ? 1 : 0)));
                 }
 
-                // Never intercept mousedown if cursor is on ANY visible position's Close (✕) button
+                // Never intercept mousedown if cursor is on ANY visible position's Close Trash or Reverse button
                 for (const data of visiblePosEntries) {
                     const m = this._getLineCanvasHitMetrics(data.posLine);
                     if (!m || !m.cache) continue;
                     if (targetPaneState && m.pane && targetPaneState !== m.pane) continue;
                     const c = m.cache;
                     if (localY < c.top - 5 || localY > c.bottom + 5) continue;
-                    const closeBtnLeft = this._hitBtnLeft(c, 24);
-                    if (Number.isFinite(closeBtnLeft) && Number.isFinite(c.right) && localX >= closeBtnLeft && localX <= c.right + 6) {
+                    if (Number.isFinite(c.left) && Number.isFinite(c.right) && localX >= c.left - 4 && localX <= c.right + 6 && this._isPointInCardActionButtons(c, localX)) {
                         return;
                     }
                 }
@@ -2856,9 +2880,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const c = m.cache;
                     if (localY < c.top - 5 || localY > c.bottom + 5) continue;
 
-                    // Allow drag from the position badge body/qty while leaving the X close button untouched
-                    const maxDragX = this._hitBtnLeft(c, 24);
-                    if (!Number.isFinite(c.left) || localX < c.left - 6 || localX >= maxDragX) continue;
+                    // Allow drag from the position badge body/qty/slot while leaving Trash/Reverse buttons untouched
+                    if (!Number.isFinite(c.left) || !Number.isFinite(c.right) || localX < c.left - 6 || localX > c.right + 6 || this._isPointInCardActionButtons(c, localX)) continue;
 
                     // Prevent TradingView canvas from starting a chart-pan session on position badge mousedown
                     try {
@@ -4425,11 +4448,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.getLivePosPnl === 'function')
                 ? window.TVHoverPriceScale.getLivePosPnl(this, pos)
                 : Number(pos.profit || 0.0);
-            const pnlStr = this._fmtPnl(pnl, true);
-            if (!this._isCardHoveredOrActive(pos.ticket)) return pnlStr;
-            const isEd = this._pendingTargetConfirm && String(this._pendingTargetConfirm.ticket) === String(pos.ticket);
-            const prot = isEd ? '' : this._getOrderProtectionTag(pos);
-            return `${this._getOrderTicketTag(pos)}${pnlStr}${prot ? ` · ${prot}` : ''}`;
+            return this._fmtPnl(pnl, true);
         }
 
         _getLiveAccountStatusDisplay() {
@@ -5472,11 +5491,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (cl) return cl;
             const pnl = this._estimatePositionPnlAtPrice(pos, tpPrice);
             const val = this._fmtPnl(pnl, true);
-            if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'tp', pnl) || val;
-            }
-            const mode = this._getTargetStealthMode(pos, 'tp');
-            return `${this._getOrderTicketTag(pos)}${mode === 'hidden' ? 'TP 🥷' : (mode === 'armed' ? 'TP 🛡️' : 'TP')} ${val}`;
+            return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'tp', pnl) || val;
         }
 
         _formatSlText(pos, slPrice) {
@@ -5485,11 +5500,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = this._estimatePositionPnlAtPrice(pos, slPrice);
             const val = this._fmtPnl(pnl);
             const mode = this._getTargetStealthMode(pos, 'sl');
-            if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'sl', pnl) || `${mode === 'gapped' ? '⚠️ ' : ''}${val}`;
-            }
-            const prefix = mode === 'gapped' ? 'SL ⚠️' : (mode === 'hidden' ? 'SL 🥷' : (mode === 'armed' ? 'SL 🛡️' : 'SL'));
-            return `${this._getOrderTicketTag(pos)}${prefix} ${val}`;
+            return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'sl', pnl) || `${mode === 'gapped' ? '⚠️ ' : ''}${val}`;
         }
 
         _normalizeDynTf(res) {
@@ -5702,16 +5713,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (clDyn) return clDyn;
             const pnl = price > 0 ? this._estimatePositionPnlAtPrice(pos, price) : 0;
             const pnlStr = this._fmtPnl(pnl);
-            if (!this._isCardHoveredOrActive(pos && pos.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'dyn', pnl, false, rule) || pnlStr;
+            if (!pend) {
+                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, pos, 'dyn', pnl, false, rule) || `⚡ ${pnlStr}`;
             }
-            if (isAwaiting && !pend) {
-                const isTpSynced = this._isBrokerTpManagedByDynSl(pos, rule) || Boolean(rule && Number(rule.broker_tp_synced) > 0);
-                return `${this._getOrderTicketTag(pos)}⚡ ${isTpSynced ? 'TP' : 'Wait'} ${tfLabel} ${pnlStr}`;
-            }
-            const effExitMode = pend ? pend.dynExitMode : (rule && rule.exit_mode);
-            const effExitPreset = pend ? pend.dynExitPreset : (rule && rule.exit_preset);
-            const effWick = pend ? (pend.dynWickTrail !== false) : (rule ? (rule.wick_trail !== false) : true);
+            const effExitMode = pend.dynExitMode;
+            const effExitPreset = pend.dynExitPreset;
+            const effWick = pend.dynWickTrail !== false;
             const trigLbl = effWick ? 'Init' : 'Trig';
             const exitTag = (effExitMode === 'specific_price')
                 ? (effExitPreset === 'cost_to_cost' ? 'C2C'
@@ -5721,7 +5728,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 : (effExitPreset === 'initial_trigger' ? trigLbl : 'Px')))))
                 : 'Mkt';
             const routeTag = effExitMode === 'specific_price' ? `→${exitTag}` : '';
-            return `${this._getOrderTicketTag(pos)}⚡ ${tfLabel}${routeTag} ${pnlStr}`;
+            return `⚡ ${tfLabel}${routeTag} ${pnlStr}`;
         }
 
         _formatTargetDragText(pos, data, targetType, targetPrice) {
@@ -6098,10 +6105,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             let bodyHtml = '';
 
             const rawT = String(pos.ticket || '');
-            const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
+            const isDraftProj = Boolean(pos.isDraft || rawT === '__DRAFT__');
+            const shortT = isDraftProj ? 'DRAFT' : (rawT.length > 4 ? rawT.slice(-4) : rawT);
             const posCntAll = Math.max(this._symPositionCount || 0, this.nativeLines ? this.nativeLines.size : 0);
             const ordCntAll = this.nativeOrderLines ? this.nativeOrderLines.size : 0;
-            const showTicketChip = Boolean(shortT && (posCntAll + ordCntAll > 1));
+            const showTicketChip = Boolean(isDraftProj || (shortT && (posCntAll + ordCntAll > 1)));
 
             if (kind === 'tp' || kind === 'sl' || kind === 'dyn') {
                 let targetPrice = 0;
@@ -6123,7 +6131,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const pct = balance > 0 ? (totalPnl / balance) * 100 : 0;
                 const pctStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
                 const sMode = (kind === 'tp' || kind === 'sl') ? this._getTargetStealthMode(pos, kind) : 'none';
-                accentColor = kind === 'dyn' ? '#8b5cf6' : (kind === 'tp' ? (sMode === 'hidden' ? '#0d9488' : '#089981') : '#f23645');
+                accentColor = kind === 'dyn' ? '#8b5cf6' : (kind === 'tp' ? (sMode === 'hidden' ? '#0d9488' : '#089981') : '#f97316');
                 const balColor = totalPnl >= 0 ? '#089981' : '#f23645';
                 const pctSpan = balance > 0
                     ? `<span style="color:${balColor};font-weight:700;">(${pctStr})</span>`
@@ -6134,15 +6142,31 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const stealthBadge = sMode === 'hidden'
                     ? `<span title="Stealth hidden on server" style="color:#0d9488;font-weight:700;">🥷</span>`
                     : (sMode === 'armed' ? `<span title="Stealth armed on MT5" style="color:#0ea5e9;font-weight:700;">🛡️</span>` : '');
+                const kindTag = kind === 'dyn'
+                    ? (() => {
+                        const dr = this._getDynamicSlRuleForPos(pos);
+                        const tfLbl = dr && dr.timeframe ? this._formatDynTfLabel(dr.timeframe) : 'Dyn';
+                        const isTpSync = dr && dr.state === 'awaiting_exit_price' && (this._isBrokerTpManagedByDynSl(pos, dr) || Number(dr.broker_tp_synced) > 0);
+                        return isTpSync ? `⚡ TP ${tfLbl}` : `⚡ ${tfLbl}`;
+                    })()
+                    : (kind === 'tp' ? 'TP' : 'SL');
+                const rrObj = (typeof this._computeRRGuideTargets === 'function')
+                    ? this._computeRRGuideTargets(pos, data || {}, kind === 'tp' ? 'tp' : 'sl', targetPrice)
+                    : null;
+                const rrChip = (rrObj && Number.isFinite(rrObj.liveRatio) && rrObj.liveRatio > 0)
+                    ? `<span style="color:${accentColor};font-weight:700;font-variant-numeric:tabular-nums;">${rrObj.liveRatio.toFixed(1)}x</span>`
+                    : '';
                 const leftChip = showTicketChip
-                    ? `<span class="tv-slot-hide-tag" style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;background:${this._hexWithAlpha(accentColor, isDark ? 0.14 : 0.06)};border-right:1px solid ${this._hexWithAlpha(accentColor, 0.28)};color:${accentColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;">#${shortT}${stealthBadge ? ` ${stealthBadge}` : ''}</span>`
+                    ? `<span style="display:inline-flex;align-items:center;gap:3px;height:100%;padding:0 6px;background:${this._hexWithAlpha(accentColor, isDark ? 0.14 : 0.08)};border-right:1px solid ${this._hexWithAlpha(accentColor, 0.28)};color:${accentColor};font-variant-numeric:tabular-nums;font-weight:700;font-size:10px;flex-shrink:0;">${isDraftProj ? 'DRAFT' : `#${shortT}`}${stealthBadge ? ` ${stealthBadge}` : ''}</span>`
                     : '';
 
                 bodyHtml = `
                     ${leftChip}
                     <span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;">
+                        <span style="font-weight:800;color:${accentColor};font-size:10px;">${kindTag}</span>
                         ${!leftChip && stealthBadge ? `${stealthBadge}` : ''}
                         <span style="font-variant-numeric:tabular-nums;color:${mutedColor};">${targetPrice.toFixed(decimals)}</span>
+                        ${rrChip}
                         <span style="color:${mutedColor};">&middot;</span>
                         <span style="font-variant-numeric:tabular-nums;">${countTag}<strong style="color:${textColor};">${this._formatMoneyPlain(projBal, currencySym)}</strong>${pctSpan ? ` ${pctSpan}` : ''}</span>
                     </span>
@@ -6158,8 +6182,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const countTag = posCount > 1
                     ? `<span style="color:${mutedColor};font-size:10px;font-weight:600;">×${posCount}</span> `
                     : '';
+                const protSummary = typeof this._getOrderProtectionTag === 'function' ? this._getOrderProtectionTag(pos) : '';
+                const protHtml = protSummary
+                    ? `<span style="color:${mutedColor};">&middot;</span><span style="color:${mutedColor};font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;">${protSummary}</span>`
+                    : '';
                 const leftChip = showTicketChip
-                    ? `<span class="tv-slot-hide-tag" style="display:inline-flex;align-items:center;height:100%;padding:0 6px;background:${accentColor};color:#ffffff;font-variant-numeric:tabular-nums;font-weight:700;font-size:10.5px;flex-shrink:0;">#${shortT}</span>`
+                    ? `<span style="display:inline-flex;align-items:center;height:100%;padding:0 6px;background:${accentColor};color:#ffffff;font-variant-numeric:tabular-nums;font-weight:700;font-size:10.5px;flex-shrink:0;">${isDraftProj ? 'DRAFT' : `#${shortT}`}</span>`
                     : '';
 
                 bodyHtml = `
@@ -6168,6 +6196,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         <span style="font-variant-numeric:tabular-nums;color:${mutedColor};">${entryPrice.toFixed(decimals)}</span>
                         <span style="color:${mutedColor};">&middot;</span>
                         <span style="font-variant-numeric:tabular-nums;"><span style="color:${mutedColor};">Eq</span> ${countTag}<strong style="color:${textColor};">${this._formatMoneyPlain(nowBal, currencySym)}</strong>${pctNowSpan}</span>
+                        ${protHtml}
                     </span>
                 `;
             }
@@ -6568,9 +6597,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (targetPaneState && m.pane && targetPaneState !== m.pane) return false;
                     if (m.cache && Number.isFinite(m.cache.top) && Number.isFinite(m.cache.bottom)) {
                         if (localY >= (m.cache.top - 4) && localY <= (m.cache.bottom + 4)) {
-                            const exclX = this._hitBtnLeft(m.cache, 22);
                             if (Number.isFinite(m.cache.left) && Number.isFinite(m.cache.right) && localX >= m.cache.left && localX <= m.cache.right) {
-                                if ((Number.isFinite(m.cache._uiRevLeft) || m.cache._uiHasClose) && localX >= exclX) return false;
+                                if (this._isPointInCardActionButtons(m.cache, localX)) return false;
                             }
                             return true;
                         }
@@ -7662,16 +7690,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const pnl = this._estimatePositionPnlAtPrice(posLike, price);
             const sign = field === 'tp' ? (pnl >= 0 ? '+' : '-') : (pnl > 0.004 ? '+' : '-');
             const pnlStr = this._fmtPnl(pnl, field === 'tp');
-            if (!this._isCardHoveredOrActive(ord && ord.ticket)) {
-                return window.TVHoverPriceScale?.fmtCompactTgt?.(this, ord, field, pnl, true) || pnlStr;
-            }
-            const mode = this._getPendingOrderTargetMode(ord, field);
-            const kindLbl = field === 'tp' ? 'TP' : 'SL';
-            const prefix = mode === 'hidden' ? `${kindLbl} 🥷` : kindLbl;
-            const tag = this._getOrderTicketTag(posLike);
-            const rr = this._computeRRGuideTargets(posLike, data || {}, field, price);
-            const rrSuffix = (rr && Number.isFinite(rr.liveRatio) && rr.liveRatio > 0) ? ` (${rr.liveRatio.toFixed(1)}x)` : '';
-            return `${tag}${prefix} ${pnlStr}${rrSuffix}`;
+            return window.TVHoverPriceScale?.fmtCompactTgt?.(this, ord, field, pnl, true) || pnlStr;
         }
 
         _onPendingTargetLineMoving(data, fallbackOrd, targetType, lineObj) {
@@ -12528,31 +12547,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!ord.isDraft) {
                 const shortKind = baseTxt;
                 const minKind = shortKind.replace(/^(BUY|SELL)\s+/i, '').trim() || shortKind;
-                const isEditingAnyPend = Boolean(
-                    this._pendingTargetConfirm &&
-                    String(this._pendingTargetConfirm.ticket) === String(ord.ticket)
-                );
                 const ordBundle = this._getActiveClusterBundle(ord && ord.ticket, 'pos');
-                if (ordBundle) {
-                    ordText = `×${ordBundle.count} ${minKind}`;
-                } else if (isHovered && !isEditingAnyPend) {
-                    const targetParts = [];
-                    const dynR = this._getDynamicSlRuleForPos(ordLike);
-                    if (dynR) {
-                        const tfP = dynR.timeframe ? `${dynR.timeframe}` : 'Dyn';
-                        const trigP = Number(dynR.trigger_price) > 0 ? ` ${Number(dynR.trigger_price).toFixed(dec)}` : '';
-                        targetParts.push(`${dynR.stealth ? '🥷' : ''}⚡${tfP}${trigP}`);
-                    }
-                    if (Number(ord.sl) > 0) targetParts.push(`${ord.hide_sl ? '🥷' : ''}SL ${Number(ord.sl).toFixed(dec)}`);
-                    if (Number(ord.tp) > 0) targetParts.push(`${ord.hide_tp ? '🥷' : ''}TP ${Number(ord.tp).toFixed(dec)}`);
-                    ordText = targetParts.length > 0
-                        ? `${ordTag}${minKind} · ${targetParts.join(' · ')}`
-                        : `${ordTag}${minKind}`;
-                } else if (isEditingAnyPend) {
-                    ordText = `${ordTag}${minKind}`;
-                } else {
-                    ordText = minKind;
-                }
+                ordText = ordBundle ? `×${ordBundle.count} ${minKind}` : minKind;
             } else {
                 const isEditingDraft = Boolean(
                     this._pendingTargetConfirm &&
