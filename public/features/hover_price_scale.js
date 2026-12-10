@@ -2041,6 +2041,17 @@
                 return true;
             }
             const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
+            if (pkVisible && corrT != null) {
+                const pr = pk.getBoundingClientRect();
+                if (ui.isMouseOverChart && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
+                    const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                    const ifEl = docRef && docRef.defaultView && docRef.defaultView.frameElement;
+                    const ifR = ifEl ? ifEl.getBoundingClientRect() : null;
+                    const cx = (ifR ? ifR.left : 0) + ui._lastChartLocalX;
+                    const cy = (ifR ? ifR.top : 0) + ui._lastChartLocalY;
+                    if (cx >= pr.left - 8 && cx <= pr.right + 8 && cy >= pr.top - 16 && cy <= pr.bottom + 16) return true;
+                }
+            }
             if (ui.isMouseOverChart && corrT != null && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
                 if (isInOrderCorridor(ui, corrT, ui._lastChartLocalX, ui._lastChartLocalY)) return true;
             }
@@ -2049,7 +2060,7 @@
                 const freshMouse = Boolean(pm && (Date.now() - pm.at) < 350);
                 if (freshMouse && corrT != null) {
                     const pr = pk.getBoundingClientRect();
-                    if (pm.clientX >= pr.left - 6 && pm.clientX <= pr.right + 6 && pm.clientY >= pr.top - 6 && pm.clientY <= pr.bottom + 6) return true;
+                    if (pm.clientX >= pr.left - 8 && pm.clientX <= pr.right + 8 && pm.clientY >= pr.top - 16 && pm.clientY <= pr.bottom + 16) return true;
                 }
             }
         } catch (_) {}
@@ -2213,16 +2224,52 @@
             return { left: lUniv, top: tUniv };
         }
 
+        // Reserve worst-case expanded card band (24px height + leftward/rightward hover wing width) so hovering a row never expands underneath the popup
+        const midY = (pillTop + pillBottom) / 2;
+        const rowObs = obstacles.filter(o => o.bottom >= pillTop - 16 && o.top <= pillBottom + 16);
+        const rowBot = Math.max(pillBottom, midY + 14, rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom);
+        const rowTop = Math.min(pillTop, midY - 14, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
+        const minExpSpan = 390;
+
+        const baseXs = [
+            clampLeft(pillRight - pw, pw),
+            clampLeft(pillLeft, pw),
+            clampLeft(Math.round(pillRight - minExpSpan), pw),
+            8,
+        ];
+        const yCandidates = [
+            Math.round(rowBot + 8),
+            Math.round(rowTop - ph - 8),
+        ];
+        // 1) Prefer placing cleanly below or above the order row band so cards can freely expand sideways without colliding with the popup
+        for (const candT of yCandidates) {
+            if (candT < 8 || candT + ph > vh - 12) continue;
+            const bandBlockXs = [];
+            for (const o of obstacles) {
+                if (!(candT + ph <= o.top - 4 || candT >= o.bottom + 4)) {
+                    bandBlockXs.push(clampLeft(o.left - pw - 8, pw));
+                    bandBlockXs.push(clampLeft(o.right + 8, pw));
+                }
+            }
+            const xCandidates = Array.from(new Set([...baseXs, ...bandBlockXs]));
+            for (const candL of xCandidates) {
+                if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
+            }
+        }
+
+        // 2) Fallback side placement only if both below & above are occupied, keeping clear beyond worst-case expanded card width
         const trySideRow = (preferLeftSide) => {
-            const bandObs = obstacles.filter(o => o.bottom >= pillTop - 20 && o.top <= pillBottom + 20);
-            const bandLeft = bandObs.length ? Math.min(...bandObs.map(o => o.left)) : pillLeft;
-            const bandRight = bandObs.length ? Math.max(...bandObs.map(o => o.right)) : pillRight;
+            const bandObs = obstacles.filter(o => o.bottom >= rowTop - 8 && o.top <= rowBot + 8);
+            const rawBandL = bandObs.length ? Math.min(...bandObs.map(o => o.left)) : pillLeft;
+            const rawBandR = bandObs.length ? Math.max(...bandObs.map(o => o.right)) : pillRight;
+            const bandLeft = (bundle && bundle.isLeftSide) ? rawBandL : Math.min(rawBandL, pillRight - minExpSpan);
+            const bandRight = (bundle && bundle.isLeftSide) ? Math.max(rawBandR, pillLeft + minExpSpan) : rawBandR;
             if (preferLeftSide) {
                 const availL = bandLeft - 16;
                 if (availL >= 210) {
                     const useW = Math.min(pw, availL);
                     const l = Math.round(bandLeft - useW - 8);
-                    const t = clampTop(pillTop - 6, ph);
+                    const t = clampTop(rowTop - 2, ph);
                     if (l >= 8 && !overlapsAny(l, t, useW, ph)) return { left: l, top: t };
                 }
             } else {
@@ -2230,7 +2277,7 @@
                 if (availR >= 210) {
                     const useW = Math.min(pw, availR);
                     const l = Math.round(bandRight + 8);
-                    const t = clampTop(pillTop - 6, ph);
+                    const t = clampTop(rowTop - 2, ph);
                     if (l + useW <= vw - 8 && !overlapsAny(l, t, useW, ph)) return { left: l, top: t };
                 }
             }
@@ -2242,32 +2289,13 @@
             : (trySideRow(true) || trySideRow(false));
         if (sideHit) return sideHit;
 
-        // Place cleanly below or above the pill + same-row overlapping cards so popup never blocks the order area
-        const rowObs = obstacles.filter(o => o.bottom >= pillTop - 16 && o.top <= pillBottom + 16);
-        const rowBot = rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom;
-        const rowTop = rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop;
-        const xCandidates = Array.from(new Set([
-            clampLeft(pillRight - pw, pw),
-            clampLeft(pillLeft, pw),
-            8,
-        ]));
-        const yCandidates = [
-            Math.round(rowBot + 10),
-            Math.round(rowTop - ph - 10),
-        ];
-        for (const candT of yCandidates) {
-            if (candT < 8 || candT + ph > vh - 12) continue;
-            for (const candL of xCandidates) {
-                if (!overlapsAny(candL, candT, pw, ph)) return { left: candL, top: candT };
-            }
-        }
-        const allBot = Math.max(...obstacles.map(o => o.bottom));
-        const allTop = Math.min(...obstacles.map(o => o.top));
-        if (allBot + 10 + ph <= vh - 12) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allBot + 10) };
-        if (allTop - 10 - ph >= 8) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allTop - ph - 10) };
+        const allBot = Math.max(rowBot, ...obstacles.map(o => o.bottom));
+        const allTop = Math.min(rowTop, ...obstacles.map(o => o.top));
+        if (allBot + 8 + ph <= vh - 12) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allBot + 8) };
+        if (allTop - 8 - ph >= 8) return { left: clampLeft(pillRight - pw, pw), top: Math.round(allTop - ph - 8) };
         const spaceBelow = vh - 12 - rowBot;
         const spaceAbove = rowTop - 8;
-        const tVert = spaceBelow >= spaceAbove ? Math.round(Math.min(vh - ph - 12, rowBot + 10)) : Math.max(8, Math.round(rowTop - ph - 10));
+        const tVert = spaceBelow >= spaceAbove ? Math.round(Math.min(vh - ph - 12, rowBot + 8)) : Math.max(8, Math.round(rowTop - ph - 8));
         return { left: clampLeft(pillRight - pw, pw), top: tVert };
     }
 
@@ -2724,15 +2752,14 @@
                 if (valEl) { valEl.textContent = meta.val; valEl.style.color = meta.valCol; }
             });
             // Keep popup clear if newly hovered individual card extends into current picker position
-            if (!ui._isPointerInClusterPicker) {
-                const cr = picker.getBoundingClientRect();
-                const hitsCard = !(cr.right <= pillLeft - 4 || cr.left >= pillRight + 4 || cr.bottom <= pillTop - 2 || cr.top >= pillBottom + 2);
-                if (hitsCard) {
-                    const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect);
-                    picker.style.left = `${Math.round(nextPos.left)}px`;
-                    picker.style.top = `${Math.round(nextPos.top)}px`;
-                    ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
-                }
+            const avoidEarly = _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, curPillRect);
+            const cr = picker.getBoundingClientRect();
+            const hitsCard = avoidEarly.some(ar => !(cr.right <= ar.left - 4 || cr.left >= ar.right + 4 || cr.bottom <= ar.top - 2 || cr.top >= ar.bottom + 2));
+            if (hitsCard) {
+                const nextPos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidEarly);
+                picker.style.left = `${Math.round(nextPos.left)}px`;
+                picker.style.top = `${Math.round(nextPos.top)}px`;
+                ui._clusterPickerLockPos = { left: Math.round(nextPos.left), top: Math.round(nextPos.top) };
             }
             return;
         }
@@ -3032,7 +3059,7 @@
             const lCand = Math.max(8, Math.min(vw - curPw - 8, ui._clusterPickerLockPos.left));
             const tCand = Math.max(8, Math.min(vh - curPh - 12, ui._clusterPickerLockPos.top));
             const hitsCard = hitsAnyAvoidRect(lCand, tCand, curPw, curPh);
-            if (hitsCard && !ui._isPointerInClusterPicker) {
+            if (hitsCard) {
                 const pos = _computeClusterPickerPosition(picker, bundle, curPillRect, avoidRects);
                 left = pos.left;
                 top = pos.top;
@@ -3115,6 +3142,23 @@
                     if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(mem.data, mem.data.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
                     else ui.openPendingOrderInlineEditor(mem.data.ord, mem.data, mem.data.line, { force: true });
                 }
+            } else if (!bundle.isUniversal && typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => {
+                    try {
+                        if (!picker || picker.style.display === 'none') return;
+                        const av = _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, curPillRect);
+                        const cr = picker.getBoundingClientRect();
+                        const pwNow = (cr && cr.width > 0) ? Math.round(cr.width) : (picker.offsetWidth || 260);
+                        const phNow = (cr && cr.height > 0) ? Math.round(cr.height) : (picker.offsetHeight || 140);
+                        const hitsNow = av.some(ar => !(cr.left + pwNow <= ar.left - 4 || cr.left >= ar.right + 4 || cr.top + phNow <= ar.top - 2 || cr.top >= ar.bottom + 2));
+                        if (hitsNow) {
+                            const np = _computeClusterPickerPosition(picker, bundle, curPillRect, av);
+                            picker.style.left = `${Math.round(np.left)}px`;
+                            picker.style.top = `${Math.round(np.top)}px`;
+                            ui._clusterPickerLockPos = { left: Math.round(np.left), top: Math.round(np.top) };
+                        }
+                    } catch (_) {}
+                });
             }
         };
 
