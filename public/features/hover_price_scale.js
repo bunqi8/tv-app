@@ -3766,12 +3766,52 @@
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
             const haloBg = isDark ? '#131722' : '#ffffff';
 
+            const ovRoot = iframeDoc.getElementById('overlap-manager-root');
             if (!rail) {
                 rail = iframeDoc.createElement('div');
                 rail.id = 'tv-order-group-bracket';
-                iframeDoc.body.appendChild(rail);
+                if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
+                    iframeDoc.body.insertBefore(rail, ovRoot);
+                } else {
+                    iframeDoc.body.appendChild(rail);
+                }
+            } else if (ovRoot && ovRoot.parentNode === iframeDoc.body) {
+                // Keep bracket overlay strictly before #overlap-manager-root so TradingView menus/dialogs paint above it
+                const cmp = rail.compareDocumentPosition ? rail.compareDocumentPosition(ovRoot) : 0;
+                if (cmp && !(cmp & 4)) {
+                    iframeDoc.body.insertBefore(rail, ovRoot);
+                }
             }
-            const nextRailCss = `position:fixed;pointer-events:none;z-index:9992;top:${Math.round(cRect.top)}px;left:${Math.round(cRect.left)}px;width:${Math.round(cRect.width)}px;height:${Math.round(cRect.height)}px;display:block;overflow:hidden;`;
+            let railZ = 8;
+            if (ovRoot) {
+                try {
+                    const winRef = iframeDoc.defaultView || window;
+                    let minOvZ = Infinity;
+                    let hasUnindexedOv = false;
+                    const ovRootZ = parseInt(winRef.getComputedStyle(ovRoot).zIndex || '', 10);
+                    if (Number.isFinite(ovRootZ) && ovRootZ > 0) minOvZ = Math.min(minOvZ, ovRootZ);
+                    const ovPopups = ovRoot.querySelectorAll(':scope > *, [role="menu"], [role="listbox"], [role="dialog"], [data-dialog-name], [class*="menu"], [class*="popup"], [class*="dialog"]');
+                    for (let oi = 0; oi < ovPopups.length; oi++) {
+                        const oEl = ovPopups[oi];
+                        if (!oEl) continue;
+                        const oCs = winRef.getComputedStyle(oEl);
+                        if (!oCs || oCs.display === 'none' || oCs.visibility === 'hidden' || oCs.pointerEvents === 'none' || Number(oCs.opacity || 1) < 0.05) continue;
+                        const oZ = parseInt(oCs.zIndex || '', 10);
+                        if (Number.isFinite(oZ) && oZ > 0) {
+                            minOvZ = Math.min(minOvZ, oZ);
+                        } else {
+                            const oR = oEl.getBoundingClientRect();
+                            if (oR && oR.width > 40 && oR.height > 40) hasUnindexedOv = true;
+                        }
+                    }
+                    if (Number.isFinite(minOvZ)) {
+                        railZ = Math.max(1, Math.min(8, minOvZ - 1));
+                    } else if (hasUnindexedOv) {
+                        railZ = 'auto';
+                    }
+                } catch (_) {}
+            }
+            const nextRailCss = `position:fixed;pointer-events:none;z-index:${railZ};top:${Math.round(cRect.top)}px;left:${Math.round(cRect.left)}px;width:${Math.round(cRect.width)}px;height:${Math.round(cRect.height)}px;display:block;overflow:hidden;`;
             if (rail._tvLastCss !== nextRailCss) {
                 rail._tvLastCss = nextRailCss;
                 rail.style.cssText = nextRailCss;
@@ -6096,14 +6136,20 @@
         return true;
     }
 
-    function _isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, estW, estH) {
+    function _isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, estW, estH, ifRect = null) {
         try {
             const pLeft = vw - rightPx - estW;
             const pRight = vw - rightPx;
             const pTop = topPx;
             const pBottom = topPx + estH;
-            const rectsOverlap = (r) => r && r.width > 120 && r.height > 100
-                && r.right > pLeft && r.left < pRight && r.bottom > pTop && r.top < pBottom;
+            const rectsOverlap = (r, offX = 0, offY = 0, minW = 120, minH = 100) => {
+                if (!r || r.width <= minW || r.height <= minH) return false;
+                const l = offX + r.left;
+                const rr = offX + r.right;
+                const t = offY + r.top;
+                const b = offY + r.bottom;
+                return rr > pLeft - 6 && l < pRight + 6 && b > pTop - 6 && t < pBottom + 6;
+            };
             const isElemVisible = (el) => {
                 if (!el || !el.isConnected) return false;
                 const cs = getComputedStyle(el);
@@ -6131,14 +6177,26 @@
                 }
             }
             if (docRef) {
-                const tvOverlays = docRef.querySelectorAll('[data-dialog-name], [role="dialog"], #overlap-manager-root [class*="backdrop"], #overlap-manager-root [class*="dialog"]');
-                for (let i = 0; i < tvOverlays.length; i++) {
-                    const el = tvOverlays[i];
+                const winRef = docRef.defaultView || window;
+                const offX = ifRect ? ifRect.left : 0;
+                const offY = ifRect ? ifRect.top : 0;
+                const tvDialogs = docRef.querySelectorAll('[data-dialog-name], [role="dialog"], #overlap-manager-root [class*="backdrop"], #overlap-manager-root [class*="dialog"]');
+                for (let i = 0; i < tvDialogs.length; i++) {
+                    const el = tvDialogs[i];
                     if (!el || !el.isConnected) continue;
-                    const ics = (docRef.defaultView || window).getComputedStyle(el);
+                    const ics = winRef.getComputedStyle(el);
                     if (!ics || ics.display === 'none' || ics.visibility === 'hidden' || ics.pointerEvents === 'none' || Number(ics.opacity || 1) < 0.05) continue;
                     const ir = el.getBoundingClientRect();
                     if (ir && ir.width > 120 && ir.height > 100) return true;
+                }
+                const tvMenus = docRef.querySelectorAll('#overlap-manager-root > *, #overlap-manager-root [role="menu"], #overlap-manager-root [role="listbox"], #overlap-manager-root [class*="menu"], #overlap-manager-root [class*="popup"], #overlap-manager-root [class*="dropdown"], [data-name="menu-inner"]');
+                for (let i = 0; i < tvMenus.length; i++) {
+                    const el = tvMenus[i];
+                    if (!el || !el.isConnected) continue;
+                    const ics = winRef.getComputedStyle(el);
+                    if (!ics || ics.display === 'none' || ics.visibility === 'hidden' || ics.pointerEvents === 'none' || Number(ics.opacity || 1) < 0.05) continue;
+                    const ir = el.getBoundingClientRect();
+                    if (rectsOverlap(ir, offX, offY, 60, 44)) return true;
                 }
             }
         } catch (_) {}
@@ -6148,16 +6206,22 @@
     function _bindUniversalPillOverlayWatchers(ui, docRef) {
         try {
             if (typeof MutationObserver !== 'function') return;
-            const scheduleSync = () => {
+            const scheduleSync = (withBrackets = false) => {
+                if (withBrackets) ui._uopSyncBrackets = true;
                 if (ui._uopOverlayRaf) return;
                 ui._uopOverlayRaf = requestAnimationFrame(() => {
+                    const doBrackets = Boolean(ui._uopSyncBrackets);
                     ui._uopOverlayRaf = 0;
+                    ui._uopSyncBrackets = false;
                     syncUniversalOrdersPill(ui, docRef);
+                    if (doBrackets && typeof renderOrderGroupBrackets === 'function') {
+                        renderOrderGroupBrackets(ui, docRef);
+                    }
                 });
             };
             if (document.body && !document.body._tvUopWatched) {
                 document.body._tvUopWatched = true;
-                new MutationObserver(scheduleSync).observe(document.body, {
+                new MutationObserver(() => scheduleSync(false)).observe(document.body, {
                     childList: true,
                     subtree: false,
                     attributes: true,
@@ -6165,13 +6229,26 @@
                 });
                 const dock = document.getElementById('tv-bottom-dock');
                 if (dock) {
-                    new MutationObserver(scheduleSync).observe(dock, { attributes: true, attributeFilter: ['class', 'style'] });
+                    new MutationObserver(() => scheduleSync(false)).observe(dock, { attributes: true, attributeFilter: ['class', 'style'] });
                 }
             }
-            if (docRef && docRef.body && !docRef.body._tvUopWatched) {
-                docRef.body._tvUopWatched = true;
-                const ovRoot = docRef.getElementById('overlap-manager-root') || docRef.body;
-                new MutationObserver(scheduleSync).observe(ovRoot, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+            if (docRef && docRef.body) {
+                const ovRoot = docRef.getElementById('overlap-manager-root');
+                if (ovRoot && !ovRoot._tvUopWatched) {
+                    ovRoot._tvUopWatched = true;
+                    new MutationObserver(() => scheduleSync(true)).observe(ovRoot, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ['class', 'style']
+                    });
+                } else if (!ovRoot && !docRef.body._tvUopBodyWatched) {
+                    docRef.body._tvUopBodyWatched = true;
+                    new MutationObserver(() => _bindUniversalPillOverlayWatchers(ui, docRef)).observe(docRef.body, {
+                        childList: true,
+                        subtree: false
+                    });
+                }
             }
         } catch (_) {}
     }
@@ -6249,7 +6326,9 @@
             })();
             const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + (m.isMobileLayout ? 6 : 8)));
             const hPx = bundle.isMixed ? (m.isMobileLayout ? 36 : 36) : (m.isMobileLayout ? 24 : 23);
-            if (_isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, m.isMobileLayout ? 190 : 210, hPx)) {
+            const checkW = Math.max(m.isMobileLayout ? 190 : 210, (pill && pill.offsetWidth) || 0);
+            const checkH = Math.max(hPx, (pill && pill.offsetHeight) || 0);
+            if (_isPillObscuredByNonChartScreen(docRef, topPx, rightPx, vw, checkW, checkH, ifRect)) {
                 pill.style.display = 'none';
                 return;
             }
