@@ -1016,6 +1016,7 @@
             }
         } catch (_) {}
         await engine.hydrateScope(engine.getTabAccountId(), engine.getActiveScope());
+        engine.hydrateAllOpenStates?.().catch(() => {});
     })();
 
     // Cross-tab BroadcastChannel + Presence + Same-Chart Conflict Guard
@@ -1740,6 +1741,209 @@
             openPositionsCount: (hot.positions || []).length,
             pendingOrdersCount: (hot.orders || []).length,
             closedTradesCount: st ? st.totalTrades : (this.getHistory(acc.id, sc).length)
+        };
+    };
+
+    engine.hydrateAllOpenStates = async function () {
+        const accs = this.getAccounts();
+        let updatedAny = false;
+        const tasks = [];
+        for (const a of accs) {
+            if (!a || !a.id) continue;
+            const scopes = a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+            for (const sc of scopes) {
+                const key = `${a.id}::${sc}`;
+                if (this._hydratedScopes.has(key)) continue;
+                tasks.push((async () => {
+                    try {
+                        const seqBefore = this._scopeMutationSeq.get(key) || 0;
+                        const openRec = await dbStore.getOpenState(key);
+                        const seqAfter = this._scopeMutationSeq.get(key) || 0;
+                        if (openRec && seqBefore === seqAfter) {
+                            const prevHot = this._hotCache[key];
+                            const prevCount = (prevHot?.positions?.length || 0) + (prevHot?.orders?.length || 0);
+                            this._hotCache[key] = Object.assign(this._ensureScopeHot(a.id, sc), openRec);
+                            const nextCount = (this._hotCache[key]?.positions?.length || 0) + (this._hotCache[key]?.orders?.length || 0);
+                            if (nextCount > 0 || prevCount !== nextCount) updatedAny = true;
+                        }
+                    } catch (_) {}
+                })());
+            }
+        }
+        await Promise.all(tasks);
+        if (updatedAny) {
+            writeHotCache(this._hotCache);
+            this.notifyListeners();
+            if (window.TVBrokerPanel) {
+                window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                window.TVBrokerPanel.syncBadgesToDock?.();
+            }
+        }
+    };
+
+    engine.getAllAccountsActiveOverview = function (excludeAccountId = null, excludeScope = null) {
+        const accs = this.getAccounts();
+        const exId = excludeAccountId ? String(excludeAccountId) : '';
+        const exSc = excludeScope ? String(excludeScope) : '';
+        const accounts = [];
+        const items = [];
+        const otherAccountsSummary = [];
+        const activeSummaryParts = [];
+        let totalPositions = 0;
+        let totalOrders = 0;
+        let otherPositions = 0;
+        let otherOrders = 0;
+        let totalFloatingPnl = 0;
+
+        const fmtCurSym = (cur) => {
+            const c = String(cur || 'USD').toUpperCase();
+            return c === 'INR' ? '₹' : (c === 'EUR' ? '€' : (c === 'GBP' ? '£' : (c === 'JPY' ? '¥' : '$')));
+        };
+
+        for (const a of accs) {
+            if (!a || !a.id) continue;
+            const aid = String(a.id);
+            const cur = String(a.currency || 'USD').toUpperCase();
+            const curSym = fmtCurSym(cur);
+            const execMode = this.getExecutionMode(aid);
+            const accName = String(a.name || aid);
+            const replayKey = `${aid}::replay`;
+            const hasReplayHot = Boolean(this._hotCache[replayKey] && (((this._hotCache[replayKey].positions || []).length > 0) || ((this._hotCache[replayKey].orders || []).length > 0)));
+            const scopes = (a.replayPermission === 'both_isolated' || hasReplayHot) ? ['main', 'replay'] : ['main'];
+            const perScope = {};
+            let accPos = 0;
+            let accOrd = 0;
+            let accPnl = 0;
+
+            for (const sc of scopes) {
+                const posList = this.getPositions(aid, sc) || [];
+                const ordList = this.getOrders(aid, sc) || [];
+                const sum = this.getAccountSummary(aid, sc);
+                const posCnt = posList.length;
+                const ordCnt = ordList.length;
+                const scPnl = Number(sum?.floatingPnl || 0);
+                perScope[sc] = {
+                    scope: sc,
+                    posCount: posCnt,
+                    ordCount: ordCnt,
+                    positions: posList,
+                    orders: ordList,
+                    balance: Number(sum?.balance ?? a.initialBalance ?? 100000),
+                    equity: Number(sum?.equity ?? a.initialBalance ?? 100000),
+                    floatingPnl: scPnl
+                };
+                accPos += posCnt;
+                accOrd += ordCnt;
+                accPnl += scPnl;
+                totalPositions += posCnt;
+                totalOrders += ordCnt;
+                totalFloatingPnl += scPnl;
+
+                const isCurrent = Boolean(exId && aid === exId && (!exSc || sc === exSc));
+                if (!isCurrent && (posCnt > 0 || ordCnt > 0)) {
+                    otherPositions += posCnt;
+                    otherOrders += ordCnt;
+                    const scopeTag = sc === 'replay' ? ' (Replay)' : '';
+                    const lbl = `${accName.slice(0, 14)}${scopeTag}`;
+                    activeSummaryParts.push(`${lbl}: ${posCnt}P/${ordCnt}O`);
+                    otherAccountsSummary.push({
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        label: `${accName}${scopeTag}`,
+                        posCount: posCnt,
+                        ordCount: ordCnt,
+                        floatingPnl: scPnl,
+                        currencySym: curSym,
+                        executionMode: execMode
+                    });
+                }
+
+                for (const p of posList) {
+                    if (!p) continue;
+                    items.push({
+                        kind: 'position',
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        isCurrentTarget: isCurrent,
+                        executionMode: execMode,
+                        currency: cur,
+                        currencySym: curSym,
+                        ticket: p.ticket || p.id,
+                        symbol: p.symbol || '',
+                        side: String(p.type || 'BUY').toUpperCase(),
+                        qty: Number(p.lots || 0),
+                        price: Number(p.open_price || 0),
+                        livePrice: Number(p.current_price || p.open_price || 0),
+                        tp: Number(p.tp || 0),
+                        sl: Number(p.sl || 0),
+                        pnl: Number(p.profit || 0),
+                        timeTs: Number(p.open_ts || Date.parse(p.open_time) || 0),
+                        timeText: p.open_time || '',
+                        raw: p
+                    });
+                }
+                for (const o of ordList) {
+                    if (!o) continue;
+                    items.push({
+                        kind: 'order',
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        isCurrentTarget: isCurrent,
+                        executionMode: execMode,
+                        currency: cur,
+                        currencySym: curSym,
+                        ticket: o.ticket || o.id,
+                        symbol: o.symbol || '',
+                        side: String(o.type || o.orderType || 'PENDING').toUpperCase(),
+                        qty: Number(o.lots || 0),
+                        price: Number(o.price || 0),
+                        livePrice: Number(o.current_price || o.price || 0),
+                        tp: Number(o.tp || 0),
+                        sl: Number(o.sl || 0),
+                        pnl: 0,
+                        timeTs: Number(o.ts || Date.parse(o.time) || 0),
+                        timeText: o.time || '',
+                        raw: o
+                    });
+                }
+            }
+
+            accounts.push({
+                account: a,
+                accountId: aid,
+                accountName: accName,
+                currency: cur,
+                currencySym: curSym,
+                executionMode: execMode,
+                main: perScope.main || { scope: 'main', posCount: 0, ordCount: 0, positions: [], orders: [], balance: a.initialBalance || 100000, equity: a.initialBalance || 100000, floatingPnl: 0 },
+                replay: perScope.replay || null,
+                totalPos: accPos,
+                totalOrd: accOrd,
+                totalPnl: Math.round(accPnl * 100) / 100
+            });
+        }
+
+        items.sort((a, b) => {
+            if (a.kind !== b.kind) return a.kind === 'position' ? -1 : 1;
+            return Number(b.timeTs || 0) - Number(a.timeTs || 0);
+        });
+
+        return {
+            accounts,
+            items,
+            totalPositions,
+            totalOrders,
+            totalFloatingPnl: Math.round(totalFloatingPnl * 100) / 100,
+            otherPositions,
+            otherOrders,
+            otherActiveCount: otherPositions + otherOrders,
+            otherAccountsSummary,
+            otherSummaryText: activeSummaryParts.join(', ')
         };
     };
 
