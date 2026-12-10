@@ -145,9 +145,11 @@
                         clusterKey: this._hoveredClusterKey || null
                     });
                 }
-                if (foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
+                const activePopEl = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+                const isPoolAddOpen = Boolean(activePopEl && activePopEl.style.display !== 'none' && activePopEl._tvPoolAddMode);
+                if (!isPoolAddOpen && foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
                     window.TVDraftOrderModes?.hideHybridMergePopover?.(this);
-                } else if (foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
+                } else if (!isPoolAddOpen && foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
                     const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
                     if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
                         const ad = foundAdapter || mtData.tpLine || mtData.slLine;
@@ -5291,16 +5293,17 @@
         return null;
     }
 
-    function _buildCardHoverChips(ctx, mgr, la, isDark) {
-        if (!ctx || !mgr || !la) return { chips: [], totalW: 0 };
+    function _buildCardHoverChips(ctx, mgr, la, isDark, opts = {}) {
+        if (!ctx || !mgr || !la) return { chips: [], totalW: 0, alwaysW: 0, hasAlwaysVisible: false };
+        const alwaysOnly = Boolean(opts && opts.alwaysOnly);
         const pair = _findEntryForAdapter(mgr, la);
-        if (!pair) return { chips: [], totalW: 0 };
+        if (!pair) return { chips: [], totalW: 0, alwaysW: 0, hasAlwaysVisible: false };
         const [ticket, data] = pair;
         const isPend = Boolean(data.isPendingOrderData && data.ord);
         const ord = isPend ? data.ord : null;
         const pos = !isPend ? data.pos : null;
         const subj = ord || pos;
-        if (!subj) return { chips: [], totalW: 0 };
+        if (!subj) return { chips: [], totalW: 0, alwaysW: 0, hasAlwaysVisible: false };
 
         const sym = subj.symbol || mgr.currentSymbol || '';
         const dec = typeof mgr._getSymbolDecimals === 'function' ? mgr._getSymbolDecimals(sym) : 2;
@@ -5311,6 +5314,36 @@
         const measureChip = (text, hasIcon) => Math.ceil(ctx.measureText(text).width) + (hasIcon ? 11 : 0) + 11;
 
         const chips = [];
+        if ((role === 'tp' || role === 'sl') && data.isMergedTargetEntry && data.mergedTarget) {
+            const mt = data.mergedTarget;
+            const poolSum = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+                ? window.TradingEngine.getExitPoolSummary(mt.symbol || sym)
+                : null;
+            const freeLots = poolSum && poolSum[role] ? Math.max(0, Math.round(Number(poolSum[role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+            if (freeLots > 1e-6) {
+                const freeTxt = `+${Number.isInteger(freeLots) ? freeLots : Number(freeLots.toFixed(4))}`;
+                chips.push({
+                    kind: 'pool_add',
+                    mtId: String(mt.id),
+                    role,
+                    freeLots,
+                    ticket: String(ticket),
+                    label: freeTxt,
+                    col: '#7c3aed',
+                    isSet: false,
+                    alwaysVisible: true,
+                    w: measureChip(freeTxt, false)
+                });
+            }
+        }
+        if (alwaysOnly) {
+            ctx.restore();
+            if (!chips.length) return { chips: [], totalW: 0, alwaysW: 0, hasAlwaysVisible: false };
+            const gap = 4;
+            const padX = 5;
+            const alwaysW = padX * 2 + chips.reduce((s, ch) => s + ch.w, 0) + gap * (chips.length - 1);
+            return { chips, totalW: alwaysW, alwaysW, hasAlwaysVisible: true, gap, padX, font: chipFont };
+        }
         if (role === 'main') {
             const effOrdSl = ord ? Number((typeof mgr._getEffectiveTargetPrice === 'function' ? mgr._getEffectiveTargetPrice(ord, 'sl') : ord.sl) || 0) : 0;
             const effSl = ord
@@ -5371,38 +5404,47 @@
             chips.push({ kind: 'dyn_sl', ticket: String(ticket), label: lbl, col: '#8b5cf6', isSet: true, bolt: true, stealth: Boolean(dynRule && dynRule.stealth), w: measureChip(lbl, true) });
         }
         ctx.restore();
-        if (!chips.length) return { chips: [], totalW: 0 };
+        if (!chips.length) return { chips: [], totalW: 0, alwaysW: 0, hasAlwaysVisible: false };
         const gap = 4;
         const padX = 5;
         const totalW = padX * 2 + chips.reduce((s, ch) => s + ch.w, 0) + gap * (chips.length - 1);
-        return { chips, totalW, gap, padX, font: chipFont };
+        const alwaysChips = chips.filter(ch => ch && ch.alwaysVisible);
+        const alwaysW = alwaysChips.length
+            ? (padX * 2 + alwaysChips.reduce((s, ch) => s + ch.w, 0) + gap * (alwaysChips.length - 1))
+            : 0;
+        return { chips, totalW, alwaysW, hasAlwaysVisible: alwaysChips.length > 0, gap, padX, font: chipFont };
     }
 
     function _drawCardHoverChips(ctx, wingX, top, h, availW, spec, isDark, alpha, chipHitsOut) {
-        if (!spec || !spec.chips || !spec.chips.length || !(availW > 12) || !(alpha > 0.02)) return;
+        if (!spec || !spec.chips || !spec.chips.length || !(availW > 12)) return;
+        const hoverAlpha = Number.isFinite(alpha) ? alpha : 0;
         const pillH = Math.min(16, Math.max(12, h - 8));
         const pillY = top + (h - pillH) / 2;
         const midY = top + h / 2;
         let cx = wingX + (spec.padX || 5);
         const maxRight = wingX + availW - 2;
         ctx.save();
+        const baseAlpha = ctx.globalAlpha;
         ctx.beginPath();
         ctx.rect(wingX, top, availW, h);
         ctx.clip();
-        ctx.globalAlpha *= alpha;
         ctx.font = spec.font;
         ctx.textBaseline = 'middle';
         for (const ch of spec.chips) {
+            const chipAlpha = ch.alwaysVisible ? 1 : hoverAlpha;
+            if (!(chipAlpha > 0.02)) continue;
             if (cx + ch.w > maxRight + 2) break;
+            ctx.save();
+            ctx.globalAlpha = baseAlpha * chipAlpha;
             const r = 4;
             buildRoundRectPath(ctx, cx + 0.5, pillY + 0.5, ch.w - 1, pillH - 1, [r, r, r, r]);
             if (ch.isSet) {
                 ctx.fillStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.045)';
                 ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)';
             } else {
-                const rgb = ch.col === '#089981' ? '8,153,129' : (ch.col === '#8b5cf6' ? '139,92,246' : '249,115,22');
-                ctx.fillStyle = `rgba(${rgb},${isDark ? 0.16 : 0.10})`;
-                ctx.strokeStyle = `rgba(${rgb},${isDark ? 0.48 : 0.42})`;
+                const rgb = ch.col === '#089981' ? '8,153,129' : (ch.col === '#7c3aed' ? '124,58,237' : (ch.col === '#8b5cf6' ? '139,92,246' : '249,115,22'));
+                ctx.fillStyle = `rgba(${rgb},${isDark ? 0.18 : 0.12})`;
+                ctx.strokeStyle = `rgba(${rgb},${isDark ? 0.55 : 0.48})`;
             }
             ctx.lineWidth = 1;
             ctx.fill();
@@ -5451,8 +5493,9 @@
             } else {
                 ctx.fillText(ch.label, tx, midY + 0.5);
             }
+            ctx.restore();
             if (Array.isArray(chipHitsOut)) {
-                chipHitsOut.push({ field: ch.kind, kind: ch.kind, isSet: Boolean(ch.isSet), ticket: ch.ticket, x1: cx, x2: cx + ch.w, y1: top, y2: top + h });
+                chipHitsOut.push({ field: ch.kind, kind: ch.kind, isSet: Boolean(ch.isSet), ticket: ch.ticket, mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), x1: cx, x2: cx + ch.w, y1: top, y2: top + h });
             }
             cx += ch.w + (spec.gap || 4);
         }
@@ -5712,13 +5755,19 @@
                 const confirmDomHiddenDraw = isConfirmDomHidden();
                 if (!isCloseConfirmCard && !dragActiveDraw && !confirmDomHiddenDraw && pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
                     targetEditSlotW = Number(pendDraw._shiftRightPx) || 0;
-                } else if (!isCloseConfirmCard && !dragActiveDraw && (hoverActiveNow || hoverT > 0.01) && !(laDraw && laDraw._tvMixedBuySell)) {
-                    chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
+                } else if (!isCloseConfirmCard && !dragActiveDraw && !(laDraw && laDraw._tvMixedBuySell)) {
+                    if (hoverActiveNow || hoverT > 0.01) {
+                        chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
+                    } else if (laDraw && laDraw._tvMergedTargetId) {
+                        chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll, { alwaysOnly: true });
+                    }
                 }
 
                 // Determine unhovered core draggable block width and anchor position so [Qty | Body] never shifts horizontally on hover/expand
                 const coreW = isDraftCard ? (qtyW + bodyW + closeW) : (qtyW + bodyW);
-                const isUnhoveredBase = (targetEditSlotW === 0) && !(chipsSpec && chipsSpec.totalW > 0) && (revW === 0) && (isDraftCard || closeW === 0) && hoverT <= 0.01 && !(laDraw && laDraw._tvMixedBuySell);
+                const specAlwaysW = (chipsSpec && Number(chipsSpec.alwaysW) > 0) ? Number(chipsSpec.alwaysW) : 0;
+                const specHoverOnlyW = Math.max(0, (chipsSpec ? Number(chipsSpec.totalW || 0) : 0) - specAlwaysW);
+                const isUnhoveredBase = (targetEditSlotW === 0) && (specHoverOnlyW === 0) && (revW === 0) && (isDraftCard || closeW === 0) && hoverT <= 0.01 && !(laDraw && laDraw._tvMixedBuySell);
                 let pinRec = laDraw && laDraw._tvBasePin;
                 const pinValid = Boolean(
                     pinRec &&
@@ -5750,7 +5799,8 @@
                 const slotCap = maxExpandSpace >= 60 ? maxExpandSpace : fallbackMaxSlot;
                 const rawTargetWingW = targetEditSlotW > 0 ? targetEditSlotW : (chipsSpec ? chipsSpec.totalW : 0);
                 const clampedWingW = rawTargetWingW > 0 ? Math.min(rawTargetWingW, slotCap) : 0;
-                const slotW = targetEditSlotW > 0 ? clampedWingW : Math.round(clampedWingW * hoverT);
+                const alwaysWingW = (!(targetEditSlotW > 0) && specAlwaysW > 0) ? Math.min(specAlwaysW, slotCap) : 0;
+                const slotW = targetEditSlotW > 0 ? clampedWingW : Math.round(alwaysWingW + Math.max(0, clampedWingW - alwaysWingW) * hoverT);
                 if (laDraw) laDraw._tvAppliedSlotPx = targetEditSlotW > 0 ? slotW : 0;
                 const totalW = qtyW + bodyW + revW + closeW + slotW;
                 if (!(totalW > 0)) return;
@@ -6072,7 +6122,7 @@
                             ? [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }, { k: 'close', x: xClose, w: closeW }]
                             : [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }]);
                     drawSegDividers(ordSegs, borderColor, 0.3);
-                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0) {
+                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0 && (hoverFeatAlpha > 0.02 || chipsSpec.hasAlwaysVisible)) {
                         _drawCardHoverChips(ctx, xSlot, top, h, slotW, chipsSpec, isDarkCardAll, hoverFeatAlpha, chipHits);
                     }
                     if (revW > 0) {
@@ -6165,7 +6215,7 @@
                         ? [{ k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }, { k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }]
                         : [{ k: 'slot', x: xSlot, w: slotW }, { k: 'rev', x: xRev, w: revW }, { k: 'close', x: xClose, w: closeW }, { k: 'qty', x: xQty, w: qtyW }, { k: 'body', x: xBody, w: bodyW }];
                     drawSegDividers(posSegs, borderColor, 0.28, (a, b) => a.k === 'qty' || b.k === 'qty');
-                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0) {
+                    if (!(targetEditSlotW > 0) && slotW > 6 && chipsSpec && chipsSpec.chips && chipsSpec.chips.length > 0 && (hoverFeatAlpha > 0.02 || chipsSpec.hasAlwaysVisible)) {
                         _drawCardHoverChips(ctx, xSlot, top, h, slotW, chipsSpec, isDarkCardAll, hoverFeatAlpha, chipHits);
                     }
                     if (revW > 0) {
@@ -10269,7 +10319,7 @@
                 if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 4 || localY > c.bottom + 4) continue;
                 for (const ch of c._uiChipHits) {
                     if (ch && Number.isFinite(ch.x1) && Number.isFinite(ch.x2) && localX >= ch.x1 - 1 && localX <= ch.x2 + 1) {
-                        return { ticket: String(ticket), field: ch.field, isSet: Boolean(ch.isSet), data, adapter: ad };
+                        return { ticket: String(ticket), field: ch.field, isSet: Boolean(ch.isSet), mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), data, adapter: ad };
                     }
                 }
             }
@@ -10280,6 +10330,33 @@
     function triggerCardChipAction(ui, hit) {
         if (!ui || !hit || hit.ticket == null || !hit.field) return false;
         const field = String(hit.field);
+        if (field === 'pool_add') {
+            const mt = (hit.data && hit.data.mergedTarget) || null;
+            if (!mt || !(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openPoolAddQtyPopover === 'function')) return false;
+            const existingPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            if (existingPop && existingPop.style.display !== 'none' && existingPop._tvPoolAddMode && String(existingPop._tvPoolAddMtId || '') === String(mt.id)) {
+                window.TVDraftOrderModes.hideHybridMergePopover?.(ui);
+                return true;
+            }
+            let anchorR = null;
+            const ad = hit.adapter || (hit.data && (hit.data.tpLine || hit.data.slLine));
+            const hm = ad && typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(ad) : null;
+            const hc = hm && hm.cache;
+            if (hc && hc.right > hc.left && typeof document !== 'undefined') {
+                const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function') ? ui._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
+                const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                const ifEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                if (cvR) {
+                    const ox = ifR.left + cvR.left;
+                    const oy = ifR.top + cvR.top;
+                    anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                }
+            }
+            _traceOrder('edit', `pool_add_click #${hit.ticket}`, { mtId: mt.id, freeLots: hit.freeLots || 0, role: mt.role });
+            return window.TVDraftOrderModes.openPoolAddQtyPopover(ui, mt, anchorR);
+        }
         if (field !== 'tp' && field !== 'sl' && field !== 'dyn_sl') return false;
         _traceOrder('edit', `card_chip_click #${hit.ticket} ${hit.isSet ? field.toUpperCase() : `+${field.toUpperCase()}`}`, {
             ticket: hit.ticket,
@@ -12214,6 +12291,8 @@
         isReverseBtnHit,
         findCardChipHit,
         triggerCardChipAction,
+        _buildCardHoverChips,
+        _drawCardHoverChips,
         openReverseFlow,
         executeReverseOrder,
         renderCustomConfirmBar,

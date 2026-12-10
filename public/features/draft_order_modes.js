@@ -4637,14 +4637,24 @@
 
     function hideHybridMergePopover(ui) {
         const pop = document.getElementById('tv-hybrid-merge-popover') || document.getElementById('tv-hybrid-merge-modal');
-        if (pop) pop.remove();
+        if (pop) {
+            pop._tvManageMode = false;
+            pop._tvPoolAddMode = false;
+            pop._tvPoolAddMtId = null;
+            pop.remove();
+        }
         if (ui) {
             ui._isPointerInHybridMergePopover = false;
             ui._activeHybridMergeMtId = null;
         }
         if (window._tvHybridPopDismissBound) {
-            document.removeEventListener('mousedown', window._tvHybridPopDismissBound.down, true);
-            document.removeEventListener('keydown', window._tvHybridPopDismissBound.key, true);
+            const b = window._tvHybridPopDismissBound;
+            try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
+            if (b.ifDoc) {
+                try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
+            }
             window._tvHybridPopDismissBound = null;
         }
     }
@@ -4731,20 +4741,37 @@
 
     function _installHybridPopoverGlobalGuards(ui, pop) {
         if (window._tvHybridPopDismissBound) {
-            document.removeEventListener('mousedown', window._tvHybridPopDismissBound.down, true);
-            document.removeEventListener('keydown', window._tvHybridPopDismissBound.key, true);
+            const b = window._tvHybridPopDismissBound;
+            try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
+            if (b.ifDoc) {
+                try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
+            }
         }
         const onDown = (ev) => {
             const tgt = ev && ev.target;
             if (tgt && tgt.closest && tgt.closest('#tv-hybrid-merge-popover, #tv-cp-merge, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
             hideHybridMergePopover(ui);
         };
+        const ifDown = (ev) => {
+            if (pop && pop._tvPoolAddMode && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.findCardChipHit === 'function') {
+                const chip = window.TVHoverPriceScale.findCardChipHit(ui, ev);
+                if (chip && chip.field === 'pool_add' && String(chip.mtId || '') === String(ui?._activeHybridMergeMtId || '')) return;
+            }
+            hideHybridMergePopover(ui);
+        };
         const onKey = (ev) => {
             if (ev && ev.key === 'Escape') hideHybridMergePopover(ui);
         };
+        const ifDoc = (ui && typeof ui._resolveIframeDoc === 'function') ? ui._resolveIframeDoc() : null;
         document.addEventListener('mousedown', onDown, true);
         document.addEventListener('keydown', onKey, true);
-        window._tvHybridPopDismissBound = { down: onDown, key: onKey };
+        if (ifDoc && typeof ifDoc.addEventListener === 'function') {
+            ifDoc.addEventListener('mousedown', ifDown, true);
+            ifDoc.addEventListener('keydown', onKey, true);
+        }
+        window._tvHybridPopDismissBound = { down: onDown, ifDown, key: onKey, ifDoc };
 
         pop.onmouseenter = () => {
             if (ui) {
@@ -4757,18 +4784,181 @@
             if (ui) ui._isPointerInHybridMergePopover = false;
             const rel = ev && ev.relatedTarget;
             if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover, #tv-cluster-picker')) return;
-            if (pop._tvManageMode && ui && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine) {
+            if (pop._tvManageMode && !pop._tvPoolAddMode && ui && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine) {
                 if (ui._hybridHoverExitTimer) clearTimeout(ui._hybridHoverExitTimer);
                 ui._hybridHoverExitTimer = setTimeout(() => {
                     ui._hybridHoverExitTimer = null;
                     if (ui._isPointerInHybridMergePopover || ui._isPointerInClusterPicker) return;
-                    if (pop._tvManageMode && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
+                    if (pop._tvManageMode && !pop._tvPoolAddMode && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
                         hideHybridMergePopover(ui);
                     }
                 }, 200);
             }
         };
         pop.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
+    }
+
+    function openPoolAddQtyPopover(ui, rawMt, anchorRect = null) {
+        if (!ui || !rawMt) return false;
+        const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
+        const latestMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(cSym) || [])
+            : [];
+        const mt = latestMts.find(m => m && String(m.id) === String(rawMt.id)) || rawMt;
+        const role = mt && mt.role === 'sl' ? 'sl' : 'tp';
+        const roleCol = role === 'tp' ? '#089981' : '#f97316';
+        const roleTag = role.toUpperCase();
+        const poolSummary = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+            ? window.TradingEngine.getExitPoolSummary(cSym)
+            : null;
+        const freeLots = poolSummary && poolSummary[role] ? Math.max(0, Math.round(Number(poolSummary[role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+        if (!(freeLots > 1e-6)) {
+            hideHybridMergePopover(ui);
+            window.FyersAPI?.showToast?.(`No extra ${roleTag} qty left to add`, 'info');
+            return false;
+        }
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const cardBg = isDark ? '#1e222d' : '#ffffff';
+        const wrapBg = isDark ? 'rgba(22,26,35,0.98)' : 'rgba(255,255,255,0.98)';
+        const text = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#787b86' : '#64748b';
+        const hair = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(mt.symbol) : 2;
+        const fmtQ = (q) => {
+            const n = Math.round(Number(q || 0) * 1e6) / 1e6;
+            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+        };
+        const snapQty = (v) => {
+            const snapped = (typeof ui._snapLotsToSpec === 'function')
+                ? Number(ui._snapLotsToSpec(v, mt.symbol) || 0)
+                : Math.round(Number(v || 0) * 1e6) / 1e6;
+            return Math.min(freeLots, Math.max(0, Math.round(snapped * 1e6) / 1e6));
+        };
+        const minStep = snapQty(Math.min(freeLots, Number.isInteger(freeLots) ? 1 : freeLots));
+
+        let pop = document.getElementById('tv-hybrid-merge-popover');
+        const oldModal = document.getElementById('tv-hybrid-merge-modal');
+        if (oldModal) oldModal.remove();
+        if (!pop) {
+            pop = document.createElement('div');
+            pop.id = 'tv-hybrid-merge-popover';
+            pop.setAttribute('role', 'dialog');
+            pop.setAttribute('aria-label', 'Add extra quantity to exit pool');
+            document.body.appendChild(pop);
+        }
+        pop._tvManageMode = false;
+        pop._tvPoolAddMode = true;
+        pop._tvPoolAddMtId = String(mt.id);
+        pop._tvStructSig = `PA:${mt.id}:${freeLots}:${mt.lots}`;
+        ui._activeHybridMergeMtId = String(mt.id);
+        const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
+
+        const presets = [];
+        const addPreset = (label, val, isAll = false) => {
+            const q = isAll ? freeLots : snapQty(val);
+            if (!(q > 1e-6) || q > freeLots + 1e-6) return;
+            if (presets.some(p => Math.abs(p.val - q) < 1e-6)) return;
+            presets.push({ label, val: q, isAll });
+        };
+        if (freeLots > minStep + 1e-6) {
+            addPreset(`+${fmtQ(minStep)}`, minStep, false);
+            const half = snapQty(freeLots / 2);
+            if (half > minStep + 1e-6 && half < freeLots - 1e-6) addPreset(`+${fmtQ(half)}`, half, false);
+        }
+        addPreset(`All (+${fmtQ(freeLots)})`, freeLots, true);
+
+        const initAdd = freeLots;
+        const initNextTotal = Math.round((Number(mt.lots || 0) + initAdd) * 1e6) / 1e6;
+        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10049;width:max-content;min-width:228px;max-width:min(320px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:5px;padding:6px 8px;background:${wrapBg};border:1px solid #7c3aed;border-radius:6px;box-shadow:${isDark ? '0 6px 20px rgba(0,0,0,0.52)' : '0 4px 16px rgba(19,23,34,0.16)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
+        pop.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;">
+                <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:9.5px;font-weight:800;">POOL ${roleTag} · ${fmtQ(mt.lots)}</span>
+                    <span style="color:#7c3aed;font-weight:800;font-size:10px;">+${fmtQ(freeLots)} free</span>
+                </span>
+                <button id="tv-pa-x" type="button" title="Cancel" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                ${presets.map(p => `<button type="button" class="tv-pa-preset" data-qty="${p.val}" style="height:20px;padding:0 7px;border:1px solid ${Math.abs(p.val - initAdd) < 1e-6 ? '#7c3aed' : hair};border-radius:4px;background:${Math.abs(p.val - initAdd) < 1e-6 ? 'rgba(124,58,237,0.16)' : cardBg};color:${Math.abs(p.val - initAdd) < 1e-6 ? '#7c3aed' : text};font-size:10px;font-weight:800;cursor:pointer;">${p.label}</button>`).join('')}
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+                <input id="tv-pa-qty" type="number" step="${minStep > 0 ? minStep : 'any'}" min="${minStep > 0 ? minStep : 0}" max="${freeLots}" value="${initAdd}" title="Quantity to add (max ${fmtQ(freeLots)})" style="width:62px;height:23px;padding:0 6px;border:1px solid #7c3aed66;border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:800;outline:none;font-variant-numeric:tabular-nums;" />
+                <button id="tv-pa-cancel" type="button" style="height:23px;padding:0 7px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${muted};font-size:10.5px;font-weight:700;cursor:pointer;">Cancel</button>
+                <button id="tv-pa-confirm" type="button" style="height:23px;padding:0 9px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer;white-space:nowrap;">Confirm (${fmtQ(initNextTotal)})</button>
+            </div>
+        `;
+        _positionHybridPopover(pop, effAnchor);
+        _installHybridPopoverGlobalGuards(ui, pop);
+
+        const qtyIn = pop.querySelector('#tv-pa-qty');
+        const confirmBtn = pop.querySelector('#tv-pa-confirm');
+        const presetBtns = Array.from(pop.querySelectorAll('.tv-pa-preset'));
+        const refreshUiState = (valRaw) => {
+            const q = Number(valRaw || 0);
+            const valid = q > 1e-6 && q <= freeLots + 1e-6;
+            const nextTot = valid ? Math.round((Number(mt.lots || 0) + q) * 1e6) / 1e6 : Number(mt.lots || 0);
+            if (confirmBtn) {
+                confirmBtn.disabled = !valid;
+                confirmBtn.style.opacity = valid ? '1' : '0.45';
+                confirmBtn.textContent = valid ? `Confirm (${fmtQ(nextTot)})` : 'Invalid qty';
+            }
+            presetBtns.forEach((b) => {
+                const match = valid && Math.abs(Number(b.getAttribute('data-qty')) - q) < 1e-6;
+                b.style.borderColor = match ? '#7c3aed' : hair;
+                b.style.background = match ? 'rgba(124,58,237,0.16)' : cardBg;
+                b.style.color = match ? '#7c3aed' : text;
+            });
+        };
+        presetBtns.forEach((b) => {
+            b.onclick = () => {
+                const q = Number(b.getAttribute('data-qty') || 0);
+                if (qtyIn) qtyIn.value = String(q);
+                refreshUiState(q);
+            };
+        });
+        if (qtyIn) {
+            qtyIn.oninput = () => refreshUiState(qtyIn.value);
+            qtyIn.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    confirmBtn?.click?.();
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    hideHybridMergePopover(ui);
+                }
+            };
+            try { qtyIn.focus(); qtyIn.select(); } catch (_) {}
+        }
+        const cancelAction = () => hideHybridMergePopover(ui);
+        pop.querySelector('#tv-pa-x').onclick = cancelAction;
+        pop.querySelector('#tv-pa-cancel').onclick = cancelAction;
+        confirmBtn.onclick = async () => {
+            const addQty = Math.min(freeLots, Math.max(0, Math.round(Number(qtyIn?.value || 0) * 1e6) / 1e6));
+            if (!(addQty > 1e-6)) return;
+            const nextTotalLots = Math.round((Number(mt.lots || 0) + addQty) * 1e6) / 1e6;
+            confirmBtn.disabled = true;
+            confirmBtn.textContent = 'Adding…';
+            const res = await window.TradingEngine?.modifyMergedTarget?.({
+                id: mt.id,
+                price: mt.price,
+                lots: nextTotalLots,
+                symbol: mt.symbol
+            });
+            if (res && res.success === false) {
+                confirmBtn.disabled = false;
+                refreshUiState(addQty);
+                window.FyersAPI?.showToast?.(String(res.error || 'Add qty failed'), 'error');
+                return;
+            }
+            hideHybridMergePopover(ui);
+            ui.syncNativeChartLines?.();
+            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+            ui.logActivity?.(`Added to ${roleTag} Pool`, `+${fmtQ(addQty)} → ${fmtQ(nextTotalLots)} @ ${Number(mt.price).toFixed(dec)}`);
+            window.FyersAPI?.showToast?.(`Added +${fmtQ(addQty)} to POOL ${roleTag} (${fmtQ(nextTotalLots)} total @ ${Number(mt.price).toFixed(dec)})`, 'success');
+        };
+        return true;
     }
 
     function openHybridManageMergedTarget(ui, rawMt, anchorRect = null, opts = {}) {
@@ -4830,6 +5020,8 @@
             document.body.appendChild(pop);
         }
         pop._tvManageMode = true;
+        pop._tvPoolAddMode = false;
+        pop._tvPoolAddMtId = null;
         ui._activeHybridMergeMtId = String(mt.id);
         const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${isDark ? 1 : 0}`;
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
@@ -5456,11 +5648,24 @@
                         });
                     ui._styleOrderTargetLine?.(lineObj, col, 1);
                 }
+                const mtSum = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+                    ? window.TradingEngine.getExitPoolSummary(mt.symbol)
+                    : null;
+                const freeLotsNow = mtSum && mtSum[mt.role] ? Math.max(0, Math.round(Number(mtSum[mt.role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+                const freeHint = freeLotsNow > 1e-6 ? ` · Click +${freeLotsNow} to add free qty` : '';
+                const tipWithFree = `${tip}${freeHint}`;
                 try {
                     lineObj._tvMergedTargetId = mt.id;
-                    if (data.lastPx !== mt.price) { lineObj.setPrice(mt.price); data.lastPx = mt.price; }
-                    if (data.lastTxt !== txt) { lineObj.setText(txt); data.lastTxt = txt; }
-                    if (data.lastQty !== qtyStr) { lineObj.setQuantity(qtyStr); data.lastQty = qtyStr; }
+                    let dirtyMt = false;
+                    if (data.lastPx !== mt.price) { lineObj.setPrice(mt.price); data.lastPx = mt.price; dirtyMt = true; }
+                    if (data.lastTxt !== txt) { lineObj.setText(txt); data.lastTxt = txt; dirtyMt = true; }
+                    if (data.lastQty !== qtyStr) { lineObj.setQuantity(qtyStr); data.lastQty = qtyStr; dirtyMt = true; }
+                    if (data.lastFreeLots !== freeLotsNow) {
+                        data.lastFreeLots = freeLotsNow;
+                        try { lineObj.setModifyTooltip(tipWithFree); } catch (_) {}
+                        dirtyMt = true;
+                    }
+                    if (dirtyMt) ui._forceLineRedraw?.(lineObj);
                 } catch (_) {}
                 if (!lineObj._tvOrderRendererPatched || String(lineObj._tvGroupTicket) !== mtKey) {
                     ui._patchLineOrderIdCanvasRenderer?.(lineObj, mtKey, null, mt.role);
@@ -6432,6 +6637,7 @@
     window.TVDraftOrderModes.findHybridProximityMergeCandidates = findHybridProximityMergeCandidates;
     window.TVDraftOrderModes.openHybridMergePrompt = openHybridMergePrompt;
     window.TVDraftOrderModes.openHybridManageMergedTarget = openHybridManageMergedTarget;
+    window.TVDraftOrderModes.openPoolAddQtyPopover = openPoolAddQtyPopover;
     window.TVDraftOrderModes.hideHybridMergePopover = hideHybridMergePopover;
     window.TVDraftOrderModes.maybePromptHybridProximityMerge = maybePromptHybridProximityMerge;
     window.TVDraftOrderModes.syncMergedTargetChartLines = syncMergedTargetChartLines;
