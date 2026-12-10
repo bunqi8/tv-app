@@ -508,6 +508,68 @@
                     box-sizing: border-box;
                     transition: border-color 80ms ease;
                 }
+                .tv-bp-exec-seg {
+                    display: inline-flex;
+                    align-items: center;
+                    height: 26px;
+                    border-radius: 6px;
+                    border: 1px solid var(--bp-br, #e0e3eb);
+                    background: var(--bp-bg, transparent);
+                    overflow: hidden;
+                    flex-shrink: 0;
+                    box-sizing: border-box;
+                }
+                .tv-bp-exec-pill {
+                    appearance: none;
+                    border: none;
+                    border-right: 1px solid var(--bp-br, #e0e3eb);
+                    background: transparent;
+                    color: var(--bp-muted, #64748b);
+                    height: 100%;
+                    padding: 0 8px;
+                    font-size: 11px;
+                    font-weight: 600;
+                    line-height: 1;
+                    cursor: pointer;
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 4px;
+                    white-space: nowrap;
+                    transition: background-color 80ms ease, color 80ms ease, opacity 80ms ease;
+                }
+                .tv-bp-exec-pill:last-child {
+                    border-right: none;
+                }
+                .tv-bp-exec-pill > span {
+                    pointer-events: none;
+                }
+                .tv-bp-exec-pill:not(:disabled):not(.is-on):hover {
+                    background: rgba(148, 163, 184, 0.12);
+                    color: var(--bp-fg, inherit);
+                }
+                .tv-bp-exec-pill.is-on[data-mode="mt5"] {
+                    background: rgba(148, 163, 184, 0.22);
+                    color: var(--bp-fg, inherit);
+                    font-weight: 700;
+                }
+                .tv-bp-exec-pill.is-on[data-mode="hybrid"] {
+                    background: rgba(124, 58, 237, 0.14);
+                    color: #6d28d9;
+                    font-weight: 700;
+                }
+                .tv-bp-dark .tv-bp-exec-pill.is-on[data-mode="hybrid"] {
+                    background: rgba(139, 92, 246, 0.22);
+                    color: #c4b5fd;
+                }
+                .tv-bp-exec-pill.is-on[data-mode="fyers"] {
+                    background: rgba(41, 98, 255, 0.14);
+                    color: #2962ff;
+                    font-weight: 700;
+                }
+                .tv-bp-exec-pill:disabled {
+                    opacity: 0.42;
+                    cursor: not-allowed;
+                }
                 .tv-bp-fund-grp:focus-within {
                     border-color: #2962ff;
                 }
@@ -3628,7 +3690,11 @@
             const curWrap = slot.firstElementChild && slot.firstElementChild.classList && slot.firstElementChild.classList.contains('tv-bp-wrap') ? slot.firstElementChild : null;
             const curChromeInner = curWrap ? curWrap.querySelector('.tv-bp-chrome-inner') : null;
             const curToolbar = curWrap ? curWrap.querySelector('.tv-bp-toolbar') : null;
-            const toolbarOnlySig = `${brokerKey}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
+            const teRef = window.TradingEngine;
+            const execAvailSig = (teRef && typeof teRef.canSwitchExecutionMode === 'function')
+                ? ['mt5', 'hybrid', 'fyers'].map(m => teRef.canSwitchExecutionMode(m, brokerKey, snap.targetAccount?.id)?.code || 'ok').join(',')
+                : '';
+            const toolbarOnlySig = `${brokerKey}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${execAvailSig}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
             const canPreserveChrome = Boolean(curWrap && curChromeInner && curToolbar && slot._tvToolbarSig === toolbarOnlySig && slot._tvChromeTheme === (theme.isDark ? '1' : '0'));
             const nextSubHtml = this.renderSubBarHtml(brokerKey, snap, activeSub, theme);
             const nextBodyHtml = this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme);
@@ -4138,15 +4204,34 @@
                 ? `<div id="tv-bp-exit-ticker-bar" data-open="true" class="${this._suppressExitBarEntry ? 'tv-bp-exit-no-anim' : ''}" style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};border-top-color:${theme.border};"><div class="tv-bp-exit-bar-inner">${exitDrawerInnerHtml}</div></div>`
                 : `<div id="tv-bp-exit-ticker-bar" hidden style="background:${theme.isDark ? 'rgba(242,54,69,0.07)' : 'rgba(242,54,69,0.045)'};"><div class="tv-bp-exit-bar-inner"></div></div>`;
 
-            const EXEC_MODE_META = {
-                mt5: { label: 'MT5 Hedge', cls: 'tv-bp-btn-ghost', next: 'fyers', tip: 'MT5 Hedging Mode (Independent Tickets · SL/TP per Ticket) — click to switch to FYERS Netting' },
-                fyers: { label: 'FYERS Net', cls: 'tv-bp-btn-primary', next: 'hybrid', tip: 'FYERS Netting Mode (Merged Net Qty · 0→0 Exit/Flip) — click to switch to Hybrid 1-Way' },
-                hybrid: { label: 'Hybrid 1-Way', cls: 'tv-bp-btn-soft-accent', next: 'mt5', tip: 'Hybrid 1-Way Hedging (Independent Tickets · Same-Direction Only · Mergeable TP/SL) — click to switch to MT5 Hedging' }
+            const EXEC_MODE_ITEMS = [
+                { mode: 'mt5', label: 'Hedge', tip: 'MT5 Hedging Mode: Independent tickets, both BUY & SELL allowed' },
+                { mode: 'hybrid', label: 'Hybrid', tip: 'Hybrid 1-Way Mode: Independent cards, same-direction only, mergeable TP/SL' },
+                { mode: 'fyers', label: 'Net', tip: 'Netting Mode: 1 net position per symbol, 0→0 campaign & splits' }
+            ];
+            const renderExecModeSegHtml = (bKey, activeMode, accIdForCheck = null) => {
+                const segCls = bKey === 'paper' ? 'tv-bp-paper-execpill' : 'tv-bp-broker-execpill';
+                const btns = EXEC_MODE_ITEMS.map((item) => {
+                    const isOn = activeMode === item.mode;
+                    let chk = { ok: true, error: '' };
+                    if (!isOn) {
+                        if (window.TradingEngine && typeof window.TradingEngine.canSwitchExecutionMode === 'function') {
+                            chk = window.TradingEngine.canSwitchExecutionMode(item.mode, bKey, accIdForCheck);
+                        } else if (bKey === 'fyers' && item.mode !== 'fyers') {
+                            chk = { ok: false, error: 'Live FYERS enforces Netting on the exchange server.' };
+                        } else if (bKey === 'mt5' && item.mode === 'fyers') {
+                            chk = { ok: false, error: 'Live MT5 uses ticket-based execution — Netting unavailable.' };
+                        }
+                    }
+                    const disabled = !isOn && chk && chk.ok === false;
+                    const tipText = disabled ? `Disabled: ${chk.error || item.tip}` : item.tip;
+                    return `<button type="button" class="tv-bp-exec-pill ${segCls}${isOn ? ' is-on' : ''}" data-broker="${escHtml(bKey)}" data-mode="${item.mode}" aria-pressed="${isOn ? 'true' : 'false'}" ${disabled ? 'disabled' : ''} title="${escHtml(tipText)}"><span>${item.label}</span></button>`;
+                }).join('');
+                return `<div class="tv-bp-exec-seg" role="group" aria-label="Execution Mode">${btns}</div>`;
             };
             const curBrokerExec = (window.TradingEngine && typeof window.TradingEngine.getBrokerExecutionMode === 'function')
                 ? window.TradingEngine.getBrokerExecutionMode(brokerKey)
                 : (brokerKey === 'fyers' ? 'fyers' : (brokerKey === 'mt5' ? 'mt5' : 'hybrid'));
-            const curExecMeta = EXEC_MODE_META[curBrokerExec] || EXEC_MODE_META.hybrid;
 
             let controlsRight = '';
             if (snap.isArchivedReadOnly) {
@@ -4161,7 +4246,7 @@
                     ? `<button type="button" aria-pressed="${isAlgoOn ? 'true' : 'false'}" class="tv-bp-btn ${isAlgoOn ? 'tv-bp-btn-ok' : 'tv-bp-btn-danger'} tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? 'MT5 Algo Trading is ON — click to disable' : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}">${svgBolt}<span>${isAlgoOn ? 'Algo ON' : 'Algo OFF'}</span></button>`
                     : '';
                 controlsRight = `
-                    <button type="button" class="tv-bp-btn ${curExecMeta.cls} tv-bp-broker-execmode" data-broker="mt5" data-next-mode="${curExecMeta.next}" title="${escHtml(curExecMeta.tip)}">${BP_SVG.layers}<span>${curExecMeta.label}</span></button>
+                    ${renderExecModeSegHtml('mt5', curBrokerExec, targetId)}
                     ${algoBtnHtml}
                     <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-refresh" title="Refresh positions & orders">${svgSync}<span>Sync</span></button>
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
@@ -4172,7 +4257,6 @@
                 const paperMode = (window.TradingEngine && window.TradingEngine.normalizeExecutionMode)
                     ? window.TradingEngine.normalizeExecutionMode(snap.executionMode, 'hybrid')
                     : (snap.executionMode || 'hybrid');
-                const pMeta = EXEC_MODE_META[paperMode] || EXEC_MODE_META.hybrid;
                 const scopeBtnHtml = (tAcc && tAcc.replayPermission === 'both_isolated')
                     ? `<button type="button" class="tv-bp-btn ${snap.paperScope === 'replay' ? 'tv-bp-btn-soft-accent' : 'tv-bp-btn-ghost'} tv-bp-paper-scope" data-scope="${snap.paperScope === 'replay' ? 'main' : 'replay'}" title="Switch between Live Forward ledger and Isolated Replay Sub-Ledger"><span>${snap.paperScope === 'replay' ? 'Replay Ledger' : 'Live Ledger'}</span></button>`
                     : '';
@@ -4183,7 +4267,7 @@
                 controlsRight = `
                     <span class="tv-bp-tag tv-bp-tag-paper"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>PAPER</span></span>
                     ${conflictBadgeHtml}
-                    <button type="button" class="tv-bp-btn ${pMeta.cls} tv-bp-paper-execmode" data-next-mode="${pMeta.next}" title="${escHtml(pMeta.tip)}">${BP_SVG.layers}<span>${pMeta.label}</span></button>
+                    ${renderExecModeSegHtml('paper', paperMode, targetId)}
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary${isTabPaper ? ' is-on' : ''} tv-bp-paper-tablock" title="Lock/Unlock this browser tab to Paper Mode">${isTabPaper ? BP_SVG.check : BP_SVG.link}<span>${isTabPaper ? 'Tab Paper ON' : 'Use Tab Here'}</span></button>
                     ${scopeBtnHtml}
                     <span class="tv-bp-sep" role="separator" aria-orientation="vertical" style="background:${theme.border};"></span>
@@ -4213,7 +4297,7 @@
                     : 'FYERS API Rate Limiter Active';
                 controlsRight = `
                     <span class="tv-bp-tag" title="${escHtml(rlTip)}" style="background:${wsBg};color:${wsCol};border:1px solid ${wsCol}33;"><span style="width:6px;height:6px;border-radius:50%;background:currentColor;"></span><span>${escHtml(wsLbl)}</span></span>
-                    <button type="button" class="tv-bp-btn ${curExecMeta.cls} tv-bp-broker-execmode" data-broker="fyers" data-next-mode="${curExecMeta.next}" title="${escHtml(curExecMeta.tip)}">${BP_SVG.layers}<span>${curExecMeta.label}</span></button>
+                    ${renderExecModeSegHtml('fyers', curBrokerExec, null)}
                     ${snap.hasApiToken ? `<button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-fyers-sync" title="Sync account funds, positions, orders, trades & holdings (rate-limit guarded)">${svgSync}<span>Sync</span></button>` : ''}
                     <button type="button" class="tv-bp-btn tv-bp-btn-primary tv-bp-open-fyers">Manage Session</button>
                 `;
@@ -8471,15 +8555,16 @@
             const modeToastLabels = { mt5: 'MT5 Hedging (Tickets)', fyers: 'FYERS Netting (Merged 0→0)', hybrid: 'Hybrid 1-Way Hedging (Same-Dir · Mergeable TP/SL)' };
             const cycleExecMode = (m) => m === 'mt5' ? 'fyers' : (m === 'fyers' ? 'hybrid' : 'mt5');
 
-            const brokerExecBtn = slot.querySelector('.tv-bp-broker-execmode');
-            if (brokerExecBtn && window.TradingEngine && typeof window.TradingEngine.setBrokerExecutionMode === 'function') {
-                brokerExecBtn.onclick = async (e) => {
+            slot.querySelectorAll('.tv-bp-broker-execpill').forEach((btn) => {
+                btn.onclick = async (e) => {
                     e.stopPropagation();
-                    const bKey = brokerExecBtn.getAttribute('data-broker') || brokerKey;
-                    const nextM = brokerExecBtn.getAttribute('data-next-mode') || cycleExecMode(window.TradingEngine.getBrokerExecutionMode(bKey));
+                    const bKey = btn.getAttribute('data-broker') || brokerKey;
+                    const nextM = btn.getAttribute('data-mode');
+                    if (!nextM || !window.TradingEngine || typeof window.TradingEngine.setBrokerExecutionMode !== 'function') return;
+                    if (window.TradingEngine.getBrokerExecutionMode(bKey) === nextM) return;
                     const res = await window.TradingEngine.setBrokerExecutionMode(nextM, bKey);
                     if (res && res.success === false) {
-                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked.', 'warning');
                         this.renderOrPatch(bKey, true);
                         return;
                     }
@@ -8487,17 +8572,17 @@
                     this.renderOrPatch(bKey, true);
                     this.syncBadgesToDock();
                 };
-            }
+            });
 
-            const execModeBtn = slot.querySelector('.tv-bp-paper-execmode');
-            if (execModeBtn && window.PaperTrading && typeof window.PaperTrading.setExecutionMode === 'function') {
-                execModeBtn.onclick = async (e) => {
+            slot.querySelectorAll('.tv-bp-paper-execpill').forEach((btn) => {
+                btn.onclick = async (e) => {
                     e.stopPropagation();
-                    const curM = window.PaperTrading.getExecutionMode(targetPaperId);
-                    const nextM = execModeBtn.getAttribute('data-next-mode') || cycleExecMode(curM);
+                    const nextM = btn.getAttribute('data-mode');
+                    if (!nextM || !window.PaperTrading || typeof window.PaperTrading.setExecutionMode !== 'function') return;
+                    if (window.PaperTrading.getExecutionMode(targetPaperId) === nextM) return;
                     const res = await window.PaperTrading.setExecutionMode(nextM, targetPaperId);
                     if (res && res.success === false) {
-                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked.', 'warning');
                         this.renderOrPatch('paper', true);
                         return;
                     }
@@ -8505,7 +8590,7 @@
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
                 };
-            }
+            });
 
             slot.querySelectorAll('.tv-bp-paper-acc-mode').forEach((btn) => {
                 btn.onclick = async (e) => {
@@ -8516,7 +8601,7 @@
                     const nextM = cycleExecMode(curM);
                     const res = await window.PaperTrading.setExecutionMode(nextM, aid);
                     if (res && res.success === false) {
-                        window.FyersAPI?.showToast?.(res.error || 'Clean up mixed BUY & SELL orders before switching to Hybrid Mode.', 'warning');
+                        window.FyersAPI?.showToast?.(res.error || 'Mode switch blocked — clean up conflicting positions/orders first.', 'warning');
                     }
                     this.renderOrPatch('paper', true);
                     this.syncBadgesToDock();
