@@ -796,7 +796,7 @@
 
         closePanel() {
             if (this.active) {
-                this.exitReplay();
+                this.requestExitReplay();
                 return;
             }
             this.stopSelectBar();
@@ -1803,7 +1803,120 @@
             }
         }
 
-        exitReplay() {
+        _promptExitWithFutureOrders(targets, anchorEl = null) {
+            return new Promise((resolve) => {
+                const old = document.getElementById('tv-replay-exit-modal');
+                if (old) old.remove();
+                const { isDark } = this.getTheme();
+                const bg = isDark ? '#1e222d' : '#ffffff';
+                const border = isDark ? '#2a2e39' : '#e0e3eb';
+                const fg = isDark ? '#d1d4dc' : '#131722';
+                const muted = '#787b86';
+                const totalQ = (targets || []).reduce((s, t) => s + Number(t.queuedCount || 0), 0);
+                const pt = window.PaperTrading;
+                const sym = String(this.symbol || window.TradeUIInstance?.currentSymbol || '').trim();
+                const qNow = pt?.getQueuedFutureOrders?.(sym) || [];
+                const nextEta = qNow.length > 0 ? this.getQueuedActionEta(qNow[0].ts, sym) : null;
+
+                const wrap = document.createElement('div');
+                wrap.id = 'tv-replay-exit-modal';
+                wrap.style.cssText = `
+                    position:fixed;left:50%;bottom:54px;transform:translateX(-50%);
+                    width:min(368px,calc(100vw - 24px));z-index:100110;pointer-events:auto;
+                    font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;
+                `;
+                try {
+                    const liveA = anchorEl || this._barEl?.querySelector('#tv-rp-realtime') || this._barEl;
+                    if (liveA && typeof liveA.getBoundingClientRect === 'function') {
+                        const r = liveA.getBoundingClientRect();
+                        if (r && r.width > 0) {
+                            const w = Math.min(368, (window.innerWidth || 1200) - 24);
+                            const left = Math.max(12, Math.min((window.innerWidth || 1200) - w - 12, Math.round(r.left + r.width / 2 - w / 2)));
+                            const bot = Math.max(52, Math.round((window.innerHeight || 800) - r.top + 8));
+                            wrap.style.left = `${left}px`;
+                            wrap.style.bottom = `${bot}px`;
+                            wrap.style.transform = 'none';
+                        }
+                    }
+                } catch (_) {}
+
+                wrap.innerHTML = `
+                    <style>
+                        #tv-replay-exit-modal .tv-re-card {
+                            width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:10px;
+                            padding:12px 14px;box-shadow:0 12px 36px rgba(0,0,0,0.28);
+                        }
+                        #tv-replay-exit-modal .tv-re-btn {
+                            width:100%;text-align:left;padding:8px 10px;border-radius:6px;border:1px solid ${border};
+                            background:${isDark ? '#2a2e39' : '#f8fafc'};color:${fg};cursor:pointer;margin-top:7px;
+                            transition:background-color 80ms ease,border-color 80ms ease;font-family:inherit;
+                        }
+                        #tv-replay-exit-modal .tv-re-btn:hover { background:${isDark ? '#363a45' : '#f0f3fa'}; }
+                        #tv-replay-exit-modal .tv-re-title { font-size:12px;font-weight:700;display:block; }
+                        #tv-replay-exit-modal .tv-re-sub { font-size:10.5px;color:${muted};display:block;margin-top:2px;line-height:1.35; }
+                    </style>
+                    <div class="tv-re-card">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                            <div style="font-size:13px;font-weight:700;">⏳ End Replay with ${totalQ} Queued Order${totalQ > 1 ? 's' : ''}?</div>
+                            <button type="button" id="tv-re-close" style="all:unset;cursor:pointer;color:${muted};font-size:14px;padding:2px 4px;">✕</button>
+                        </div>
+                        <div style="font-size:11.5px;color:${muted};line-height:1.4;">
+                            You still have <b>${totalQ}</b> future order${totalQ > 1 ? 's' : ''} queued in Time-Travel${nextEta ? ` (<strong style="color:#f59e0b;font-variant-numeric:tabular-nums;">Next in ${escHtml(nextEta.barsText)} · ${escHtml(nextEta.dhmText)}</strong>)` : ''}.
+                        </div>
+                        <button type="button" class="tv-re-btn" id="tv-re-exec" style="border-color:rgba(41,98,255,0.5);background:${isDark ? 'rgba(41,98,255,0.14)' : 'rgba(41,98,255,0.08)'};">
+                            <span class="tv-re-title" style="color:${isDark ? '#60a5fa' : '#2962ff'};">⏩ Execute Queued Orders &amp; Go Live</span>
+                            <span class="tv-re-sub">Chronologically replay queued orders + SL/TP/limit fills right up to real-time.</span>
+                        </button>
+                        <button type="button" class="tv-re-btn" id="tv-re-drop" style="border-color:rgba(245,158,11,0.45);background:${isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.07)'};">
+                            <span class="tv-re-title" style="color:#f59e0b;">🗑 Discard Queued Orders &amp; Go Live</span>
+                            <span class="tv-re-sub">Drop remaining queued future orders; only catch up your active open/pending trades.</span>
+                        </button>
+                        <button type="button" class="tv-re-btn" id="tv-re-cancel" style="text-align:center;font-weight:600;font-size:12px;">Stay in Replay</button>
+                    </div>
+                `;
+                document.body.appendChild(wrap);
+                let done = false;
+                const finish = (choice) => {
+                    if (done) return;
+                    done = true;
+                    document.removeEventListener('mousedown', onOut, true);
+                    document.removeEventListener('keydown', onEsc, true);
+                    wrap.remove();
+                    resolve(choice);
+                };
+                const onOut = (ev) => { if (!wrap.contains(ev.target)) finish(null); };
+                const onEsc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); finish(null); } };
+                setTimeout(() => {
+                    document.addEventListener('mousedown', onOut, true);
+                    document.addEventListener('keydown', onEsc, true);
+                }, 0);
+                wrap.querySelector('#tv-re-exec').onclick = () => finish('execute');
+                wrap.querySelector('#tv-re-drop').onclick = () => finish('discard');
+                wrap.querySelector('#tv-re-cancel').onclick = () => finish(null);
+                wrap.querySelector('#tv-re-close').onclick = () => finish(null);
+            });
+        }
+
+        async requestExitReplay(anchorEl = null) {
+            if (!this.active) { this.exitReplay(); return true; }
+            const pt = window.PaperTrading;
+            const targets = (pt && typeof pt.getReplayCatchUpTargets === 'function')
+                ? pt.getReplayCatchUpTargets()
+                : [];
+            const totalQ = targets.reduce((s, t) => s + Number(t.queuedCount || 0), 0);
+            if (!(totalQ > 0)) {
+                this.exitReplay();
+                return true;
+            }
+            this.pause();
+            this._closeMenus();
+            const choice = await this._promptExitWithFutureOrders(targets, anchorEl);
+            if (!choice) return false;
+            this.exitReplay({ dropQueued: choice === 'discard' });
+            return true;
+        }
+
+        exitReplay(opts = {}) {
             this.pause();
             this.stopSelectBar();
             this._closeMenus();
@@ -1820,9 +1933,11 @@
             const queueSnap = (this._queue || []).slice();
             const rawSnap = (this._rawForwardBars || []).slice(this._rawForwardCursorIdx || 0);
             const futSnap = (this._preloadedFutureChartBars || []).slice();
+            const dropQueued = Boolean(opts && opts.dropQueued);
             const catchUpTargets = (window.PaperTrading && typeof window.PaperTrading.getReplayCatchUpTargets === 'function')
                 ? window.PaperTrading.getReplayCatchUpTargets()
                 : [];
+            const hasQueuedForCatchUp = !dropQueued && catchUpTargets.some(t => Number(t.queuedCount || 0) > 0);
             this._clearTabReplaySession();
             this._tabRestoreFinished = true;
             // NEVER write bars from another TF (or tiny <15 stubs) into wasRes cache key!
@@ -1833,7 +1948,7 @@
             this.panelOpen = false;
             this.cutoffSec = 0;
             if (window.PaperTrading && typeof window.PaperTrading.clearReplayCursor === 'function') {
-                window.PaperTrading.clearReplayCursor();
+                window.PaperTrading.clearReplayCursor(null, null, { preserveQueue: hasQueuedForCatchUp });
             }
             this._queue = [];
             this._rawForwardBars = [];
@@ -2014,6 +2129,11 @@
                                 totalFills += Number(r.fills || 0);
                                 totalCloses += Number(r.closes || 0);
                             }
+                        }
+                        if (typeof pt.flushQueuedActionsToLive === 'function') {
+                            const lastKnownPx = Number((bars[bars.length - 1] && bars[bars.length - 1].close) || 0);
+                            const fq = pt.flushQueuedActionsToLive(tgt.accountId, tgt.scope, sym, nowSec * 1000, lastKnownPx);
+                            totalFills += Number(fq?.executed || 0);
                         }
                     }
                     pt.flushScopeAfterCatchUp?.(tgt.accountId, tgt.scope);
@@ -3860,10 +3980,12 @@
             if (ctfBtn) ctfBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('chart_tf', ctfBtn); };
             const ivBtn = this._barEl.querySelector('#tv-rp-interval');
             if (ivBtn) ivBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('interval', ivBtn); };
-            this._barEl.querySelector('#tv-rp-realtime').onclick = () => this.exitReplay();
+            const rtBtn = this._barEl.querySelector('#tv-rp-realtime');
+            if (rtBtn) rtBtn.onclick = () => this.requestExitReplay(rtBtn);
             const clkEl = this._barEl.querySelector('#tv-rp-clock');
             if (clkEl) clkEl.onclick = () => this.openDateJumpModal();
-            this._barEl.querySelector('#tv-rp-exit').onclick = () => this.closePanel();
+            const exitBtn = this._barEl.querySelector('#tv-rp-exit');
+            if (exitBtn) exitBtn.onclick = () => this.closePanel();
             this._syncBarState();
         }
     }

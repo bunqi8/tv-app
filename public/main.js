@@ -1076,8 +1076,8 @@ const _tvAppBootOnLoad = function() {
 
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm20', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp16', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm21', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp17', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),

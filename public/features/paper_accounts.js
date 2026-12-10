@@ -1874,9 +1874,13 @@
             const symSet = new Set();
             for (const p of (hot.positions || [])) { if (p && p.symbol) symSet.add(p.symbol); }
             for (const o of (hot.orders || [])) { if (o && o.symbol) symSet.add(o.symbol); }
+            let queuedCount = 0;
             if (hot.replayActionQueue) {
                 for (const s of Object.keys(hot.replayActionQueue)) {
-                    if (Array.isArray(hot.replayActionQueue[s]) && hot.replayActionQueue[s].length > 0) symSet.add(s);
+                    if (Array.isArray(hot.replayActionQueue[s]) && hot.replayActionQueue[s].length > 0) {
+                        symSet.add(s);
+                        queuedCount += hot.replayActionQueue[s].length;
+                    }
                 }
             }
             if (symSet.size > 0) {
@@ -1885,7 +1889,8 @@
                     scope: sc,
                     accountName: acc.name,
                     symbols: Array.from(symSet),
-                    cursorSec: Number(hot.replayCursorSec || 0)
+                    cursorSec: Number(hot.replayCursorSec || 0),
+                    queuedCount
                 });
             }
         }
@@ -1934,9 +1939,44 @@
         return { dirty: anyDirty, pnlDirty: anyPnlDirty, fills: totalFills, closes: totalCloses };
     };
 
-    engine.flushScopeAfterCatchUp = function (accountId, scope) {
+    engine.flushScopeAfterCatchUp = function (accountId, scope, opts = {}) {
         const hot = this._ensureScopeHot(accountId, scope);
+        if (hot) {
+            if (!opts?.preserveQueue && hot.replayActionQueue && Object.keys(hot.replayActionQueue).length > 0) {
+                hot.replayActionQueue = {};
+            }
+            hot.replayTicketMap = {};
+        }
         this._persistHot(hot.scopeKey, 'replay_catchup');
+        this.notifyListeners?.();
+        try {
+            const ui = window.TradeUIInstance;
+            if (ui && window.TradingEngine?.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
+                ui.syncNativeChartLines?.();
+                ui.renderOnChartWidget?.();
+            }
+            window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        } catch (_) {}
+    };
+
+    engine.flushQueuedActionsToLive = function (accountId, scope, symbol, nowMs, refPx = 0) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !symbol) return { executed: 0 };
+        const hot = this._ensureScopeHot(acc.id, scope);
+        const cSym = cleanSym(symbol);
+        const spec = this.getSymbolSpec(symbol, acc.id);
+        let executed = 0;
+        if (typeof this._processQueuedActionsForBar === 'function' && hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym])) {
+            const livePrice = Number(refPx || this.getLivePrice?.(symbol)?.bid || this.getLivePrice?.(symbol)?.last || 0);
+            const r = this._processQueuedActionsForBar(acc, scope, hot, cSym, Number(nowMs || Date.now()), livePrice, spec);
+            executed = Number(r?.executed || 0);
+        }
+        if (hot.replayActionQueue && hot.replayActionQueue[cSym]) {
+            delete hot.replayActionQueue[cSym];
+        }
+        return { executed };
     };
 
     engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
@@ -2789,15 +2829,17 @@
         }
 
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
-        if (isReplay) {
-            const repCheck = this.canTradeReplay(acc.id);
-            if (!repCheck.ok) return { success: false, error: repCheck.reason };
-        } else {
-            const liveCheck = this.canTradeLive(acc.id);
-            if (!liveCheck.ok) return { success: false, error: liveCheck.reason };
+        if (!params._internalBypass) {
+            if (isReplay) {
+                const repCheck = this.canTradeReplay(acc.id);
+                if (!repCheck.ok) return { success: false, error: repCheck.reason };
+            } else {
+                const liveCheck = this.canTradeLive(acc.id);
+                if (!liveCheck.ok) return { success: false, error: liveCheck.reason };
+            }
         }
 
-        const sc = this.getActiveScope(acc.id);
+        const sc = params._scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const cSym = cleanSym(params.symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || 'XAUUSD');
         const ticket = Number(hot.nextTicket || 100101);
@@ -2961,7 +3003,7 @@
 
     engine.closePosition = function (ticket, closeLots = null, opts = {}) {
         const acc = this.getAccountById(opts?.accountId || null);
-        const sc = this.getActiveScope(acc.id);
+        const sc = (opts && opts._scopeOverride) || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.positions || []).findIndex(p => Number(p.ticket) === Number(ticket));
         if (idx === -1) return { success: false, error: 'Position not found' };
@@ -3029,8 +3071,9 @@
         const rawT = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams.ticket : ticketOrParams;
         const accParam = (ticketOrParams && typeof ticketOrParams === 'object') ? (ticketOrParams.accountId || ticketOrParams.account_id || accountId) : accountId;
         const execTs = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._replayExecTs : null;
+        const scopeOv = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._scopeOverride : null;
         const acc = this.getAccountById(accParam);
-        const sc = this.getActiveScope(acc.id);
+        const sc = scopeOv || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
         if (idx === -1) return { success: false, error: 'Order not found' };
@@ -3232,9 +3275,9 @@
         return (hot && hot.entryTimeframes && hot.entryTimeframes[String(ticket)]) || (item && item.entryTimeframe) || null;
     };
 
-    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null }) {
+    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
-        const sc = this.getActiveScope(acc.id);
+        const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
         if (!pos) return { success: false, error: 'Position not found' };
@@ -3317,9 +3360,9 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
-        const sc = this.getActiveScope(acc.id);
+        const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
@@ -4078,6 +4121,7 @@
                 accountId: acc.id,
                 price: ordTypeLow === 'market' ? 0 : p.price,
                 _internalBypass: true,
+                _scopeOverride: sc,
                 _replayExecTs: execTs
             });
             if (res && res.success && res.ticket && act.origTicket) {
@@ -4099,6 +4143,7 @@
                 tp: act.tp,
                 hideSl: act.hideSl,
                 hideTp: act.hideTp,
+                _scopeOverride: sc,
                 _replayExecTs: execTs
             });
         }
@@ -4115,6 +4160,7 @@
                 tp: act.tp,
                 hideSl: act.hideSl,
                 hideTp: act.hideTp,
+                _scopeOverride: sc,
                 _replayExecTs: execTs
             });
         }
@@ -4122,7 +4168,7 @@
             const tgtT = resolveTicket(act.origTicket);
             const found = (hot.orders || []).find(o => Number(o.ticket) === Number(tgtT));
             if (!found) return { success: false, skipped: true };
-            return this.cancelOrder({ ticket: found.ticket, accountId: acc.id, _replayExecTs: execTs });
+            return this.cancelOrder({ ticket: found.ticket, accountId: acc.id, _scopeOverride: sc, _replayExecTs: execTs });
         }
         if (act.kind === 'close_pos') {
             let tgtT = resolveTicket(act.origTicket);
@@ -4131,7 +4177,7 @@
                 found = (hot.positions || []).find(p => cleanSym(p.symbol) === cSym && (!act.posType || p.type === act.posType));
             }
             if (!found) return { success: false, skipped: true };
-            return this.closePosition(found.ticket, act.closeLots || null, { accountId: acc.id, _replayExecTs: execTs });
+            return this.closePosition(found.ticket, act.closeLots || null, { accountId: acc.id, _scopeOverride: sc, _replayExecTs: execTs });
         }
         return null;
     };
@@ -4470,7 +4516,8 @@
         this._persistHot(hot.scopeKey, 'cursor');
     };
 
-    engine.clearReplayCursor = function (accountId = null, scope = null) {
+    engine.clearReplayCursor = function (accountId = null, scope = null, opts = {}) {
+        const preserveQueue = Boolean(opts && opts.preserveQueue);
         const list = accountId ? [this.getAccountById(accountId)].filter(Boolean) : this.getAccounts();
         for (const acc of list) {
             const scopes = scope ? [scope] : (acc.replayPermission === 'both_isolated' ? ['replay', 'main'] : ['main']);
@@ -4479,12 +4526,14 @@
                 const hot = this._hotCache[key];
                 if (!hot) continue;
                 const hasQueue = Boolean(hot.replayActionQueue && Object.keys(hot.replayActionQueue).length > 0);
-                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution || hasQueue) {
+                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution || (!preserveQueue && hasQueue)) {
                     hot.replayCursorSec = null;
                     hot.replaySymbol = '';
                     hot.replayResolution = '';
-                    if (hasQueue) hot.replayActionQueue = {};
-                    hot.replayTicketMap = {};
+                    if (!preserveQueue) {
+                        if (hasQueue) hot.replayActionQueue = {};
+                        hot.replayTicketMap = {};
+                    }
                     writeHotCache(this._hotCache);
                     dbStore.putOpenState({ ...hot }).catch(() => {});
                 }
