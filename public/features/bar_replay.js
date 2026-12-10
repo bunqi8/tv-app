@@ -290,6 +290,10 @@
             } finally {
                 this._tabRestoreFinished = true;
             }
+            if (this.active && this.cutoffSec > 0) {
+                this._scheduleCutViewportAlign(this.cutoffSec);
+                setTimeout(() => { if (this.active && !this._userMovedViewport) this._ensureReplayPriceScaleVisible(); }, 180);
+            }
 
             try {
                 const pt = window.PaperTrading;
@@ -1108,6 +1112,7 @@
                 const anchorSec = Math.min(targetCut, lastSec > 0 ? lastSec : targetCut);
                 setTimeout(() => this._ensureReplayCutViewport(anchorSec, this._cutViewportGen, true), 45);
             }
+            setTimeout(() => { if (this.active && !this._userMovedViewport) this._ensureReplayPriceScaleVisible(); }, 60);
             let anchorTimeMs = Number(last.time);
             try {
                 const ui = window.TradeUIInstance;
@@ -1155,6 +1160,101 @@
             }
         }
 
+        _ensureReplayPriceScaleVisible(chart = null) {
+            try {
+                const cObj = chart || this._getChartAndIframe().chart;
+                if (!cObj) return false;
+                let psApi = null;
+                try {
+                    const panes = typeof cObj.getPanes === 'function' ? cObj.getPanes() : [];
+                    const rightScales = panes && panes[0] && typeof panes[0].getRightPriceScales === 'function' ? panes[0].getRightPriceScales() : [];
+                    psApi = rightScales && rightScales[0] ? rightScales[0] : null;
+                } catch (_) {}
+                let internalPs = null;
+                try {
+                    internalPs = cObj._chartWidget?.model?.()?.model?.()?.mainSeries?.()?.priceScale?.() || null;
+                } catch (_) {}
+
+                const ui = window.TradeUIInstance;
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.cancel === 'function' && ui && !ui._hoveredOrderTicket && !ui._pendingTargetConfirm) {
+                    window.TVHoverPriceScale.cancel(ui);
+                }
+
+                let minLow = Infinity;
+                let maxHigh = -Infinity;
+                try {
+                    const coll = ui && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(cObj) : null;
+                    const bl = coll && coll.barsList;
+                    let vr = null;
+                    try { vr = typeof cObj.getVisibleRange === 'function' ? cObj.getVisibleRange() : null; } catch (_) {}
+                    const vFrom = vr && Number.isFinite(Number(vr.from)) ? Number(vr.from) : 0;
+                    const vTo = vr && Number.isFinite(Number(vr.to)) ? Number(vr.to) : Infinity;
+                    if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
+                        const start = Math.max(bl._start, bl._end - 160);
+                        for (let i = start; i < bl._end; i++) {
+                            const v = bl._items[i]?.value;
+                            if (!v) continue;
+                            const rawT = Number(v[0] || 0);
+                            const tSec = rawT > 1e12 ? Math.floor(rawT / 1000) : Math.floor(rawT);
+                            if (vFrom > 0 && tSec > 0 && (tSec < vFrom || tSec > vTo)) continue;
+                            const hi = Number(v[2]);
+                            const lo = Number(v[3]);
+                            if (Number.isFinite(lo) && lo > 0 && lo < minLow) minLow = lo;
+                            if (Number.isFinite(hi) && hi > 0 && hi > maxHigh) maxHigh = hi;
+                        }
+                    }
+                } catch (_) {}
+                if (!(minLow < Infinity && maxHigh > -Infinity) && Array.isArray(this._preloadedPastChartBars) && this._preloadedPastChartBars.length) {
+                    const tail = this._preloadedPastChartBars.slice(-80);
+                    for (const b of tail) {
+                        const lo = Number(b?.low ?? b?.close);
+                        const hi = Number(b?.high ?? b?.close);
+                        if (Number.isFinite(lo) && lo > 0 && lo < minLow) minLow = lo;
+                        if (Number.isFinite(hi) && hi > 0 && hi > maxHigh) maxHigh = hi;
+                    }
+                }
+
+                let curPr = null;
+                try {
+                    curPr = psApi && typeof psApi.getVisiblePriceRange === 'function' ? psApi.getVisiblePriceRange() : null;
+                } catch (_) {}
+                const isAuto = psApi && typeof psApi.isAutoScale === 'function' ? Boolean(psApi.isAutoScale()) : true;
+                const hasBand = Number.isFinite(minLow) && Number.isFinite(maxHigh) && maxHigh >= minLow;
+                const offScreen = Boolean(
+                    hasBand && curPr && Number.isFinite(curPr.from) && Number.isFinite(curPr.to) &&
+                    (Math.max(curPr.from, curPr.to) < minLow || Math.min(curPr.from, curPr.to) > maxHigh)
+                );
+
+                if (hasBand && (!isAuto || offScreen)) {
+                    const span = Math.max(maxHigh - minLow, maxHigh * 0.002, 1);
+                    const padLo = minLow - span * 0.14;
+                    const padHi = maxHigh + span * 0.14;
+                    try {
+                        if (psApi && typeof psApi.setPriceRange === 'function') psApi.setPriceRange({ from: padLo, to: padHi });
+                    } catch (_) {}
+                    try {
+                        if (psApi && typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
+                    } catch (_) {}
+                    try {
+                        if (internalPs && typeof internalPs.setMode === 'function') internalPs.setMode({ autoScale: true });
+                    } catch (_) {}
+                    if (typeof requestAnimationFrame === 'function') {
+                        requestAnimationFrame(() => {
+                            try {
+                                if (psApi && typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
+                            } catch (_) {}
+                        });
+                    }
+                    return true;
+                }
+                if (!isAuto && psApi && typeof psApi.setAutoScale === 'function') {
+                    psApi.setAutoScale(true);
+                    return true;
+                }
+            } catch (_) {}
+            return false;
+        }
+
         _ensureReplayCutViewport(targetCut, gen, forceSet = false) {
             if (!this.active || gen !== this._cutViewportGen || this._userMovedViewport) return false;
             const { chart } = this._getChartAndIframe();
@@ -1175,6 +1275,7 @@
                         const vFrom = Number(vr.from);
                         const vTo = Number(vr.to);
                         if (anchorSec >= vFrom + barSec * 4 && anchorSec <= vTo + barSec * 2 && vTo <= anchorSec + barSec * 45) {
+                            this._ensureReplayPriceScaleVisible(chart);
                             return true;
                         }
                     }
@@ -1203,6 +1304,7 @@
                 Promise.resolve(chart.setVisibleRange({ from: fromSec, to: toSec })).catch(() => {});
                 this._didInitialCutScroll = true;
             } catch (_) {}
+            this._ensureReplayPriceScaleVisible(chart);
             return false;
         }
 
@@ -1224,7 +1326,7 @@
                 };
             }
 
-            const delays = [90, 260, 560, 980];
+            const delays = [90, 260, 560, 980, 1600];
             for (let i = 0; i < delays.length; i++) {
                 const tid = setTimeout(() => {
                     if (!this.active || gen !== this._cutViewportGen) return;
