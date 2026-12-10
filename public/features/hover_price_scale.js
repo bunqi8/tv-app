@@ -4019,11 +4019,26 @@
         syncUniversalOrdersPill(ui);
     }
 
+    function _scheduleSelfHealOrderLayout(ui) {
+        if (!ui || typeof requestAnimationFrame !== 'function' || ui._tvSelfHealRaf) return;
+        ui._tvSelfHealRaf = requestAnimationFrame(() => {
+            ui._tvSelfHealRaf = 0;
+            try {
+                layoutOverlappingChartLines(ui);
+                if (!ui._tvInRefreshGroupHighlight) refreshOrderGroupHighlight(ui);
+            } catch (_) {}
+        });
+    }
+
     function layoutOverlappingChartLines(ui) {
         if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return;
         const allEntries = ui._getAllChartGroupEntries();
         if (allEntries.length === 0) return;
-        if (ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._pendingTargetConfirm || ui._hoveredOrderTicket != null) return;
+        if (ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._pendingTargetConfirm || ui._hoveredOrderTicket != null) {
+            ui._tvDeferredSelfHealLayout = true;
+            return;
+        }
+        ui._tvDeferredSelfHealLayout = false;
         try {
             const restoreAdapterLayout = (adapter, data) => {
                 if (!adapter || !adapter._tvStaggerApplied || !adapter._tvBaseLineLoc || typeof adapter.setLineLength !== 'function') return false;
@@ -4035,6 +4050,7 @@
             };
 
             const isolateTarget = ui._getIsolateOrderTicket();
+            let hadUnpaintedAdapter = false;
             const visibleEntries = isolateTarget != null
                 ? allEntries.filter(([t, d]) => String(t) === String(isolateTarget) || ui._isDraftGroupEntry(d))
                 : allEntries;
@@ -4249,9 +4265,17 @@
                     }
                     ensureBaseLoc(adapter, isLeftSide);
                     const m = ui._getLineCanvasHitMetrics(adapter);
-                    if (!m || !Number.isFinite(m.y)) continue;
-                    const c = m.cache;
-                    if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
+                    const c = m && m.cache;
+                    if (!m || !Number.isFinite(m.y) || !c || !Number.isFinite(c.left) || !Number.isFinite(c.right)) {
+                        const hiddenOp = Number.isFinite(adapter._tvGroupOpacity) && adapter._tvGroupOpacity <= 0.01;
+                        if (!isDraft && !hiddenOp) {
+                            adapter._tvNeedsSelfHealLayout = true;
+                            hadUnpaintedAdapter = true;
+                        }
+                        continue;
+                    }
+                    adapter._tvNeedsSelfHealLayout = false;
+                    adapter._tvLayoutSeenByCluster = true;
                     const width = Math.max(44, Math.round(c.right - c.left));
                     const paneW = (m.pane && typeof m.pane.width === 'function' && Number.isFinite(m.pane.width()))
                         ? Number(m.pane.width())
@@ -4319,8 +4343,25 @@
 
             layoutSideTracked(rightItems, false);
             layoutSideTracked(leftItems, true);
+            if (hadUnpaintedAdapter) {
+                const tries = Number(ui._tvUnpaintedHealCount || 0);
+                if (tries < 8 && !ui._tvUnpaintedHealTimer) {
+                    ui._tvUnpaintedHealCount = tries + 1;
+                    ui._tvUnpaintedHealTimer = setTimeout(() => {
+                        ui._tvUnpaintedHealTimer = null;
+                        layoutOverlappingChartLines(ui);
+                    }, 45);
+                }
+            } else {
+                ui._tvUnpaintedHealCount = 0;
+                if (ui._tvUnpaintedHealTimer) { clearTimeout(ui._tvUnpaintedHealTimer); ui._tvUnpaintedHealTimer = null; }
+            }
             if (layoutChanged) {
-                requestAnimationFrame(() => ui._refreshOrderGroupHighlight());
+                if (!ui._tvInRefreshGroupHighlight) {
+                    refreshOrderGroupHighlight(ui);
+                } else {
+                    requestAnimationFrame(() => ui._refreshOrderGroupHighlight());
+                }
                 if (tierChanged && !ui._tvTierRelayoutQueued) {
                     ui._tvTierRelayoutQueued = true;
                     setTimeout(() => {
@@ -5790,6 +5831,10 @@
                 this._cache.right = right;
                 this._cache.top = top;
                 this._cache.bottom = top + h;
+                if (right > left && laDraw && mgrDraw && (laDraw._tvNeedsSelfHealLayout || !laDraw._tvLayoutSeenByCluster)) {
+                    laDraw._tvNeedsSelfHealLayout = false;
+                    _scheduleSelfHealOrderLayout(mgrDraw);
+                }
                 this._cache._uiQtyLeft = xQty;
                 this._cache._uiQtyRight = xQty + qtyW;
                 this._cache._uiBodyLeft = xBody;
@@ -9721,12 +9766,33 @@
     }
 
     function refreshOrderGroupHighlight(ui, iframeDocOverride = null) {
-        if (!ui) return;
+        if (!ui || ui._tvInRefreshGroupHighlight) return;
+        ui._tvInRefreshGroupHighlight = true;
+        try {
         if (!ui._pendingTargetConfirm) {
             ui._mobSheetDockPos = null;
             ui._mobSheetCollapsed = false;
         }
         const entries = ui._getAllChartGroupEntries();
+        if (!ui._mouseIsDownInChart && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !ui._pendingTargetConfirm && ui._hoveredOrderTicket == null) {
+            let needClusterHeal = Boolean(ui._tvDeferredSelfHealLayout);
+            if (!needClusterHeal) {
+                for (const [, d] of entries) {
+                    if (!d || d.destroyed || (typeof ui._isDraftGroupEntry === 'function' && ui._isDraftGroupEntry(d))) continue;
+                    for (const ad of [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine]) {
+                        if (ad && !ad._tvLayoutSeenByCluster) {
+                            const m = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(ad) : null;
+                            if (m && Number.isFinite(m.y) && m.cache && Number.isFinite(m.cache.left) && Number.isFinite(m.cache.right)) {
+                                needClusterHeal = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (needClusterHeal) break;
+                }
+            }
+            if (needClusterHeal) layoutOverlappingChartLines(ui);
+        }
         const multi = ui._getChartGroupCount() > 1;
         const dragActiveTicket = (ui._posDragSession && ui._posDragSession.pos && ui._posDragSession.pos.ticket)
             || ui._draggingTargetTicket
@@ -10072,6 +10138,9 @@
         syncMobileOrderHud(ui);
         syncExpandedClusterBar(ui);
         syncUniversalOrdersPill(ui, iframeDoc);
+        } finally {
+            ui._tvInRefreshGroupHighlight = false;
+        }
     }
 
     function _redrawVisibleOrderLines(ui) {

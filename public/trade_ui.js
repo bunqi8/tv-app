@@ -3600,7 +3600,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         this._markLineNonPersistent(line);
                         data.posLine = line;
-                        this.applyPositionLineProperties(line, pos, data);
+                        this.applyPositionLineProperties(line, data.pos || pos, data);
+                        this._refreshOrderGroupHighlight();
+                        this._scheduleLayoutOverlappingLines(40);
                     }).catch(err => {
                         data.creatingPos = false;
                         const isNullErr = err && (err.message === 'Value is null' || String(err).includes('Value is null'));
