@@ -4519,8 +4519,9 @@
 
         const chips = [];
         if (role === 'main') {
+            const effOrdSl = ord ? Number((typeof mgr._getEffectiveTargetPrice === 'function' ? mgr._getEffectiveTargetPrice(ord, 'sl') : ord.sl) || 0) : 0;
             const effSl = ord
-                ? Number((data.pendingSlPrice != null ? data.pendingSlPrice : ord.sl) || 0)
+                ? Number((data.pendingSlPrice != null ? data.pendingSlPrice : effOrdSl) || 0)
                 : (typeof mgr._getEffectiveTargetPrice === 'function' ? Number(mgr._getEffectiveTargetPrice(pos, 'sl') || 0) : Number((pos && pos.sl) || 0));
             const sMode = ord
                 ? (mgr._getPendingOrderTargetMode ? mgr._getPendingOrderTargetMode(ord, 'sl') : 'mt5')
@@ -4530,8 +4531,9 @@
             const slLabel = hasSl ? `SL ${slPrefix}${effSl.toFixed(dec)}` : '+SL';
             chips.push({ kind: 'sl', ticket: String(ticket), label: slLabel, col: '#f97316', isSet: hasSl, stealth: Boolean(hasSl && sMode === 'hidden'), w: measureChip(slLabel, hasSl && sMode === 'hidden') });
 
+            const effOrdTp = ord ? Number((typeof mgr._getEffectiveTargetPrice === 'function' ? mgr._getEffectiveTargetPrice(ord, 'tp') : ord.tp) || 0) : 0;
             const effTp = ord
-                ? Number((data.pendingTpPrice != null ? data.pendingTpPrice : ord.tp) || 0)
+                ? Number((data.pendingTpPrice != null ? data.pendingTpPrice : effOrdTp) || 0)
                 : (typeof mgr._getEffectiveTargetPrice === 'function' ? Number(mgr._getEffectiveTargetPrice(pos, 'tp') || 0) : Number((pos && pos.tp) || 0));
             const tMode = ord
                 ? (mgr._getPendingOrderTargetMode ? mgr._getPendingOrderTargetMode(ord, 'tp') : 'mt5')
@@ -7726,8 +7728,6 @@
             const padX = Math.max(3, Math.round(5 * sm.scale));
             const gapX = Math.max(2, Math.round(3 * sm.scale));
             const actDir = (actionsEl && actionsEl.dataset && actionsEl.dataset.flexDir) ? actionsEl.dataset.flexDir : 'row-reverse';
-            const isLimitOrder = Boolean(pending.actionType === 'edit_pending_order' || pending.actionType === 'modify_pending_target' || (isLeftCard && pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order'));
-
             if (hasBar) {
                 bar.classList.add('tv-confirm-in-card');
                 _applySlotCssVars(bar, sm, squeezed);
@@ -7736,13 +7736,14 @@
                 actionsEl.classList.add('tv-confirm-in-card');
                 _applySlotCssVars(actionsEl, sm, squeezed);
             }
+            const isLeftSwap = Boolean(pending.actionType === 'edit_pending_order' && isLeftCard);
             if (hasBar && hasActions && actionsEl) {
                 const measAct = Math.ceil((typeof actionsEl.getBoundingClientRect === 'function' ? actionsEl.getBoundingClientRect().width : 0) || pending._inCardActW || 44);
                 const actW = Math.min(Math.max(24, measAct), Math.max(24, slotTotalW - 40));
                 const barW = Math.max(36, slotTotalW - actW);
-                const barLeft = isLimitOrder ? Math.round(effSlotLeft + actW) : effSlotLeft;
-                const actLeft = isLimitOrder ? effSlotLeft : Math.round(effSlotLeft + barW);
-                const actRightRem = isLimitOrder ? actW : (slotTotalW - barW);
+                const barLeft = isLeftSwap ? Math.round(effSlotLeft + actW) : effSlotLeft;
+                const actLeft = isLeftSwap ? effSlotLeft : Math.round(effSlotLeft + barW);
+                const actRightRem = isLeftSwap ? actW : (slotTotalW - barW);
 
                 const slotBg = isDarkPos ? '#1e222d' : '#ffffff';
                 setIf(bar, 'zIndex', '10062');
@@ -7757,7 +7758,7 @@
                 setIf(bar, 'gap', `${gapX}px`);
                 setIf(bar, 'borderRadius', '0px');
                 setIf(bar, 'border', 'none');
-                setIf(bar, 'borderLeft', (!isLimitOrder && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
+                setIf(bar, 'borderLeft', (!isLeftSwap && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
                 setIf(bar, 'background', slotBg);
                 setIf(bar, 'boxShadow', 'none');
                 setIf(bar, 'maxWidth', 'none');
@@ -7772,7 +7773,7 @@
                 setIf(actionsEl, 'transform', 'none');
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
-                setIf(actionsEl, 'borderLeft', (isLimitOrder && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
+                setIf(actionsEl, 'borderLeft', (isLeftSwap && slotAtLeftEdge) ? 'none' : `1px solid ${hairC}`);
                 setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'flexDirection', actDir);
@@ -9943,8 +9944,8 @@
         if (!subj) return false;
         const entryLine = data.line || data.posLine || null;
         const entryPx = Number((curOrd && curOrd.price) || (curPos && curPos.open_price) || 0);
-        const effSl = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'sl') || 0) : Number(subj.sl || 0);
-        const effTp = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'tp') || 0) : Number(subj.tp || 0);
+        const effSl = typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(subj, 'sl') || 0) : Number(subj.sl || 0);
+        const effTp = typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(subj, 'tp') || 0) : Number(subj.tp || 0);
 
         ui._touchHoverPinned = false;
         hideMobileOrderHud(ui);
@@ -9994,8 +9995,8 @@
             return false;
         }
         const subj = ord || livePos;
-        const needTp = ord ? !(Number(ord.tp || 0) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'tp') : Number(livePos.tp || 0)) > 0);
-        const needSl = ord ? !(Number(ord.sl || 0) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'sl') : Number(livePos.sl || 0)) > 0);
+        const needTp = ord ? !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(ord, 'tp') : Number(ord.tp || 0)) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'tp') : Number(livePos.tp || 0)) > 0);
+        const needSl = ord ? !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(ord, 'sl') : Number(ord.sl || 0)) > 0) : !((typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(livePos, 'sl') : Number(livePos.sl || 0)) > 0);
         if (!needTp && !needSl) {
             el.style.pointerEvents = 'none';
             return false;

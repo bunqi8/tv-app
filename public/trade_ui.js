@@ -3942,7 +3942,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
 
                 const ordPosLike = this._asPositionLikeForOrd(ord);
-                const effOrdTp = Number(ord.tp || 0);
+                const effOrdTp = this._getEffectiveTargetPrice(ordPosLike, 'tp');
                 const candidateOrdTp = data.pendingTpCancel
                     ? effOrdTp
                     : (data.pendingTpPrice != null ? Number(data.pendingTpPrice) : effOrdTp);
@@ -3955,9 +3955,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (!tpLine) return;
                             const latestOrd = data.ord || ord;
                             const latestLike = this._asPositionLikeForOrd(latestOrd);
+                            const latestRawTp = this._getEffectiveTargetPrice(latestLike, 'tp');
                             const latestCand = data.pendingTpCancel
-                                ? Number(latestOrd.tp || 0)
-                                : (data.pendingTpPrice != null ? Number(data.pendingTpPrice) : Number(latestOrd.tp || 0));
+                                ? latestRawTp
+                                : (data.pendingTpPrice != null ? Number(data.pendingTpPrice) : latestRawTp);
                             const latestEffTp = (latestCand > 0 && this._shouldShowOrderTargets(latestLike, data, 'tp', latestCand)) ? latestCand : 0;
                             if (data.destroyed || epoch !== this._lineEpoch || this.nativeOrderLines.get(ord.ticket) !== data || !(latestEffTp > 0)) {
                                 try { tpLine.remove(); } catch (_) {}
@@ -3983,7 +3984,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     data._groupVisKey = null;
                 }
 
-                const effOrdSl = Number(ord.sl || 0);
+                const effOrdSl = this._getEffectiveTargetPrice(ordPosLike, 'sl');
                 const candidateOrdSl = data.pendingSlCancel
                     ? effOrdSl
                     : (data.pendingSlPrice != null ? Number(data.pendingSlPrice) : effOrdSl);
@@ -3996,9 +3997,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (!slLine) return;
                             const latestOrd = data.ord || ord;
                             const latestLike = this._asPositionLikeForOrd(latestOrd);
+                            const latestRawSl = this._getEffectiveTargetPrice(latestLike, 'sl');
                             const latestCand = data.pendingSlCancel
-                                ? Number(latestOrd.sl || 0)
-                                : (data.pendingSlPrice != null ? Number(data.pendingSlPrice) : Number(latestOrd.sl || 0));
+                                ? latestRawSl
+                                : (data.pendingSlPrice != null ? Number(data.pendingSlPrice) : latestRawSl);
                             const latestEffSl = (latestCand > 0 && this._shouldShowOrderTargets(latestLike, data, 'sl', latestCand)) ? latestCand : 0;
                             if (data.destroyed || epoch !== this._lineEpoch || this.nativeOrderLines.get(ord.ticket) !== data || !(latestEffSl > 0)) {
                                 try { slLine.remove(); } catch (_) {}
@@ -7568,6 +7570,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (field === 'sl' && pend.hideSl !== undefined) return pend.hideSl ? 'hidden' : 'mt5';
                 }
             }
+            const sRule = this._getStealthRuleForPos(ord);
+            if (sRule && (field === 'tp' ? sRule.hide_tp : sRule.hide_sl)) return 'hidden';
             return (field === 'tp' ? Boolean(ord.hide_tp) : Boolean(ord.hide_sl)) ? 'hidden' : 'mt5';
         }
 
@@ -7692,7 +7696,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const dynRule = this._getDynamicSlRuleForPos(curPosLike);
             const prevPrice = isDynEdit
                 ? (dynRule ? Number(dynRule.trigger_price || 0) : 0)
-                : (isTpEdit ? Number(curOrd.tp || 0) : Number(curOrd.sl || 0));
+                : this._getEffectiveTargetPrice(curPosLike, isTpEdit ? 'tp' : 'sl');
             const seededTgt = (!isDynEdit && opts && Number(opts.seedTargetPrice) > 0) ? Number(opts.seedTargetPrice) : 0;
             const currentVal = isDynEdit
                 ? (data.pendingDynSlPrice > 0 ? data.pendingDynSlPrice : (opts.seedTriggerPrice > 0 ? Number(opts.seedTriggerPrice) : prevPrice))
@@ -7714,7 +7718,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const initDynStealth = opts.seedStealth !== undefined
                 ? Boolean(opts.seedStealth)
                 : this._resolveInitialPendingStealth(curOrd, 'sl');
-            const existingHardSl = Number(curOrd.sl || 0);
+            const existingHardSl = this._getEffectiveTargetPrice(curPosLike, 'sl');
             const hardLocked = this._isCustomHardSlLocked(curPosLike);
 
             if (isDynEdit) {
@@ -7952,7 +7956,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const initHide = this._resolveInitialPendingStealth(curOrd, field);
             const defTf = this._getDefaultDynamicSlTimeframe(curPosLike);
             const existingDynRule = this._getDynamicSlRuleForPos(curPosLike);
-            const existingHardSl = Number(curOrd.sl || 0);
+            const existingHardSl = this._getEffectiveTargetPrice(curPosLike, 'sl');
             const hardSlLocked = this._isCustomHardSlLocked(curPosLike);
             const initDynStealth = this._resolveInitialPendingStealth(curOrd, 'sl');
 
@@ -7999,8 +8003,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const globalStealth = this._isGlobalStealthEnabled();
             if (!curOrd) return globalStealth;
             const isTp = field === 'tp';
-            const hasLeg = isTp ? Number(curOrd.tp || 0) > 0 : Number(curOrd.sl || 0) > 0;
-            const hasAnyStealth = Boolean(curOrd.hide_tp || curOrd.hide_sl);
+            const sRule = this._getStealthRuleForPos(curOrd);
+            if (sRule && (isTp ? sRule.hide_tp : sRule.hide_sl)) return true;
+            const hasLeg = this._getEffectiveTargetPrice(curOrd, field) > 0;
+            const hasAnyStealth = Boolean(curOrd.hide_tp || curOrd.hide_sl || (sRule && (sRule.hide_tp || sRule.hide_sl)));
             if (!hasLeg || !hasAnyStealth) return globalStealth;
             return isTp ? Boolean(curOrd.hide_tp) : Boolean(curOrd.hide_sl);
         }
@@ -8059,8 +8065,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const decimals = this._getSymbolDecimals(curOrd.symbol || this.currentSymbol);
             const curLots = Number(curOrd.lots || this._getSymbolVolumeSpec(curOrd.symbol || this.currentSymbol).min_lot || 0.01);
             const curPrice = Number(curOrd.price || 0);
-            const curTp = Number(curOrd.tp || 0);
-            const curSl = Number(curOrd.sl || 0);
+            const curTp = this._getEffectiveTargetPrice(curOrd, 'tp');
+            const curSl = this._getEffectiveTargetPrice(curOrd, 'sl');
             const key = `${curOrd.ticket}:edit_pending_order`;
 
             if (this._confirmAutoHideTimer) {
@@ -12624,7 +12630,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             data.ord = ord;
             const isTp = field === 'tp';
             const isBuy = String(ord.type || '').toUpperCase().includes('BUY');
-            const effLiveTarget = isTp ? Number(ord.tp || 0) : Number(ord.sl || 0);
+            const effLiveTarget = this._getEffectiveTargetPrice(this._asPositionLikeForOrd(ord), field);
             const targetMode = this._getPendingOrderTargetMode(ord, field);
             const desiredStyle = 1;
             const desiredColor = isTp ? '#089981' : '#f97316';
