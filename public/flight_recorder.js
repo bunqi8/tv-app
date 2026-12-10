@@ -1571,7 +1571,7 @@
         };
     })();
 
-    // Compact Live Boot Progression Pill (Wave 1 early -> adopts into #tv-dock-status-slot)
+    // Compact Live Boot Progression HUD: NoticeHub bar initially -> adopts into #tv-dock-status-slot when dock loads
     (function installBootProgress() {
         if (window.TVBootProgress) return;
         const STAGES = [
@@ -1584,7 +1584,7 @@
         const cleanMod = (p) => String(p || '').split('?')[0].replace(/^.*\//, '');
         const darkMode = () => Boolean(window.TVBottomDock?.getTheme?.()?.isDark || document.documentElement?.classList?.contains('theme-dark'));
         const bp = {
-            t0: Date.now(), doneAt: 0, compact: false, popoverOpen: false, _ct: null, _raf: false,
+            t0: Date.now(), doneAt: 0, compact: false, popoverOpen: false, _ct: null, _raf: false, _nbKey: '', _nbDismissed: false,
             STAGES,
             stages: Object.fromEntries(STAGES.map(([id]) => [id, { status: 'pending', ms: 0 }])),
             modules: new Map(),
@@ -1621,22 +1621,60 @@
                 if (this.pill && this.pill.parentElement !== slotEl) slotEl.appendChild(this.pill);
                 this.render();
             },
+            _openDetails() {
+                this.popoverOpen = !this.popoverOpen;
+                if (this.popoverOpen) window.__tvCloseOtherFloatingPopups?.('boot_progress');
+                if (typeof this.renderPopover === 'function') this.renderPopover();
+                else window.FlightRecorder?.toggleInspectorModal?.();
+            },
+            _syncNoticeBar(stateKey, msg, type, prio, durationMs, pct, isSpin) {
+                const hub = window.TVNoticeHub;
+                if (!hub || typeof hub.show !== 'function' || this._nbDismissed) return;
+                const existing = document.querySelector('.tv-nb-bar[data-notice-id="boot_progress"]');
+                if (existing && this._nbKey === stateKey) {
+                    const txt = existing.querySelector('.tv-nb-text');
+                    if (txt) { txt.textContent = msg; txt.title = msg; }
+                    let fill = existing.querySelector('.tv-boot-nb-prog');
+                    if (isSpin) {
+                        if (!fill) { fill = document.createElement('div'); fill.className = 'tv-nb-progress tv-boot-nb-prog'; fill.style.background = '#2962ff'; existing.appendChild(fill); }
+                        fill.style.width = `${pct}%`;
+                    } else if (fill) fill.remove();
+                    return;
+                }
+                this._nbKey = stateKey;
+                const bar = hub.show({
+                    id: 'boot_progress',
+                    replaceMessage: true,
+                    message: msg,
+                    type,
+                    priority: prio,
+                    durationMs,
+                    icon: isSpin ? ' ' : (type === 'error' ? '!' : '✓'),
+                    actions: [{ label: 'Details', primary: true, onClick: () => this._openDetails() }]
+                });
+                if (bar) {
+                    if (isSpin) {
+                        const ico = bar.querySelector('.tv-nb-ico');
+                        if (ico) ico.innerHTML = '<span class="tv-bp-spin"></span>';
+                        let fill = bar.querySelector('.tv-boot-nb-prog');
+                        if (!fill) { fill = document.createElement('div'); fill.className = 'tv-nb-progress tv-boot-nb-prog'; fill.style.background = '#2962ff'; bar.appendChild(fill); }
+                        fill.style.width = `${pct}%`;
+                    }
+                    const cls = bar.querySelector('.tv-nb-close');
+                    if (cls && !cls._tvBootHook) { cls._tvBootHook = 1; cls.addEventListener('click', () => { this._nbDismissed = true; }); }
+                }
+            },
             ensureDOM() {
                 if (typeof document === 'undefined' || !document.body) return false;
                 if (!document.getElementById('tv-bp-prog-css')) {
                     const st = document.createElement('style'); st.id = 'tv-bp-prog-css';
-                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}#tv-boot-progress-pill{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:5px;font:600 11px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;cursor:pointer;user-select:none;flex-shrink:0;pointer-events:auto;box-sizing:border-box}#tv-boot-progress-pill.is-floating{position:fixed;bottom:10px;left:12px;z-index:99999;box-shadow:0 3px 12px rgba(15,23,42,0.16)}#tv-boot-progress-bar{position:absolute;left:0;bottom:0;height:2px;transition:width .18s ease}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;flex-shrink:0}`;
+                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}#tv-boot-progress-pill{position:relative;overflow:hidden;display:none;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:5px;font:600 11px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;cursor:pointer;user-select:none;flex-shrink:0;pointer-events:auto;box-sizing:border-box}#tv-boot-progress-bar{position:absolute;left:0;bottom:0;height:2px;transition:width .18s ease}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;flex-shrink:0}`;
                     (document.head || document.documentElement).appendChild(st);
                 }
                 if (!this.pill) {
                     const p = document.createElement('div'); p.id = 'tv-boot-progress-pill';
                     p.innerHTML = '<span id="tv-bp-prog-ico"></span><span id="tv-bp-prog-lbl">Loading…</span><span id="tv-boot-progress-bar" style="width:8%"></span>';
-                    p.onclick = (e) => {
-                        e.stopPropagation();
-                        this.popoverOpen = !this.popoverOpen;
-                        if (this.popoverOpen) window.__tvCloseOtherFloatingPopups?.('boot_progress');
-                        if (typeof this.renderPopover === 'function') this.renderPopover();
-                    };
+                    p.onclick = (e) => { e.stopPropagation(); this._openDetails(); };
                     document.body.appendChild(p); this.pill = p;
                 }
                 return true;
@@ -1650,22 +1688,27 @@
                     const doneSt = STAGES.filter(([id]) => this.stages[id].status === 'ok').length, mods = Array.from(this.modules.values());
                     const okM = mods.filter(m => m.status === 'ok').length, errM = mods.filter(m => m.status === 'error'), ready = Boolean(this.doneAt && !errM.length);
                     const slot = document.getElementById('tv-dock-status-slot'), docked = Boolean(slot && window.TVBottomDock?._bootRevealed && this.pill.parentElement === slot);
+                    this.pill.style.display = docked ? 'inline-flex' : 'none';
                     this.pill.classList.toggle('is-floating', !docked);
                     this.pill.style.background = dk ? '#1e222d' : '#ffffff';
                     this.pill.style.color = errM.length ? '#f23645' : (ready ? '#089981' : (dk ? '#d1d4dc' : '#131722'));
                     this.pill.style.border = `1px solid ${errM.length ? 'rgba(242,54,69,0.5)' : (ready ? 'rgba(8,153,129,0.42)' : (dk ? '#363c4e' : '#d1d4dc'))}`;
+                    const pct = ready ? 100 : Math.min(96, Math.max(8, Math.round(((doneSt + okM) / (STAGES.length + Math.max(1, mods.length))) * 100)));
                     if (errM.length) {
-                        ico.className = ''; ico.textContent = '⚠'; lbl.textContent = `${errM.length} module failed`; bar.style.cssText = 'width:100%;background:#f23645';
+                        const msg = `Boot issues: ${errM.length} module failed to load`;
+                        ico.className = ''; ico.textContent = '⚠'; lbl.textContent = `${errM.length} failed`; bar.style.cssText = 'width:100%;background:#f23645';
+                        this._syncNoticeBar(`err:${errM.length}`, msg, 'error', 'high', 0, 100, false);
                     } else if (ready) {
-                        const s = ((this.doneAt - this.t0) / 1000).toFixed(1);
-                        ico.className = ''; ico.textContent = '✓'; lbl.textContent = this.compact ? 'OK' : `OK · All loaded (${s}s)`;
-                        bar.style.cssText = 'width:0%;display:none'; this.pill.title = `Everything loaded (${okM} modules in ${s}s) — click for module status`;
+                        const s = ((this.doneAt - this.t0) / 1000).toFixed(1), msg = `Everything loaded OK (${s}s)`;
+                        ico.className = ''; ico.textContent = '✓'; lbl.textContent = this.compact ? 'OK' : `OK · ${s}s`;
+                        bar.style.cssText = 'width:0%;display:none'; this.pill.title = `${msg} (${okM} modules) — click for details`;
+                        this._syncNoticeBar('ready', msg, 'success', 'normal', 2600, 100, false);
                     } else {
                         const act = STAGES.find(([id]) => this.stages[id].status !== 'ok') || STAGES[STAGES.length - 1];
-                        const pct = Math.min(96, Math.max(8, Math.round(((doneSt + okM) / (STAGES.length + Math.max(1, mods.length))) * 100)));
-                        ico.className = 'tv-bp-spin'; ico.textContent = '';
-                        lbl.textContent = `${act[1]} (${doneSt}/${STAGES.length}${mods.length ? ` · ${okM}/${mods.length}` : ''})`;
+                        const msg = `Loading ${act[1]}… (${doneSt}/${STAGES.length}${mods.length ? ` · ${okM}/${mods.length}` : ''})`;
+                        ico.className = 'tv-bp-spin'; ico.textContent = ''; lbl.textContent = `${act[1]} (${doneSt}/${STAGES.length})`;
                         bar.style.cssText = `display:block;width:${pct}%;background:#2962ff`; this.pill.title = 'Loading modules & trade lines — click for details';
+                        if (!docked) this._syncNoticeBar('loading', msg, 'info', 'low', 0, pct, true);
                     }
                     if (typeof this.renderPopover === 'function') this.renderPopover();
                 };
