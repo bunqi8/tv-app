@@ -870,7 +870,11 @@
             const w = lg._chargeWeight != null ? Number(lg._chargeWeight) : 1;
             g.weight = lg._chargeWeight != null ? (g.weight + w) : 1;
             g.charge += Number(lg._estCharge || 0);
-            g.fills.push(lg);
+            if (Array.isArray(lg.fills) && lg.fills.length) {
+                for (const rf of lg.fills) g.fills.push(rf);
+            } else {
+                g.fills.push(lg);
+            }
         }
 
         const list = [];
@@ -881,8 +885,9 @@
             const isExpiryZero = isSynth && avgPx === 0;
             const zeroBrokerage = isSynth && avgPx > 0;
             let brk = null;
-            if (g.ref && g.ref._orderChargeBrk && g.ref._orderChargeBrk.calibratedOfficial) {
-                brk = { ...g.ref._orderChargeBrk };
+            const refBrk = g.ref && (g.ref._orderChargeBrk || g.ref.chargesBreakdown);
+            if (refBrk && (refBrk.calibratedOfficial || !hasCalc || g.fills.length > 0)) {
+                brk = { ...refBrk };
             } else if (hasCalc) {
                 const fullTurn = isExpiryZero ? 0 : (ordW < 0.9999 ? (g.val / ordW) : g.val);
                 const rawBrk = window.FyersAPI.calculateBrokerage({
@@ -938,7 +943,7 @@
         const netCol = net >= 0 ? '#089981' : '#f23645';
         const brk = item.chargesBreakdown;
         const orderGroups = buildOrderGroups(item, brokerKey, snap);
-        const legs = Array.isArray(item.legs) && item.legs.length ? item.legs : [item];
+        const legs = Array.isArray(item.fills) && item.fills.length ? item.fills : (Array.isArray(item.legs) && item.legs.length ? item.legs : [item]);
         const qtyBase = Number(item.totalEntryQty || item.lots || 0);
         const ptsBreakEven = qtyBase > 0 ? (charges / qtyBase) : 0;
         const ptsCaptured = Number(item.open_price) > 0 && Number(item.close_price) > 0

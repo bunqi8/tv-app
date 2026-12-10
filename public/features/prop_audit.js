@@ -184,6 +184,102 @@
         };
     }
 
+    function inferDealFillMetrics(d) {
+        if (!d) return { qty: 0, price: 0, unitMult: 1, effVal: 0 };
+        const q = Number(d.tradedQty ?? d.volume ?? d.lots ?? 0);
+        const p = Number(d.price ?? d.tradePrice ?? d.close_price ?? 0);
+        const tv = Number(d.tradeValue || 0);
+        const unitMult = (q > 0 && p > 0 && tv > 0 && (tv / (q * p)) > 1.5 && Math.abs((tv / (q * p)) - Math.round(tv / (q * p))) < 0.05)
+            ? Math.round(tv / (q * p))
+            : 1;
+        const effVal = tv > 0 ? tv : (q * p * unitMult);
+        return { qty: q, price: p, unitMult, effVal };
+    }
+
+    /**
+     * Collapse exchange-executed fills sharing the same OMS Order ID into Order Legs,
+     * summing quantity/turnover, weighted-averaging price, and attributing per-order charges cleanly.
+     */
+    function aggregateOrderLegs(legs = [], perOrderFeeMap = null, meta = {}) {
+        if (!Array.isArray(legs) || !legs.length) return [];
+        const ordMap = new Map();
+        const orderLegs = [];
+        for (let li = 0; li < legs.length; li++) {
+            const lg = legs[li];
+            if (!lg) continue;
+            const oid = String(lg.orderNumber || lg.order || lg.ticket || `fill_${li}`);
+            let ol = ordMap.get(oid);
+            const fm = inferDealFillMetrics(lg);
+            const lTime = Number(lg.time || lg.updatedAtMs || 0);
+            if (!ol) {
+                ol = {
+                    isOrderLeg: true,
+                    orderNumber: oid,
+                    ticket: String(lg.ticket || lg.tradeNumber || oid),
+                    tradeNumber: String(lg.tradeNumber || lg.ticket || ''),
+                    exchangeOrderNo: lg.exchangeOrderNo || lg.exchOrdId || '',
+                    symbol: lg.symbol || meta.symbol || '',
+                    productType: lg.productType || meta.productType || '',
+                    exchange: lg.exchange || meta.exchange || 0,
+                    segment: lg.segment || meta.segment || 0,
+                    type: String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase(),
+                    side: Number(lg.side || (String(lg.type || '').toUpperCase() === 'SELL' ? -1 : 1)),
+                    lots: 0,
+                    tradedQty: 0,
+                    tradeValue: 0,
+                    _pxQtySum: 0,
+                    tradePrice: 0,
+                    price: 0,
+                    time: lTime,
+                    updatedAtMs: lTime,
+                    orderDateTime: lg.orderDateTime || '',
+                    broker_offset_sec: lg.broker_offset_sec,
+                    time_server_ms: lg.time_server_ms,
+                    _estCharge: 0,
+                    _orderChargeBrk: (perOrderFeeMap && perOrderFeeMap.get(oid)) || lg._orderChargeBrk || lg.chargesBreakdown || null,
+                    _splitReversal: Boolean(lg._splitReversal),
+                    _origQty: lg._origQty != null ? Number(lg._origQty) : null,
+                    fills: [],
+                    fillCount: 0
+                };
+                ordMap.set(oid, ol);
+                orderLegs.push(ol);
+            }
+            ol.lots += fm.qty;
+            ol.tradedQty += fm.qty;
+            ol.tradeValue += fm.effVal;
+            ol._pxQtySum += fm.price * fm.qty;
+            if (lTime > ol.time) {
+                ol.time = lTime;
+                ol.updatedAtMs = lTime;
+                if (lg.orderDateTime) ol.orderDateTime = lg.orderDateTime;
+            }
+            if (lg.ticket || lg.tradeNumber) ol.ticket = String(lg.ticket || lg.tradeNumber);
+            if (!ol._orderChargeBrk && (lg._orderChargeBrk || lg.chargesBreakdown)) {
+                ol._orderChargeBrk = lg._orderChargeBrk || lg.chargesBreakdown;
+            }
+            if (lg._splitReversal) ol._splitReversal = true;
+            if (lg._origQty != null && ol._origQty == null) ol._origQty = Number(lg._origQty);
+            ol.fills.push(lg);
+            ol.fillCount = ol.fills.length;
+        }
+        for (const ol of orderLegs) {
+            ol.lots = roundLots(ol.lots);
+            ol.tradedQty = roundLots(ol.tradedQty);
+            ol.tradeValue = Math.round(ol.tradeValue * 100) / 100;
+            const oAvg = ol.tradedQty > 1e-8 ? (ol._pxQtySum / ol.tradedQty) : Number(ol.fills[0]?.tradePrice || ol.fills[0]?.price || 0);
+            ol.tradePrice = Math.round(oAvg * 10000) / 10000;
+            ol.price = ol.tradePrice;
+            delete ol._pxQtySum;
+            if (ol._orderChargeBrk && Number.isFinite(Number(ol._orderChargeBrk.total))) {
+                ol._estCharge = Math.round(Number(ol._orderChargeBrk.total) * 100) / 100;
+            } else {
+                ol._estCharge = Math.round(ol.fills.reduce((s, fl) => s + Number(fl._estCharge ?? fl.charges ?? 0), 0) * 100) / 100;
+            }
+        }
+        return orderLegs;
+    }
+
     function buildZeroToZeroCampaigns(deals, opts = {}) {
         if (!Array.isArray(deals) || !deals.length) return [];
         const reversalMode = (opts && opts.reversalMode === 'split_at_zero') ? 'split_at_zero' : 'keep_flip';
@@ -197,16 +293,7 @@
             return String(symbol || '').includes(':') ? 'DEFAULT' : 'ALL';
         };
 
-        const inferFillMetrics = (d) => {
-            const q = Number(d.volume ?? d.lots ?? d.tradedQty ?? 0);
-            const p = Number(d.price ?? d.tradePrice ?? d.close_price ?? 0);
-            const tv = Number(d.tradeValue || 0);
-            const unitMult = (q > 0 && p > 0 && tv > 0 && (tv / (q * p)) > 1.5 && Math.abs((tv / (q * p)) - Math.round(tv / (q * p))) < 0.05)
-                ? Math.round(tv / (q * p))
-                : 1;
-            const effVal = tv > 0 ? tv : (q * p * unitMult);
-            return { qty: q, price: p, unitMult, effVal };
-        };
+        const inferFillMetrics = inferDealFillMetrics;
 
         const cleanDeals = [];
         for (const d of deals) {
@@ -291,6 +378,14 @@
                     }
                 }
 
+                // Aggregate exchange-traded fills by Order ID so chart, replay, and UI leg rows work at the exact Order Leg level
+                const orderLegs = aggregateOrderLegs(legs, perOrderFeeMap, {
+                    symbol: c.symbol,
+                    productType: c.productType,
+                    exchange: c.exchange,
+                    segment: c.segment
+                });
+
                 const hasProfit = statusKind === 'closed' || (isExpiredContract && isOption && Math.abs(c.netQty) > 1e-8);
                 const netProfit = hasProfit ? Math.round((gross - totalFee) * 100) / 100 : 0;
                 const openT = Number(firstLeg.time || firstLeg.updatedAtMs || 0);
@@ -342,6 +437,8 @@
                     lastFillTime: lastT,
                     time: statusKind === 'closed' ? lastT : openT,
                     durationMs: (statusKind === 'closed' && lastT >= openT) ? (lastT - openT) : 0,
+                    orderLegs,
+                    fills: legs,
                     legs,
                 });
             };
@@ -1829,6 +1926,7 @@
         THE5ERS_BASE_CATALOG,
         buildPairedTradeHistory,
         buildZeroToZeroCampaigns,
+        aggregateOrderLegs,
         computeAccountHistoryTotals,
         extractDealTpSl,
         parseThe5ersProgramText,

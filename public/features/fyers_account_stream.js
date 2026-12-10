@@ -4209,20 +4209,20 @@
                         sum.gst += dayBrk.gst;
                         sum.total += dayBrk.total;
 
-                        // Distribute daily Contract Note fees proportionally to each order for leg/order breakdown UI
+                        // Assign each order its true per-order brokerage (capped ₹20/₹15 per order, NEVER turnover-prorated across fills), while splitting turnover-based taxes
                         const dayTurn = dn.orders.reduce((s, o) => s + o.buyTurn + o.sellTurn, 0);
-                        const dayBrokTurn = dn.orders.reduce((s, o) => s + ((o.isExpiryZero || o.zeroBrokerage) ? 0 : (o.buyTurn + o.sellTurn)), 0);
                         for (const o of dn.orders) {
                             const oTurn = o.buyTurn + o.sellTurn;
                             if (o.isExpiryZero || !(oTurn > 0)) {
                                 perOrderMap.set(o.oid, computeFyersBrokerage({ symbol: campaign.symbol || ref.symbol || '', exchange: ref.exchange || campaign.exchange || 0, segment: ref.segment || campaign.segment || 0, productType: ref.productType || campaign.productType || '', buyTurnover: 0, sellTurnover: 0, buyOrderCount: 0, sellOrderCount: 0, plan, contractNote: true, tradeDate: dn.dayKey, zeroBrokerage: true }));
                                 continue;
                             }
+                            const ordW = Math.min(1, Math.max(0.0001, o.orderWeight || 1));
+                            const fullOrdTurn = oTurn / ordW;
                             const share = dayTurn > 0 ? (oTurn / dayTurn) : (1 / Math.max(1, dn.orders.length));
-                            const brokShare = o.zeroBrokerage ? 0 : (dayBrokTurn > 0 ? (oTurn / dayBrokTurn) : 0);
                             const oSellShare = dn.sellTurnFull > 0 ? (o.sellTurn / dn.sellTurnFull) : 0;
                             const oBuyShare = dn.buyTurnFull > 0 ? (o.buyTurn / dn.buyTurnFull) : 0;
-                            const oBrok = r2(dayBrk.brokerage * brokShare);
+                            const oBrok = o.zeroBrokerage ? 0 : r2(Math.min(brokCap, fullOrdTurn * def.brokPct) * ordW);
                             const oTxn = r2(dayBrk.transaction * share);
                             const oStt = r2(dayBrk.stt * (o.sellTurn > 0 ? oSellShare : 0));
                             const oStamp = r2(dayBrk.stamp * (o.buyTurn > 0 ? oBuyShare : 0));
@@ -4396,6 +4396,14 @@
                                 const fl = sl.legs[fIdx].lg;
                                 fl._estCharge = fillCents[fIdx] / 100;
                                 fl._orderChargeBrk = newBrk;
+                            }
+                            const ordLegsArr = Array.isArray(campaigns[sl.cIdx]?.orderLegs) ? campaigns[sl.cIdx].orderLegs : [];
+                            for (const ol of ordLegsArr) {
+                                const olOid = String(ol.orderNumber || ol.order || ol.ticket || '');
+                                if (olOid === sl.oid) {
+                                    ol._estCharge = totC / 100;
+                                    ol._orderChargeBrk = newBrk;
+                                }
                             }
                             touchedCampaigns.add(sl.cIdx);
                         }

@@ -4785,6 +4785,18 @@
             return true;
         }
 
+        getCampaignOrderLegs(item) {
+            if (!item || typeof item !== 'object') return [];
+            if (Array.isArray(item.orderLegs) && item.orderLegs.length > 0) return item.orderLegs;
+            const raw = Array.isArray(item.legs) ? item.legs : [];
+            if (!raw.length) return [];
+            const paMod = window.TVPropAudit;
+            if (paMod && typeof paMod.aggregateOrderLegs === 'function') {
+                return paMod.aggregateOrderLegs(raw);
+            }
+            return raw;
+        }
+
         getPairedHistoryRows(brokerKey, snap) {
             if (!snap || !Array.isArray(snap.history) || !snap.history.length) return null;
             const paMod = window.TVPropAudit;
@@ -5922,10 +5934,11 @@
                                 const comm = Number(r.commission || 0);
                                 const sideCol = r.type === 'BUY' ? '#089981' : '#f23645';
                                 const cKey = String(r.campaignId || `${r.symbol || ''}_${r.openTime || 0}_${rIdx}`);
-                                const hasLegs = Array.isArray(r.legs) && r.legs.length > 0;
+                                const ordLegs = r.isCampaign ? this.getCampaignOrderLegs(r) : [];
+                                const hasLegs = ordLegs.length > 0;
                                 const isExpanded = Boolean(r.isCampaign && hasLegs && this.expandedCampaignKeys && this.expandedCampaignKeys.has(cKey));
                                 const expandBtn = (r.isCampaign && hasLegs)
-                                    ? `<button type="button" class="tv-bp-hist-expand" data-camp-key="${escHtml(cKey)}" title="${isExpanded ? 'Collapse fills & fees' : `Expand ${r.fillCount || r.legs.length} fills & per-order fees`}" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:5px;padding:0;border:1px solid ${theme.border};border-radius:5px;background:${isExpanded ? theme.accent : theme.subBg};color:${isExpanded ? '#fff' : theme.text};cursor:pointer;vertical-align:middle;transition:background-color 60ms ease,transform 70ms ease;">${isExpanded ? BP_SVG.chevDown : BP_SVG.chevRight}</button>`
+                                    ? `<button type="button" class="tv-bp-hist-expand" data-camp-key="${escHtml(cKey)}" title="${isExpanded ? 'Collapse orders & fees' : `Expand ${ordLegs.length} orders${r.fillCount > ordLegs.length ? ` (${r.fillCount} fills)` : ''} & per-order fees`}" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:5px;padding:0;border:1px solid ${theme.border};border-radius:5px;background:${isExpanded ? theme.accent : theme.subBg};color:${isExpanded ? '#fff' : theme.text};cursor:pointer;vertical-align:middle;transition:background-color 60ms ease,transform 70ms ease;">${isExpanded ? BP_SVG.chevDown : BP_SVG.chevRight}</button>`
                                     : '';
                                 const tags = [
                                     r.isExpiredContract ? `<span class="tv-bp-pill" style="background:rgba(245,158,11,0.14);color:#d97706;">Expired</span>` : '',
@@ -5980,7 +5993,7 @@
                                 const netHtml = hideNetProfit
                                     ? `<span style="color:${theme.muted};font-weight:600;">—</span>`
                                     : `<span style="font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};" title="${escHtml(feeTip)}">${fmtSignedMoney(net, snap.currencySym)}</span>`;
-                                const legRowsHtml = isExpanded ? r.legs.map((lg, lIdx) => {
+                                const legRowsHtml = isExpanded ? ordLegs.map((lg, lIdx) => {
                                     const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
                                     const lIsBuy = lSide === 'BUY';
                                     const lQty = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
@@ -5989,9 +6002,14 @@
                                     const lFeeTip = lg._orderChargeBrk ? formatFeeTip(lg._orderChargeBrk, snap.currencySym) : '';
                                     const lTime = Number(lg.time || lg.updatedAtMs || 0);
                                     const lTimeStr = lTime > 0 ? this.formatHistoryTime(lTime, snap, lg) : (lg.orderDateTime || '—');
+                                    const lFillsN = Number(lg.fillCount || (Array.isArray(lg.fills) ? lg.fills.length : 1));
+                                    const ordLabel = lg.orderNumber
+                                        ? (lFillsN > 1 ? `Ord #${escHtml(lg.orderNumber)}` : `${(lg.tradeNumber || lg.ticket) ? `#${escHtml(lg.tradeNumber || lg.ticket)} · ` : ''}Ord #${escHtml(lg.orderNumber)}`)
+                                        : `#${escHtml(lg.tradeNumber || lg.ticket || '')}`;
+                                    const fillSubBadge = lFillsN > 1 ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.muted};">${lFillsN} fills</span>` : '';
                                     return `
-                                        <tr class="tv-bp-hist-row tv-bp-hist-leg-row" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" data-symbol="${escHtml(lg.symbol || r.symbol || '')}" title="Click to plot full order flow on chart &amp; point directly to this leg" style="cursor:pointer;background:${theme.isDark ? 'rgba(255,255,255,0.025)' : 'rgba(19,23,34,0.025)'};">
-                                            <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ #${escHtml(lg.tradeNumber || lg.ticket || '')}${lg.orderNumber ? ` · Ord #${escHtml(lg.orderNumber)}` : ''}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
+                                        <tr class="tv-bp-hist-row tv-bp-hist-leg-row" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" data-symbol="${escHtml(lg.symbol || r.symbol || '')}" title="Click to plot full order flow on chart &amp; point directly to this order leg" style="cursor:pointer;background:${theme.isDark ? 'rgba(255,255,255,0.025)' : 'rgba(19,23,34,0.025)'};">
+                                            <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ ${ordLabel}${fillSubBadge}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
                                             ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
                                             <td data-col="side" style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
                                             <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
@@ -6001,7 +6019,7 @@
                                             ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}">${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</td>` : ''}
                                             <td data-col="legno" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
                                             <td data-col="time" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
-                                            <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this leg">${BP_SVG.pin}<span>Leg</span></button></td>
+                                            <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this order leg">${BP_SVG.pin}<span>Leg</span></button></td>
                                         </tr>
                                     `;
                                 }).join('') : '';
@@ -9025,7 +9043,7 @@
                     const idx = Number(btn.getAttribute('data-hist-idx'));
                     const legIdx = Number(btn.getAttribute('data-leg-idx'));
                     const item = Number.isInteger(idx) ? this._renderedHistoryRows[idx] : null;
-                    const specificLeg = (item && Array.isArray(item.legs) && Number.isInteger(legIdx)) ? (item.legs[legIdx] || null) : null;
+                    const specificLeg = (item && Number.isInteger(legIdx)) ? (this.getCampaignOrderLegs(item)[legIdx] || null) : null;
                     if (item) this.jumpChartToTrade(item, this._renderedHistoryIsPaired, snap, specificLeg);
                 };
             });
@@ -9037,7 +9055,7 @@
                         const idx = Number(row.getAttribute('data-hist-idx'));
                         const legIdx = Number(row.getAttribute('data-leg-idx'));
                         const item = Number.isInteger(idx) ? this._renderedHistoryRows[idx] : null;
-                        const specificLeg = (item && Array.isArray(item.legs) && Number.isInteger(legIdx)) ? (item.legs[legIdx] || null) : null;
+                        const specificLeg = (item && Number.isInteger(legIdx)) ? (this.getCampaignOrderLegs(item)[legIdx] || null) : null;
                         if (item) this.jumpChartToTrade(item, this._renderedHistoryIsPaired, snap, specificLeg);
                         return;
                     }
@@ -10347,14 +10365,15 @@
             const legFocusSec = specificLeg ? toSec(specificLeg.time || specificLeg.updatedAtMs || specificLeg.closeTime || specificLeg.openTime || 0) : 0;
             const primarySec = openSecRaw || closeSec || legFocusSec;
             if (!(primarySec > 0)) return;
-            const hasMultiLegs = Boolean(jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 1);
+            const ordLegsForJump = (jumpIsPaired && item.isCampaign) ? this.getCampaignOrderLegs(item) : [];
+            const hasMultiLegs = Boolean(ordLegsForJump.length > 1);
             const hasPairedExit = Boolean(jumpIsPaired && item.kind === 'trade' && ((openSecRaw > 0 && closeSec > 0 && Number(item.open_price) > 0 && Number(item.close_price) > 0) || hasMultiLegs));
             const openSec = hasPairedExit ? (openSecRaw || primarySec) : (closeSec || primarySec);
             const effCloseSec = hasPairedExit ? (closeSec || openSec) : (closeSec || primarySec);
             let checkMinSec = Math.min(openSec, effCloseSec);
             let checkMaxSec = Math.max(openSec, effCloseSec);
-            if (jumpIsPaired && item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
-                for (const lg of item.legs) {
+            if (ordLegsForJump.length > 0) {
+                for (const lg of ordLegsForJump) {
                     const s = toSec(lg.time || lg.updatedAtMs || 0);
                     if (s > 0) {
                         checkMinSec = Math.min(checkMinSec, s);
@@ -10617,11 +10636,12 @@
                         }
 
                         const dur = (window.TVPropAudit && typeof window.TVPropAudit.fmtDuration === 'function') ? window.TVPropAudit.fmtDuration(item.durationMs) : '';
-                        if (item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
+                        const campOrderLegs = item.isCampaign ? this.getCampaignOrderLegs(item) : [];
+                        if (item.isCampaign && campOrderLegs.length > 0) {
                             const initSide = String(item.type || 'BUY').toUpperCase();
                             const clustered = [];
                             const clusterMap = new Map();
-                            for (const lg of item.legs) {
+                            for (const lg of campOrderLegs) {
                                 const lSec = toSec(lg.time || lg.updatedAtMs || 0) || primarySec;
                                 const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
                                 const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);
@@ -10829,11 +10849,12 @@
             const pClose = Number(item.close_price || item.open_price || 0);
 
             const legsOut = [];
-            if (item.isCampaign && Array.isArray(item.legs) && item.legs.length > 0) {
+            const replayOrdLegs = item.isCampaign ? this.getCampaignOrderLegs(item) : [];
+            if (item.isCampaign && replayOrdLegs.length > 0) {
                 const initSide = String(item.type || 'BUY').toUpperCase();
                 const clusterMap = new Map();
                 const clustered = [];
-                for (const lg of item.legs) {
+                for (const lg of replayOrdLegs) {
                     const lSec = toSec(lg.time || lg.updatedAtMs || 0) || openSecRaw || closeSecRaw;
                     const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
                     const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);

@@ -1515,6 +1515,43 @@
         }
     };
 
+    engine._scaleFyersCharges = function (brk, weight = 1) {
+        if (!brk || typeof brk !== 'object') return null;
+        const w = Number.isFinite(Number(weight)) ? Math.max(0, Number(weight)) : 1;
+        if (Math.abs(w - 1) < 1e-9) return { ...brk };
+        const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+        const scaled = {
+            ...brk,
+            turnover: r2(Number(brk.turnover || 0) * w),
+            buyTurnover: r2(Number(brk.buyTurnover || 0) * w),
+            sellTurnover: r2(Number(brk.sellTurnover || 0) * w),
+            brokerage: r2(Number(brk.brokerage || 0) * w),
+            transaction: r2(Number(brk.transaction || 0) * w),
+            stt: r2(Number(brk.stt || 0) * w),
+            stamp: r2(Number(brk.stamp || 0) * w),
+            sebi: r2(Number(brk.sebi || 0) * w),
+            ipft: r2(Number(brk.ipft || 0) * w)
+        };
+        const gstBase = scaled.brokerage + scaled.transaction + scaled.sebi + scaled.ipft;
+        scaled.gst = r2(0.18 * gstBase);
+        scaled.total = r2(scaled.brokerage + scaled.transaction + scaled.stt + scaled.stamp + scaled.sebi + scaled.ipft + scaled.gst);
+        return scaled;
+    };
+
+    engine._buildPaperOrderLegs = function (fills = []) {
+        const list = Array.isArray(fills) ? fills : [];
+        if (window.TVPropAudit && typeof window.TVPropAudit.aggregateOrderLegs === 'function') {
+            return window.TVPropAudit.aggregateOrderLegs(list);
+        }
+        return list.map(f => ({
+            ...f,
+            fills: [f],
+            fillCount: 1,
+            _estCharge: Number(f?._estCharge ?? f?.charges ?? 0),
+            _orderChargeBrk: f?._orderChargeBrk || f?.chargesBreakdown || null
+        }));
+    };
+
     engine._computeFyersTradeCharges = function ({ symbol = '', rawSymbol = '', qty = 1, openPrice = 0, closePrice = 0, side = 'BUY', plan = 'standard', ts = Date.now(), isExit = false } = {}) {
         const symForCalc = String(rawSymbol || symbol || '').trim();
         const prefSym = symForCalc.includes(':') ? symForCalc : (window.TradingEngine?.getMarketType?.(symForCalc) === 'indian' ? `NSE:${symForCalc}` : symForCalc);
@@ -1823,10 +1860,48 @@
             const closingLots = Math.min(openLots, inLots);
             const remPosLots = Math.round((openLots - closingLots) * 1e6) / 1e6;
             const excessLots = Math.round((inLots - closingLots) * 1e6) / 1e6;
+            let closeExitFee = legFee;
+            let closeExitBrk = legCharges;
+            let revFee = 0;
+            let revBrk = null;
+            if (excessLots > 1e-6 && inLots > 0) {
+                const wClose = closingLots / inLots;
+                closeExitBrk = this._scaleFyersCharges(fillRec.chargesBreakdown || fillRec._orderChargeBrk, wClose);
+                const rawCloseFee = (usesFyersFees && closeExitBrk)
+                    ? Number(closeExitBrk.total || 0)
+                    : (Math.round(legFee * wClose * 100) / 100);
+                closeExitFee = Math.min(legFee, Math.max(0, Math.round(rawCloseFee * 100) / 100));
+                revFee = Math.max(0, Math.round((legFee - closeExitFee) * 100) / 100);
+                const origBrk = fillRec.chargesBreakdown || fillRec._orderChargeBrk;
+                if (origBrk && closeExitBrk) {
+                    const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+                    revBrk = { ...origBrk };
+                    for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst']) {
+                        revBrk[k] = Math.max(0, r2(Number(origBrk[k] || 0) - Number(closeExitBrk[k] || 0)));
+                    }
+                    revBrk.total = revFee;
+                }
+                const splitCloseQty = Math.round(closingLots * contractSize * 1e6) / 1e6;
+                pos.entryFills[pos.entryFills.length - 1] = {
+                    ...fillRec,
+                    lots: closingLots,
+                    tradedQty: splitCloseQty,
+                    tradeValue: Math.round(splitCloseQty * px * 100) / 100,
+                    _origQty: qtyUnits,
+                    _chargeWeight: wClose,
+                    _splitReversal: true,
+                    charges: closeExitFee,
+                    _estCharge: closeExitFee,
+                    chargesBreakdown: closeExitBrk,
+                    _orderChargeBrk: closeExitBrk
+                };
+                pos.totalFeesPaid = Math.max(0, Math.round((Number(pos.totalFeesPaid || 0) - revFee) * 100) / 100);
+                pos.commission = pos.totalFeesPaid > 0 ? -pos.totalFeesPaid : 0;
+            }
             const diffPts = pos.type === 'BUY' ? (px - Number(pos.open_price)) : (Number(pos.open_price) - px);
             const realizedGross = Math.round((diffPts * closingLots * contractSize) * 100) / 100;
-            pos.buyQty = Number(pos.buyQty || 0) + (sideU === 'BUY' ? qtyUnits : 0);
-            pos.sellQty = Number(pos.sellQty || 0) + (sideU === 'SELL' ? qtyUnits : 0);
+            pos.buyQty = Number(pos.buyQty || 0) + (sideU === 'BUY' ? (closingLots * contractSize) : 0);
+            pos.sellQty = Number(pos.sellQty || 0) + (sideU === 'SELL' ? (closingLots * contractSize) : 0);
             pos.realized_profit = Math.round((Number(pos.realized_profit || 0) + realizedGross) * 100) / 100;
             hot.balance = Math.round((Number(hot.balance || 0) + realizedGross) * 100) / 100;
 
@@ -1856,10 +1931,12 @@
             const campGross = Number(pos.realized_profit || 0);
             const campFees = Number(pos.totalFeesPaid || 0);
             const campNet = Math.round((campGross - campFees) * 100) / 100;
-            // Combine charges breakdown across fills if available
+            const paperFills = (pos.entryFills || []).slice();
+            const paperOrdLegs = this._buildPaperOrderLegs(paperFills);
+            // Combine charges breakdown across order legs if available
             let combinedBrk = null;
-            for (const fl of (pos.entryFills || [])) {
-                const b = fl && (fl.chargesBreakdown || fl._orderChargeBrk);
+            for (const fl of (paperOrdLegs.length ? paperOrdLegs : paperFills)) {
+                const b = fl && (fl._orderChargeBrk || fl.chargesBreakdown);
                 if (!b) continue;
                 if (!combinedBrk) combinedBrk = { ...b };
                 else {
@@ -1868,7 +1945,7 @@
                     }
                 }
             }
-            const totalEntryLots = (pos.entryFills || []).filter(f => f && f.type === pos.type).reduce((s, f) => s + Number(f.lots || 0), 0) || openLots;
+            const totalEntryLots = paperFills.filter(f => f && f.type === pos.type).reduce((s, f) => s + Number(f.lots || 0), 0) || openLots;
             const row = {
                 accountId,
                 scope,
@@ -1892,9 +1969,13 @@
                 profit: campNet,
                 commission: campFees > 0 ? -campFees : 0,
                 chargesBreakdown: combinedBrk,
-                legs: (pos.entryFills || []).slice(),
-                fillCount: (pos.entryFills || []).length,
+                orderLegs: paperOrdLegs,
+                fills: paperFills,
+                legs: paperFills,
+                orderCount: paperOrdLegs.length,
+                fillCount: paperFills.length,
                 hasReversalFlip: excessLots > 1e-6,
+                hasSplitReversal: excessLots > 1e-6 || paperFills.some(f => f && f._splitReversal),
                 reason: _closeReason || (excessLots > 1e-6 ? 'Reversed @ 0' : 'Squared Off (0→0)'),
                 comment: pos.comment || ''
             };
@@ -1909,7 +1990,21 @@
             if (excessLots > 1e-6) {
                 // Crossing 0 -> Open new opposite-side net position for remaining quantity
                 const revTicket = (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
-                const revFill = { ...fillRec, tradeNumber: `${revTicket}`, lots: excessLots, tradedQty: excessLots * contractSize };
+                const revQty = Math.round(excessLots * contractSize * 1e6) / 1e6;
+                const revFill = {
+                    ...fillRec,
+                    tradeNumber: `${revTicket}`,
+                    lots: excessLots,
+                    tradedQty: revQty,
+                    tradeValue: Math.round(revQty * px * 100) / 100,
+                    _origQty: qtyUnits,
+                    _chargeWeight: 1 - (closingLots / inLots),
+                    _splitReversal: true,
+                    charges: revFee,
+                    _estCharge: revFee,
+                    chargesBreakdown: revBrk,
+                    _orderChargeBrk: revBrk
+                };
                 const newPos = {
                     ticket: revTicket,
                     account_id: accountId,
@@ -1920,8 +2015,8 @@
                     rawSymbol: rawSym,
                     type: sideU,
                     lots: excessLots,
-                    buyQty: sideU === 'BUY' ? (excessLots * contractSize) : 0,
-                    sellQty: sideU === 'SELL' ? (excessLots * contractSize) : 0,
+                    buyQty: sideU === 'BUY' ? revQty : 0,
+                    sellQty: sideU === 'SELL' ? revQty : 0,
                     contractSize,
                     open_price: px,
                     current_price: px,
@@ -1930,8 +2025,8 @@
                     profit: 0,
                     realized_profit: 0,
                     pips: 0,
-                    commission: 0,
-                    totalFeesPaid: 0,
+                    commission: revFee > 0 ? -revFee : 0,
+                    totalFeesPaid: revFee,
                     entryFills: [revFill],
                     feeMode,
                     margin: this._computeMargin(symbol, excessLots, px, spec),
