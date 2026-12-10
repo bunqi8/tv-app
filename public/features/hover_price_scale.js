@@ -2838,13 +2838,14 @@
                 const _icoTrash = (_oui && _oui.ICONS && _oui.ICONS.trash) || '&#10005;';
                 const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '&#8617;';
                 const rightActionHtml = isConfirmingRow
-                    ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:stretch;gap:0;padding:0;flex-shrink:0;">
+                    ? `<button type="button" class="tv-cp-x" style="visibility:hidden;width:22px;height:100%;border:none;flex-shrink:0;" aria-hidden="true" tabindex="-1"></button>
+                    <span class="tv-cp-row-confirm" style="position:absolute;right:0;top:0;bottom:0;z-index:2;display:inline-flex;align-items:stretch;gap:0;padding:0;background:${cardBg};box-shadow:-10px 0 12px ${cardBg};">
                         <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Confirm ${rowVerb} #${shortT}" style="height:100%;padding:0 7px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
-                        <button type="button" class="tv-cp-row-no" data-safe-default="1" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Cancel (keep order)" style="height:100%;min-width:24px;padding:0 6px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:${isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)'};color:${textCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${_icoUndo}</button>
+                        <button type="button" class="tv-cp-row-no" data-safe-default="1" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Revert (keep order)" style="height:100%;min-width:24px;padding:0 6px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:${isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)'};color:${textCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${_icoUndo}</button>
                     </span>`
                     : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} #${shortT}" style="width:22px;height:100%;border:none;border-left:1px solid ${hairCol};border-radius:0;background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
-                    <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
+                    <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="position:relative;height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                         <button type="button" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
                             <span style="padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                             <span style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding-left:6px;white-space:nowrap;overflow:hidden;">
@@ -4258,7 +4259,8 @@
         return Boolean(mgr && mgr._hoveredLineAdapter === la);
     }
 
-    function _formatConsolidatedPnl(val) {
+    function _formatConsolidatedPnl(val, cSymOverride = null) {
+        const cSym = cSymOverride || ((window.TradeUI && typeof window.TradeUI._getCurrencySymbol === 'function') ? window.TradeUI._getCurrencySymbol() : '$');
         const n = Number(val || 0);
         const abs = Math.abs(n);
         const sign = n >= 0 ? '+' : '-';
@@ -4271,7 +4273,7 @@
         } else {
             numStr = abs.toFixed(2);
         }
-        return `${sign}$${numStr}`;
+        return `${sign}${cSym}${numStr}`;
     }
 
     function _extractFontFamily(fontStr) {
@@ -6523,8 +6525,9 @@
             const bgCol = isDark ? 'rgba(30,34,45,0.95)' : 'rgba(255,255,255,0.96)';
             const textCol = isDark ? '#d1d4dc' : '#131722';
             const brdCol = bundle.isMixed ? '#475569' : (bundle.isBuy ? '#2962ff' : '#f23645');
+            const cSymPill = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
             const pnlVal = Number(bundle.totalPnl || 0);
-            const pnlStr = _formatConsolidatedPnl(pnlVal);
+            const pnlStr = _formatConsolidatedPnl(pnlVal, cSymPill);
             const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
 
             if (!pill) {
@@ -6607,8 +6610,8 @@
             `;
             const buyPnlVal = Number(bundle.buyPnl || 0);
             const sellPnlVal = Number(bundle.sellPnl || 0);
-            const buyPnlStr = _formatConsolidatedPnl(buyPnlVal);
-            const sellPnlStr = _formatConsolidatedPnl(sellPnlVal);
+            const buyPnlStr = _formatConsolidatedPnl(buyPnlVal, cSymPill);
+            const sellPnlStr = _formatConsolidatedPnl(sellPnlVal, cSymPill);
             const buyPnlCol = buyPnlVal >= 0 ? '#089981' : '#f23645';
             const sellPnlCol = sellPnlVal >= 0 ? '#089981' : '#f23645';
             const mutedNeutralCol = isDark ? '#94a3b8' : '#787b86';
@@ -7985,7 +7988,7 @@
             setIf(actionsEl, 'transform', 'none');
             setIf(actionsEl, 'borderRadius', '4px');
             setIf(actionsEl, 'border', `1px solid ${actBorderC}`);
-            setIf(actionsEl, 'flexDirection', 'row-reverse');
+            setIf(actionsEl, 'flexDirection', (actionsEl.dataset && actionsEl.dataset.flexDir === 'row') ? 'row' : 'row-reverse');
             return true;
         }
 

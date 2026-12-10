@@ -9608,7 +9608,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     setIf(actionsEl, 'borderRadius', '4px');
                     setIf(actionsEl, 'borderRight', `1px solid ${actBorderCFb}`);
                     setIf(actionsEl, 'borderLeft', `1px solid ${actBorderCFb}`);
-                    setIf(actionsEl, 'flexDirection', 'row-reverse');
+                    setIf(actionsEl, 'flexDirection', (actionsEl.dataset && actionsEl.dataset.flexDir) ? actionsEl.dataset.flexDir : 'row-reverse');
                 } else if (hasActions) {
                     const actRect = (typeof actionsEl.getBoundingClientRect === 'function') ? actionsEl.getBoundingClientRect() : null;
                     const actW = (actRect && actRect.width > 0) ? actRect.width : 80;
@@ -9901,11 +9901,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const hiddenFallbackBtnHtml = (isErr && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.buildHiddenFallbackActionHtml === 'function')
                     ? window.TVDraftOrderModes.buildHiddenFallbackActionHtml(pending, dividerColor)
                     : '';
-                const safeUndoBg = isSafeDefaultFirst ? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)') : 'transparent';
-                const safeUndoFg = isSafeDefaultFirst ? textColor : mutedColor;
+                const safeUndoBg = (isSafeDefaultFirst || isDestructive) ? (isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)') : 'transparent';
+                const safeUndoFg = (isSafeDefaultFirst || isDestructive) ? textColor : mutedColor;
                 const cancelBtnHtml = hideUndo
                     ? ''
-                    : `<button id="tv-target-confirm-cancel" type="button" ${isSafeDefaultFirst ? 'data-safe-default="1"' : ''} title="${undoTitle}" style="cursor:pointer;border:none;height:100%;padding:0 7px;background:${safeUndoBg};color:${safeUndoFg};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>`;
+                    : `<button id="tv-target-confirm-cancel" type="button" ${(isSafeDefaultFirst || isDestructive) ? 'data-safe-default="1"' : ''} title="${undoTitle}" style="cursor:pointer;border:none;height:100%;padding:0 7px;background:${safeUndoBg};color:${safeUndoFg};display:inline-flex;align-items:center;justify-content:center;">${iconUndoSvg}</button>`;
                 actionsEl.innerHTML = `
                     ${cancelBtnHtml}
                     ${rejectLinkBtnHtml}${editBtnHtml}${extraActionHtml}${hiddenFallbackBtnHtml}
@@ -10887,8 +10887,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     confirmPad: isCardMatchedClose ? '0 7px' : '0 9px',
                     confirmSvg: iconTrashSvg,
                     confirmTitle: isClosePos ? 'Confirm Close Position at Market' : 'Confirm Cancel Order',
-                    undoTitle: 'Keep position / Dismiss',
-                    hideUndo: !isErr && !pending.clusterBundle,
+                    undoTitle: 'Keep position / Cancel delete (Esc)',
+                    hideUndo: false,
                     extraActionHtml: lcActionHtml
                 });
                 applyCardExpandSlot({ isDestructive: true, isErr });
@@ -11005,9 +11005,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 confirmPad: (isDestructive && isCardMatchedClose) ? '0 7px' : '0 9px',
                 confirmSvg: isDestructive ? iconTrashSvg : iconCheckSvg,
                 confirmTitle: confirmBtnTitle,
-                undoTitle: 'Undo / Discard modification (Esc)',
+                undoTitle: 'Revert / Keep target (Esc)',
                 showEdit: !isDestructive && pending.nextPrice > 0,
-                hideUndo: isDestructive && !isErr,
+                hideUndo: false,
                 extraActionHtml: removeBothActionHtml
             });
             applyCardExpandSlot({ isDestructive, isErr });
