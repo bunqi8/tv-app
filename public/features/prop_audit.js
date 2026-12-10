@@ -149,6 +149,7 @@
         const list = Array.isArray(deals) ? deals : [];
         let deposit = 0;
         let grossProfit = 0;
+        let netProfit = 0;
         let swap = 0;
         let commission = 0;
         let closedTrades = 0;
@@ -160,9 +161,13 @@
             if (isBalanceOrLedgerDeal(d)) {
                 deposit += prof + swp + com;
             } else {
-                grossProfit += prof;
+                const hasExplicitGross = d.gross_profit != null && Number.isFinite(Number(d.gross_profit));
+                const gross = hasExplicitGross ? Number(d.gross_profit) : prof;
+                const alreadyNet = hasExplicitGross && (com <= 0) && Math.abs(prof - (gross + swp + com)) < 0.02;
+                grossProfit += gross;
                 swap += swp;
                 commission += com;
+                netProfit += alreadyNet ? prof : (gross + swp + com);
                 const en = String(d.entry || '').toUpperCase();
                 if (en !== 'IN') closedTrades += 1;
             }
@@ -174,7 +179,7 @@
             grossProfit: round2(grossProfit),
             swap: round2(swap),
             commission: round2(commission),
-            netProfit: round2(grossProfit + swap + commission),
+            netProfit: round2(netProfit),
             closedTrades,
         };
     }

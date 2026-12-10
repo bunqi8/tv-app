@@ -2023,21 +2023,35 @@
         const feeMode = String(pos.feeMode || (acc && acc.feeMode) || 'custom_lot');
         const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
         let totalCharges = null;
+        let exitOnlyCharges = null;
         let rowCommission = pos.commission || 0;
         let rowProfit = grossPnl;
         let exitComm = 0;
+        const spec = this.getSymbolSpec(pos.symbol, accountId);
+        const qtyUnits = Number(pos.lots || 0) * Number(pos.contractSize || spec.contractSize || 1);
+        const entrySideU = String(pos.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const exitSideU = entrySideU === 'BUY' ? 'SELL' : 'BUY';
         if (usesFyersFees) {
-            const spec = this.getSymbolSpec(pos.symbol, accountId);
             totalCharges = this._computeFyersTradeCharges({
                 symbol: pos.symbol,
                 rawSymbol: pos.rawSymbol || pos.symbol,
-                qty: Number(pos.lots || 0) * Number(pos.contractSize || spec.contractSize || 1),
+                qty: qtyUnits,
                 openPrice: Number(pos.open_price || 0),
                 closePrice: Number(exitPrice || 0),
-                side: pos.type,
+                side: entrySideU,
                 plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
                 ts,
                 isExit: true
+            });
+            exitOnlyCharges = this._computeFyersTradeCharges({
+                symbol: pos.symbol,
+                rawSymbol: pos.rawSymbol || pos.symbol,
+                qty: qtyUnits,
+                openPrice: Number(exitPrice || 0),
+                side: exitSideU,
+                plan: feeMode === 'fyers_prime' ? 'prime' : 'standard',
+                ts,
+                isExit: false
             });
             const rtTotal = Number(totalCharges?.total || 0);
             const entryPaid = Number(pos.entryCharges?.total || Math.abs(Math.min(0, Number(pos.commission || 0))) || 0);
@@ -2045,6 +2059,53 @@
             rowCommission = rtTotal > 0 ? -rtTotal : 0;
             rowProfit = Math.round((grossPnl - rtTotal) * 100) / 100;
         }
+        const entryFeeNum = usesFyersFees
+            ? Number(pos.entryCharges?.total || Math.abs(Math.min(0, Number(pos.commission || 0))) || 0)
+            : Math.max(0, Number(pos.commission || 0));
+        const exitFeeNum = usesFyersFees ? Math.max(0, Number(exitComm || exitOnlyCharges?.total || 0)) : 0;
+        const openTsMs = pos.open_ts || Date.parse(pos.open_time) || ts;
+        const openIso = pos.open_time || new Date(openTsMs).toISOString();
+        const closeIso = iso || new Date(ts).toISOString();
+        const synthLegs = [
+            {
+                ticket: `${pos.ticket}_IN`,
+                orderNumber: `${pos.ticket}-IN`,
+                tradeNumber: `${pos.ticket}-IN`,
+                symbol: pos.symbol,
+                rawSymbol: pos.rawSymbol || pos.symbol,
+                productType: pos.productType || (usesFyersFees ? 'INTRADAY' : ''),
+                type: entrySideU,
+                side: entrySideU === 'BUY' ? 1 : -1,
+                lots: pos.lots,
+                tradedQty: qtyUnits,
+                price: pos.open_price,
+                tradePrice: pos.open_price,
+                tradeValue: Math.round(qtyUnits * Number(pos.open_price || 0) * 100) / 100,
+                time: openTsMs,
+                orderDateTime: openIso,
+                _estCharge: entryFeeNum,
+                _orderChargeBrk: pos.entryCharges || null
+            },
+            {
+                ticket: `${pos.ticket}_OUT`,
+                orderNumber: `${pos.ticket}-OUT`,
+                tradeNumber: `${pos.ticket}-OUT`,
+                symbol: pos.symbol,
+                rawSymbol: pos.rawSymbol || pos.symbol,
+                productType: pos.productType || (usesFyersFees ? 'INTRADAY' : ''),
+                type: exitSideU,
+                side: exitSideU === 'BUY' ? 1 : -1,
+                lots: pos.lots,
+                tradedQty: qtyUnits,
+                price: exitPrice,
+                tradePrice: exitPrice,
+                tradeValue: Math.round(qtyUnits * Number(exitPrice || 0) * 100) / 100,
+                time: ts,
+                orderDateTime: closeIso,
+                _estCharge: exitFeeNum,
+                _orderChargeBrk: exitOnlyCharges || null
+            }
+        ];
         hot.balance = Math.round((Number(hot.balance || 0) + grossPnl - exitComm) * 100) / 100;
         const row = {
             accountId,
@@ -2052,18 +2113,21 @@
             ticket: pos.ticket,
             symbol: pos.symbol,
             rawSymbol: pos.rawSymbol || pos.symbol,
+            productType: pos.productType || (usesFyersFees ? 'INTRADAY' : ''),
+            executionMode: pos.executionMode || 'mt5',
             type: pos.type,
             lots: pos.lots,
             open_price: pos.open_price,
             close_price: exitPrice,
-            open_time: pos.open_time,
-            open_ts: pos.open_ts || Date.parse(pos.open_time) || ts,
-            close_time: iso,
+            open_time: openIso,
+            open_ts: openTsMs,
+            close_time: closeIso,
             close_ts: ts,
             gross_profit: grossPnl,
             profit: rowProfit,
             commission: rowCommission,
             chargesBreakdown: totalCharges,
+            legs: synthLegs,
             pips: pos.pips || 0,
             reason: reason || 'Closed',
             comment: pos.comment || ''
