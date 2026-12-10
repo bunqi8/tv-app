@@ -331,6 +331,12 @@
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             const sideU = String(params?.type || params?.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
             if (this.isHybridMode(sym) && !(params && (params.reduceOnly || params._internalBypass))) {
+                const isRev = Boolean(params && (params.isReverse || params._isReverse || /^(?:TV Rev\b|DOM Reverse\b)/i.test(String(params.comment || ''))));
+                if (isRev) {
+                    const revErr = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                    try { window.TradeUIInstance?.showToast?.(revErr, 'error'); } catch (_) {}
+                    return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: revErr };
+                }
                 const lock = await this.getHybridDirectionalLockAsync(sym);
                 if (lock && (lock.lockedSide === sideU || lock.lockedSide === 'BOTH')) {
                     try { window.TradeUIInstance?.showToast?.(lock.reason, 'error'); } catch (_) {}
@@ -480,6 +486,11 @@
 
         async reverse(symbol = null) {
             const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
+            if (this.isHybridMode(targetSymbol)) {
+                const err = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                try { window.TradeUIInstance?.showToast?.(err, 'error'); } catch (_) {}
+                return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: err };
+            }
             const adapter = this.getActiveAdapter(targetSymbol);
             if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
             const positions = await adapter.getPositions();
@@ -495,6 +506,7 @@
                     side: oppositeSide,
                     orderType: 'market',
                     lots: pos.lots,
+                    isReverse: true,
                     comment: 'DOM Reverse'
                 });
             }

@@ -9556,6 +9556,14 @@
 
     async function executeReverseOrder(ui, pending) {
         if (!ui || !pending || pending.status === 'sending' || !window.TradingEngine) return;
+        if (window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(pending.symbol || ui?.currentSymbol)) {
+            const errMsg = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+            pending.status = 'error';
+            pending.statusText = errMsg;
+            try { ui.showToast?.(errMsg, 'error'); } catch (_) {}
+            renderCustomConfirmBar(ui, pending);
+            return;
+        }
         pending.status = 'sending';
         pending.statusText = 'Reversing…';
         renderCustomConfirmBar(ui, pending);
@@ -9585,6 +9593,7 @@
                 price: isMarket ? 0 : origPrice,
                 sl: 0,
                 tp: 0,
+                isReverse: true,
                 comment: isMarket ? `TV Rev Mkt #${shortT}` : `TV Rev Exact #${shortT}`,
             });
             if (!placeRes || placeRes.success === false) {

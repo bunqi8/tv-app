@@ -6088,6 +6088,19 @@
 
         async placeOrder({ symbol, type, orderType = 'market', price = 0.0, lots, sl = 0.0, tp = 0.0, comment = "TV Order", accountId = null, entryTimeframe = null, hideSl = null, hideTp = null, baseBufferPts = null, exactLimit = null }) {
             try {
+                const rawArgs = arguments[0] || {};
+                if (!rawArgs.reduceOnly && !rawArgs._internalBypass && window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(symbol)) {
+                    if (rawArgs.isReverse || rawArgs._isReverse || /^(?:TV Rev\b|DOM Reverse\b)/i.test(String(comment || ''))) {
+                        return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.' };
+                    }
+                    const lock = typeof window.TradingEngine.getHybridDirectionalLockAsync === 'function'
+                        ? await window.TradingEngine.getHybridDirectionalLockAsync(symbol)
+                        : null;
+                    const sideU = String(type || '').toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
+                    if (lock && (lock.lockedSide === sideU || lock.lockedSide === 'BOTH')) {
+                        return { success: false, blocked: true, code: 'HYBRID_DIRECTION_LOCK', error: lock.reason };
+                    }
+                }
                 const targetAcc = accountId || this.activeAccountId;
                 if (targetAcc && this.isAccountPaused(targetAcc)) {
                     return { success: false, error: 'Cannot place order: This account is currently paused (Standby mode). Click Resume in MT5 Fleet first.' };

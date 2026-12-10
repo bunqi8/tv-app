@@ -3639,8 +3639,11 @@
         const ordType = String(params.orderType || 'market').toLowerCase();
         const feedCtx = this.getUnderlyingFeedContext(cSym);
         if (!params.reduceOnly && !params._internalBypass) {
+            if (this.getExecutionMode(acc.id) === 'hybrid' && (params.isReverse || params._isReverse || /^(?:TV Rev\b|DOM Reverse\b)/i.test(String(params.comment || '')))) {
+                return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.' };
+            }
             const dirLock = this.getDirectionalLock(cSym, acc.id, feedCtx);
-            if (dirLock.lockedSide === sideU) {
+            if (dirLock.lockedSide === sideU || dirLock.lockedSide === 'BOTH') {
                 return { success: false, blocked: true, code: 'HYBRID_DIRECTION_LOCK', error: dirLock.reason };
             }
         }

@@ -2615,7 +2615,7 @@
             const paperFillLog = (pt && typeof pt.getFillLog === 'function') ? pt.getFillLog(targetId, effectiveScope) : [];
             const execMode = (pt && typeof pt.getExecutionMode === 'function')
                 ? pt.getExecutionMode(targetId)
-                : ((targetMeta && targetMeta.executionMode === 'fyers') ? 'fyers' : 'mt5');
+                : ((targetMeta && targetMeta.executionMode) || 'mt5');
             const openRealized = positions.reduce((s, p) => s + Number(p.realized_profit || 0), 0);
             const closedRealized = history.reduce((s, h) => s + Number(h.profit || 0), 0);
             const mappedAccounts = accountsRaw.map(a => {
@@ -4434,9 +4434,34 @@
             `;
         }
 
+        _isHybridExecMode(brokerKey, accountId = null, symbol = null, item = null) {
+            try {
+                if (item && String(item.executionMode || '').toLowerCase() === 'hybrid') return true;
+                if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getExecutionMode === 'function') {
+                    return window.PaperTrading.getExecutionMode(accountId) === 'hybrid';
+                }
+                const uiSym = symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || null;
+                if (window.TradingEngine && typeof window.TradingEngine.getBrokerExecutionMode === 'function') {
+                    return window.TradingEngine.getBrokerExecutionMode(brokerKey, uiSym) === 'hybrid';
+                }
+                if (window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function') {
+                    return window.TradingEngine.isHybridMode(uiSym);
+                }
+            } catch (_) {}
+            return false;
+        }
+
         openReverseDockDraft(brokerKey, kind, item, accountId) {
             if (!item) return;
             const ui = window.TradeUIInstance;
+            const symChk = item.symbol || (ui && ui.currentSymbol) || '';
+            if (this._isHybridExecMode(brokerKey, accountId || item.account_id, symChk, item)) {
+                const msg = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                try { ui?.showToast?.(msg, 'error'); window.FyersAPI?.showToast?.(msg, 'error'); } catch (_) {}
+                this.reverseDockDraft = null;
+                this.renderOrPatch(brokerKey, true);
+                return false;
+            }
             const ticket = item.ticket || item.id;
             const key = `rev:${kind}:${ticket}`;
             if (this.reverseDockDraft && this.reverseDockDraft.key === key) {
@@ -4480,6 +4505,14 @@
             const d = this.reverseDockDraft;
             if (!d || d.sending) return;
             const ui = window.TradeUIInstance;
+            if (this._isHybridExecMode(brokerKey, d.accountId, d.symbol)) {
+                const msg = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                d.sending = false;
+                d.err = msg;
+                try { ui?.showToast?.(msg, 'error'); window.FyersAPI?.showToast?.(msg, 'error'); } catch (_) {}
+                this.renderOrPatch(brokerKey, true);
+                return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: msg };
+            }
             d.sending = true;
             d.err = '';
             this.renderOrPatch(brokerKey, true);
@@ -4539,6 +4572,7 @@
                     sl: 0,
                     tp: 0,
                     comment: isMarket ? `TV Rev Mkt #${shortT}` : `TV Rev Exact #${shortT}`,
+                    isReverse: true,
                 };
                 let placeRes = null;
                 if (brokerKey === 'mt5' && window.MT5API) {
@@ -6568,7 +6602,7 @@
                                             ? `<button type="button" class="tv-bp-btn tv-bp-pos-close-confirm" data-ticket="${escHtml(p.ticket)}" data-lots="${escHtml(p.lots || '')}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Close</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
                                             : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL" style="color:${theme.text};">${BP_SVG.edit}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>
+                                               ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Net Position" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Square Off Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
                                 const rowBg = isEditing ? (theme.isDark ? 'background:rgba(41,98,255,0.12);' : 'background:#eef4ff;') : '';
@@ -6730,7 +6764,7 @@
                                                <button type="button" class="tv-bp-btn tv-bp-pos-close-last" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Exit at Last Close Limit (or instant Market if already favored)" style="background:#0284c7;color:#fff;height:22px;min-block-size:22px;padding:0 6px;">Last Close</button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Cancel</span></button>`
                                             : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-pos-edit" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Edit TP / SL / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Position (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>
+                                               ${this._isHybridExecMode(brokerKey, accId, p.symbol, p) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-pos-rev" data-ticket="${escHtml(p.ticket)}" data-account="${escHtml(accId)}" title="Reverse Position (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Close Position" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
@@ -6854,7 +6888,7 @@
                                             ? `<button type="button" class="tv-bp-btn tv-bp-ord-cancel-confirm" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" style="background:#f23645;color:#fff;height:22px;min-block-size:22px;padding:0 7px;">${BP_SVG.trash}<span>Confirm Cancel</span></button>
                                                <button type="button" class="tv-bp-btn tv-bp-confirm-cancel" style="background:${theme.pillBg};color:${theme.text};border-color:${theme.border};height:22px;min-block-size:22px;padding:0 6px;">${BP_SVG.undo}<span>Keep</span></button>`
                                             : `${fleetQuickHtml}<button type="button" class="tv-bp-icon-btn tv-bp-ord-edit" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Edit Order / SL / TP / Dyn SL inline" style="color:${theme.text};">${BP_SVG.edit}</button>
-                                               <button type="button" class="tv-bp-icon-btn tv-bp-ord-rev" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Reverse Pending Order (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>
+                                               ${this._isHybridExecMode(brokerKey, accId, o.symbol, o) ? '' : `<button type="button" class="tv-bp-icon-btn tv-bp-ord-rev" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" title="Reverse Pending Order (Exact or Market)" style="color:#d97706;">${BP_SVG.rev}</button>`}
                                                <button type="button" class="tv-bp-icon-btn tv-bp-confirm-arm" data-confirm-key="${escHtml(rowEditKey)}" title="Cancel Order" style="color:#f23645;">${BP_SVG.trash}</button>`));
 
                                 const slDblField = (dynRule && Number(dynRule.trigger_price) > 0) ? 'dynHardSl' : 'sl';
