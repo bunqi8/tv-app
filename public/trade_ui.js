@@ -8777,7 +8777,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._syncDynSlConfirmChartLines(this._pendingTargetConfirm);
                 this._renderTargetConfirmBar();
                 if (!(prevPrice > 0) && startPrice > 0 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.sync === 'function') {
-                    window.TVHoverPriceScale.sync(this, curOrd.ticket, this._hoveredOrderOrigRect || null);
+                    window.TVHoverPriceScale.sync(this, curPos.ticket, this._hoveredOrderOrigRect || null);
                 }
                 return;
             }
