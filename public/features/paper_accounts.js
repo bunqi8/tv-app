@@ -3823,7 +3823,10 @@
             if (list.length > 400) list.length = 400;
             this._historyMemCache.set(hot.scopeKey, list);
             dbStore.addHistory(row).then(() => {
-                dbStore.computeStats(accountId, scope).then(st => this._statsCache.set(hot.scopeKey, st));
+                dbStore.computeStats(accountId, scope).then(st => {
+                    this._statsCache.set(hot.scopeKey, st);
+                    try { this._notifyListeners(); } catch (_) {}
+                });
             }).catch(() => {});
 
             if (excessLots > 1e-6) {
@@ -4157,7 +4160,10 @@
         if (list.length > 400) list.length = 400;
         this._historyMemCache.set(hot.scopeKey, list);
         dbStore.addHistory(row).then(() => {
-            dbStore.computeStats(accountId, scope).then(st => this._statsCache.set(hot.scopeKey, st));
+            dbStore.computeStats(accountId, scope).then(st => {
+                this._statsCache.set(hot.scopeKey, st);
+                try { this._notifyListeners(); } catch (_) {}
+            });
         }).catch(() => {});
         if (usesFyersFees && Math.abs(exitComm) >= 0.005) {
             const balBeforeExitFee = Math.round((hot.balance + exitComm) * 100) / 100;

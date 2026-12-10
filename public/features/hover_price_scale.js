@@ -2388,7 +2388,12 @@
         if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
 
         const roleKey = field === 'dyn_sl' ? 'dyn' : field;
-        const scoped = { ...bundle, role: roleKey, key: `${bundle.key}:${roleKey}` };
+        const scoped = {
+            ...bundle,
+            role: roleKey,
+            key: `${bundle.key}:${roleKey}`,
+            members: (bundle.members || []).map(m => (m ? { ...m, role: roleKey } : m))
+        };
         if (field === 'tp') {
             d.pendingTpCancel = false;
             d.pendingTpPrice = seededPx;
@@ -2416,7 +2421,14 @@
     async function executeClusterConfirm(ui, pending) {
         const bundle = pending && pending.clusterBundle;
         if (!ui || !bundle || !Array.isArray(bundle.members) || !window.TradingEngine) return;
-        const bundleRole = String(bundle.role || pending.field || 'pos');
+        const actionStr = String(pending.actionType || '');
+        const fieldStr = String(pending.field || '');
+        const bundleRole = actionStr === 'modify_target'
+            ? (fieldStr === 'sl' || String(bundle.role || '') === 'sl' ? 'sl' : 'tp')
+            : (actionStr === 'modify_dyn_sl' || fieldStr === 'dyn_sl'
+                ? 'dyn'
+                : String(bundle.role || fieldStr || 'pos'));
+        const isModifyTargetAction = actionStr === 'modify_target' || actionStr === 'modify_dyn_sl';
         const nextPrice = Number(pending.nextPrice || 0);
         pending.status = 'sending';
         pending.statusText = `Updating ×${bundle.count}…`;
@@ -2427,8 +2439,12 @@
                 const md = m && m.data;
                 const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
                 if (!mp) return null;
-                const role = _getMemberRole(bundle, m);
+                const memRole = _getMemberRole(bundle, m);
+                const role = isModifyTargetAction
+                    ? bundleRole
+                    : (memRole === 'pos' && (bundleRole === 'tp' || bundleRole === 'sl' || bundleRole === 'dyn') ? bundleRole : memRole);
                 if (role === 'pos') {
+                    if (actionStr && actionStr !== 'close_position' && actionStr !== 'cancel_order') return null;
                     if (bundle.isPending) {
                         const ordId = (md && md.ord && md.ord.ticket) || mp.ticket;
                         const accId = (md && md.ord && md.ord.account_id) || mp.account_id;
@@ -2440,7 +2456,9 @@
                 }
                 if (role === 'tp' || role === 'sl') {
                     const rounded = nextPrice > 0 ? ui._roundTargetPrice(nextPrice, mp.symbol) : 0;
-                    const patch = role === 'tp' ? { tp: rounded } : { sl: rounded };
+                    const patch = role === 'tp'
+                        ? { tp: rounded, ...(pending.hideTp !== undefined ? { hideTp: Boolean(pending.hideTp) } : {}) }
+                        : { sl: rounded, ...(pending.hideSl !== undefined ? { hideSl: Boolean(pending.hideSl) } : {}) };
                     if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
                         return window.TradingEngine.modifyOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id, ...patch });
                     }
@@ -10425,7 +10443,12 @@
         const activeLine = targetType === 'tp' ? session.data.tpLine : session.data.slLine;
         const entryAvg = Number(session.clusterAvgPrice || session.pos.open_price || 0);
         if (!b.isMixed) {
-            const scoped = { ...b, role: targetType, key: `${b.key}:${targetType}` };
+            const scoped = {
+                ...b,
+                role: targetType,
+                key: `${b.key}:${targetType}`,
+                members: (b.members || []).map(m => (m ? { ...m, role: targetType } : m))
+            };
             if (targetType === 'tp') {
                 session.data.pendingTpCancel = false;
                 session.data.pendingTpPrice = targetPrice;
@@ -11965,6 +11988,7 @@
         initClusterDragSession,
         formatClusterDragPreview,
         finishClusterDragSession,
+        executeClusterConfirm,
         getOrderCorridorBounds,
         isInOrderCorridor,
         hasActiveInteractionLock,

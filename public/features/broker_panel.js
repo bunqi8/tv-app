@@ -2803,9 +2803,21 @@
             };
             const positions = sortByLatestUpdate((pt && typeof pt.getPositions === 'function') ? pt.getPositions(targetId, effectiveScope) : []);
             const orders = sortByLatestUpdate((pt && typeof pt.getOrders === 'function') ? pt.getOrders(targetId, effectiveScope) : []);
-            const history = (this.paperPagedHistory && this.paperPagedHistory.key === `${targetId}::${effectiveScope}::${this.paperHistoryPage}`)
+            const memHistory = (pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : [];
+            const pagedKey = `${targetId}::${effectiveScope}::${this.paperHistoryPage}`;
+            const pagedMatch = Boolean(this.paperPagedHistory && this.paperPagedHistory.key === pagedKey);
+            const pagedStale = Boolean(
+                pagedMatch
+                && this.paperHistoryPage === 0
+                && (
+                    (this.paperPagedHistory.items || []).length < memHistory.length
+                    || (Number(summary.closedTradesCount || 0) > Number(this.paperPagedHistory.totalCount || 0))
+                )
+            );
+            if (pagedStale) this.paperPagedHistory = null;
+            const history = (pagedMatch && !pagedStale)
                 ? this.paperPagedHistory.items
-                : ((pt && typeof pt.getHistory === 'function') ? pt.getHistory(targetId, effectiveScope) : []);
+                : memHistory;
             if (pt && typeof pt.hydrateScope === 'function') {
                 const hydKey = `${targetId}::${effectiveScope}`;
                 const alreadyHyd = pt._hydratedScopes && pt._hydratedScopes.has && pt._hydratedScopes.has(hydKey);
