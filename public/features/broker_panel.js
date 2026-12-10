@@ -1102,9 +1102,10 @@
                     min-width: 0;
                     overflow: auto;
                     overscroll-behavior: contain;
+                    touch-action: pan-y;
                     position: relative;
-                    padding-bottom: 18px;
-                    scroll-padding-bottom: 24px;
+                    padding-bottom: 28px;
+                    scroll-padding-bottom: 32px;
                 }
                 .tv-bp-hist-return-flash {
                     background: rgba(41, 98, 255, 0.14) !important;
@@ -1836,16 +1837,16 @@
                     .tv-bp-mob-gen-cards thead {
                         display: none;
                     }
-                    .tv-bp-hist-table tbody tr,
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-row,
                     .tv-bp-mob-gen-cards tbody tr {
                         display: flex;
                         flex-wrap: wrap;
                         align-items: center;
                         gap: 4px 8px;
-                        padding: 8px 10px;
+                        padding: 7px 10px;
                         width: 100%;
                         box-sizing: border-box;
-                        border-bottom: 1px solid rgba(100, 116, 139, 0.22);
+                        border-bottom: 1px solid rgba(100, 116, 139, 0.20);
                     }
                     .tv-bp-hist-table tbody td,
                     .tv-bp-mob-gen-cards tbody td {
@@ -1856,121 +1857,219 @@
                         font-size: 11px;
                         white-space: nowrap;
                     }
+                    /* Mobile redesigned compact 3-row History Card */
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-row:not(.tv-bp-hist-leg-row) {
+                        gap: 3px 6px;
+                        padding: 7px 10px;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-row:not(.tv-bp-hist-leg-row)::after {
+                        content: '';
+                        flex-basis: 100%;
+                        height: 0;
+                        order: 5;
+                    }
                     .tv-bp-hist-table tbody td[data-col="sym"],
                     .tv-bp-mob-gen-cards tbody td[data-col="sym"],
                     .tv-bp-mob-gen-cards tbody td[data-col="acct"] {
                         order: 1;
-                        flex: 1 1 56%;
+                        flex: 1 1 auto;
                         min-width: 0;
                         font-size: 11.5px;
                         white-space: normal;
-                        line-height: 1.3;
+                        line-height: 1.25;
                         word-break: break-word;
                     }
+                    .tv-bp-hist-table tbody td[data-col="sym"] .tv-bp-pill {
+                        font-size: 9px;
+                        padding: 0 4px;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="side"] {
+                        order: 2;
+                        font-size: 10.5px;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="qty"] {
+                        order: 3;
+                        font-size: 10.5px;
+                        opacity: 0.85;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="qty"]::before { content: '×'; opacity: 0.6; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="side"] { order: 4; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="qty"] { order: 6; font-size: 11px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="qty"]::before { content: 'Qty '; opacity: 0.62; }
+                    .tv-bp-hist-table tbody td[data-col="prod"] { display: none; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="prod"] { order: 5; }
                     .tv-bp-hist-table tbody td[data-col="net"],
                     .tv-bp-mob-gen-cards tbody td[data-col="net"] {
-                        order: 2;
+                        order: 4;
                         margin-left: auto;
-                        font-size: 12.5px;
+                        font-size: 12px;
                         font-weight: 700;
                         text-align: right;
                     }
-                    .tv-bp-hist-table tbody td[data-col="status"],
+                    .tv-bp-hist-table tbody td[data-col="net"] .tv-bp-hist-submeta {
+                        justify-content: flex-end;
+                        font-size: 9.5px;
+                    }
                     .tv-bp-mob-gen-cards tbody td[data-col="status"] {
                         order: 2;
                         margin-left: auto;
                     }
-                    .tv-bp-hist-table tbody td[data-col="act"],
+                    .tv-bp-hist-table tbody td[data-col="act"] {
+                        order: 12;
+                        margin-left: auto;
+                        flex-shrink: 0;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="act"] .tv-bp-btn {
+                        height: 21px !important;
+                        min-block-size: 21px !important;
+                        padding: 0 5px !important;
+                        font-size: 10px !important;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="act"] .tv-bp-hist-chart-btn > span,
+                    .tv-bp-hist-table tbody td[data-col="act"] .tv-bp-hist-replay-btn > span {
+                        display: none;
+                    }
                     .tv-bp-mob-gen-cards tbody td[data-col="act"] {
                         order: 3;
                         flex-shrink: 0;
                     }
-                    .tv-bp-hist-table tbody td[data-col="side"],
-                    .tv-bp-mob-gen-cards tbody td[data-col="side"] { order: 4; }
-                    .tv-bp-hist-table tbody td[data-col="prod"],
-                    .tv-bp-mob-gen-cards tbody td[data-col="prod"] { order: 5; }
-                    .tv-bp-hist-table tbody td[data-col="qty"],
-                    .tv-bp-mob-gen-cards tbody td[data-col="qty"] { order: 6; font-size: 11px; }
-                    .tv-bp-hist-table tbody td[data-col="qty"]::before,
-                    .tv-bp-mob-gen-cards tbody td[data-col="qty"]::before { content: 'Qty '; opacity: 0.62; }
-                    .tv-bp-hist-table tbody td[data-col="open"],
+                    .tv-bp-hist-table tbody td[data-col="open"] {
+                        order: 6;
+                        flex: 1 1 46%;
+                        font-size: 11px;
+                        white-space: normal;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="open"]::before { content: 'In '; opacity: 0.6; font-size: 10px; }
+                    .tv-bp-hist-table tbody td[data-col="close"] {
+                        order: 7;
+                        flex: 1 1 46%;
+                        font-size: 11px;
+                        white-space: normal;
+                        text-align: right;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="close"]::before { content: 'Out '; opacity: 0.6; font-size: 10px; }
+                    .tv-bp-hist-table tbody td[data-col="close"] > span {
+                        align-items: flex-end;
+                    }
                     .tv-bp-mob-gen-cards tbody td[data-col="avg"] { order: 7; font-size: 11px; }
-                    .tv-bp-hist-table tbody td[data-col="open"]::before { content: 'In '; opacity: 0.62; }
                     .tv-bp-mob-gen-cards tbody td[data-col="avg"]::before { content: 'Avg '; opacity: 0.62; }
-                    .tv-bp-hist-table tbody td[data-col="close"] { order: 8; font-size: 11px; }
-                    .tv-bp-hist-table tbody td[data-col="close"]::before { content: 'Out '; opacity: 0.62; }
                     .tv-bp-hist-table tbody td[data-col="px"],
-                    .tv-bp-mob-gen-cards tbody td[data-col="px"] { order: 7; font-size: 11px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="px"] { order: 6; font-size: 11px; }
                     .tv-bp-hist-table tbody td[data-col="px"]::before,
                     .tv-bp-mob-gen-cards tbody td[data-col="px"]::before { content: 'Px '; opacity: 0.62; }
                     .tv-bp-mob-gen-cards tbody td[data-col="ltp"] { order: 8; font-size: 11px; }
                     .tv-bp-mob-gen-cards tbody td[data-col="ltp"]::before { content: 'LTP '; opacity: 0.62; }
                     .tv-bp-hist-table tbody td[data-col="val"],
-                    .tv-bp-mob-gen-cards tbody td[data-col="val"] { order: 8; font-size: 11px; }
+                    .tv-bp-mob-gen-cards tbody td[data-col="val"] { order: 7; font-size: 11px; }
                     .tv-bp-hist-table tbody td[data-col="val"]::before,
                     .tv-bp-mob-gen-cards tbody td[data-col="val"]::before { content: 'Val '; opacity: 0.62; }
                     .tv-bp-mob-gen-cards tbody td[data-col="realized"] { order: 9; font-size: 10.5px; }
                     .tv-bp-mob-gen-cards tbody td[data-col="realized"]::before { content: 'Real '; opacity: 0.62; }
                     .tv-bp-mob-gen-cards tbody td[data-col="unr"] { order: 10; font-size: 10.5px; }
                     .tv-bp-mob-gen-cards tbody td[data-col="unr"]::before { content: 'Unr '; opacity: 0.62; }
-                    .tv-bp-hist-table tbody td[data-col="fee"] { order: 9; font-size: 10.5px; }
-                    .tv-bp-hist-table tbody td[data-col="fee"]::before { content: 'Fee '; opacity: 0.62; }
-                    .tv-bp-hist-table tbody td[data-col="swap"] { order: 10; font-size: 10.5px; }
-                    .tv-bp-hist-table tbody td[data-col="swap"]::before { content: 'Swp '; opacity: 0.62; }
-                    .tv-bp-hist-table tbody td[data-col="sltp"] { order: 11; flex: 1 1 100%; font-size: 10.5px; white-space: normal; }
+                    .tv-bp-hist-table tbody td[data-col="fee"] {
+                        order: 8;
+                        flex: 1 1 100%;
+                        font-size: 10.5px;
+                        white-space: normal;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="fee"]::before { content: 'Fee '; opacity: 0.6; }
+                    .tv-bp-hist-table tbody td[data-col="fee"] > span {
+                        flex-direction: row !important;
+                        flex-wrap: wrap;
+                        align-items: baseline;
+                        gap: 0 5px;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="fee"] .tv-bp-hist-submeta {
+                        margin-top: 0;
+                        font-size: 9.5px;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="swap"] { order: 9; font-size: 10px; }
+                    .tv-bp-hist-table tbody td[data-col="swap"]::before { content: 'Swp '; opacity: 0.6; }
+                    .tv-bp-hist-table tbody td[data-col="sltp"] {
+                        order: 10;
+                        flex: 1 1 auto;
+                        font-size: 10.5px;
+                        white-space: normal;
+                    }
+                    .tv-bp-hist-table tbody td[data-col="sltp"].tv-bp-hist-empty-sltp { display: none; }
                     .tv-bp-mob-gen-cards tbody td[data-col="ord"] { order: 9; font-size: 10.5px; }
                     .tv-bp-mob-gen-cards tbody td[data-col="msg"] { order: 11; flex: 1 1 100%; font-size: 10.5px; white-space: normal; opacity: 0.85; }
                     .tv-bp-hist-table tbody td[data-col="time"],
                     .tv-bp-mob-gen-cards tbody td[data-col="time"] {
-                        order: 12;
-                        flex: 1 1 100%;
+                        order: 11;
+                        flex: 1 1 auto;
                         font-size: 10px;
                         opacity: 0.82;
                     }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row {
-                        margin-left: 10px;
-                        width: calc(100% - 10px);
+                        margin-left: 8px;
+                        width: calc(100% - 8px);
                         border-left: 2px solid #2962ff;
-                        padding: 6px 8px;
+                        padding: 5px 8px;
+                        gap: 2px 6px;
                     }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="legid"] {
                         order: 1;
-                        flex: 1 1 56%;
+                        flex: 1 1 auto;
                         padding-left: 0 !important;
                         font-size: 10.5px;
                         white-space: normal;
                     }
-                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="legno"] {
-                        order: 5;
-                        font-size: 10px;
-                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="side"] { order: 2; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="qty"] { order: 3; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="act"] { order: 4; margin-left: auto; }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="px"] {
-                        order: 6;
-                        font-size: 11px;
+                        order: 5;
+                        flex: 1 1 55%;
+                        font-size: 10.5px;
+                        white-space: normal;
                     }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="px"]::before { content: ''; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="legno"] { display: none; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="fee"] {
+                        order: 6;
+                        flex: 1 1 100%;
+                        font-size: 10px;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="fee"]::before { content: 'Fee '; opacity: 0.6; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="time"] {
+                        order: 7;
+                        font-size: 9.5px;
+                    }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-detail-row {
                         display: block !important;
-                        padding: 8px 10px !important;
+                        padding: 0 !important;
                     }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-detail-row > td {
                         display: block !important;
                         width: 100% !important;
                         white-space: normal !important;
                     }
+                    .tv-bp-hist-detail-grid {
+                        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+                        gap: 5px !important;
+                        padding: 6px 8px !important;
+                    }
+                    .tv-bp-hist-detail-card {
+                        padding: 5px 7px !important;
+                        font-size: 10px !important;
+                        line-height: 1.3 !important;
+                    }
                 }
                 .tv-bp-hist-detail-grid {
                     display: grid;
-                    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
-                    gap: 8px;
-                    padding: 8px 12px;
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                    gap: 6px;
+                    padding: 6px 10px;
                 }
                 .tv-bp-hist-detail-card {
-                    border-radius: 6px;
-                    padding: 7px 9px;
-                    font-size: 11px;
-                    line-height: 1.4;
+                    border-radius: 5px;
+                    padding: 6px 8px;
+                    font-size: 10.5px;
+                    line-height: 1.35;
                     min-width: 0;
+                    word-break: break-word;
                 }
                 .tv-bp-hist-submeta {
                     display: flex;
@@ -3804,9 +3903,12 @@
                 if (this._pendingRestoreScrollTop !== null) {
                     const targetTop = Math.max(0, Number(this._pendingRestoreScrollTop || 0));
                     this._pendingRestoreScrollTop = null;
+                    slot._tvScrollCollapseLockUntil = Date.now() + 380;
                     newBody.scrollTop = targetTop;
+                    slot._tvLastScrollTop = targetTop;
                     requestAnimationFrame(() => {
                         newBody.scrollTop = targetTop;
+                        slot._tvLastScrollTop = newBody.scrollTop || 0;
                         const flashRow = newBody.querySelector('.tv-bp-hist-return-flash');
                         if (flashRow) {
                             const br = newBody.getBoundingClientRect();
@@ -3823,10 +3925,18 @@
                         if (detEl) detEl.scrollIntoView({ block: 'start' });
                     });
                 } else if (prevScrollTop > 0) {
+                    slot._tvScrollCollapseLockUntil = Date.now() + 380;
                     newBody.scrollTop = prevScrollTop;
+                    slot._tvLastScrollTop = newBody.scrollTop || 0;
+                    requestAnimationFrame(() => {
+                        if (newBody && Math.abs((newBody.scrollTop || 0) - prevScrollTop) > 4) {
+                            newBody.scrollTop = prevScrollTop;
+                            slot._tvLastScrollTop = newBody.scrollTop || 0;
+                        }
+                    });
                 }
             }
-            if (keepCollapsed && newBody && (newBody.scrollHeight - newBody.clientHeight) <= 24) {
+            if (keepCollapsed && newBody && (newBody.scrollHeight - newBody.clientHeight) <= 36) {
                 slot._tvHdrCollapsed = false;
                 if (wrapEl) wrapEl.classList.remove('tv-bp-hdr-collapsed');
             }
@@ -3918,10 +4028,11 @@
                     } else {
                         const prevTop = slot._tvLastScrollTop || 0;
                         const deltaY = curTop - prevTop;
-                        const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > (mobOrd ? 1 : 48);
-                        if (!slot._tvHdrCollapsed && canOverflow && (mobOrd ? (curTop >= 1 || deltaY >= 1) : (deltaY > 14 && curTop > 32))) {
+                        const minRoom = mobOrd ? 1 : ((window.innerWidth || 1200) <= 720 ? 120 : 48);
+                        const canOverflow = (newBody.scrollHeight - newBody.clientHeight) > minRoom;
+                        if (!slot._tvHdrCollapsed && canOverflow && (mobOrd ? (curTop >= 1 || deltaY >= 1) : (deltaY > 18 && curTop > 44))) {
                             setHeaderCollapsed(true);
-                        } else if (slot._tvHdrCollapsed && (mobOrd ? ((curTop <= 6 && deltaY < 0) || deltaY < -16) : (curTop <= 6 || deltaY < -16))) {
+                        } else if (slot._tvHdrCollapsed && (mobOrd ? ((curTop <= 6 && deltaY < 0) || deltaY < -20) : (curTop <= 4 || deltaY < -24))) {
                             setHeaderCollapsed(false);
                         } else {
                             slot._tvLastScrollTop = curTop;
@@ -6099,7 +6210,8 @@
             const qtyLbl = isFyers ? 'Qty' : 'Lots';
             const qtyDec = isFyers ? 0 : 2;
             const showSlTp = !isFyers || brokerKey === 'paper';
-            const showSwap = !isFyers;
+            const hasAnySwap = rowsList.some(r => Math.abs(Number(r.swap || 0)) > 0.004);
+            const showSwap = !isFyers && (brokerKey === 'mt5' || hasAnySwap);
             const showComm = true;
             const showProd = isFyers;
             const formatFeeTip = (brk, curSym) => {
@@ -6140,10 +6252,9 @@
                 if (brk) {
                     if (Number(brk.brokerage) > 0) chips.push(`Brk ${curSym}${fmtNum(brk.brokerage, 2)}`);
                     if (Number(brk.stt) > 0) chips.push(`STT ${curSym}${fmtNum(brk.stt, 2)}`);
-                    if (Number(brk.transaction) > 0) chips.push(`Exch ${curSym}${fmtNum(brk.transaction, 2)}`);
-                    const stSebi = Number(brk.stamp || 0) + Number(brk.sebi || 0) + Number(brk.ipft || 0);
-                    if (stSebi > 0) chips.push(`St/SEBI ${curSym}${fmtNum(stSebi, 2)}`);
                     if (Number(brk.gst) > 0) chips.push(`GST ${curSym}${fmtNum(brk.gst, 2)}`);
+                    const exchStSebi = Number(brk.transaction || 0) + Number(brk.stamp || 0) + Number(brk.sebi || 0) + Number(brk.ipft || 0);
+                    if (exchStSebi > 0.004) chips.push(`+Tax ${curSym}${fmtNum(exchStSebi, 2)}`);
                 } else {
                     const eTot = Number((entryChg && entryChg.total) || 0);
                     const xTot = Number((exitChg && exitChg.total) || 0);
@@ -6258,6 +6369,8 @@
                                     r.orphanOut ? `<span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.muted};">Prior Window</span>` : ''
                                 ].filter(Boolean).join(' ');
                                 let slTpHtml = '';
+                            let hasRawSltp = false;
+                                let hasSlTpTargets = false;
                                 if (showSlTp) {
                                     const hitTarget = prov.hit;
                                     const slExec = hitTarget === 'sl';
@@ -6279,12 +6392,10 @@
                                         fmtTargetChip('TP', Number(r.tp || 0), tpExec, '#089981', Boolean(r.stealth_tp), r.stealth_tp ? 'Stealth TP' : 'Take Profit'),
                                         soExec ? `<span style="color:#f23645;font-weight:700;">⚡ SO</span>` : ''
                                     ].filter(Boolean);
-                                    const outcomeSub = targetParts.length && !slExec && !tpExec && !dynExec && !soExec && xBadge
-                                        ? `<div class="tv-bp-hist-submeta" style="color:${theme.muted};">Closed: ${escHtml(xBadge)}</div>`
-                                        : '';
-                                    slTpHtml = targetParts.length
-                                        ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">${targetParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>${outcomeSub}`
-                                        : (xBadge ? `<span style="color:${theme.muted};font-size:10.5px;">None (${escHtml(xBadge)})</span>` : `<span style="color:${theme.muted};">—</span>`);
+                                    hasSlTpTargets = targetParts.length > 0;
+                                    slTpHtml = hasSlTpTargets
+                                        ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">${targetParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
+                                        : `<span style="color:${theme.muted};" title="${escHtml(prov.xMethod || 'No SL/TP set')}">—</span>`;
                                 }
                                 const feeTip = r.chargesBreakdown
                                     ? `Gross: ${fmtSignedMoney(gross, snap.currencySym)} | Charges: ${fmtSignedMoney(comm, snap.currencySym)} | Net: ${fmtSignedMoney(net, snap.currencySym)}\n${formatFeeTip(r.chargesBreakdown, snap.currencySym)}`
@@ -6300,14 +6411,14 @@
                                     : `Pos #${r.positionId || r.ticket || ''}`;
                                 const openAskDiff = prov.entryAsked > 0 && prov.entryExec > 0 ? Math.abs(prov.entryExec - prov.entryAsked) : 0;
                                 const openAskHtml = prov.entryExec > 0
-                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${fmtNum(prov.entryExec, pxDec)}${eBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(eBadge, false)}" title="Entry order method: ${escHtml(prov.eMethod)}">${escHtml(eBadge)}</span>` : ''}</span>${prov.entryAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${openAskDiff > 1e-6 ? '#d97706' : theme.muted};" title="Price Asked vs Executed (${openAskDiff > 1e-6 ? `diff ${fmtNum(prov.entryExec - prov.entryAsked, pxDec)}` : 'exact fill'})">Ask ${fmtNum(prov.entryAsked, pxDec)}</span>` : ''}</span>`
+                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;" title="Entry ${escHtml(prov.eMethod || 'MARKET')} · Asked: ${prov.entryAsked > 0 ? fmtNum(prov.entryAsked, pxDec) : fmtNum(prov.entryExec, pxDec)} · Exec: ${fmtNum(prov.entryExec, pxDec)}"><span>${fmtNum(prov.entryExec, pxDec)}${eBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(eBadge, false)}">${escHtml(eBadge)}</span>` : ''}</span>${openAskDiff > 1e-6 ? `<span class="tv-bp-hist-submeta" style="color:#d97706;">Ask ${fmtNum(prov.entryAsked, pxDec)}</span>` : ''}</span>`
                                     : '—';
                                 const closePxMain = r.close_price > 0
                                     ? fmtNum(r.close_price, pxDec)
                                     : (r.isExpiredContract && r.close_price === 0 && !r.isOpenInventory && !r.isPriorWindowExit ? '₹0 (Exp)' : '—');
                                 const closeAskDiff = prov.exitAsked > 0 && prov.exitExec > 0 ? Math.abs(prov.exitExec - prov.exitAsked) : 0;
                                 const closePxHtml = (r.close_price > 0 || xBadge)
-                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${closePxMain}${xBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(xBadge, true)}" title="Exit method: ${escHtml(prov.xMethod)}">${escHtml(xBadge)}</span>` : ''}</span>${prov.exitAsked > 0 && r.close_price > 0 ? `<span class="tv-bp-hist-submeta" style="color:${closeAskDiff > 1e-6 ? '#d97706' : theme.muted};" title="Exit Asked vs Executed (${closeAskDiff > 1e-6 ? `diff ${fmtNum(prov.exitExec - prov.exitAsked, pxDec)}` : 'exact fill'})">Ask ${fmtNum(prov.exitAsked, pxDec)}</span>` : ''}</span>`
+                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;" title="Exit ${escHtml(prov.xMethod || 'MARKET CLOSE')} · Asked: ${prov.exitAsked > 0 ? fmtNum(prov.exitAsked, pxDec) : closePxMain} · Exec: ${closePxMain}"><span>${closePxMain}${xBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(xBadge, true)}">${escHtml(xBadge)}</span>` : ''}</span>${closeAskDiff > 1e-6 && r.close_price > 0 ? `<span class="tv-bp-hist-submeta" style="color:#d97706;">Ask ${fmtNum(prov.exitAsked, pxDec)}</span>` : ''}</span>`
                                     : closePxMain;
                                 const hideNetProfit = r.isOpenInventory || r.isPriorWindowExit || (r.isExpiredContract && r.close_price === 0 && Number(r.gross_profit) === 0);
                                 const showGrossSub = !hideNetProfit && (Math.abs(gross - net) >= 0.005 || Math.abs(comm) >= 0.005);
@@ -6397,10 +6508,10 @@
                                             ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
                                             <td data-col="side" style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
                                             <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
-                                            <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)}${lAsked > 0 && Math.abs(lAsked - lPx) > 1e-6 ? ` <span style="color:#d97706;font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : (lAsked > 0 ? ` <span style="color:${theme.muted};font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : '')} <span style="color:${theme.muted};font-size:10px;">· Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)}</span></td>
+                                            <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)}${lAsked > 0 && Math.abs(lAsked - lPx) > 1e-6 ? ` <span style="color:#d97706;font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : ''} <span style="color:${theme.muted};font-size:10px;">· Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)}</span></td>
                                             ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};font-size:10px;color:${theme.muted};">${lg.reason ? escHtml(lg.reason) : ''}</td>` : ''}
                                             ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
-                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}"><div>${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</div>${lFeeInline}</td>` : ''}
+                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</span>${lFeeInline}</span></td>` : ''}
                                             <td data-col="legno" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
                                             <td data-col="time" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
                                             <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this order leg">${BP_SVG.pin}<span>Leg</span></button></td>
@@ -6416,7 +6527,7 @@
                                         <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
                                         <td data-col="open" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${openAskHtml}</td>
                                         <td data-col="close" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
-                                        ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
+                                        ${showSlTp ? `<td data-col="sltp" class="${hasSlTpTargets ? '' : 'tv-bp-hist-empty-sltp'}" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
                                         ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
                                         ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</span>${inlineFeeHtml}</span></td>` : ''}
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
@@ -6444,7 +6555,7 @@
                         <th style="${thStyle}">Symbol / ${isFyers ? 'Trade #' : 'Ticket'}</th>
                         ${showProd ? `<th style="${thStyle}">Product</th>` : ''}
                         <th style="${thStyle}">Side</th><th style="${thStyle}">${qtyLbl}</th><th style="${thStyle}">${isFyers ? 'Price' : 'Open'}</th>
-                        ${!isFyers ? `<th style="${thStyle}">Close</th><th style="${thStyle}">SL / TP</th><th style="${thStyle}">Swap</th><th style="${thStyle}">Comm</th><th style="${thStyle}">Profit</th>` : `<th style="${thStyle}">Value</th><th style="${thStyle}" title="Estimated Brokerage + STT/CTT + Exch + SEBI + Stamp + GST">Est. Charges</th>`}
+                        ${!isFyers ? `<th style="${thStyle}">Close</th><th style="${thStyle}">SL / TP</th>${showSwap ? `<th style="${thStyle}">Swap</th>` : ''}<th style="${thStyle}">Comm</th><th style="${thStyle}">Profit</th>` : `<th style="${thStyle}">Value</th><th style="${thStyle}" title="Estimated Brokerage + STT/CTT + Exch + SEBI + Stamp + GST">Est. Charges</th>`}
                         <th style="${thStyle}">${tzHeaderBtn}</th><th style="${thStyle};text-align:right;">Chart</th>
                     </tr></thead>
                     <tbody>
@@ -6460,6 +6571,7 @@
                             const qtyVal = Number(h.lots ?? h.tradedQty ?? h.volume ?? 0);
                             const valAmt = Number(h.tradeValue || (qtyVal * pxVal) || 0);
                             let slTpHtml = '';
+                            let hasRawSltp = false;
                             const rProv = resolveRowProvenance(h);
                             const rEBadge = compactOrdBadge(rProv.eMethod);
                             const rXBadge = compactOrdBadge(rProv.xMethod);
@@ -6486,9 +6598,10 @@
                                     fmtRawTgt('TP', Number(h.tp || 0), tpExec, '#089981', Boolean(h.stealth_tp)),
                                     rHit === 'so' ? `<span style="color:#f23645;font-weight:700;">⚡ SO</span>` : ''
                                 ].filter(Boolean);
-                                slTpHtml = rawTgtParts.length
+                                hasRawSltp = rawTgtParts.length > 0;
+                                slTpHtml = hasRawSltp
                                     ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">${rawTgtParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
-                                    : (rXBadge ? `<span style="color:${theme.muted};font-size:10.5px;">None (${escHtml(rXBadge)})</span>` : `<span style="color:${theme.muted};">—</span>`);
+                                    : `<span style="color:${theme.muted};">—</span>`;
                             }
                             const isBuy = String(h.type || '').toUpperCase() === 'BUY';
                             const sideBadge = isFyers
@@ -6508,10 +6621,10 @@
                                         <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${escHtml(snap.currencySym || '₹')}${fmtNum(valAmt, 2)}</span>${slTpHtml ? `<span class="tv-bp-hist-submeta">${slTpHtml}</span>` : ''}</span></td>
                                         <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym || '₹') : `${escHtml(snap.currencySym || '₹')}0`}</span>${rawFeeInline}</span></td>
                                     ` : `
-                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${h.open_price ? fmtNum(h.open_price, pxDec) : '—'}${rEBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rEBadge, false)}">${escHtml(rEBadge)}</span>` : ''}</span>${rProv.entryAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">Ask ${fmtNum(rProv.entryAsked, pxDec)}</span>` : ''}</span></td>
-                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${pxVal ? fmtNum(pxVal, pxDec) : '—'}${rXBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rXBadge, true)}">${escHtml(rXBadge)}</span>` : ''}</span>${rProv.exitAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">Ask ${fmtNum(rProv.exitAsked, pxDec)}</span>` : ''}</span></td>
-                                        <td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>
-                                        <td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>
+                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${h.open_price ? fmtNum(h.open_price, pxDec) : '—'}${rEBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rEBadge, false)}">${escHtml(rEBadge)}</span>` : ''}</span>${rProv.entryAsked > 0 && h.open_price > 0 && Math.abs(rProv.entryAsked - Number(h.open_price)) > 1e-6 ? `<span class="tv-bp-hist-submeta" style="color:#d97706;">Ask ${fmtNum(rProv.entryAsked, pxDec)}</span>` : ''}</span></td>
+                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${pxVal ? fmtNum(pxVal, pxDec) : '—'}${rXBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rXBadge, true)}">${escHtml(rXBadge)}</span>` : ''}</span>${rProv.exitAsked > 0 && pxVal > 0 && Math.abs(rProv.exitAsked - pxVal) > 1e-6 ? `<span class="tv-bp-hist-submeta" style="color:#d97706;">Ask ${fmtNum(rProv.exitAsked, pxDec)}</span>` : ''}</span></td>
+                                        <td data-col="sltp" class="${hasRawSltp ? '' : 'tv-bp-hist-empty-sltp'}" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>
+                                        ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
                                         <td data-col="fee" style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</span>${rawFeeInline}</span></td>
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${fmtSignedMoney(prof, snap.currencySym)}</span>${Math.abs(rawGross - prof) >= 0.005 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};font-weight:500;">Gross ${fmtSignedMoney(rawGross, snap.currencySym)}</span>` : ''}</span></td>
                                     `}
