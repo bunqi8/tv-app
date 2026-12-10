@@ -11,22 +11,51 @@
     window.__tvBarReplayLoaded = true;
 
     const SPEED_STEPS = [
-        { val: 500, label: '500x', desc: '500 upd/s (turbo)', intervalMs: 40,    batch: 20 },
-        { val: 250, label: '250x', desc: '250 upd/s (fast)',  intervalMs: 40,    batch: 10 },
-        { val: 100, label: '100x', desc: '100 upd/s (fast)',  intervalMs: 40,    batch: 4 },
-        { val: 50,  label: '50x',  desc: '50 upd/s',          intervalMs: 40,    batch: 2 },
-        { val: 25,  label: '25x',  desc: '25 upd/s',          intervalMs: 40,    batch: 1 },
-        { val: 10,  label: '10x',  desc: '10 upd per 1 sec',  intervalMs: 100,   batch: 1 },
-        { val: 7,   label: '7x',   desc: '7 upd per 1 sec',   intervalMs: 143,   batch: 1 },
-        { val: 5,   label: '5x',   desc: '5 upd per 1 sec',   intervalMs: 200,   batch: 1 },
-        { val: 3,   label: '3x',   desc: '3 upd per 1 sec',   intervalMs: 333,   batch: 1 },
-        { val: 1,   label: '1x',   desc: '1 upd per 1 sec',   intervalMs: 1000,  batch: 1 },
-        { val: 0.5, label: '0.5x', desc: '1 upd per 2 sec',   intervalMs: 2000,  batch: 1 },
-        { val: 0.3, label: '0.3x', desc: '1 upd per 3 sec',   intervalMs: 3000,  batch: 1 },
-        { val: 0.2, label: '0.2x', desc: '1 upd per 5 sec',   intervalMs: 5000,  batch: 1 },
-        { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec',  intervalMs: 10000, batch: 1 }
+        { val: 5000, label: '5000x', desc: '5000 upd/s (max)',   intervalMs: 25,    batch: 125 },
+        { val: 2500, label: '2500x', desc: '2500 upd/s (ultra)', intervalMs: 25,    batch: 63 },
+        { val: 1000, label: '1000x', desc: '1000 upd/s (ultra)', intervalMs: 32,    batch: 32 },
+        { val: 500,  label: '500x',  desc: '500 upd/s (turbo)',  intervalMs: 40,    batch: 20 },
+        { val: 250,  label: '250x',  desc: '250 upd/s (fast)',   intervalMs: 40,    batch: 10 },
+        { val: 100,  label: '100x',  desc: '100 upd/s (fast)',   intervalMs: 40,    batch: 4 },
+        { val: 50,   label: '50x',   desc: '50 upd/s',           intervalMs: 40,    batch: 2 },
+        { val: 25,   label: '25x',   desc: '25 upd/s',           intervalMs: 40,    batch: 1 },
+        { val: 10,   label: '10x',   desc: '10 upd per 1 sec',   intervalMs: 100,   batch: 1 },
+        { val: 7,    label: '7x',    desc: '7 upd per 1 sec',    intervalMs: 143,   batch: 1 },
+        { val: 5,    label: '5x',    desc: '5 upd per 1 sec',    intervalMs: 200,   batch: 1 },
+        { val: 3,    label: '3x',    desc: '3 upd per 1 sec',    intervalMs: 333,   batch: 1 },
+        { val: 1,    label: '1x',    desc: '1 upd per 1 sec',    intervalMs: 1000,  batch: 1 },
+        { val: 0.5,  label: '0.5x',  desc: '1 upd per 2 sec',    intervalMs: 2000,  batch: 1 },
+        { val: 0.3,  label: '0.3x',  desc: '1 upd per 3 sec',    intervalMs: 3000,  batch: 1 },
+        { val: 0.2,  label: '0.2x',  desc: '1 upd per 5 sec',    intervalMs: 5000,  batch: 1 },
+        { val: 0.1,  label: '0.1x',  desc: '1 upd per 10 sec',   intervalMs: 10000, batch: 1 }
     ];
+    const MAX_REPLAY_SPEED = 5000;
+    const MIN_REPLAY_SPEED = 0.1;
     const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
+    function speedValToSliderPos(val) {
+        const v = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+        return Math.round((Math.log(v / MIN_REPLAY_SPEED) / Math.log(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED)) * 1000);
+    }
+    function sliderPosToSpeedVal(pos) {
+        const p = Math.min(1000, Math.max(0, Number(pos || 0))) / 1000;
+        const raw = MIN_REPLAY_SPEED * Math.pow(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED, p);
+        if (raw < 1) return Math.round(raw * 10) / 10;
+        if (raw < 10) return raw < 3 ? Math.round(raw * 2) / 2 : Math.round(raw);
+        if (raw < 100) return Math.round(raw);
+        if (raw < 1000) return Math.round(raw / 25) * 25;
+        return Math.min(MAX_REPLAY_SPEED, Math.round(raw / 50) * 50);
+    }
+    function formatSpeedMeta(val) {
+        const v = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+        const preset = SPEED_STEPS.find(s => Math.abs(s.val - v) < 1e-6);
+        if (preset) return preset;
+        const label = v >= 10 ? `${Math.round(v)}x` : `${Number(v.toFixed(1))}x`;
+        let desc;
+        if (v >= 20) desc = `${v >= 10 ? Math.round(v) : Number(v.toFixed(1))} upd/s${v >= 5000 ? ' (max)' : (v >= 1000 ? ' (ultra)' : (v >= 500 ? ' (turbo)' : ''))}`;
+        else if (v >= 1) desc = `${Number(v.toFixed(1)).toString().replace(/\.0$/, '')} upd per 1 sec`;
+        else desc = `1 upd per ${Math.max(1, Math.round(1 / v))} sec`;
+        return { val: v, label, desc };
+    }
     const IST_OFFSET_MS = 19800000; // UTC+5:30
     const TAB_REPLAY_SESSION_KEY = 'tv_tab_replay_session_v1';
 
@@ -142,7 +171,8 @@
             this.selectingBar = false;
             this.playing = false;
             this.cutoffSec = 0;
-            this.speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9; // default 1x (1 upd per 1 sec)
+            this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12; // default 1x (1 upd per 1 sec)
+            this.customSpeed = null;
             this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
             this.autoTfPace = false;      // when true, scales speed proportionally to chartRes & preserves smallest ticks
             this.paceAnchorSec = 60;      // base timeframe (sec) at which autoTfPace multiplier == 1x
@@ -221,7 +251,8 @@
                     updateInterval: String(this.updateInterval || 'auto'),
                     autoTfPace: Boolean(this.autoTfPace),
                     paceAnchorSec: Number(this.paceAnchorSec || 60),
-                    speedIdx: Number(this.speedIdx),
+                    speedIdx: Number(this._speedIdx),
+                    customSpeed: this.customSpeed > 0 ? Number(this.customSpeed) : null,
                     paperAccountId: (pt && typeof pt.isTabPaperMode === 'function' && pt.isTabPaperMode() && typeof pt.getTabAccountId === 'function')
                         ? String(pt.getTabAccountId() || '')
                         : '',
@@ -276,7 +307,12 @@
                 this.autoTfPace = Boolean(saved.autoTfPace);
                 if (Number(saved.paceAnchorSec) > 0) this.paceAnchorSec = Number(saved.paceAnchorSec);
                 if (Number.isFinite(Number(saved.speedIdx)) && SPEED_STEPS[Number(saved.speedIdx)]) {
-                    this.speedIdx = Number(saved.speedIdx);
+                    this._speedIdx = Number(saved.speedIdx);
+                }
+                if (Number(saved.customSpeed) > 0) {
+                    this.customSpeed = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(saved.customSpeed)));
+                } else {
+                    this.customSpeed = null;
                 }
                 if (saved.chartRes && chart && typeof chart.resolution === 'function' && String(chart.resolution()) !== String(saved.chartRes) && typeof chart.setResolution === 'function') {
                     await new Promise((resolve) => {
@@ -492,20 +528,58 @@
             try { targetDoc.addEventListener('keydown', this._onKeyDown, true); } catch (_) {}
         }
 
+        get speedIdx() { return this._speedIdx; }
+        set speedIdx(v) {
+            const n = Number(v);
+            if (Number.isFinite(n) && SPEED_STEPS[n]) {
+                this._speedIdx = n;
+                this.customSpeed = null;
+            }
+        }
+
+        _getCurrentSpeedMeta() {
+            if (this.customSpeed != null && Number(this.customSpeed) > 0) {
+                return formatSpeedMeta(Number(this.customSpeed));
+            }
+            return SPEED_STEPS[this._speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12];
+        }
+
+        setSpeed(val, reschedulePlaying = true) {
+            const clamped = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+            const exactIdx = SPEED_STEPS.findIndex(s => Math.abs(s.val - clamped) < 1e-6);
+            if (exactIdx >= 0) {
+                this._speedIdx = exactIdx;
+                this.customSpeed = null;
+            } else {
+                this.customSpeed = clamped;
+            }
+            this._persistTabReplaySession();
+            if (reschedulePlaying && this.playing) {
+                this.pause();
+                this.play();
+            } else {
+                this._syncBarState();
+            }
+            return this._getCurrentSpeedMeta();
+        }
+
         _getEffectivePlaybackPlan() {
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
+            const sp = this._getCurrentSpeedMeta();
             const curSec = Math.max(1, resolutionToSec(this.chartRes || '60'));
             const anchorSec = Math.max(1, Number(this.paceAnchorSec || curSec));
             const tfMult = this.autoTfPace ? Math.max(0.25, curSec / anchorSec) : 1;
-            const effectiveRate = Math.min(2000, Math.max(0.1, Number((sp.val * tfMult).toFixed(2))));
+            const effectiveRate = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number((sp.val * tfMult).toFixed(2))));
             let intervalMs;
             let batch;
             if (effectiveRate <= 20) {
                 intervalMs = Math.max(40, Math.round(1000 / effectiveRate));
                 batch = 1;
-            } else {
+            } else if (effectiveRate <= 500) {
                 intervalMs = 40;
                 batch = Math.max(1, Math.round(effectiveRate / 25));
+            } else {
+                intervalMs = 25;
+                batch = Math.max(1, Math.round(effectiveRate / 40));
             }
             return {
                 baseRate: sp.val,
@@ -2410,7 +2484,7 @@
                     if (!this.playing || !this.active) return;
                     if (this.subscribers.size === 0) await this._waitForSubscriber(1500);
                     await this.advanceSteps(plan.batch || 1);
-                    if (this._queue.length < Math.max(300, (plan.batch || 1) * 16)) this._prefetchQueue();
+                    if (this._queue.length < Math.max(600, (plan.batch || 1) * 20)) this._prefetchQueue();
                     scheduleNext();
                 }, plan.intervalMs);
             };
@@ -2771,21 +2845,34 @@
                 `;
             } else if (kind === 'speed') {
                 const plan = this._getEffectivePlaybackPlan();
+                const spNow = this._getCurrentSpeedMeta();
+                const sliderPos = speedValToSliderPos(spNow.val);
+                const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
                 menu.innerHTML = `
                     <style>
-                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover:not(.tv-rm-act) { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
                         #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
                         #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12px; white-space:nowrap; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                        #tv-replay-popup-menu .tv-rp-slider-wrap { padding:6px 10px 8px;margin-bottom:4px;border-bottom:1px solid ${border}; }
+                        #tv-replay-popup-menu #tv-rp-speed-slider { width:100%;height:4px;accent-color:#2962ff;cursor:pointer;background:${trackBg};border-radius:4px; }
+                        #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums; }
                     </style>
-                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
+                    <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</span>
+                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;">${escHtml(spNow.label)} · ${escHtml(spNow.desc)}</span>
+                    </div>
+                    <div class="tv-rp-slider-wrap">
+                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" aria-label="Replay speed slider (0.1x to 5000x)">
+                        <div class="tv-rp-ticks"><span>0.1x</span><span>1x</span><span>25x</span><span>500x</span><span>5000x</span></div>
+                    </div>
                     <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
                         <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
                         <span class="tv-rm-sub">${this.autoTfPace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
                     </button>
-                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${idx === this.speedIdx ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
                 `;
             } else if (kind === 'chart_tf') {
                 const tfOpts = this.getChartTfOptions();
@@ -2901,6 +2988,30 @@
                     this.applyLiveTickPreset(!this.autoTfPace);
                 };
             }
+            const spdSlider = menu.querySelector('#tv-rp-speed-slider');
+            if (spdSlider) {
+                const syncSliderUi = (meta) => {
+                    const curEl = menu.querySelector('#tv-rp-spd-cur');
+                    if (curEl) curEl.textContent = `${meta.label} · ${meta.desc}`;
+                    menu.querySelectorAll('.tv-rm-item[data-spd]').forEach((b) => {
+                        const bi = Number(b.getAttribute('data-spd'));
+                        const match = this.customSpeed == null && bi === this._speedIdx;
+                        b.classList.toggle('tv-rm-act', match);
+                    });
+                };
+                spdSlider.oninput = (e) => {
+                    e.stopPropagation();
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const meta = this.setSpeed(nextVal, false);
+                    syncSliderUi(meta);
+                };
+                spdSlider.onchange = (e) => {
+                    e.stopPropagation();
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const meta = this.setSpeed(nextVal, true);
+                    syncSliderUi(meta);
+                };
+            }
 
             menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
                 btn.onclick = async () => {
@@ -2916,9 +3027,8 @@
                     else if (act === 'first') await this.jumpToFirstAvailable();
                     else if (act === 'random') await this.jumpToRandomBar();
                     else if (spd != null) {
-                        this.speedIdx = Number(spd);
-                        if (this.playing) { this.pause(); this.play(); }
-                        else this._renderBar();
+                        this.setSpeed(SPEED_STEPS[Number(spd)] ? SPEED_STEPS[Number(spd)].val : 1, true);
+                        if (!this.playing) this._renderBar();
                     } else if (ctf != null) {
                         await this.setChartTimeframe(ctf);
                     } else if (pacc) {
@@ -3200,7 +3310,7 @@
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const muted = '#787b86';
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
+            const sp = this._getCurrentSpeedMeta();
             const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
             const sym = this.symbol || window.TradingEngine?.getActiveSymbol?.() || '';
