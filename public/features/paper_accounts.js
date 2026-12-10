@@ -297,6 +297,16 @@
             });
         }
 
+        _rowMatchesSymbol(row, cSym) {
+            if (!cSym) return true;
+            if (!row) return false;
+            if (row.symbol && cleanSym(row.symbol) === cSym) return true;
+            if (row.rawSymbol && cleanSym(row.rawSymbol) === cSym) return true;
+            const note = String(row.note || '');
+            if (!note) return false;
+            return note.toUpperCase().split(/[\s:#()/]+/).some(tok => tok === cSym);
+        }
+
         async deleteAfterTs(accountId, scope, cutoffMs) {
             const db = await this.open();
             if (!db) return 0;
@@ -332,6 +342,60 @@
                     rq.onsuccess = () => resolve(Number(rq.result || 0));
                     rq.onerror = () => resolve(0);
                 } catch (_) { resolve(0); }
+            });
+        }
+
+        async countSymbolHistoryAfterTs(accountId, scope, cSym, cutoffMs = null) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                let count = 0;
+                try {
+                    const tx = db.transaction('history', 'readonly');
+                    const useTime = cutoffMs != null && Number.isFinite(Number(cutoffMs)) && Number(cutoffMs) > -1e15;
+                    const idx = tx.objectStore('history').index(useTime ? 'by_scope_time' : 'by_scope');
+                    const range = useTime
+                        ? IDBKeyRange.bound([accountId, scope, Number(cutoffMs)], [accountId, scope, Infinity], true, false)
+                        : IDBKeyRange.only([accountId, scope]);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) return;
+                        if (this._rowMatchesSymbol(c.value, cSym)) count++;
+                        c.continue();
+                    };
+                    tx.oncomplete = () => resolve(count);
+                    tx.onerror = () => resolve(count);
+                } catch (_) { resolve(count); }
+            });
+        }
+
+        async deleteSymbolRowsAfterTs(storeName, accountId, scope, cSym, cutoffMs = -Infinity) {
+            const db = await this.open();
+            if (!db) return 0;
+            return new Promise((resolve) => {
+                let removed = 0;
+                try {
+                    const tx = db.transaction(storeName, 'readwrite');
+                    const useTime = cutoffMs != null && Number.isFinite(Number(cutoffMs)) && Number(cutoffMs) > -1e15;
+                    const idxName = useTime ? (storeName === 'history' ? 'by_scope_time' : 'by_scope_ts') : 'by_scope';
+                    const idx = tx.objectStore(storeName).index(idxName);
+                    const range = useTime
+                        ? IDBKeyRange.bound([accountId, scope, Number(cutoffMs)], [accountId, scope, Infinity], true, false)
+                        : IDBKeyRange.only([accountId, scope]);
+                    const curReq = idx.openCursor(range);
+                    curReq.onsuccess = () => {
+                        const c = curReq.result;
+                        if (!c) return;
+                        if (this._rowMatchesSymbol(c.value, cSym)) {
+                            c.delete();
+                            removed++;
+                        }
+                        c.continue();
+                    };
+                    tx.oncomplete = () => resolve(removed);
+                    tx.onerror = () => resolve(removed);
+                } catch (_) { resolve(removed); }
             });
         }
 
@@ -429,6 +493,7 @@
             brokerBindMode: 'any_broker', // 'any_broker' | 'strict_broker_server'
             boundBrokerKey: '',
             boundServer: '',
+            boundAccountId: '',
             customSpecs: {},
             createdAt: now,
             updatedAt: now
@@ -644,12 +709,25 @@
                 dynRules: {},
                 stealthTargets: {},
                 mergedTargets: {},
+                symCashDeltas: {},
+                replayCheckpoints: {},
+                replayActionLog: {},
+                replayActionQueue: {},
+                replayTicketMap: {},
                 replayCursorSec: null,
                 replaySymbol: '',
-                replayResolution: ''
+                replayResolution: '',
+                liveLastEvalBySym: {}
             };
         }
-        return this._hotCache[key];
+        const h = this._hotCache[key];
+        if (!h.symCashDeltas) h.symCashDeltas = {};
+        if (!h.replayCheckpoints) h.replayCheckpoints = {};
+        if (!h.replayActionLog) h.replayActionLog = {};
+        if (!h.replayActionQueue) h.replayActionQueue = {};
+        if (!h.replayTicketMap) h.replayTicketMap = {};
+        if (!h.liveLastEvalBySym) h.liveLastEvalBySym = {};
+        return h;
     };
 
     engine._isMt5DemoAccount = function (acc) {
@@ -723,15 +801,27 @@
             mode = 'paper';
             const acc = this.getAccountById();
             const isStrict = Boolean(acc && acc.brokerBindMode === 'strict_broker_server');
-            label = acc
+            const ttQueue = (typeof this.getQueuedFutureOrders === 'function')
+                ? this.getQueuedFutureOrders(curSym)
+                : [];
+            var isTT = ttQueue.length > 0 && (
+                Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) ||
+                (acc && this.getActiveScope(acc.id) === 'replay')
+            );
+            const baseLabel = acc
                 ? `PAPER SANDBOX · ${acc.name}${isStrict && acc.boundServer ? ` · ${acc.boundServer}` : ''}`
                 : 'PAPER SANDBOX';
-            borderCol = '#7c3aed';
-            shadowRgba = 'rgba(167,139,250,0.48)';
-            glowRgba = 'rgba(124,58,237,0.16)';
-            wmHeadline = 'PAPER';
-            wmSubline = acc ? `${acc.name} · ${acc.currency || 'USD'} 1:${acc.leverage || 100}` : 'Paper Simulator';
-            wmColor = 'rgba(124, 58, 237, 0.13)';
+            label = isTT
+                ? `⏳ TIME-TRAVELLING (${ttQueue.length} QUEUED) · ${acc ? acc.name : 'PAPER'}`
+                : baseLabel;
+            borderCol = isTT ? '#f59e0b' : '#7c3aed';
+            shadowRgba = isTT ? 'rgba(245,158,11,0.58)' : 'rgba(167,139,250,0.48)';
+            glowRgba = isTT ? 'rgba(245,158,11,0.22)' : 'rgba(124,58,237,0.16)';
+            wmHeadline = isTT ? 'PAPER · TIME-TRAVEL' : 'PAPER';
+            wmSubline = isTT
+                ? `⏳ ${ttQueue.length} future order${ttQueue.length > 1 ? 's' : ''} queued · ${acc ? acc.name : 'Paper Simulator'}`
+                : (acc ? `${acc.name} · ${acc.currency || 'USD'} 1:${acc.leverage || 100}` : 'Paper Simulator');
+            wmColor = isTT ? 'rgba(245, 158, 11, 0.16)' : 'rgba(124, 58, 237, 0.13)';
         } else if (activeBroker === 'fyers') {
             const fApi = window.FyersAPI || null;
             const fAcc = (fApi && typeof fApi.getActiveAccount === 'function') ? fApi.getActiveAccount() : null;
@@ -777,7 +867,7 @@
         let el = document.getElementById('tv-paper-sandbox-border');
         if (!mode) {
             if (el) el.style.display = 'none';
-            document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on');
+            document.body.classList.remove('tv-paper-sandbox-on', 'tv-demo-sandbox-on', 'tv-time-travel-on');
             this._applyChartSandboxWatermark(wmHeadline ? activeBroker : null, wmHeadline, wmSubline, wmColor);
             return;
         }
@@ -798,6 +888,7 @@
         }
         document.body.classList.toggle('tv-paper-sandbox-on', mode === 'paper');
         document.body.classList.toggle('tv-demo-sandbox-on', mode === 'mt5_demo');
+        document.body.classList.toggle('tv-time-travel-on', Boolean(typeof isTT !== 'undefined' && isTT));
         this._applyChartSandboxWatermark(mode, wmHeadline, wmSubline, wmColor);
     };
 
@@ -927,6 +1018,7 @@
             }
         } catch (_) {}
         await engine.hydrateScope(engine.getTabAccountId(), engine.getActiveScope());
+        engine.hydrateAllOpenStates?.().catch(() => {});
     })();
 
     // Cross-tab BroadcastChannel + Presence + Same-Chart Conflict Guard
@@ -1313,6 +1405,7 @@
             rawSymbol: rawSym,
             brokerKey: curFeed.brokerKey || 'mt5',
             server: curFeed.server || '',
+            accountId: curFeed.accountId || '',
             tfLabel,
             rawRes,
             currency: defCurrency,
@@ -1354,16 +1447,19 @@
         const isFyersSym = (prefix === 'FYERS' || prefix === 'NSE' || prefix === 'BSE' || prefix === 'NFO' || prefix === 'MCX' || prefix === 'CDS' || prefix === 'BFO');
         let brokerKey = isFyersSym ? 'fyers' : ((window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') ? (window.TradingEngine.getMarketType(symRaw) === 'indian' ? 'fyers' : 'mt5') : 'mt5');
         let server = '';
+        let accountId = '';
         let available = false;
         if (brokerKey === 'fyers') {
             const fAcc = window.FyersAPI && typeof window.FyersAPI.getActiveAccount === 'function' ? window.FyersAPI.getActiveAccount() : null;
             server = String((fAcc && (fAcc.broker_server || fAcc.fyId || fAcc.fy_id || (fAcc.profile && (fAcc.profile.fy_id || fAcc.profile.fyId)) || fAcc.nickname || fAcc.name || (!String(fAcc.id || '').startsWith('acc_') ? fAcc.id : ''))) || (prefix || 'FYERS')).trim();
+            accountId = String((fAcc && (fAcc.fyId || fAcc.fy_id || (fAcc.profile && (fAcc.profile.fy_id || fAcc.profile.fyId)) || fAcc.id)) || server || '').trim();
             available = Boolean(window.FyersAPI && (window.FyersAPI.isConnected || fAcc));
         } else {
             const m = window.MT5API;
             const mAcc = m && typeof m.getActiveAccount === 'function' ? m.getActiveAccount() : null;
             if (mAcc) {
                 server = String(mAcc.server || mAcc.broker || mAcc.name || mAcc.login || '').trim();
+                accountId = String(mAcc.login || mAcc.account_number || mAcc.id || '').trim();
                 available = Boolean(m.isConnected || m.status === 'connected' || server);
             } else if (prefix && prefix !== 'PAPER') {
                 server = prefix;
@@ -1375,6 +1471,7 @@
             rawSymbol: symRaw,
             brokerKey: String(brokerKey || 'mt5').toLowerCase(),
             server,
+            accountId,
             available: Boolean(available || server)
         };
     };
@@ -1385,6 +1482,7 @@
         const ctx = this.getUnderlyingFeedContext(symbol);
         const reqBroker = String(acc.boundBrokerKey || '').trim().toLowerCase();
         const reqServer = String(acc.boundServer || '').trim();
+        const reqAccId = String(acc.boundAccountId || '').trim();
         if (reqBroker && ctx.brokerKey !== reqBroker) {
             return {
                 ok: false,
@@ -1403,6 +1501,21 @@
                 };
             }
         }
+        if (reqAccId) {
+            const matchesAcc = Boolean(
+                (ctx.accountId && ctx.accountId.toLowerCase() === reqAccId.toLowerCase())
+                || (ctx.server && ctx.server.toLowerCase() === reqAccId.toLowerCase())
+            );
+            if (!matchesAcc) {
+                return {
+                    ok: false,
+                    code: 'paper_broker_bound_denied',
+                    reason: ctx.accountId
+                        ? `"${acc.name}" is bound to Account ${reqAccId} (active: ${ctx.accountId}).`
+                        : `"${acc.name}" requires Account ${reqAccId} feed which is currently unavailable.`
+                };
+            }
+        }
         return { ok: true };
     };
 
@@ -1411,9 +1524,34 @@
         const ctx = feedCtx || this.getUnderlyingFeedContext();
         const reqBroker = String(acc.boundBrokerKey || (item && item.feedBroker) || '').trim().toLowerCase();
         const reqServer = String(acc.boundServer || (item && item.feedServer) || '').trim();
+        const reqAccId = String(acc.boundAccountId || '').trim();
         if (reqBroker && ctx.brokerKey !== reqBroker) return false;
         if (reqServer && (!ctx.server || ctx.server.toLowerCase() !== reqServer.toLowerCase())) return false;
+        if (reqAccId && !(
+            (ctx.accountId && ctx.accountId.toLowerCase() === reqAccId.toLowerCase())
+            || (ctx.server && ctx.server.toLowerCase() === reqAccId.toLowerCase())
+        )) return false;
         return true;
+    };
+
+    engine.isAccountEligibleForChart = function (accountId = null, opts = {}) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { ok: false, code: 'paper_missing', reason: 'No paper account selected', modeOk: false, symOk: false };
+        const sym = String(opts.symbol || this._getCurrentChartSymbol?.() || '').trim();
+        const replayActive = opts.replayActive !== undefined
+            ? Boolean(opts.replayActive)
+            : Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        const modeRes = replayActive ? this.canTradeReplay(acc.id) : this.canTradeLive(acc.id);
+        const symRes = this.canTradeSymbol(sym, acc.id);
+        const modeOk = Boolean(!modeRes || modeRes.ok);
+        const symOk = Boolean(!symRes || symRes.ok);
+        return {
+            ok: Boolean(modeOk && symOk),
+            modeOk,
+            symOk,
+            code: !modeOk ? (replayActive ? 'paper_replay_denied' : 'paper_live_denied') : (symRes?.code || (symOk ? 'ok' : 'paper_ticker_restricted')),
+            reason: !modeOk ? (modeRes?.reason || '') : (symRes?.reason || '')
+        };
     };
 
     engine.getPositionsForChart = function (symbol = null, accountId = null) {
@@ -1654,6 +1792,209 @@
         };
     };
 
+    engine.hydrateAllOpenStates = async function () {
+        const accs = this.getAccounts();
+        let updatedAny = false;
+        const tasks = [];
+        for (const a of accs) {
+            if (!a || !a.id) continue;
+            const scopes = a.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+            for (const sc of scopes) {
+                const key = `${a.id}::${sc}`;
+                if (this._hydratedScopes.has(key)) continue;
+                tasks.push((async () => {
+                    try {
+                        const seqBefore = this._scopeMutationSeq.get(key) || 0;
+                        const openRec = await dbStore.getOpenState(key);
+                        const seqAfter = this._scopeMutationSeq.get(key) || 0;
+                        if (openRec && seqBefore === seqAfter) {
+                            const prevHot = this._hotCache[key];
+                            const prevCount = (prevHot?.positions?.length || 0) + (prevHot?.orders?.length || 0);
+                            this._hotCache[key] = Object.assign(this._ensureScopeHot(a.id, sc), openRec);
+                            const nextCount = (this._hotCache[key]?.positions?.length || 0) + (this._hotCache[key]?.orders?.length || 0);
+                            if (nextCount > 0 || prevCount !== nextCount) updatedAny = true;
+                        }
+                    } catch (_) {}
+                })());
+            }
+        }
+        await Promise.all(tasks);
+        if (updatedAny) {
+            writeHotCache(this._hotCache);
+            this.notifyListeners();
+            if (window.TVBrokerPanel) {
+                window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                window.TVBrokerPanel.syncBadgesToDock?.();
+            }
+        }
+    };
+
+    engine.getAllAccountsActiveOverview = function (excludeAccountId = null, excludeScope = null) {
+        const accs = this.getAccounts();
+        const exId = excludeAccountId ? String(excludeAccountId) : '';
+        const exSc = excludeScope ? String(excludeScope) : '';
+        const accounts = [];
+        const items = [];
+        const otherAccountsSummary = [];
+        const activeSummaryParts = [];
+        let totalPositions = 0;
+        let totalOrders = 0;
+        let otherPositions = 0;
+        let otherOrders = 0;
+        let totalFloatingPnl = 0;
+
+        const fmtCurSym = (cur) => {
+            const c = String(cur || 'USD').toUpperCase();
+            return c === 'INR' ? '₹' : (c === 'EUR' ? '€' : (c === 'GBP' ? '£' : (c === 'JPY' ? '¥' : '$')));
+        };
+
+        for (const a of accs) {
+            if (!a || !a.id) continue;
+            const aid = String(a.id);
+            const cur = String(a.currency || 'USD').toUpperCase();
+            const curSym = fmtCurSym(cur);
+            const execMode = this.getExecutionMode(aid);
+            const accName = String(a.name || aid);
+            const replayKey = `${aid}::replay`;
+            const hasReplayHot = Boolean(this._hotCache[replayKey] && (((this._hotCache[replayKey].positions || []).length > 0) || ((this._hotCache[replayKey].orders || []).length > 0)));
+            const scopes = (a.replayPermission === 'both_isolated' || hasReplayHot) ? ['main', 'replay'] : ['main'];
+            const perScope = {};
+            let accPos = 0;
+            let accOrd = 0;
+            let accPnl = 0;
+
+            for (const sc of scopes) {
+                const posList = this.getPositions(aid, sc) || [];
+                const ordList = this.getOrders(aid, sc) || [];
+                const sum = this.getAccountSummary(aid, sc);
+                const posCnt = posList.length;
+                const ordCnt = ordList.length;
+                const scPnl = Number(sum?.floatingPnl || 0);
+                perScope[sc] = {
+                    scope: sc,
+                    posCount: posCnt,
+                    ordCount: ordCnt,
+                    positions: posList,
+                    orders: ordList,
+                    balance: Number(sum?.balance ?? a.initialBalance ?? 100000),
+                    equity: Number(sum?.equity ?? a.initialBalance ?? 100000),
+                    floatingPnl: scPnl
+                };
+                accPos += posCnt;
+                accOrd += ordCnt;
+                accPnl += scPnl;
+                totalPositions += posCnt;
+                totalOrders += ordCnt;
+                totalFloatingPnl += scPnl;
+
+                const isCurrent = Boolean(exId && aid === exId && (!exSc || sc === exSc));
+                if (!isCurrent && (posCnt > 0 || ordCnt > 0)) {
+                    otherPositions += posCnt;
+                    otherOrders += ordCnt;
+                    const scopeTag = sc === 'replay' ? ' (Replay)' : '';
+                    const lbl = `${accName.slice(0, 14)}${scopeTag}`;
+                    activeSummaryParts.push(`${lbl}: ${posCnt}P/${ordCnt}O`);
+                    otherAccountsSummary.push({
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        label: `${accName}${scopeTag}`,
+                        posCount: posCnt,
+                        ordCount: ordCnt,
+                        floatingPnl: scPnl,
+                        currencySym: curSym,
+                        executionMode: execMode
+                    });
+                }
+
+                for (const p of posList) {
+                    if (!p) continue;
+                    items.push({
+                        kind: 'position',
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        isCurrentTarget: isCurrent,
+                        executionMode: execMode,
+                        currency: cur,
+                        currencySym: curSym,
+                        ticket: p.ticket || p.id,
+                        symbol: p.symbol || '',
+                        side: String(p.type || 'BUY').toUpperCase(),
+                        qty: Number(p.lots || 0),
+                        price: Number(p.open_price || 0),
+                        livePrice: Number(p.current_price || p.open_price || 0),
+                        tp: Number(p.tp || 0),
+                        sl: Number(p.sl || 0),
+                        pnl: Number(p.profit || 0),
+                        timeTs: Number(p.open_ts || Date.parse(p.open_time) || 0),
+                        timeText: p.open_time || '',
+                        raw: p
+                    });
+                }
+                for (const o of ordList) {
+                    if (!o) continue;
+                    items.push({
+                        kind: 'order',
+                        accountId: aid,
+                        accountName: accName,
+                        scope: sc,
+                        scopeLabel: sc === 'replay' ? 'Replay Ledger' : (a.replayPermission === 'both_isolated' ? 'Live Ledger' : 'Main'),
+                        isCurrentTarget: isCurrent,
+                        executionMode: execMode,
+                        currency: cur,
+                        currencySym: curSym,
+                        ticket: o.ticket || o.id,
+                        symbol: o.symbol || '',
+                        side: String(o.type || o.orderType || 'PENDING').toUpperCase(),
+                        qty: Number(o.lots || 0),
+                        price: Number(o.price || 0),
+                        livePrice: Number(o.current_price || o.price || 0),
+                        tp: Number(o.tp || 0),
+                        sl: Number(o.sl || 0),
+                        pnl: 0,
+                        timeTs: Number(o.ts || Date.parse(o.time) || 0),
+                        timeText: o.time || '',
+                        raw: o
+                    });
+                }
+            }
+
+            accounts.push({
+                account: a,
+                accountId: aid,
+                accountName: accName,
+                currency: cur,
+                currencySym: curSym,
+                executionMode: execMode,
+                main: perScope.main || { scope: 'main', posCount: 0, ordCount: 0, positions: [], orders: [], balance: a.initialBalance || 100000, equity: a.initialBalance || 100000, floatingPnl: 0 },
+                replay: perScope.replay || null,
+                totalPos: accPos,
+                totalOrd: accOrd,
+                totalPnl: Math.round(accPnl * 100) / 100
+            });
+        }
+
+        items.sort((a, b) => {
+            if (a.kind !== b.kind) return a.kind === 'position' ? -1 : 1;
+            return Number(b.timeTs || 0) - Number(a.timeTs || 0);
+        });
+
+        return {
+            accounts,
+            items,
+            totalPositions,
+            totalOrders,
+            totalFloatingPnl: Math.round(totalFloatingPnl * 100) / 100,
+            otherPositions,
+            otherOrders,
+            otherActiveCount: otherPositions + otherOrders,
+            otherAccountsSummary,
+            otherSummaryText: activeSummaryParts.join(', ')
+        };
+    };
+
     engine._evaluateScopeTick = function (acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, opts = {}) {
         let dirty = false;
         let pnlDirty = false;
@@ -1662,6 +2003,8 @@
         const execMode = this.getExecutionMode(acc.id);
         const fyersExitQueue = [];
         const closedByMerged = new Set();
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeSym = Number(hot.balance || 0);
 
         const nextPositions = [];
         for (const pos of (hot.positions || [])) {
@@ -1731,11 +2074,13 @@
             const stealthTpOn = Boolean(stRule && stRule.hide_tp && Number(stRule.tp) > 0);
             const stealthSlOn = Boolean(stRule && stRule.hide_sl && Number(stRule.sl) > 0);
             const dynSlPx = Number((dynRuleHit && dynRuleHit.trigger_price) || 0);
+            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
             if (effTp > 0) {
                 const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
                     const tpReason = stealthTpOn ? 'Stealth TP' : 'Take Profit';
                     const tpOrderType = stealthTpOn ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)';
+                    const execTpPx = (opts.isGapOpen || opts.isTick) ? curPx : effTp;
                     const exitMeta = {
                         exitOrderType: tpOrderType,
                         exitRequestedPrice: effTp,
@@ -1748,12 +2093,12 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effTp, reason: tpReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason, exitMeta });
                     } else {
-                        const tpPnl = this._computePositionPnL(pos, effTp, spec);
+                        const tpPnl = this._computePositionPnL(pos, execTpPx, spec);
                         pos.profit = tpPnl.profit;
                         pos.pips = tpPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effTp, tpReason, ts, iso, exitMeta);
+                        this._finalizeClose(acc.id, sc, hot, pos, execTpPx, tpReason, ts, iso, exitMeta);
                     }
                     dirty = true;
                     closes++;
@@ -1765,6 +2110,8 @@
                 if (slHit) {
                     const slReason = stealthSlOn ? 'Stealth SL' : 'Stop Loss';
                     const slOrderType = stealthSlOn ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)';
+                    // On opening gap or real tick gap through SL, close at actual market gap price (slippage); intrabar OHLC closes at SL level.
+                    const execSlPx = (opts.isGapOpen || opts.isTick) ? curPx : effSl;
                     const exitMeta = {
                         exitOrderType: slOrderType,
                         exitRequestedPrice: effSl,
@@ -1777,12 +2124,12 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effSl, reason: slReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason, exitMeta });
                     } else {
-                        const slPnl = this._computePositionPnL(pos, effSl, spec);
+                        const slPnl = this._computePositionPnL(pos, execSlPx, spec);
                         pos.profit = slPnl.profit;
                         pos.pips = slPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effSl, slReason, ts, iso, exitMeta);
+                        this._finalizeClose(acc.id, sc, hot, pos, execSlPx, slReason, ts, iso, exitMeta);
                     }
                     dirty = true;
                     closes++;
@@ -1842,10 +2189,11 @@
             }
             let trig = false;
             let fillPx = ord.price;
-            if (ord.type === 'BUY_LIMIT' && adjAsk <= ord.price) { trig = true; fillPx = adjAsk; }
-            else if (ord.type === 'SELL_LIMIT' && adjBid >= ord.price) { trig = true; fillPx = adjBid; }
-            else if (ord.type === 'BUY_STOP' && adjAsk >= ord.price) { trig = true; fillPx = adjAsk; }
-            else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = adjBid; }
+            const useMktGapFill = !opts.isHistoricalIntrabar || opts.isGapOpen || opts.isTick;
+            if (ord.type === 'BUY_LIMIT' && adjAsk <= ord.price) { trig = true; fillPx = useMktGapFill ? adjAsk : Number(ord.price); }
+            else if (ord.type === 'SELL_LIMIT' && adjBid >= ord.price) { trig = true; fillPx = useMktGapFill ? adjBid : Number(ord.price); }
+            else if (ord.type === 'BUY_STOP' && adjAsk >= ord.price) { trig = true; fillPx = useMktGapFill ? adjAsk : Number(ord.price); }
+            else if (ord.type === 'SELL_STOP' && adjBid <= ord.price) { trig = true; fillPx = useMktGapFill ? adjBid : Number(ord.price); }
             if (trig) {
                 let execLots = Number(ord.lots || 0);
                 if (ord.reduceOnly) {
@@ -1884,6 +2232,10 @@
         }
         hot.orders = nextOrders;
 
+        if (dirty && typeof this._recordSymCheckpoint === 'function') {
+            this._recordSymCheckpoint(hot, cSym, ts, balBeforeSym);
+        }
+
         if (opts.updateCursor) {
             hot.replayCursorSec = Math.floor(ts / 1000);
         }
@@ -1899,13 +2251,23 @@
             const symSet = new Set();
             for (const p of (hot.positions || [])) { if (p && p.symbol) symSet.add(p.symbol); }
             for (const o of (hot.orders || [])) { if (o && o.symbol) symSet.add(o.symbol); }
+            let queuedCount = 0;
+            if (hot.replayActionQueue) {
+                for (const s of Object.keys(hot.replayActionQueue)) {
+                    if (Array.isArray(hot.replayActionQueue[s]) && hot.replayActionQueue[s].length > 0) {
+                        symSet.add(s);
+                        queuedCount += hot.replayActionQueue[s].length;
+                    }
+                }
+            }
             if (symSet.size > 0) {
                 out.push({
                     accountId: acc.id,
                     scope: sc,
                     accountName: acc.name,
                     symbols: Array.from(symSet),
-                    cursorSec: Number(hot.replayCursorSec || 0)
+                    cursorSec: Number(hot.replayCursorSec || 0),
+                    queuedCount
                 });
             }
         }
@@ -1921,14 +2283,31 @@
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
         const barMs = Number(bar.time) > 1e12 ? Number(bar.time) : Number(bar.time) * 1000;
         const { ts, iso } = this._nowIso(barMs);
-        const isUp = Number(bar.close) >= Number(bar.open);
-        const pts = isUp ? [bar.open, bar.low, bar.high, bar.close] : [bar.open, bar.high, bar.low, bar.close];
-        let totalFills = 0;
+        let qApplied = 0;
+        if (typeof this._processQueuedActionsForBar === 'function') {
+            const qRes = this._processQueuedActionsForBar(acc, scope, hot, cSym, barMs, Number(bar.open ?? bar.close ?? 0), spec);
+            qApplied = Number(qRes?.executed || 0);
+        }
+        const oNum = Number(bar.open ?? bar.close ?? 0);
+        const hNum = Number(bar.high ?? bar.close ?? oNum);
+        const lNum = Number(bar.low ?? bar.close ?? oNum);
+        const cNum = Number(bar.close ?? oNum);
+        const isFlatTick = Math.abs(oNum - hNum) < 1e-12 && Math.abs(hNum - lNum) < 1e-12 && Math.abs(lNum - cNum) < 1e-12;
+        const isUp = cNum >= oNum;
+        const pts = isFlatTick
+            ? [{ px: cNum, isGapOpen: true, isTick: true, isHistoricalIntrabar: false }]
+            : [
+                { px: oNum, isGapOpen: true, isTick: false, isHistoricalIntrabar: false },
+                { px: isUp ? lNum : hNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true },
+                { px: isUp ? hNum : lNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true },
+                { px: cNum, isGapOpen: false, isTick: false, isHistoricalIntrabar: true }
+            ];
+        let totalFills = qApplied;
         let totalCloses = 0;
-        let anyDirty = false;
+        let anyDirty = qApplied > 0;
         let anyPnlDirty = false;
-        for (const px of pts) {
-            const p = Number(px);
+        for (const step of pts) {
+            const p = Number(step.px);
             if (!Number.isFinite(p) || p <= 0) continue;
             let adjBid = p;
             let adjAsk = p;
@@ -1937,11 +2316,20 @@
                 adjBid = p - half;
                 adjAsk = p + half;
             }
-            const r = this._evaluateScopeTick(acc, scope, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: opts.updateCursor !== false });
+            const r = this._evaluateScopeTick(acc, scope, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, {
+                updateCursor: opts.updateCursor !== false,
+                isGapOpen: step.isGapOpen,
+                isTick: step.isTick,
+                isHistoricalIntrabar: step.isHistoricalIntrabar
+            });
             if (r.dirty) anyDirty = true;
             if (r.pnlDirty) anyPnlDirty = true;
             totalFills += r.fills;
             totalCloses += r.closes;
+        }
+        if (opts.updateLiveWatermark) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            hot.liveLastEvalBySym[cSym] = Math.max(Number(hot.liveLastEvalBySym[cSym] || 0), barMs);
         }
         if (!opts.deferPersist && (anyDirty || anyPnlDirty)) {
             this._persistHot(hot.scopeKey, 'replay_catchup');
@@ -1949,9 +2337,347 @@
         return { dirty: anyDirty, pnlDirty: anyPnlDirty, fills: totalFills, closes: totalCloses };
     };
 
-    engine.flushScopeAfterCatchUp = function (accountId, scope) {
+    engine.flushScopeAfterCatchUp = function (accountId, scope, opts = {}) {
         const hot = this._ensureScopeHot(accountId, scope);
+        if (hot) {
+            if (!opts?.preserveQueue && hot.replayActionQueue && Object.keys(hot.replayActionQueue).length > 0) {
+                hot.replayActionQueue = {};
+            }
+            hot.replayTicketMap = {};
+        }
         this._persistHot(hot.scopeKey, 'replay_catchup');
+        this.notifyListeners?.();
+        try {
+            const ui = window.TradeUIInstance;
+            if (ui && window.TradingEngine?.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
+                ui.syncNativeChartLines?.();
+                ui.renderOnChartWidget?.();
+            }
+            window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        } catch (_) {}
+    };
+
+    engine.flushQueuedActionsToLive = function (accountId, scope, symbol, nowMs, refPx = 0) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !symbol) return { executed: 0 };
+        const hot = this._ensureScopeHot(acc.id, scope);
+        const cSym = cleanSym(symbol);
+        const spec = this.getSymbolSpec(symbol, acc.id);
+        let executed = 0;
+        if (typeof this._processQueuedActionsForBar === 'function' && hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym])) {
+            const livePrice = Number(refPx || this.getLivePrice?.(symbol)?.bid || this.getLivePrice?.(symbol)?.last || 0);
+            const r = this._processQueuedActionsForBar(acc, scope, hot, cSym, Number(nowMs || Date.now()), livePrice, spec);
+            executed = Number(r?.executed || 0);
+        }
+        if (hot.replayActionQueue && hot.replayActionQueue[cSym]) {
+            delete hot.replayActionQueue[cSym];
+        }
+        return { executed };
+    };
+
+    engine.isIndianMarket = function (symbol) {
+        const raw = String(symbol || '').trim();
+        if (!raw) return false;
+        try {
+            if (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function') {
+                return window.TradingEngine.getMarketType(raw) === 'indian';
+            }
+        } catch (_) {}
+        const up = raw.toUpperCase();
+        return up.startsWith('NSE:') || up.startsWith('BSE:') || up.startsWith('MCX:') || up.startsWith('NFO:') || up.startsWith('BFO:') || up.startsWith('CDS:') || up.includes('NIFTY') || up.includes('SENSEX');
+    };
+
+    engine.getSmallestTimeframePlan = function (symbol) {
+        const indian = this.isIndianMarket(symbol);
+        return indian
+            ? { broker: 'fyers', primary: '5S', fallback: '1', candidates: ['5S', '1'] }
+            : { broker: 'mt5', primary: '1T', fallback: '1', candidates: ['1T', '1'] };
+    };
+
+    engine._buildHistSymInfo = function (symbol) {
+        const rawSym = String(symbol || '').trim();
+        const clean = cleanSym(rawSym);
+        const indian = this.isIndianMarket(rawSym);
+        const prefix = rawSym.includes(':') ? rawSym.split(':')[0].toUpperCase() : '';
+        const exch = (prefix === 'NSE' || prefix === 'BSE' || prefix === 'MCX' || prefix === 'NFO' || prefix === 'BFO' || prefix === 'CDS')
+            ? prefix
+            : (indian ? 'NSE' : prefix);
+        try {
+            const subs = window.TVBarReplay?.subscribers;
+            if (subs && typeof subs.values === 'function') {
+                for (const s of subs.values()) {
+                    if (s?.symbolInfo && cleanSym(s.symbolInfo.name) === clean) return s.symbolInfo;
+                }
+            }
+        } catch (_) {}
+        return { name: rawSym || clean, ticker: rawSym || clean, exchange: exch || '' };
+    };
+
+    engine._fetchHistRangeSingleRes = async function (symbol, tf, fromSec, toSec, opts = {}) {
+        const clean = cleanSym(symbol);
+        const indian = this.isIndianMarket(symbol);
+        const accId = opts.accountId || null;
+        const fromMs = Math.floor(Number(fromSec || 0) * 1000);
+        const toMs = Math.floor(Number(toSec || 0) * 1000);
+        const filterBars = (arr) => {
+            if (!Array.isArray(arr) || !arr.length) return [];
+            const out = [];
+            for (const b of arr) {
+                if (!b) continue;
+                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                if (!Number.isFinite(bt) || bt < fromMs || bt > toMs) continue;
+                out.push({ ...b, time: bt });
+            }
+            out.sort((a, b) => a.time - b.time);
+            return out;
+        };
+
+        // 1. MT5 Direct Bridge (supports '1T' real ticks + '1' 1m + '5'...)
+        if (!indian && window.MT5API && typeof window.MT5API.fetchBars === 'function') {
+            const mt5Acc = window.MT5API.getActiveAccount?.() || (Array.isArray(window.MT5API.accounts) ? window.MT5API.accounts[0] : null);
+            const mt5Online = Boolean(mt5Acc && (mt5Acc.connected || mt5Acc.is_connected || window.MT5API.isConnected));
+            if (mt5Online) {
+                try {
+                    const maxSpanForTicks = String(tf).toUpperCase() === '1T' ? 86400 * 3 : (toSec - fromSec + 60);
+                    if ((toSec - fromSec) <= maxSpanForTicks || String(tf).toUpperCase() !== '1T') {
+                        const bars = await Promise.race([
+                            window.MT5API.fetchBars(clean, tf, fromSec, toSec, String(tf).toUpperCase() === '1T' ? 20000 : 5000, mt5Acc.id, { fastBoot: Boolean(opts.fastBoot) }),
+                            new Promise(r => setTimeout(() => r([]), String(tf).toUpperCase() === '1T' ? 5000 : 4500))
+                        ]);
+                        const f = filterBars(bars);
+                        if (f.length > 0) return f;
+                    }
+                } catch (_) {}
+            }
+        }
+
+        // 2. MT5 Parquet (1m / 5m / 1h — Parquet does not archive 1T/5S)
+        if (!indian && !String(tf).toUpperCase().endsWith('T') && !String(tf).toUpperCase().endsWith('S')
+            && window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
+            try {
+                const mt5Acc = window.MT5API?.getActiveAccount?.();
+                const srv = (mt5Acc && mt5Acc.server) ? mt5Acc.server : 'MT5';
+                const pq = await window.MT5ParquetIndex.queryBars(srv, clean, tf, Math.max(0, fromSec - 60), toSec, 12000, false);
+                const f = filterBars(pq && pq.bars);
+                if (f.length > 0) return f;
+            } catch (_) {}
+        }
+
+        // 3. Fyers / Datafeed fallback ('5S' or '1' on Indian, or '1T'/'1' via Datafeed mocks)
+        if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+            const symInfo = this._buildHistSymInfo(symbol);
+            try {
+                if (opts.bypassReplay !== false) window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
+                const fetched = await Promise.race([
+                    new Promise((resolve) => {
+                        try {
+                            const p = window.Datafeed.getBars(
+                                symInfo,
+                                String(tf),
+                                { from: fromSec, to: toSec, countBack: 5000, firstDataRequest: false, _tvReplayBypass: opts.bypassReplay !== false },
+                                (bars) => resolve(bars || []),
+                                () => resolve([])
+                            );
+                            if (p && typeof p.catch === 'function') p.catch(() => resolve([]));
+                        } catch (_) {
+                            resolve([]);
+                        }
+                    }),
+                    new Promise(r => setTimeout(() => r([]), opts.timeoutMs || 4500))
+                ]);
+                const f = filterBars(fetched);
+                if (f.length > 0) return f;
+            } catch (_) {} finally {
+                if (opts.bypassReplay !== false) window._tvReplayBypassDepth = Math.max(0, (window._tvReplayBypassDepth || 1) - 1);
+            }
+        }
+        return [];
+    };
+
+    engine.fetchSmallestHistoricalBars = async function (symbol, fromSec, toSec, opts = {}) {
+        const fSec = Math.floor(Number(fromSec || 0));
+        const tSec = Math.floor(Number(toSec || 0));
+        if (!(tSec > fSec)) return { bars: [], sourceRes: '', plan: this.getSmallestTimeframePlan(symbol) };
+        const plan = this.getSmallestTimeframePlan(symbol);
+        const candidates = [...plan.candidates];
+        if (opts.fallbackRes && !candidates.includes(String(opts.fallbackRes))) {
+            candidates.push(String(opts.fallbackRes));
+        }
+
+        const cSym = cleanSym(symbol);
+        if (opts.barsBySym && (Array.isArray(opts.barsBySym[cSym]) || Array.isArray(opts.barsBySym[symbol]))) {
+            const injected = (opts.barsBySym[symbol] || opts.barsBySym[cSym]).filter((b) => {
+                if (!b) return false;
+                const bt = Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000;
+                return bt > fSec * 1000 && bt <= tSec * 1000;
+            }).map(b => ({ ...b, time: Number(b.time) > 1e12 ? Number(b.time) : Number(b.time) * 1000 }))
+              .sort((a, b) => a.time - b.time);
+            return { bars: injected, sourceRes: opts.injectedRes || plan.primary, plan };
+        }
+
+        // Try smallest primary resolution first (MT5: '1T', Fyers: '5S')
+        let primaryBars = [];
+        const spanSec = tSec - fSec;
+        const canTryPrimary = plan.primary === '5S' ? (spanSec <= 86400 * 30) : (spanSec <= 86400 * 5);
+        if (canTryPrimary) {
+            primaryBars = await this._fetchHistRangeSingleRes(symbol, plan.primary, fSec, tSec, opts);
+        }
+
+        if (primaryBars.length > 0) {
+            // If fine ticks/5S start partway into the gap (e.g. terminal retained only recent ticks), backfill earlier head with 1m ('1')!
+            const firstPrimarySec = Math.floor(Number(primaryBars[0].time) / 1000);
+            if (firstPrimarySec - fSec > 180) {
+                const headBars = await this._fetchHistRangeSingleRes(symbol, plan.fallback, fSec, firstPrimarySec - 1, opts);
+                if (headBars.length > 0) {
+                    const combined = [...headBars.filter(b => b.time < primaryBars[0].time), ...primaryBars];
+                    return { bars: combined, sourceRes: `${plan.fallback}+${plan.primary}`, plan };
+                }
+            }
+            return { bars: primaryBars, sourceRes: plan.primary, plan };
+        }
+
+        // Fallback to 1m ('1') all the time when ticks/'5S' are unavailable (or coarse chart TF if even '1' is absent on ancient ranges)
+        for (let i = 1; i < candidates.length; i++) {
+            const fbTf = candidates[i];
+            const fbBars = await this._fetchHistRangeSingleRes(symbol, fbTf, fSec, tSec, opts);
+            if (fbBars.length > 0) {
+                return { bars: fbBars, sourceRes: fbTf, plan };
+            }
+        }
+        return { bars: [], sourceRes: '', plan };
+    };
+
+    engine.scheduleOfflineCatchUp = function (delayMs = 200) {
+        if (this._offlineCatchUpTimer) clearTimeout(this._offlineCatchUpTimer);
+        this._offlineCatchUpTimer = setTimeout(() => {
+            this._offlineCatchUpTimer = null;
+            this.catchUpOfflineSessions().catch(() => {});
+        }, Math.max(0, Number(delayMs || 0)));
+    };
+
+    engine.catchUpOfflineSessions = async function (opts = {}) {
+        if (this._offlineCatchUpPromise) return this._offlineCatchUpPromise;
+        if (!opts.ignoreActiveReplay && window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) {
+            return { skipped: 'replay_active', totalFills: 0, totalCloses: 0 };
+        }
+        const run = async () => {
+            const nowMs = Number(opts.nowMs || Date.now());
+            const minGapMs = Number(opts.minGapMs ?? 60000);
+            const fallbackRes = opts.fallbackRes || (window.tvWidget?.activeChart?.()?.resolution?.() || '60');
+            if (!this._catchingUpScopeSymKeys) this._catchingUpScopeSymKeys = new Set();
+            if (!this._offlineCatchUpDoneKeys) this._offlineCatchUpDoneKeys = new Set();
+
+            const accList = Array.isArray(this._meta?.accounts) ? this._meta.accounts : [];
+            const tasks = [];
+            for (const acc of accList) {
+                if (!acc) continue;
+                const scopes = acc.replayPermission === 'both_isolated' ? ['main', 'replay'] : ['main'];
+                for (const sc of scopes) {
+                    const key = `${acc.id}::${sc}`;
+                    if (!this._hydratedScopes.has(key) && !opts.skipHydrate) {
+                        try { await this.hydrateScope(acc.id, sc); } catch (_) {}
+                    }
+                    const hot = this._ensureScopeHot(acc.id, sc);
+                    const hasReplayCursor = Number(hot.replayCursorSec || 0) > 0;
+                    if (sc === 'replay' && hasReplayCursor) continue;
+                    if (acc.replayPermission === 'replay_dedicated' && hasReplayCursor) continue;
+
+                    const symMap = new Map();
+                    for (const p of (hot.positions || [])) {
+                        if (!p || !p.symbol) continue;
+                        const cSym = cleanSym(p.symbol);
+                        if (!cSym) continue;
+                        const prev = symMap.get(cSym);
+                        const refTs = Number(p.open_ts || (p.open_time ? Date.parse(p.open_time) : 0) || nowMs);
+                        if (!prev) symMap.set(cSym, { rawSym: p.rawSymbol || p.symbol, earliestItemTs: refTs });
+                        else prev.earliestItemTs = Math.min(prev.earliestItemTs, refTs);
+                    }
+                    for (const o of (hot.orders || [])) {
+                        if (!o || !o.symbol) continue;
+                        const cSym = cleanSym(o.symbol);
+                        if (!cSym) continue;
+                        const prev = symMap.get(cSym);
+                        const refTs = Number(o.ts || o.update_ts || (o.time ? Date.parse(o.time) : 0) || nowMs);
+                        if (!prev) symMap.set(cSym, { rawSym: o.rawSymbol || o.symbol, earliestItemTs: refTs });
+                        else prev.earliestItemTs = Math.min(prev.earliestItemTs, refTs);
+                    }
+
+                    for (const [cSym, info] of symMap.entries()) {
+                        const lockKey = `${key}::${cSym}`;
+                        if (this._offlineCatchUpDoneKeys.has(lockKey) && !opts.force) continue;
+                        if (this.hasPendingTabReplayRestore?.(cSym)) continue;
+                        if (this._isReplayOwnedByOtherLiveTab?.(acc.id, cSym)) continue;
+                        const lastWm = Number((hot.liveLastEvalBySym && hot.liveLastEvalBySym[cSym]) || 0);
+                        const fromMs = lastWm > 0 ? lastWm : info.earliestItemTs;
+                        if (!(fromMs > 0) || (nowMs - fromMs) < minGapMs) {
+                            this._offlineCatchUpDoneKeys.add(lockKey);
+                            continue;
+                        }
+                        tasks.push({ accId: acc.id, sc, scopeKey: key, lockKey, cSym, rawSym: info.rawSym, fromMs });
+                    }
+                }
+            }
+
+            if (!tasks.length) return { caughtUp: 0, totalFills: 0, totalCloses: 0, resUsed: [] };
+
+            let totalFills = 0;
+            let totalCloses = 0;
+            const resUsed = new Set();
+            const dirtyScopes = new Set();
+
+            for (const t of tasks) {
+                this._catchingUpScopeSymKeys.add(t.lockKey);
+                try {
+                    const res = await this.fetchSmallestHistoricalBars(
+                        t.rawSym,
+                        Math.floor(t.fromMs / 1000),
+                        Math.floor(nowMs / 1000),
+                        { accountId: t.accId, fallbackRes, barsBySym: opts.barsBySym, injectedRes: opts.injectedRes }
+                    );
+                    if (res && res.sourceRes) resUsed.add(res.sourceRes);
+                    const bars = (res && Array.isArray(res.bars)) ? res.bars : [];
+                    let symDirty = false;
+                    for (const bar of bars) {
+                        if (!bar) continue;
+                        const bt = Number(bar.time) > 1e12 ? Number(bar.time) : Number(bar.time) * 1000;
+                        if (bt <= t.fromMs || bt > nowMs) continue;
+                        const ev = this.evaluateBarOnScope(t.accId, t.sc, t.rawSym, { ...bar, time: bt }, {
+                            deferPersist: true,
+                            updateCursor: false,
+                            updateLiveWatermark: true
+                        });
+                        if (ev.dirty) symDirty = true;
+                        totalFills += Number(ev.fills || 0);
+                        totalCloses += Number(ev.closes || 0);
+                    }
+                    const hot = this._ensureScopeHot(t.accId, t.sc);
+                    if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+                    hot.liveLastEvalBySym[t.cSym] = Math.max(Number(hot.liveLastEvalBySym[t.cSym] || 0), nowMs);
+                    if (symDirty || bars.length > 0) dirtyScopes.add(`${t.accId}::${t.sc}`);
+                    this._offlineCatchUpDoneKeys.add(t.lockKey);
+                } finally {
+                    this._catchingUpScopeSymKeys.delete(t.lockKey);
+                }
+            }
+
+            for (const sk of dirtyScopes) {
+                const [aId, scName] = sk.split('::');
+                this.flushScopeAfterCatchUp(aId, scName, { preserveQueue: true });
+            }
+            if (totalFills > 0 || totalCloses > 0) {
+                const resTag = Array.from(resUsed).join('/') || 'hist';
+                window.FyersAPI?.showToast?.(
+                    `Offline catch-up (${resTag}): ${totalFills} filled, ${totalCloses} SL/TP settled`,
+                    'success'
+                );
+            }
+            return { caughtUp: tasks.length, totalFills, totalCloses, resUsed: Array.from(resUsed) };
+        };
+
+        this._offlineCatchUpPromise = run().finally(() => { this._offlineCatchUpPromise = null; });
+        return this._offlineCatchUpPromise;
     };
 
     engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null, meta = null) {
@@ -1970,6 +2696,10 @@
 
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
+        const cSym = cleanSym(symbol);
+        const lockKey = `${hot.scopeKey}::${cSym}`;
+        if (!isReplay && this._catchingUpScopeSymKeys && this._catchingUpScopeSymKeys.has(lockKey)) return;
+
         const spec = this.getSymbolSpec(symbol, acc.id);
         let adjBid = Number(bid);
         let adjAsk = Number(ask);
@@ -1979,7 +2709,6 @@
             adjBid = mid - half;
             adjAsk = mid + half;
         }
-        const cSym = cleanSym(symbol);
         if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
         this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: Date.now() };
         const feedCtx = acc.brokerBindMode === 'strict_broker_server' ? this.getUnderlyingFeedContext(symbol) : null;
@@ -1997,9 +2726,29 @@
         const savedUnexitedPrimary = !isReplay && acc.replayPermission === 'replay_dedicated'
             && Number(hot.replayCursorSec || 0) > 0
             && (!hot.replaySymbol || cleanSym(hot.replaySymbol) === cSym);
+
+        // Hold back live tick if this live position/order has an uncaught closed-session gap >= 60s so historical catch-up runs first!
+        if (!isReplay && !savedUnexitedPrimary && !(ownedByOtherReplayTab && sc === 'replay') && hasActiveOnScope(hot)) {
+            const hasSymItem = Boolean((hot.positions || []).some(p => cleanSym(p.symbol) === cSym) || (hot.orders || []).some(o => cleanSym(o.symbol) === cSym));
+            const lastWm = Number((hot.liveLastEvalBySym && hot.liveLastEvalBySym[cSym]) || 0);
+            if (hasSymItem && lastWm > 0 && (Date.now() - lastWm) >= 60000 && (!this._offlineCatchUpDoneKeys || !this._offlineCatchUpDoneKeys.has(lockKey))) {
+                this.scheduleOfflineCatchUp(10);
+                return;
+            }
+        }
+
         const res = (savedUnexitedPrimary || ownedByOtherReplayTab && sc === 'replay')
             ? { dirty: false, pnlDirty: false, fills: 0, closes: 0 }
             : this._evaluateScopeTick(acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: isReplay });
+        if (!isReplay && !savedUnexitedPrimary && !(ownedByOtherReplayTab && sc === 'replay')) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            const prevWm = Number(hot.liveLastEvalBySym[cSym] || 0);
+            const nowWm = Date.now();
+            hot.liveLastEvalBySym[cSym] = nowWm;
+            if (!res.dirty && !res.pnlDirty && hasActiveOnScope(hot) && (nowWm - prevWm) >= 15000) {
+                this._scheduleTickPersist(hot.scopeKey);
+            }
+        }
         if (!isReplay && acc.replayPermission === 'both_isolated' && !ownedByOtherReplayTab) {
             const repHot = this._ensureScopeHot(acc.id, 'replay');
             const repSavedUnexited = Number(repHot.replayCursorSec || 0) > 0 && (!repHot.replaySymbol || cleanSym(repHot.replaySymbol) === cSym);
@@ -3554,7 +4303,7 @@
             if (legFee > 0) {
                 hot.balance = Math.round((Number(hot.balance) - legFee) * 100) / 100;
                 dbStore.addLedger({
-                    accountId, scope, ts, time: iso, kind: 'trade_charges',
+                    accountId, scope, symbol: cSym, ts, time: iso, kind: 'trade_charges',
                     amount: -legFee, balanceAfter: hot.balance,
                     note: `Order Charges ${sideU} ${lots} ${cSym} #${finalTicket}`
                 }).catch(() => {});
@@ -3801,7 +4550,7 @@
 
             if (Math.abs(realizedGross) >= 0.005) {
                 dbStore.addLedger({
-                    accountId, scope, ts: ts + 1, time: iso, kind: 'trade_pnl',
+                    accountId, scope, symbol: cleanSym(pos.symbol), ts: ts + 1, time: iso, kind: 'trade_pnl',
                     amount: realizedGross, balanceAfter: hot.balance,
                     note: `${pos.type} Net Exit ${closingLots} ${pos.symbol} #${pos.ticket} @ ${px}`
                 }).catch(() => {});
@@ -4071,6 +4820,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: cSym,
                 ts,
                 time: iso,
                 kind: 'trade_charges',
@@ -4264,9 +5014,11 @@
         }).catch(() => {});
         if (usesFyersFees && Math.abs(exitComm) >= 0.005) {
             const balBeforeExitFee = Math.round((hot.balance + exitComm) * 100) / 100;
+            const symTag = cleanSym(pos.symbol);
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: symTag,
                 ts,
                 time: iso,
                 kind: 'trade_pnl',
@@ -4277,6 +5029,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: symTag,
                 ts: ts + 1,
                 time: iso,
                 kind: 'trade_charges',
@@ -4288,6 +5041,7 @@
             dbStore.addLedger({
                 accountId,
                 scope,
+                symbol: cleanSym(pos.symbol),
                 ts,
                 time: iso,
                 kind: 'trade_pnl',
@@ -4312,15 +5066,17 @@
         }
 
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
-        if (isReplay) {
-            const repCheck = this.canTradeReplay(acc.id);
-            if (!repCheck.ok) return { success: false, error: repCheck.reason };
-        } else {
-            const liveCheck = this.canTradeLive(acc.id);
-            if (!liveCheck.ok) return { success: false, error: liveCheck.reason };
+        if (!params._internalBypass) {
+            if (isReplay) {
+                const repCheck = this.canTradeReplay(acc.id);
+                if (!repCheck.ok) return { success: false, error: repCheck.reason };
+            } else {
+                const liveCheck = this.canTradeLive(acc.id);
+                if (!liveCheck.ok) return { success: false, error: liveCheck.reason };
+            }
         }
 
-        const sc = this.getActiveScope(acc.id);
+        const sc = params._scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const cSym = cleanSym(params.symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || 'XAUUSD');
         const sideU = String(params.type || params.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
@@ -4337,7 +5093,9 @@
         }
         const ticket = Number(hot.nextTicket || 100101);
         hot.nextTicket = ticket + 1;
-        const { ts, iso } = this._nowIso();
+        const { ts, iso } = this._nowIso(params._replayExecTs || null);
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforePlace = Number(hot.balance || 0);
         const lots = Number(params.lots || 0.01);
         const targetPx = Number(params.price || 0);
         const rawSl = Number(params.sl || 0);
@@ -4349,6 +5107,32 @@
         const tp = hideTp ? 0 : rawTp;
         const entryTf = params.entryTimeframe || null;
         const comment = params.comment || (isReplay ? 'Replay Trade' : 'Paper Order');
+        const recordPlacedReplay = (placedTicket) => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforePlace);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'place',
+                    ts,
+                    origTicket: placedTicket,
+                    symbol: cSym,
+                    rawSymbol: params.symbol || cSym,
+                    payload: {
+                        symbol: params.symbol || cSym,
+                        type: sideU,
+                        orderType: ordType,
+                        lots,
+                        price: targetPx,
+                        sl: rawSl,
+                        tp: rawTp,
+                        hideSl,
+                        hideTp,
+                        comment,
+                        productType: params.productType || 'INTRADAY',
+                        entryTimeframe: entryTf
+                    }
+                });
+            }
+        };
 
         const ui = window.TradeUIInstance || window.TradeUI;
         const uiMatchesSym = Boolean(ui && cleanSym(ui.currentSymbol) === cSym);
@@ -4421,12 +5205,19 @@
 
         const askedPxInit = Number(params.requestedPrice || targetPx || (sideU === 'BUY' ? liveAsk : liveBid) || 0);
         const ordMethodLabel = this._normalizeOrderMethodLabel(ordType, sideU);
+        if (!isReplay && sc !== 'replay' && !params._replayExecTs) {
+            if (!hot.liveLastEvalBySym) hot.liveLastEvalBySym = {};
+            hot.liveLastEvalBySym[cSym] = Math.max(Number(hot.liveLastEvalBySym[cSym] || 0), ts);
+            if (!this._offlineCatchUpDoneKeys) this._offlineCatchUpDoneKeys = new Set();
+            this._offlineCatchUpDoneKeys.add(`${hot.scopeKey}::${cSym}`);
+        }
         if (ordType === 'exact_limit') {
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
                 const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
                 applyStealthOnPlace(pos.ticket, cSym);
+                recordPlacedReplay(pos.ticket);
                 this._persistHot(hot.scopeKey, 'place');
                 syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
@@ -4435,6 +5226,7 @@
             hot.orders.push(ord);
             this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} EXACT LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, askedPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
             applyStealthOnPlace(ord.ticket, cSym);
+            recordPlacedReplay(ord.ticket);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(ord.ticket, 'exact_limit_pending');
             return { success: true, ticket: ord.ticket, price: targetPx, pending: true, exact_limit: true };
@@ -4443,6 +5235,7 @@
             const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
             const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || fillPx, orderType: 'MARKET', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
             applyStealthOnPlace(pos.ticket, cSym);
+            recordPlacedReplay(pos.ticket);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(pos.ticket, 'market_fill');
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
@@ -4452,6 +5245,7 @@
         hot.orders.push(ord);
         this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, askedPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
         applyStealthOnPlace(ord.ticket, cSym);
+        recordPlacedReplay(ord.ticket);
         this._persistHot(hot.scopeKey, 'place');
         syncUiAfterPlace(ord.ticket, 'pending_place');
         return { success: true, ticket: ord.ticket, pending: true };
@@ -4468,18 +5262,37 @@
     };
 
     engine.closePosition = function (ticket, closeLots = null, closeOpts = null) {
-        const acc = this.getAccountById();
-        const sc = this.getActiveScope(acc.id);
+        const opts = (closeOpts && typeof closeOpts === 'object') ? closeOpts : {};
+        const acc = this.getAccountById(opts?.accountId || null);
+        const sc = (opts && opts._scopeOverride) || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.positions || []).findIndex(p => Number(p.ticket) === Number(ticket));
         if (idx === -1) return { success: false, error: 'Position not found' };
         const pos = hot.positions[idx];
+        const cSym = cleanSym(pos.symbol);
         const curPx = pos.current_price || pos.open_price;
-        const reqClosePx = Number((closeOpts && closeOpts.requestedPrice) || curPx || 0);
+        const reqClosePx = Number((opts && opts.requestedPrice) || curPx || 0);
         const isPart = Boolean(closeLots && Number(closeLots) > 0 && Number(closeLots) < Number(pos.lots));
-        const exitOrdType = String((closeOpts && closeOpts.exitOrderType) || (isPart ? 'MARKET CLOSE (Partial)' : 'MARKET CLOSE'));
-        const closeReasonTxt = String((closeOpts && closeOpts.reason) || (isPart ? 'Partial Close' : 'Manual Close'));
-        const { ts, iso } = this._nowIso();
+        const exitOrdType = String((opts && opts.exitOrderType) || (isPart ? 'MARKET CLOSE (Partial)' : 'MARKET CLOSE'));
+        const closeReasonTxt = String((opts && opts.reason) || (isPart ? 'Partial Close' : 'Manual Close'));
+        const { ts, iso } = this._nowIso(opts?._replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeClose = Number(hot.balance || 0);
+        const recClose = (closedLotsVal) => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeClose);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'close_pos',
+                    ts,
+                    origTicket: pos.ticket,
+                    symbol: cSym,
+                    rawSymbol: pos.rawSymbol || cSym,
+                    posType: pos.type,
+                    closeLots: closedLotsVal ? Number(closedLotsVal) : null
+                });
+            }
+        };
 
         if (this.getExecutionMode(acc.id) === 'fyers' || pos.executionMode === 'fyers') {
             const exitLots = isPart ? Number(closeLots) : Number(pos.lots);
@@ -4497,6 +5310,7 @@
                 ts,
                 iso
             });
+            recClose(closeLots && exitLots < pos.lots ? exitLots : null);
             this._persistHot(hot.scopeKey, 'close');
             return { success: true, ticket, profit: fillOut?.profit ?? pos.realized_profit ?? 0, fill_price: curPx, partial: exitLots < pos.lots };
         }
@@ -4524,12 +5338,14 @@
             pos.pips = remPnl.pips;
             this._finalizeClose(acc.id, sc, hot, partPos, curPx, closeReasonTxt, ts, iso, { preserveTicketMeta: true, skipMergedPrune: true, exitOrderType: exitOrdType, exitRequestedPrice: reqClosePx, hitTarget: '' });
             this._syncReduceOnlyOrdersForScope(hot, cleanSym(pos.symbol), pos);
+            recClose(takeLots);
             this._persistHot(hot.scopeKey, 'close');
             return { success: true, partial: true, remainingLots: pos.lots, realized_profit: partPnl.profit };
         }
 
         hot.positions.splice(idx, 1);
         this._finalizeClose(acc.id, sc, hot, pos, curPx, closeReasonTxt, ts, iso, { exitOrderType: exitOrdType, exitRequestedPrice: reqClosePx, hitTarget: '' });
+        recClose(null);
         this._persistHot(hot.scopeKey, 'close');
         return { success: true, ticket, profit: pos.profit, fill_price: curPx, realized_profit: pos.profit };
     };
@@ -4537,19 +5353,37 @@
     engine.cancelOrder = function (ticketOrParams, accountId = null) {
         const rawT = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams.ticket : ticketOrParams;
         const accParam = (ticketOrParams && typeof ticketOrParams === 'object') ? (ticketOrParams.accountId || ticketOrParams.account_id || accountId) : accountId;
+        const execTs = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._replayExecTs : null;
+        const scopeOv = (ticketOrParams && typeof ticketOrParams === 'object') ? ticketOrParams._scopeOverride : null;
         const acc = this.getAccountById(accParam);
-        const sc = this.getActiveScope(acc.id);
+        const sc = scopeOv || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const idx = (hot.orders || []).findIndex(o => Number(o.ticket) === Number(rawT));
         if (idx === -1) return { success: false, error: 'Order not found' };
         const [removedOrd] = hot.orders.splice(idx, 1);
-        const { ts, iso } = this._nowIso();
+        const { ts, iso } = this._nowIso(execTs || null);
+        const cSym = cleanSym(removedOrd?.symbol || '');
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeCancel = Number(hot.balance || 0);
         if (removedOrd) {
             const sideU = String(removedOrd.type || '').toUpperCase().startsWith('SELL') ? 'SELL' : 'BUY';
             this._recordOrderEvent(hot, { id: String(removedOrd.ticket), ticket: removedOrd.ticket, symbol: removedOrd.symbol, rawSymbol: removedOrd.rawSymbol, side: sideU, orderType: removedOrd.type, qty: removedOrd.lots, filledQty: 0, remainingQuantity: removedOrd.lots, limitPrice: removedOrd.price, statusCode: 1, status: 'Cancelled', message: 'Cancelled by user', ts, orderDateTime: iso });
         }
         if (hot.stealthTargets) delete hot.stealthTargets[String(rawT)];
         if (hot.dynRules) delete hot.dynRules[String(rawT)];
+        if (cSym) {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeCancel);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'cancel_ord',
+                    ts,
+                    origTicket: removedOrd ? removedOrd.ticket : Number(rawT),
+                    symbol: cSym,
+                    rawSymbol: removedOrd?.rawSymbol || cSym
+                });
+            }
+        }
         this._persistHot(hot.scopeKey, 'cancel');
         return { success: true };
     };
@@ -4599,12 +5433,13 @@
         hot.stealthTargets = hot.stealthTargets || {};
         const key = String(ticket);
         const prev = hot.stealthTargets[key] || { ticket: Number(ticket), account_id: acc.id, symbol: item.symbol, sl: 0, tp: 0, hide_sl: false, hide_tp: false };
+        const { ts: stTs } = this._nowIso();
         const nextRule = {
             ...prev,
             ticket: Number(ticket),
             account_id: acc.id,
             symbol: item.symbol,
-            updated_at: Date.now()
+            updated_at: stTs
         };
         if (hideSl !== undefined) nextRule.hide_sl = Boolean(hideSl);
         if (hideTp !== undefined) nextRule.hide_tp = Boolean(hideTp);
@@ -4642,7 +5477,7 @@
             item.tp = Number(nextRule.tp);
             nextRule.tp = 0;
         }
-        item.update_ts = Date.now();
+        item.update_ts = stTs;
         if (!nextRule.hide_sl && !nextRule.hide_tp) {
             delete hot.stealthTargets[key];
         } else {
@@ -4666,7 +5501,7 @@
             if (restoreToBroker && item) {
                 if (existing.hide_sl && Number(existing.sl) > 0) item.sl = Number(existing.sl);
                 if (existing.hide_tp && Number(existing.tp) > 0) item.tp = Number(existing.tp);
-                item.update_ts = Date.now();
+                item.update_ts = this._nowIso().ts;
             }
             delete hot.stealthTargets[key];
             this._persistHot(hot.scopeKey, 'stealth_del');
@@ -4685,6 +5520,7 @@
         const { acc, hot, item } = this._findPaperItemScope(ticket, params.accountId || params.account_id);
         if (!item) return { success: false, error: 'Position/Order not found' };
         hot.dynRules = hot.dynRules || {};
+        const { ts: dynTs } = this._nowIso();
         const rule = {
             ticket: Number(ticket),
             account_id: acc.id,
@@ -4699,10 +5535,10 @@
             hard_sl_locked: Boolean(params.hardSlLocked || params.hard_sl_locked),
             hide_sl: Boolean(params.hideSl || params.hide_sl),
             state: 'active',
-            updated_at: Date.now()
+            updated_at: dynTs
         };
         hot.dynRules[String(ticket)] = rule;
-        item.update_ts = Date.now();
+        item.update_ts = dynTs;
         this._persistHot(hot.scopeKey, 'dyn_sl');
         return { success: true, rule: { ...rule } };
     };
@@ -4711,7 +5547,7 @@
         const { hot, item } = this._findPaperItemScope(ticket, accountId);
         if (hot && hot.dynRules && hot.dynRules[String(ticket)]) {
             delete hot.dynRules[String(ticket)];
-            if (item) item.update_ts = Date.now();
+            if (item) item.update_ts = this._nowIso().ts;
             this._persistHot(hot.scopeKey, 'dyn_sl_del');
         }
         return { success: true };
@@ -4722,12 +5558,30 @@
         return (hot && hot.entryTimeframes && hot.entryTimeframes[String(ticket)]) || (item && item.entryTimeframe) || null;
     };
 
-    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp }) {
+    engine.modifyPosition = function ({ ticket, accountId, sl, tp, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
-        const sc = this.getActiveScope(acc.id);
+        const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const pos = (hot.positions || []).find(p => Number(p.ticket) === Number(ticket));
         if (!pos) return { success: false, error: 'Position not found' };
+        const cSym = cleanSym(pos.symbol);
+        const { ts } = this._nowIso(_replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeMod = Number(hot.balance || 0);
+        const recordPosMod = () => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeMod);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'modify_pos',
+                    ts,
+                    origTicket: pos.ticket,
+                    symbol: cSym,
+                    rawSymbol: pos.rawSymbol || cSym,
+                    sl, tp, hideSl, hideTp
+                });
+            }
+        };
         const syncPaperModifyRedraw = () => {
             try {
                 const uiNow = typeof window !== 'undefined' ? window.TradeUIInstance : null;
@@ -4748,6 +5602,8 @@
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
             const stAfter = hot.stealthTargets && hot.stealthTargets[String(ticket)];
+            recordPosMod();
+            this._persistHot(hot.scopeKey, 'modify');
             syncPaperModifyRedraw();
             return {
                 success: true,
@@ -4773,7 +5629,8 @@
             }
         }
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
-        pos.update_ts = Date.now();
+        pos.update_ts = ts;
+        recordPosMod();
         this._persistHot(hot.scopeKey, 'modify');
         syncPaperModifyRedraw();
         const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
@@ -4786,12 +5643,30 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
-        const sc = this.getActiveScope(acc.id);
+        const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
+        const cSym = cleanSym(ord.symbol);
+        const { ts } = this._nowIso(_replayExecTs || null);
+        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        this._ensureSymBaseCheckpoint?.(hot, cSym);
+        const balBeforeMod = Number(hot.balance || 0);
+        const recordOrdMod = () => {
+            this._recordSymCheckpoint?.(hot, cSym, ts, balBeforeMod);
+            if (isReplay || sc === 'replay') {
+                this._appendReplayAction?.(hot, cSym, {
+                    kind: 'modify_ord',
+                    ts,
+                    origTicket: ord.ticket,
+                    symbol: cSym,
+                    rawSymbol: ord.rawSymbol || cSym,
+                    price, lots, sl, tp, hideSl, hideTp
+                });
+            }
+        };
         if (price != null && Number(price) > 0) {
             ord.price = Number(price);
             ord.requestedPrice = Number(price);
@@ -4799,6 +5674,8 @@
         if (lots != null && Number(lots) > 0) ord.lots = Number(lots);
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
+            recordOrdMod();
+            this._persistHot(hot.scopeKey, 'modify');
             return { success: true, order: ord };
         }
         const curSt = hot.stealthTargets && hot.stealthTargets[String(ticket)];
@@ -4817,7 +5694,8 @@
             }
         }
         if (curSt && !curSt.hide_sl && !curSt.hide_tp) delete hot.stealthTargets[String(ticket)];
-        ord.update_ts = Date.now();
+        ord.update_ts = ts;
+        recordOrdMod();
         this._persistHot(hot.scopeKey, 'modify');
         const stFinal = hot.stealthTargets && hot.stealthTargets[String(ticket)];
         return {
@@ -4851,7 +5729,8 @@
             allowedTickers: Array.isArray(opts.allowedTickers) ? opts.allowedTickers : [],
             brokerBindMode: bindMode,
             boundBrokerKey: bindMode === 'strict_broker_server' ? String(opts.boundBrokerKey || curFeed.brokerKey || 'mt5').toLowerCase() : '',
-            boundServer: bindMode === 'strict_broker_server' ? String(opts.boundServer ?? curFeed.server ?? '').trim() : ''
+            boundServer: bindMode === 'strict_broker_server' ? String(opts.boundServer ?? curFeed.server ?? '').trim() : '',
+            boundAccountId: bindMode === 'strict_broker_server' ? String(opts.boundAccountId ?? '').trim() : ''
         });
         this._meta.accounts.push(acc);
         writeMetaRegistry(this._meta);
@@ -4997,6 +5876,15 @@
         hot.balance = target;
         hot.positions = [];
         hot.orders = [];
+        hot.orderLog = [];
+        hot.fillLog = [];
+        hot.dynRules = {};
+        hot.stealthTargets = {};
+        hot.symCashDeltas = {};
+        hot.replayCheckpoints = {};
+        hot.replayActionLog = {};
+        hot.replayActionQueue = {};
+        hot.replayTicketMap = {};
         hot.replayCursorSec = null;
         if (sc === 'main' && newBalance != null) {
             acc.initialBalance = target;
@@ -5041,6 +5929,11 @@
                 dynRules: {},
                 stealthTargets: {},
                 mergedTargets: {},
+                symCashDeltas: {},
+                replayCheckpoints: {},
+                replayActionLog: {},
+                replayActionQueue: {},
+                replayTicketMap: {},
                 replayCursorSec: null,
                 replaySymbol: '',
                 replayResolution: ''
@@ -5194,48 +6087,726 @@
         return { success: true };
     };
 
-    // Replay Rewind Guard Helpers
-    engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null) {
-        const acc = this.getAccountById(accountId);
-        if (!acc || !this.canTradeReplay(acc.id).ok) {
-            return { hasConflict: false, futureOpen: 0, futurePending: 0, futureClosed: 0 };
+    // =========================================================
+    // Replay Per-Ticker Checkpoints, Time-Travel Queue & Clean/Revert
+    // =========================================================
+    engine._cloneData = function (v) {
+        try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; }
+    };
+
+    engine._cloneSymItems = function (arr, cSym) {
+        return (Array.isArray(arr) ? arr : [])
+            .filter(x => x && cleanSym(x.symbol) === cSym)
+            .map(x => this._cloneData(x));
+    };
+
+    engine._cloneSymTicketMap = function (mapObj, hot, cSym) {
+        const out = {};
+        if (!mapObj || typeof mapObj !== 'object') return out;
+        const tSet = new Set();
+        for (const p of (hot?.positions || [])) { if (p && cleanSym(p.symbol) === cSym) tSet.add(String(p.ticket)); }
+        for (const o of (hot?.orders || [])) { if (o && cleanSym(o.symbol) === cSym) tSet.add(String(o.ticket)); }
+        for (const [k, v] of Object.entries(mapObj)) {
+            if (tSet.has(String(k)) || (v && typeof v === 'object' && v.symbol && cleanSym(v.symbol) === cSym)) {
+                out[k] = this._cloneData(v);
+            }
         }
-        const sc = this.getActiveScope(acc.id);
+        return out;
+    };
+
+    engine._restoreSymSlice = function (hot, cSym, snap) {
+        if (!hot || !cSym || !snap) return;
+        const prevTSet = new Set();
+        for (const p of (hot.positions || [])) { if (p && cleanSym(p.symbol) === cSym) prevTSet.add(String(p.ticket)); }
+        for (const o of (hot.orders || [])) { if (o && cleanSym(o.symbol) === cSym) prevTSet.add(String(o.ticket)); }
+
+        hot.positions = (hot.positions || []).filter(p => !p || cleanSym(p.symbol) !== cSym);
+        hot.orders = (hot.orders || []).filter(o => !o || cleanSym(o.symbol) !== cSym);
+        for (const p of (snap.positions || [])) hot.positions.push(this._cloneData(p));
+        for (const o of (snap.orders || [])) hot.orders.push(this._cloneData(o));
+
+        const cleanMapForSym = (mapObj, srcObj) => {
+            const m = (mapObj && typeof mapObj === 'object') ? mapObj : {};
+            for (const k of Object.keys(m)) {
+                const v = m[k];
+                if (prevTSet.has(String(k)) || (v && typeof v === 'object' && v.symbol && cleanSym(v.symbol) === cSym)) {
+                    delete m[k];
+                }
+            }
+            for (const [k, v] of Object.entries(srcObj || {})) {
+                m[k] = this._cloneData(v);
+            }
+            return m;
+        };
+        hot.stealthTargets = cleanMapForSym(hot.stealthTargets, snap.stealthTargets);
+        hot.dynRules = cleanMapForSym(hot.dynRules, snap.dynRules);
+        hot.entryTimeframes = cleanMapForSym(hot.entryTimeframes, snap.entryTimeframes);
+
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        const curDelta = Number(hot.symCashDeltas[cSym] || 0);
+        const tgtDelta = Number(snap.symCashDelta || 0);
+        const balDiff = Math.round((tgtDelta - curDelta) * 100) / 100;
+        if (balDiff !== 0) {
+            hot.balance = Math.round((Number(hot.balance || 0) + balDiff) * 100) / 100;
+        }
+        hot.symCashDeltas[cSym] = tgtDelta;
+    };
+
+    engine._ensureSymBaseCheckpoint = function (hot, cSym) {
+        if (!hot || !cSym) return;
+        hot.replayCheckpoints = hot.replayCheckpoints || {};
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        if (!Array.isArray(hot.replayCheckpoints[cSym]) || hot.replayCheckpoints[cSym].length === 0) {
+            hot.replayCheckpoints[cSym] = [{
+                stateTs: 0,
+                symCashDelta: Number(hot.symCashDeltas[cSym] || 0),
+                positions: this._cloneSymItems(hot.positions, cSym),
+                orders: this._cloneSymItems(hot.orders, cSym),
+                stealthTargets: this._cloneSymTicketMap(hot.stealthTargets, hot, cSym),
+                dynRules: this._cloneSymTicketMap(hot.dynRules, hot, cSym),
+                entryTimeframes: this._cloneSymTicketMap(hot.entryTimeframes, hot, cSym)
+            }];
+        }
+    };
+
+    engine._recordSymCheckpoint = function (hot, cSym, eventTs, balBefore = null) {
+        if (!hot || !cSym) return;
+        this._ensureSymBaseCheckpoint(hot, cSym);
+        hot.symCashDeltas = hot.symCashDeltas || {};
+        if (balBefore !== null && Number.isFinite(Number(balBefore))) {
+            const d = Math.round((Number(hot.balance || 0) - Number(balBefore)) * 100) / 100;
+            if (d !== 0) {
+                hot.symCashDeltas[cSym] = Math.round((Number(hot.symCashDeltas[cSym] || 0) + d) * 100) / 100;
+            }
+        }
+        const list = hot.replayCheckpoints[cSym];
+        const sTs = Math.max(1, Number(eventTs || Date.now()));
+        const entry = {
+            stateTs: sTs,
+            symCashDelta: Number(hot.symCashDeltas[cSym] || 0),
+            positions: this._cloneSymItems(hot.positions, cSym),
+            orders: this._cloneSymItems(hot.orders, cSym),
+            stealthTargets: this._cloneSymTicketMap(hot.stealthTargets, hot, cSym),
+            dynRules: this._cloneSymTicketMap(hot.dynRules, hot, cSym),
+            entryTimeframes: this._cloneSymTicketMap(hot.entryTimeframes, hot, cSym)
+        };
+        if (list.length > 0 && Number(list[list.length - 1].stateTs) === sTs) {
+            list[list.length - 1] = entry;
+        } else if (list.length === 0 || sTs > Number(list[list.length - 1].stateTs)) {
+            list.push(entry);
+        } else {
+            const kept = list.filter(x => Number(x.stateTs || 0) < sTs);
+            kept.push(entry);
+            hot.replayCheckpoints[cSym] = kept;
+        }
+        if (hot.replayCheckpoints[cSym].length > 220) {
+            hot.replayCheckpoints[cSym] = [hot.replayCheckpoints[cSym][0], ...hot.replayCheckpoints[cSym].slice(-180)];
+        }
+    };
+
+    engine._appendReplayAction = function (hot, cSym, action) {
+        if (!hot || !cSym || !action) return;
+        hot.replayActionLog = hot.replayActionLog || {};
+        const list = Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : (hot.replayActionLog[cSym] = []);
+        const seq = (hot._replayActionSeq = Number(hot._replayActionSeq || 0) + 1);
+        const ts = Number(action.ts || Date.now());
+        list.push({
+            ...action,
+            id: action.id || `act_${ts}_${seq}`,
+            seq,
+            ts,
+            iso: action.iso || new Date(ts).toISOString(),
+            symbol: cSym
+        });
+        if (list.length > 600) list.splice(0, list.length - 600);
+    };
+
+    engine._describeQueuedAction = function (act) {
+        if (!act) return '';
+        if (act.kind === 'place') {
+            const p = act.payload || {};
+            const side = String(p.type || 'BUY').toUpperCase();
+            const ot = String(p.orderType || 'market').toUpperCase();
+            const lots = Number(p.lots || 0);
+            const px = (ot !== 'MARKET' && Number(p.price) > 0) ? ` @ ${p.price}` : ' @ Mkt';
+            return `${side} ${ot} ${lots}${px}`;
+        }
+        if (act.kind === 'modify_pos') {
+            const parts = [];
+            if (Number(act.sl) > 0) parts.push(`SL ${act.sl}`);
+            if (Number(act.tp) > 0) parts.push(`TP ${act.tp}`);
+            return `Modify Pos #${act.origTicket}${parts.length ? ` (${parts.join(' · ')})` : ''}`;
+        }
+        if (act.kind === 'modify_ord') {
+            const parts = [];
+            if (Number(act.price) > 0) parts.push(`@${act.price}`);
+            if (Number(act.sl) > 0) parts.push(`SL ${act.sl}`);
+            if (Number(act.tp) > 0) parts.push(`TP ${act.tp}`);
+            return `Modify Ord #${act.origTicket}${parts.length ? ` (${parts.join(' ')})` : ''}`;
+        }
+        if (act.kind === 'cancel_ord') return `Cancel Order #${act.origTicket}`;
+        if (act.kind === 'close_pos') return `${act.closeLots ? `Partial Close ${act.closeLots}` : 'Close'} Pos #${act.origTicket}`;
+        return String(act.kind || 'Action');
+    };
+
+    engine.getQueuedFutureOrders = function (symbol = null, accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return [];
+        const sc = scope || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
-        const cutoffMs = Number(targetCutoffSec) * 1000;
-        const futureOpen = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) > cutoffMs).length;
-        const futurePending = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) > cutoffMs).length;
-        const futureClosed = await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
+        const qMap = hot.replayActionQueue || {};
+        const cSym = symbol ? cleanSym(symbol) : '';
+        const list = [];
+        const pushArr = (arr) => {
+            if (!Array.isArray(arr)) return;
+            for (const a of arr) {
+                if (!a) continue;
+                list.push({
+                    ...a,
+                    label: this._describeQueuedAction(a),
+                    timeIst: formatReplayClockShort(Math.floor(Number(a.ts || 0) / 1000))
+                });
+            }
+        };
+        if (cSym) pushArr(qMap[cSym]);
+        else {
+            for (const arr of Object.values(qMap)) pushArr(arr);
+        }
+        return list.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+    };
+
+    engine.isTimeTravelling = function (symbol = null, accountId = null) {
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const sym = symbol || (ui && ui.currentSymbol) || window.TVBarReplay?.symbol || '';
+        const acc = this.getAccountById(accountId);
+        if (!acc) return false;
+        const sc = this.getActiveScope(acc.id);
+        const isRep = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) || sc === 'replay';
+        if (!isRep) return false;
+        return this.getQueuedFutureOrders(sym, acc.id, sc).length > 0;
+    };
+
+    engine.getQueuedActionEta = function (targetTsMs, symbol = null) {
+        const rb = window.TVBarReplay;
+        if (rb && typeof rb.getQueuedActionEta === 'function') {
+            return rb.getQueuedActionEta(targetTsMs, symbol);
+        }
+        const targetMs = Number(targetTsMs || 0);
+        const sym = symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
+        const saved = sym && typeof this.getSavedReplayCursor === 'function' ? this.getSavedReplayCursor(sym, null) : null;
+        const curSec = Number(saved?.cutoffSec || 0) || Math.floor(Date.now() / 1000);
+        const curMs = curSec * 1000;
+        const diffMs = Math.max(0, targetMs - curMs);
+        const totalMins = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60000));
+        const dd = Math.floor(totalMins / 1440);
+        const hh = Math.floor((totalMins % 1440) / 60);
+        const mm = totalMins % 60;
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const dhmText = `${pad2(dd)}d ${pad2(hh)}h ${pad2(mm)}m`;
+        let tfSec = 3600;
+        try {
+            const resStr = String(window.tvWidget?.activeChart?.()?.resolution?.() || '60').toUpperCase();
+            if (/^\d+$/.test(resStr)) tfSec = Number(resStr) * 60;
+            else if (resStr === '1D' || resStr === 'D') tfSec = 86400;
+        } catch (_) {}
+        const barsLeft = diffMs === 0 ? 0 : Math.max(0, Math.floor(diffMs / (tfSec * 1000)));
+        const barWord = barsLeft === 1 ? 'bar' : 'bars';
+        const barsText = `~${barsLeft} ${barWord}`;
         return {
-            hasConflict: (futureOpen + futurePending + futureClosed) > 0,
-            futureOpen,
-            futurePending,
-            futureClosed
+            barsLeft,
+            barsExact: false,
+            barsText,
+            barsShort: `~${barsLeft}b`,
+            diffMs,
+            dd,
+            hh,
+            mm,
+            dhmText,
+            combinedText: `${barsText} · ${dhmText}`
         };
     };
 
-    engine.rewindReplayAfter = async function (targetCutoffSec, mode = 'revert_future', accountId = null) {
+    engine.getTimeTravelChartSig = function (symbol = null) {
+        if (!this.isTimeTravelling(symbol)) return '';
+        const q = this.getQueuedFutureOrders(symbol);
+        if (!q.length) return '';
+        const curSec = Number(window.TVBarReplay?.cutoffSec || 0);
+        return `${q.length}:${q[0].id || ''}:${Math.floor(curSec)}`;
+    };
+
+    engine.renderChartTimeTravelBannerHtml = function (symbol = null, theme = {}) {
+        if (!this.isTimeTravelling(symbol)) return '';
+        const q = this.getQueuedFutureOrders(symbol);
+        if (!q.length) return '';
+        const isDark = Boolean(theme && theme.isDark);
+        const eta = this.getQueuedActionEta(q[0].ts, symbol);
+        const etaLabel = `${eta.barsText} · ${eta.dhmText}`;
+        return `<div id="tv-native-timetravel-banner" title="Time-Travelling: ${q.length} queued · Next (${escHtml(q[0].label || '')} @ ${escHtml(q[0].timeIst || '')}) in ${escHtml(etaLabel)}" style="margin-top:4px;padding:4px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.18)' : 'rgba(245,158,11,0.14)'};border:1px solid rgba(245,158,11,0.55);color:${isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;flex-direction:column;gap:3px;max-width:340px;pointer-events:auto;cursor:pointer;backdrop-filter:blur(6px);"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span style="white-space:nowrap;">⏳ Time-Travelling · ${q.length} queued</span><div style="display:flex;align-items:center;gap:4px;flex-shrink:0;"><button id="tv-native-tt-ff" type="button" title="Instant fast-forward replay to next queued order (${escHtml(q[0].timeIst || '')})" style="border:1px solid rgba(41,98,255,0.55);background:rgba(41,98,255,0.22);color:${isDark ? '#93c5fd' : '#1d4ed8'};border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">⏩ Fast-Fwd</button><button id="tv-native-tt-view" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.24);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Queue</button></div></div><div style="font-size:9.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0.95;">Next in ${escHtml(etaLabel)}</div></div>`;
+    };
+
+    engine.removeQueuedFutureOrder = function (actionId, symbol = null, accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return { success: false };
         const sc = this.getActiveScope(acc.id);
-        if (mode === 'wipe_replay') {
-            await this.cleanWipeAccount(acc.id, sc);
-            return { success: true };
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const qMap = hot.replayActionQueue || {};
+        const syms = symbol ? [cleanSym(symbol)] : Object.keys(qMap);
+        let removed = false;
+        for (const s of syms) {
+            if (!Array.isArray(qMap[s])) continue;
+            const before = qMap[s].length;
+            qMap[s] = qMap[s].filter(a => a && String(a.id) !== String(actionId));
+            if (qMap[s].length !== before) removed = true;
+            if (qMap[s].length === 0) delete qMap[s];
         }
+        if (removed) {
+            this._persistHot(hot.scopeKey, 'time_travel_queue');
+            this.notifyListeners();
+            window.TradeUIInstance?.renderOnChartWidget?.();
+            window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            window.TVBarReplay?._renderBar?.();
+        }
+        return { success: removed };
+    };
+
+    engine.clearQueuedFutureOrders = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        if (!hot.replayActionQueue) return { success: true, cleared: 0 };
+        let cleared = 0;
+        if (symbol) {
+            const cSym = cleanSym(symbol);
+            cleared = Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym].length : 0;
+            delete hot.replayActionQueue[cSym];
+        } else {
+            for (const arr of Object.values(hot.replayActionQueue)) {
+                cleared += Array.isArray(arr) ? arr.length : 0;
+            }
+            hot.replayActionQueue = {};
+        }
+        this._persistHot(hot.scopeKey, 'time_travel_queue');
+        this.notifyListeners();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, cleared };
+    };
+
+    engine._executeReplayQueuedAction = function (acc, sc, hot, cSym, act, barMs, openPx, spec = null) {
+        if (!act || !hot) return null;
+        const execTs = Number(act.ts || barMs || Date.now());
+        const tMap = hot.replayTicketMap || (hot.replayTicketMap = {});
+        const resolveTicket = (origT) => (tMap[String(origT)] !== undefined ? tMap[String(origT)] : origT);
+        const ui = window.TradeUIInstance || window.TradeUI;
+
+        if (act.kind === 'place' && act.payload) {
+            const p = { ...act.payload };
+            const s = spec || this.getSymbolSpec(p.symbol || cSym, acc.id);
+            const ref = Number(openPx || p.price || 0);
+            let adjBid = ref;
+            let adjAsk = ref;
+            if (ref > 0 && s && s.spreadPips > 0) {
+                const half = (s.spreadPips * s.pipUnit) / 2;
+                adjBid = ref - half;
+                adjAsk = ref + half;
+            }
+            if (ref > 0) {
+                if (!this._lastQuotesBySym) this._lastQuotesBySym = Object.create(null);
+                this._lastQuotesBySym[cSym] = { bid: adjBid, ask: adjAsk, ts: execTs };
+                if (ui && cleanSym(ui.currentSymbol) === cSym) {
+                    ui.currentBid = adjBid;
+                    ui.currentAsk = adjAsk;
+                }
+            }
+            const ordTypeLow = String(p.orderType || 'market').toLowerCase();
+            // For market orders, execute at the live replay bar price (price = 0 lets placeOrder read liveAsk/liveBid)
+            const res = this.placeOrder({
+                ...p,
+                accountId: acc.id,
+                price: ordTypeLow === 'market' ? 0 : p.price,
+                _internalBypass: true,
+                _scopeOverride: sc,
+                _replayExecTs: execTs
+            });
+            if (res && res.success && res.ticket && act.origTicket) {
+                tMap[String(act.origTicket)] = res.ticket;
+            }
+            return res;
+        }
+        if (act.kind === 'modify_pos') {
+            let tgtT = resolveTicket(act.origTicket);
+            let found = (hot.positions || []).find(p => Number(p.ticket) === Number(tgtT));
+            if (!found && this.getExecutionMode(acc.id) === 'fyers') {
+                found = (hot.positions || []).find(p => cleanSym(p.symbol) === cSym);
+            }
+            if (!found) return { success: false, skipped: true };
+            return this.modifyPosition({
+                ticket: found.ticket,
+                accountId: acc.id,
+                sl: act.sl,
+                tp: act.tp,
+                hideSl: act.hideSl,
+                hideTp: act.hideTp,
+                _scopeOverride: sc,
+                _replayExecTs: execTs
+            });
+        }
+        if (act.kind === 'modify_ord') {
+            const tgtT = resolveTicket(act.origTicket);
+            const found = (hot.orders || []).find(o => Number(o.ticket) === Number(tgtT));
+            if (!found) return { success: false, skipped: true };
+            return this.modifyOrder({
+                ticket: found.ticket,
+                accountId: acc.id,
+                price: act.price,
+                lots: act.lots,
+                sl: act.sl,
+                tp: act.tp,
+                hideSl: act.hideSl,
+                hideTp: act.hideTp,
+                _scopeOverride: sc,
+                _replayExecTs: execTs
+            });
+        }
+        if (act.kind === 'cancel_ord') {
+            const tgtT = resolveTicket(act.origTicket);
+            const found = (hot.orders || []).find(o => Number(o.ticket) === Number(tgtT));
+            if (!found) return { success: false, skipped: true };
+            return this.cancelOrder({ ticket: found.ticket, accountId: acc.id, _scopeOverride: sc, _replayExecTs: execTs });
+        }
+        if (act.kind === 'close_pos') {
+            let tgtT = resolveTicket(act.origTicket);
+            let found = (hot.positions || []).find(p => Number(p.ticket) === Number(tgtT));
+            if (!found && this.getExecutionMode(acc.id) === 'fyers') {
+                found = (hot.positions || []).find(p => cleanSym(p.symbol) === cSym && (!act.posType || p.type === act.posType));
+            }
+            if (!found) return { success: false, skipped: true };
+            return this.closePosition(found.ticket, act.closeLots || null, { accountId: acc.id, _scopeOverride: sc, _replayExecTs: execTs });
+        }
+        return null;
+    };
+
+    engine._processQueuedActionsForBar = function (acc, scope, hot, cSym, barMs, openPx = 0, spec = null) {
+        if (!hot || !cSym || !hot.replayActionQueue || !Array.isArray(hot.replayActionQueue[cSym]) || hot.replayActionQueue[cSym].length === 0) {
+            return { executed: 0, remaining: 0, finishedNow: false };
+        }
+        const q = hot.replayActionQueue[cSym];
+        const due = [];
+        const keep = [];
+        for (const a of q) {
+            if (a && Number(a.ts || 0) <= Number(barMs)) due.push(a);
+            else if (a) keep.push(a);
+        }
+        if (due.length === 0) return { executed: 0, remaining: q.length, finishedNow: false };
+        due.sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+        if (keep.length > 0) hot.replayActionQueue[cSym] = keep;
+        else delete hot.replayActionQueue[cSym];
+
+        let executed = 0;
+        for (const act of due) {
+            const r = this._executeReplayQueuedAction(acc, scope, hot, cSym, act, barMs, openPx, spec);
+            if (r && r.success) {
+                executed++;
+                window.TradeUIInstance?.logActivity?.('Time-Travel', `${this._describeQueuedAction(act)} (${cSym})`);
+            }
+        }
+        const finishedNow = keep.length === 0;
+        return { executed, remaining: keep.length, finishedNow };
+    };
+
+    engine.processQueuedActionsUpTo = function (symbol, barMs, openPx = 0) {
+        const acc = this.getAccountById();
+        if (!acc) return { executed: 0, remaining: 0, finishedNow: false };
+        const sc = this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cSym = cleanSym(symbol || '');
+        if (!cSym) return { executed: 0, remaining: 0, finishedNow: false };
+        const spec = this.getSymbolSpec(symbol || cSym, acc.id);
+        const res = this._processQueuedActionsForBar(acc, sc, hot, cSym, barMs, openPx, spec);
+        if (res.executed > 0 || res.finishedNow) {
+            this._persistHot(hot.scopeKey, 'time_travel_exec');
+            this.notifyListeners();
+            try {
+                const ui = window.TradeUIInstance;
+                if (ui && window.TradingEngine?.getActiveBrokerKey(ui.currentSymbol) === 'paper') {
+                    ui.positions = this.getPositionsForChart ? this.getPositionsForChart(ui.currentSymbol) : this.getPositions();
+                    ui.orders = this.getOrdersForChart ? this.getOrdersForChart(ui.currentSymbol) : this.getOrders();
+                    ui.syncNativeChartLines?.();
+                    ui.renderOnChartWidget?.();
+                }
+                window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+            } catch (_) {}
+            if (res.finishedNow) {
+                window.FyersAPI?.showToast?.(`Time-Travel complete for ${cSym} — all queued orders replayed`, 'success');
+            }
+        }
+        return res;
+    };
+
+    engine.cleanWipeSymbol = async function (symbol, accountId = null, scope = null) {
+        const cSym = cleanSym(symbol || '');
+        if (!cSym) return { success: false, error: 'Missing symbol' };
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false, error: 'Account not found' };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const emptySnap = { symCashDelta: 0, positions: [], orders: [], stealthTargets: {}, dynRules: {}, entryTimeframes: {} };
+        this._restoreSymSlice(hot, cSym, emptySnap);
+        if (hot.symCashDeltas) delete hot.symCashDeltas[cSym];
+        if (hot.replayCheckpoints) delete hot.replayCheckpoints[cSym];
+        if (hot.replayActionLog) delete hot.replayActionLog[cSym];
+        if (hot.replayActionQueue) delete hot.replayActionQueue[cSym];
+        hot.orderLog = (hot.orderLog || []).filter(o => !o || cleanSym(o.symbol) !== cSym);
+        hot.fillLog = (hot.fillLog || []).filter(f => !f || cleanSym(f.symbol) !== cSym);
+
+        const memHist = this._historyMemCache.get(hot.scopeKey) || [];
+        this._historyMemCache.set(hot.scopeKey, memHist.filter(h => !h || cleanSym(h.symbol) !== cSym));
+
+        await dbStore.deleteSymbolRowsAfterTs('history', acc.id, sc, cSym, -Infinity);
+        await dbStore.deleteSymbolRowsAfterTs('ledger', acc.id, sc, cSym, -Infinity);
+        const now = Date.now();
+        await dbStore.addLedger({
+            accountId: acc.id,
+            scope: sc,
+            symbol: cSym,
+            ts: now,
+            time: new Date(now).toISOString(),
+            kind: 'wipe',
+            amount: 0,
+            balanceAfter: hot.balance,
+            note: `Clean Ticker ${cSym} — fresh start`
+        }).catch(() => {});
+
+        this._persistHot(hot.scopeKey, 'history_changed');
+        await this.hydrateScope(acc.id, sc);
+        window.TradeUIInstance?.clearAllNativeChartLines?.();
+        window.TradeUIInstance?.syncNativeChartLines?.();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, symbol: cSym };
+    };
+
+    engine._rollbackSymbolToCutoff = async function (accId, sc, hot, cSym, cutoffMs) {
+        const cps = Array.isArray(hot.replayCheckpoints && hot.replayCheckpoints[cSym]) ? hot.replayCheckpoints[cSym] : [];
+        let targetCp = null;
+        for (let i = cps.length - 1; i >= 0; i--) {
+            if (Number(cps[i].stateTs || 0) <= cutoffMs) {
+                targetCp = cps[i];
+                break;
+            }
+        }
+        if (targetCp) {
+            this._restoreSymSlice(hot, cSym, targetCp);
+            hot.replayCheckpoints[cSym] = cps.filter(cp => Number(cp.stateTs || 0) <= cutoffMs);
+        } else {
+            // Fallback for legacy pre-checkpoint trades
+            const allHist = await dbStore.getAllForScope('history', accId, sc, 5000);
+            const futureHist = allHist.filter(h => h && cleanSym(h.symbol) === cSym && Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
+            const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
+            hot.positions = (hot.positions || []).filter(p => cleanSym(p.symbol) !== cSym || Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
+            hot.orders = (hot.orders || []).filter(o => cleanSym(o.symbol) !== cSym || Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
+            hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
+        }
+        hot.orderLog = (hot.orderLog || []).filter(o => !o || cleanSym(o.symbol) !== cSym || Number(o.ts || 0) <= cutoffMs);
+        hot.fillLog = (hot.fillLog || []).filter(f => !f || cleanSym(f.symbol) !== cSym || Number(f.ts || 0) <= cutoffMs);
+        const memHist = this._historyMemCache.get(hot.scopeKey) || [];
+        this._historyMemCache.set(hot.scopeKey, memHist.filter(h => !h || cleanSym(h.symbol) !== cSym || Number(h.close_ts || Date.parse(h.close_time) || 0) <= cutoffMs));
+        await dbStore.deleteSymbolRowsAfterTs('history', accId, sc, cSym, cutoffMs);
+        await dbStore.deleteSymbolRowsAfterTs('ledger', accId, sc, cSym, cutoffMs);
+    };
+
+    engine.getOtherTickersStateStats = function (symbol = null, accountId = null, scope = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { openCount: 0, pendingCount: 0, historyCount: 0, totalCount: 0, activeSymbols: [] };
+        const sc = scope || this.getActiveScope(acc.id);
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || hot.replaySymbol || '');
+        const symSet = new Set();
+        let openCount = 0;
+        let pendingCount = 0;
+        for (const p of (hot.positions || [])) {
+            const ps = cleanSym(p?.symbol || '');
+            if (p && (!cSym || ps !== cSym)) {
+                openCount++;
+                if (ps) symSet.add(ps);
+            }
+        }
+        for (const o of (hot.orders || [])) {
+            const os = cleanSym(o?.symbol || '');
+            if (o && (!cSym || os !== cSym)) {
+                pendingCount++;
+                if (os) symSet.add(os);
+            }
+        }
+        const historyCount = (this._historyMemCache.get(hot.scopeKey) || []).filter(h => h && (!cSym || cleanSym(h.symbol) !== cSym)).length;
+        return {
+            openCount,
+            pendingCount,
+            historyCount,
+            totalCount: openCount + pendingCount + historyCount,
+            activeSymbols: Array.from(symSet)
+        };
+    };
+
+    // Replay Rewind Guard Helpers (Per-Ticker Scoped + Time-Travel Queue Support)
+    engine.getReplayConflictStats = async function (targetCutoffSec, accountId = null, symbol = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc || !this.canTradeReplay(acc.id).ok) {
+            return {
+                hasConflict: false,
+                canTimeTravel: false,
+                futureOpen: 0,
+                futurePending: 0,
+                futureClosed: 0,
+                futureActions: 0,
+                existingQueued: 0,
+                otherTickersCount: 0,
+                otherTickersOpen: 0,
+                otherTickersPending: 0,
+                otherTickersHistory: 0,
+                otherActiveSymbols: [],
+                symbol: ''
+            };
+        }
+        const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const cutoffMs = Number(targetCutoffSec) * 1000;
-        // Sum future trade profits being undone so account balance reverts cleanly to pre-future state
-        const futureHist = (await dbStore.getAllForScope('history', acc.id, sc, 5000))
-            .filter(h => Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
-        const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
-        hot.positions = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
-        hot.orders = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
-        hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
-        await dbStore.deleteAfterTs(acc.id, sc, cutoffMs);
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || hot.replaySymbol || '');
+        const matchSym = (sym) => !cSym || cleanSym(sym) === cSym;
+
+        const futureOpen = (hot.positions || []).filter(p => p && matchSym(p.symbol) && Number(p.open_ts || Date.parse(p.open_time) || 0) > cutoffMs).length;
+        const futurePending = (hot.orders || []).filter(o => o && matchSym(o.symbol) && Number(o.ts || Date.parse(o.time) || 0) > cutoffMs).length;
+        const futureClosed = cSym
+            ? await dbStore.countSymbolHistoryAfterTs(acc.id, sc, cSym, cutoffMs)
+            : await dbStore.countHistoryAfterTs(acc.id, sc, cutoffMs);
+        const symLog = cSym && hot.replayActionLog && Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : [];
+        const futureActions = symLog.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
+        const symQueue = cSym && hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym] : [];
+        const existingQueued = symQueue.filter(a => a && Number(a.ts || 0) > cutoffMs).length;
+
+        const other = cSym ? this.getOtherTickersStateStats(cSym, acc.id, sc) : { openCount: 0, pendingCount: 0, historyCount: 0, totalCount: 0, activeSymbols: [] };
+        const canTimeTravel = (futureActions > 0 || futurePending > 0);
+
+        return {
+            symbol: cSym,
+            hasConflict: (futureOpen + futurePending + futureClosed + futureActions) > 0,
+            canTimeTravel,
+            futureOpen,
+            futurePending,
+            futureClosed,
+            futureActions,
+            existingQueued,
+            otherTickersCount: other.totalCount,
+            otherTickersOpen: other.openCount,
+            otherTickersPending: other.pendingCount,
+            otherTickersHistory: other.historyCount,
+            otherActiveSymbols: other.activeSymbols
+        };
+    };
+
+    engine.rewindReplayAfter = async function (targetCutoffSec, mode = 'revert_ticker', accountId = null, symbol = null) {
+        const acc = this.getAccountById(accountId);
+        if (!acc) return { success: false };
+        const sc = this.getActiveScope(acc.id);
+        if (mode === 'wipe_all' || mode === 'wipe_replay') {
+            await this.cleanWipeAccount(acc.id, sc);
+            return { success: true, mode: 'wipe_all' };
+        }
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const cSym = cleanSym(symbol || (ui && ui.currentSymbol) || this._ensureScopeHot(acc.id, sc).replaySymbol || '');
+        if (mode === 'clean_ticker') {
+            if (cSym) return await this.cleanWipeSymbol(cSym, acc.id, sc);
+            await this.cleanWipeAccount(acc.id, sc);
+            return { success: true, mode: 'clean_ticker' };
+        }
+
+        const hot = this._ensureScopeHot(acc.id, sc);
+        const cutoffMs = Number(targetCutoffSec) * 1000;
+        if (mode === 'time_travel' && cSym) {
+            hot.replayActionLog = hot.replayActionLog || {};
+            hot.replayActionQueue = hot.replayActionQueue || {};
+            const symLog = Array.isArray(hot.replayActionLog[cSym]) ? hot.replayActionLog[cSym] : [];
+            const extracted = symLog.filter(a => a && Number(a.ts || 0) > cutoffMs);
+            hot.replayActionLog[cSym] = symLog.filter(a => a && Number(a.ts || 0) <= cutoffMs);
+
+            // Backwards-compatible synthesis if any live open pos / pending order > cutoffMs lacks an actionLog entry
+            const trackedOrigTickets = new Set(extracted.map(a => String(a.origTicket || '')));
+            for (const o of (hot.orders || [])) {
+                const oTs = Number(o?.ts || Date.parse(o?.time) || 0);
+                if (o && cleanSym(o.symbol) === cSym && oTs > cutoffMs && !trackedOrigTickets.has(String(o.ticket))) {
+                    const [sidePart, ...typeParts] = String(o.type || 'BUY_LIMIT').split('_');
+                    extracted.push({
+                        id: `act_syn_${o.ticket}_${oTs}`,
+                        seq: ++hot._replayActionSeq || 1,
+                        kind: 'place',
+                        ts: oTs,
+                        origTicket: o.ticket,
+                        symbol: cSym,
+                        rawSymbol: o.rawSymbol || cSym,
+                        payload: { symbol: o.rawSymbol || cSym, type: sidePart, orderType: typeParts.join('_').toLowerCase() || 'limit', lots: o.lots, price: o.price, sl: o.sl, tp: o.tp, comment: o.comment || 'Replay Order', entryTimeframe: o.entryTimeframe || null }
+                    });
+                }
+            }
+            for (const p of (hot.positions || [])) {
+                const pTs = Number(p?.open_ts || Date.parse(p?.open_time) || 0);
+                if (p && cleanSym(p.symbol) === cSym && pTs > cutoffMs && !trackedOrigTickets.has(String(p.ticket))) {
+                    extracted.push({
+                        id: `act_synp_${p.ticket}_${pTs}`,
+                        seq: ++hot._replayActionSeq || 1,
+                        kind: 'place',
+                        ts: pTs,
+                        origTicket: p.ticket,
+                        symbol: cSym,
+                        rawSymbol: p.rawSymbol || cSym,
+                        payload: { symbol: p.rawSymbol || cSym, type: p.type, orderType: 'market', lots: p.lots, price: 0, sl: p.sl, tp: p.tp, productType: p.productType || 'INTRADAY', comment: p.comment || 'Replay Trade', entryTimeframe: p.entryTimeframe || null }
+                    });
+                }
+            }
+
+            const existingQ = Array.isArray(hot.replayActionQueue[cSym]) ? hot.replayActionQueue[cSym] : [];
+            const mergedById = new Map();
+            for (const a of existingQ) { if (a && Number(a.ts || 0) > cutoffMs) mergedById.set(String(a.id), a); }
+            for (const a of extracted) { if (a) mergedById.set(String(a.id), a); }
+            const merged = Array.from(mergedById.values()).sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0) || Number(a.seq || 0) - Number(b.seq || 0));
+            if (merged.length > 0) hot.replayActionQueue[cSym] = merged;
+            else delete hot.replayActionQueue[cSym];
+
+            await this._rollbackSymbolToCutoff(acc.id, sc, hot, cSym, cutoffMs);
+        } else if (cSym) {
+            // 'revert_ticker' or 'revert_future': discard future log & queue for THIS ticker only and roll back state
+            if (hot.replayActionLog && Array.isArray(hot.replayActionLog[cSym])) {
+                hot.replayActionLog[cSym] = hot.replayActionLog[cSym].filter(a => a && Number(a.ts || 0) <= cutoffMs);
+            }
+            if (hot.replayActionQueue && Array.isArray(hot.replayActionQueue[cSym])) {
+                const remQ = hot.replayActionQueue[cSym].filter(a => a && Number(a.ts || 0) <= cutoffMs);
+                if (remQ.length > 0) hot.replayActionQueue[cSym] = remQ;
+                else delete hot.replayActionQueue[cSym];
+            }
+            await this._rollbackSymbolToCutoff(acc.id, sc, hot, cSym, cutoffMs);
+        } else {
+            const futureHist = (await dbStore.getAllForScope('history', acc.id, sc, 5000))
+                .filter(h => Number(h.close_ts || Date.parse(h.close_time) || 0) > cutoffMs);
+            const futurePnlSum = futureHist.reduce((s, h) => s + Number(h.profit || 0), 0);
+            hot.positions = (hot.positions || []).filter(p => Number(p.open_ts || Date.parse(p.open_time) || 0) <= cutoffMs);
+            hot.orders = (hot.orders || []).filter(o => Number(o.ts || Date.parse(o.time) || 0) <= cutoffMs);
+            hot.balance = Math.round((Number(hot.balance || 0) - futurePnlSum) * 100) / 100;
+            await dbStore.deleteAfterTs(acc.id, sc, cutoffMs);
+        }
+
         hot.replayCursorSec = Number(targetCutoffSec);
         this._persistHot(hot.scopeKey, 'history_changed');
         await this.hydrateScope(acc.id, sc);
-        return { success: true };
+        window.TradeUIInstance?.clearAllNativeChartLines?.();
+        window.TradeUIInstance?.syncNativeChartLines?.();
+        window.TradeUIInstance?.renderOnChartWidget?.();
+        window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+        window.TVBarReplay?._renderBar?.();
+        return { success: true, mode, queuedCount: cSym && hot.replayActionQueue?.[cSym]?.length || 0 };
     };
 
     engine.saveReplayCursor = function (cutoffSec, symbol = '', resolution = '') {
@@ -5251,7 +6822,8 @@
         this._persistHot(hot.scopeKey, 'cursor');
     };
 
-    engine.clearReplayCursor = function (accountId = null, scope = null) {
+    engine.clearReplayCursor = function (accountId = null, scope = null, opts = {}) {
+        const preserveQueue = Boolean(opts && opts.preserveQueue);
         const list = accountId ? [this.getAccountById(accountId)].filter(Boolean) : this.getAccounts();
         for (const acc of list) {
             const scopes = scope ? [scope] : (acc.replayPermission === 'both_isolated' ? ['replay', 'main'] : ['main']);
@@ -5259,15 +6831,21 @@
                 const key = `${acc.id}::${sc}`;
                 const hot = this._hotCache[key];
                 if (!hot) continue;
-                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution) {
+                const hasQueue = Boolean(hot.replayActionQueue && Object.keys(hot.replayActionQueue).length > 0);
+                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution || (!preserveQueue && hasQueue)) {
                     hot.replayCursorSec = null;
                     hot.replaySymbol = '';
                     hot.replayResolution = '';
+                    if (!preserveQueue) {
+                        if (hasQueue) hot.replayActionQueue = {};
+                        hot.replayTicketMap = {};
+                    }
                     writeHotCache(this._hotCache);
                     dbStore.putOpenState({ ...hot }).catch(() => {});
                 }
             }
         }
+        this._syncSandboxBorder();
         this.publishTabPresence?.(false);
     };
 
@@ -5276,22 +6854,22 @@
     // =========================================================
     const PaperAccountsUI = {
         renderPopoverSection(pop, opts = {}) {
-            const { cleanSym = '', isDark = false, border = '#2a2e39', cardBg = '#1a1e2b', fg = '#e5e7eb', muted = '#9ca3af', bg = '#131722' } = opts;
+            const { cleanSym = '', rawSym = '', isDark = false, border = '#2a2e39', cardBg = '#1a1e2b', fg = '#e5e7eb', muted = '#9ca3af', bg = '#131722' } = opts;
+            const checkSym = rawSym || cleanSym;
             const isTabPaper = engine.isTabPaperMode();
             const activePaperId = engine.getTabAccountId();
             const accounts = engine.getAccounts();
             const replayActive = Boolean(window.TVBarReplay && window.TVBarReplay.isActive());
 
-            const eligibleAccounts = replayActive
-                ? accounts.filter(acc => engine.canTradeReplay(acc.id).ok && engine.canTradeSymbol(cleanSym, acc.id).ok)
-                : accounts;
+            const eligibleAccounts = accounts.filter(acc => engine.isAccountEligibleForChart(acc.id, { symbol: checkSym, replayActive }).ok);
             const hiddenCount = accounts.length - eligibleAccounts.length;
 
             const rows = eligibleAccounts.map(acc => {
                 const isCur = isTabPaper && acc.id === activePaperId;
                 const sum = engine.getAccountSummary(acc.id);
-                const symOk = engine.canTradeSymbol(cleanSym, acc.id).ok;
-                const repOk = !replayActive || engine.canTradeReplay(acc.id).ok;
+                const elig = engine.isAccountEligibleForChart(acc.id, { symbol: checkSym, replayActive });
+                const symOk = elig.symOk;
+                const repOk = elig.modeOk;
                 const permBadge = acc.replayPermission === 'replay_dedicated'
                     ? '<span style="padding:1px 4px;border-radius:3px;background:rgba(139,92,246,0.18);color:#a78bfa;font-size:9px;font-weight:700;">REPLAY</span>'
                     : (acc.replayPermission === 'both_isolated'
@@ -5300,8 +6878,9 @@
                 const tickBadge = acc.tickerMode === 'whitelist' && acc.allowedTickers?.length
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.16);color:#f59e0b;font-size:9px;font-weight:700;">${escHtml(acc.allowedTickers.slice(0, 2).join(','))}${acc.allowedTickers.length > 2 ? '…' : ''}</span>`
                     : '';
+                const bindAccSuffix = (acc.boundAccountId && String(acc.boundAccountId).toLowerCase() !== String(acc.boundServer || '').toLowerCase()) ? ` #${acc.boundAccountId}` : '';
                 const bindBadge = acc.brokerBindMode === 'strict_broker_server'
-                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml(acc.boundServer || acc.boundBrokerKey || 'STRICT')}</span>`
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(59,130,246,0.16);color:#60a5fa;font-size:9px;font-weight:700;">🔒 ${escHtml((acc.boundServer || acc.boundBrokerKey || 'STRICT') + bindAccSuffix)}</span>`
                     : '';
                 const feeBadge = acc.feeMode === 'fyers_prime'
                     ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(41,98,255,0.14);color:#2962ff;font-size:9px;font-weight:700;">FYERS Prime</span>`
@@ -5359,8 +6938,8 @@
                             <button id="tv-paper-sw-add" class="tv-pm-btn" type="button" title="New Paper Account" style="padding:4px 8px;border-radius:5px;border:1px solid ${border};background:${bg};color:${fg};font-size:10.5px;font-weight:600;cursor:pointer;">+ New</button>
                         </div>
                     </div>
-                    ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">No Paper account matches Replay criteria for ${escHtml(cleanSym)}. Click <strong>+ New</strong> to create one.</div>`}
-                    ${hiddenCount > 0 ? `<div style="font-size:9.5px;color:${muted};padding:3px 2px 0;">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden (doesn't match Replay / symbol / broker settings)</div>` : ''}
+                    ${rows || `<div style="padding:8px;text-align:center;color:${muted};font-size:10.5px;">${replayActive ? `No Paper account matches Replay criteria for <strong>${escHtml(cleanSym || 'chart')}</strong>.` : `No Paper account matches <strong>${escHtml(cleanSym || 'chart')}</strong> / server / Forward mode.`} Click <strong>+ New</strong> to create one.</div>`}
+                    ${hiddenCount > 0 ? `<div style="font-size:9.5px;color:${muted};padding:3px 2px 0;">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden (${replayActive ? 'doesn\'t match Replay / ticker / server' : 'Replay-only or bound to another chart / server'})</div>` : ''}
                 </div>
             `;
         },
@@ -5437,6 +7016,9 @@
 
             const curFeed = engine.getUnderlyingFeedContext();
             const chartCtx = isEdit ? null : engine.getChartDefaultsContext(null, opts);
+            const hasChartSym = Boolean(chartCtx && chartCtx.symbol);
+            const hasFeedBind = Boolean(curFeed && (curFeed.server || curFeed.accountId || curFeed.brokerKey));
+            const isReplayCreate = Boolean(!isEdit && (opts.isReplay ?? (chartCtx && chartCtx.isReplay)));
             const vals = {
                 name: acc ? acc.name : (opts.defaultName || engine.buildDefaultAccountName(chartCtx)),
                 currency: acc ? acc.currency : chartCtx.currency,
@@ -5447,16 +7029,17 @@
                 feeMode: (acc && acc.feeMode) ? acc.feeMode : (chartCtx ? chartCtx.feeMode : 'custom_lot'),
                 executionMode: (acc && acc.executionMode) ? acc.executionMode : (chartCtx ? chartCtx.executionMode : 'mt5'),
                 spreadPips: acc ? (acc.spreadPips || 0) : 0,
-                replayPermission: acc ? acc.replayPermission : chartCtx.replayPermission,
-                tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || 'all'),
-                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : (opts.defaultAllowedTickers || chartCtx?.symbol || ''),
-                brokerBindMode: acc && acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker',
+                replayPermission: acc ? acc.replayPermission : (opts.defaultReplayPermission || (isReplayCreate ? 'replay_dedicated' : chartCtx.replayPermission)),
+                tickerMode: acc ? acc.tickerMode : (opts.defaultTickerMode || (hasChartSym ? 'whitelist' : 'all')),
+                allowedTickers: acc && acc.allowedTickers ? acc.allowedTickers.join(', ') : (opts.defaultAllowedTickers || (chartCtx && chartCtx.symbol) || ''),
+                brokerBindMode: acc ? (acc.brokerBindMode === 'strict_broker_server' ? 'strict_broker_server' : 'any_broker') : (opts.defaultBrokerBindMode || (hasFeedBind ? 'strict_broker_server' : 'any_broker')),
                 boundBrokerKey: acc && acc.boundBrokerKey ? acc.boundBrokerKey : (curFeed.brokerKey || 'mt5'),
-                boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || '')
+                boundServer: acc && acc.boundServer ? acc.boundServer : (curFeed.server || ''),
+                boundAccountId: acc && acc.boundAccountId ? acc.boundAccountId : (curFeed.accountId || '')
             };
 
             const ctxSummary = chartCtx
-                ? `${chartCtx.symbol || 'Active Chart'}${chartCtx.tfLabel ? ` · ${chartCtx.tfLabel}` : ''} · ${(chartCtx.server || chartCtx.brokerKey || 'MT5').toUpperCase()} (${chartCtx.currency})${chartCtx.isReplay ? ' · Replay' : ''}`
+                ? `${chartCtx.symbol || 'Active Chart'}${chartCtx.tfLabel ? ` · ${chartCtx.tfLabel}` : ''} · ${(chartCtx.server || chartCtx.brokerKey || 'MT5').toUpperCase()}${chartCtx.accountId && String(chartCtx.accountId).toLowerCase() !== String(chartCtx.server || '').toLowerCase() ? ` #${chartCtx.accountId}` : ''} (${chartCtx.currency})${isReplayCreate ? ' · Backtest Only' : ' · Forward Only'}`
                 : '';
 
             overlay.innerHTML = `
@@ -5638,12 +7221,13 @@
                                     <option value="strict_broker_server" ${vals.brokerBindMode === 'strict_broker_server' ? 'selected' : ''}>Strict Broker + Server Bound (Isolate Orders/Execution by Feed Server)</option>
                                 </select>
                                 <div id="tv-pm-bindwrap" style="display:${vals.brokerBindMode === 'strict_broker_server' ? 'flex' : 'none'};gap:6px;align-items:center;flex-wrap:wrap;">
-                                    <select id="tv-pm-bindbroker" class="tv-pm-ctrl" style="width:92px;flex:0 0 92px;">
+                                    <select id="tv-pm-bindbroker" class="tv-pm-ctrl" style="width:90px;flex:0 0 90px;">
                                         <option value="mt5" ${vals.boundBrokerKey === 'mt5' ? 'selected' : ''}>MT5</option>
                                         <option value="fyers" ${vals.boundBrokerKey === 'fyers' ? 'selected' : ''}>Fyers</option>
                                     </select>
-                                    <input id="tv-pm-bindserver" class="tv-pm-ctrl" type="text" placeholder="Broker server / ID (e.g. YA11841)" value="${escHtml(vals.boundServer)}" style="flex:1 1 140px;min-width:0;">
-                                    <button type="button" id="tv-pm-bindcap" class="tv-pm-b" title="Capture current chart feed server" style="height:34px;padding:0 10px;font-size:11.5px;">Current</button>
+                                    <input id="tv-pm-bindserver" class="tv-pm-ctrl" type="text" placeholder="Server / Feed (e.g. Deriv-Demo / YA11841)" value="${escHtml(vals.boundServer)}" style="flex:1 1 120px;min-width:0;">
+                                    <input id="tv-pm-bindaccount" class="tv-pm-ctrl" type="text" placeholder="Account ID (optional)" value="${escHtml(vals.boundAccountId)}" title="Restrict to exact broker account ID / login (leave blank for any account on that server)" style="flex:1 1 110px;min-width:0;">
+                                    <button type="button" id="tv-pm-bindcap" class="tv-pm-b" title="Capture current chart feed broker, server &amp; account" style="height:34px;padding:0 10px;font-size:11.5px;">Current</button>
                                 </div>
                             </div>
                         </div>
@@ -5707,19 +7291,22 @@
             const bindWrap = overlay.querySelector('#tv-pm-bindwrap');
             const bindBrokerSel = overlay.querySelector('#tv-pm-bindbroker');
             const bindServerIn = overlay.querySelector('#tv-pm-bindserver');
+            const bindAccountIn = overlay.querySelector('#tv-pm-bindaccount');
             const bindCapBtn = overlay.querySelector('#tv-pm-bindcap');
             bindModeSel.onchange = () => {
                 bindWrap.style.display = bindModeSel.value === 'strict_broker_server' ? 'flex' : 'none';
-                if (bindModeSel.value === 'strict_broker_server' && !bindServerIn.value.trim()) {
+                if (bindModeSel.value === 'strict_broker_server' && (!bindServerIn.value.trim() || !bindAccountIn.value.trim())) {
                     const f = engine.getUnderlyingFeedContext();
                     bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
-                    bindServerIn.value = f.server || '';
+                    if (!bindServerIn.value.trim()) bindServerIn.value = f.server || '';
+                    if (!bindAccountIn.value.trim()) bindAccountIn.value = f.accountId || '';
                 }
             };
             bindCapBtn.onclick = () => {
                 const f = engine.getUnderlyingFeedContext();
                 bindBrokerSel.value = f.brokerKey === 'fyers' ? 'fyers' : 'mt5';
                 bindServerIn.value = f.server || '';
+                bindAccountIn.value = f.accountId || '';
             };
 
             overlay.querySelector('#tv-pm-save').onclick = async () => {
@@ -5737,7 +7324,8 @@
                     allowedTickers: tickListIn.value.split(/[\s,]+/).map(s => s.trim().toUpperCase()).filter(Boolean),
                     brokerBindMode: bindModeSel.value,
                     boundBrokerKey: bindBrokerSel.value,
-                    boundServer: bindServerIn.value.trim()
+                    boundServer: bindServerIn.value.trim(),
+                    boundAccountId: bindAccountIn ? bindAccountIn.value.trim() : ''
                 };
                 let savedAcc = null;
                 if (isEdit) {
@@ -5943,7 +7531,7 @@
                 `;
             };
 
-            const paperHtml = this.renderPopoverSection(pop, { cleanSym, isDark, border, cardBg, fg, muted, bg });
+            const paperHtml = this.renderPopoverSection(pop, { cleanSym, rawSym, isDark, border, cardBg, fg, muted, bg });
             let brokerSectionHtml = '';
             const fApi = isIndianMarket ? (window.FyersAPI || null) : null;
             const fList = (fApi && typeof fApi.getAccounts === 'function') ? fApi.getAccounts() : [];

@@ -2016,6 +2016,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const spreadPoints = this.getSpreadFormatted();
             const theme = this.getTheme();
 
+            const ttSig = accDisp.activeBrokerKey === 'paper' ? (window.PaperTrading?.getTimeTravelChartSig?.(this.currentSymbol) || '') : '';
+
             const curConnectedAttr = widget.getAttribute('data-connected');
             const curTradeEnabledAttr = widget.getAttribute('data-trade-enabled');
             const curTradeReasonAttr = widget.getAttribute('data-trade-reason');
@@ -2024,6 +2026,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const curAccAttr = widget.getAttribute('data-acc');
             const curBrokerAttr = widget.getAttribute('data-broker');
             const curDarkAttr = widget.getAttribute('data-dark');
+            const curTtAttr = widget.getAttribute('data-tt-sig') || '';
             const needsFullRebuild = curConnectedAttr !== String(isBrokerConnected)
                 || curTradeEnabledAttr !== String(tradeAvail.enabled)
                 || curTradeReasonAttr !== String(tradeAvail.reason || '')
@@ -2031,7 +2034,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 || curStealthAttr !== String(isGlobalStealth)
                 || curAccAttr !== accBadgeLabel
                 || curBrokerAttr !== String(accDisp.activeBrokerKey || '')
-                || curDarkAttr !== String(Boolean(theme.isDark));
+                || curDarkAttr !== String(Boolean(theme.isDark))
+                || curTtAttr !== ttSig;
 
             if (!needsFullRebuild) {
                 const bidDisp = widget.querySelector('#tv-native-bid-disp');
@@ -2069,6 +2073,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             widget.setAttribute('data-acc', accBadgeLabel);
             widget.setAttribute('data-broker', String(accDisp.activeBrokerKey || ''));
             widget.setAttribute('data-dark', String(Boolean(theme.isDark)));
+            widget.setAttribute('data-tt-sig', ttSig);
 
             const darkCls = theme.isDark ? 'tv-dock-dark' : '';
             const paperCls = accDisp.activeBrokerKey === 'paper' ? 'tv-dock-paper' : '';
@@ -2140,6 +2145,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠ Pending state for ${this._escHtml(tradeAvail.conflict.symbol || '')} (${this._escHtml(tradeAvail.conflict.shortLabel || '')})</span>
                     ${(!tradeAvail.conflict.otherTabLive && tradeAvail.conflict.canTakeOver) ? `<button id="tv-native-pending-takeover" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.22);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Resume</button>` : ''}
                 </div>` : ''}
+                ${accDisp.activeBrokerKey === 'paper' ? (window.PaperTrading?.renderChartTimeTravelBannerHtml?.(this.currentSymbol, theme) || '') : ''}
                 <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
             `;
 
@@ -2164,6 +2170,20 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 takeoverBtn.onclick = (e) => {
                     e.stopPropagation();
                     window.PaperTrading?.takeOverSameChartConflict?.(this.currentSymbol);
+                };
+            }
+            const ttBanner = widget.querySelector('#tv-native-timetravel-banner');
+            if (ttBanner) {
+                const ttFf = ttBanner.querySelector('#tv-native-tt-ff');
+                if (ttFf) {
+                    ttFf.onclick = (e) => {
+                        e.stopPropagation();
+                        window.TVBarReplay?.fastForwardToQueuedOrder?.(null, this.currentSymbol);
+                    };
+                }
+                ttBanner.onclick = (e) => {
+                    e.stopPropagation();
+                    window.TVBarReplay?.openTimeTravelPopover?.(ttBanner);
                 };
             }
             const existingTips = Array.from(iframeDoc.querySelectorAll('#' + this.tooltipId));

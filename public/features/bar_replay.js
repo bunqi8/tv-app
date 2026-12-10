@@ -11,22 +11,51 @@
     window.__tvBarReplayLoaded = true;
 
     const SPEED_STEPS = [
-        { val: 500, label: '500x', desc: '500 upd/s (turbo)', intervalMs: 40,    batch: 20 },
-        { val: 250, label: '250x', desc: '250 upd/s (fast)',  intervalMs: 40,    batch: 10 },
-        { val: 100, label: '100x', desc: '100 upd/s (fast)',  intervalMs: 40,    batch: 4 },
-        { val: 50,  label: '50x',  desc: '50 upd/s',          intervalMs: 40,    batch: 2 },
-        { val: 25,  label: '25x',  desc: '25 upd/s',          intervalMs: 40,    batch: 1 },
-        { val: 10,  label: '10x',  desc: '10 upd per 1 sec',  intervalMs: 100,   batch: 1 },
-        { val: 7,   label: '7x',   desc: '7 upd per 1 sec',   intervalMs: 143,   batch: 1 },
-        { val: 5,   label: '5x',   desc: '5 upd per 1 sec',   intervalMs: 200,   batch: 1 },
-        { val: 3,   label: '3x',   desc: '3 upd per 1 sec',   intervalMs: 333,   batch: 1 },
-        { val: 1,   label: '1x',   desc: '1 upd per 1 sec',   intervalMs: 1000,  batch: 1 },
-        { val: 0.5, label: '0.5x', desc: '1 upd per 2 sec',   intervalMs: 2000,  batch: 1 },
-        { val: 0.3, label: '0.3x', desc: '1 upd per 3 sec',   intervalMs: 3000,  batch: 1 },
-        { val: 0.2, label: '0.2x', desc: '1 upd per 5 sec',   intervalMs: 5000,  batch: 1 },
-        { val: 0.1, label: '0.1x', desc: '1 upd per 10 sec',  intervalMs: 10000, batch: 1 }
+        { val: 5000, label: '5000x', desc: '5000 upd/s (max)',   intervalMs: 25,    batch: 125 },
+        { val: 2500, label: '2500x', desc: '2500 upd/s (ultra)', intervalMs: 25,    batch: 63 },
+        { val: 1000, label: '1000x', desc: '1000 upd/s (ultra)', intervalMs: 32,    batch: 32 },
+        { val: 500,  label: '500x',  desc: '500 upd/s (turbo)',  intervalMs: 40,    batch: 20 },
+        { val: 250,  label: '250x',  desc: '250 upd/s (fast)',   intervalMs: 40,    batch: 10 },
+        { val: 100,  label: '100x',  desc: '100 upd/s (fast)',   intervalMs: 40,    batch: 4 },
+        { val: 50,   label: '50x',   desc: '50 upd/s',           intervalMs: 40,    batch: 2 },
+        { val: 25,   label: '25x',   desc: '25 upd/s',           intervalMs: 40,    batch: 1 },
+        { val: 10,   label: '10x',   desc: '10 upd per 1 sec',   intervalMs: 100,   batch: 1 },
+        { val: 7,    label: '7x',    desc: '7 upd per 1 sec',    intervalMs: 143,   batch: 1 },
+        { val: 5,    label: '5x',    desc: '5 upd per 1 sec',    intervalMs: 200,   batch: 1 },
+        { val: 3,    label: '3x',    desc: '3 upd per 1 sec',    intervalMs: 333,   batch: 1 },
+        { val: 1,    label: '1x',    desc: '1 upd per 1 sec',    intervalMs: 1000,  batch: 1 },
+        { val: 0.5,  label: '0.5x',  desc: '1 upd per 2 sec',    intervalMs: 2000,  batch: 1 },
+        { val: 0.3,  label: '0.3x',  desc: '1 upd per 3 sec',    intervalMs: 3000,  batch: 1 },
+        { val: 0.2,  label: '0.2x',  desc: '1 upd per 5 sec',    intervalMs: 5000,  batch: 1 },
+        { val: 0.1,  label: '0.1x',  desc: '1 upd per 10 sec',   intervalMs: 10000, batch: 1 }
     ];
+    const MAX_REPLAY_SPEED = 5000;
+    const MIN_REPLAY_SPEED = 0.1;
     const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
+    function speedValToSliderPos(val) {
+        const v = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+        return Math.round((Math.log(v / MIN_REPLAY_SPEED) / Math.log(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED)) * 1000);
+    }
+    function sliderPosToSpeedVal(pos) {
+        const p = Math.min(1000, Math.max(0, Number(pos || 0))) / 1000;
+        const raw = MIN_REPLAY_SPEED * Math.pow(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED, p);
+        if (raw < 1) return Math.round(raw * 10) / 10;
+        if (raw < 10) return raw < 3 ? Math.round(raw * 2) / 2 : Math.round(raw);
+        if (raw < 100) return Math.round(raw);
+        if (raw < 1000) return Math.round(raw / 25) * 25;
+        return Math.min(MAX_REPLAY_SPEED, Math.round(raw / 50) * 50);
+    }
+    function formatSpeedMeta(val) {
+        const v = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+        const preset = SPEED_STEPS.find(s => Math.abs(s.val - v) < 1e-6);
+        if (preset) return preset;
+        const label = v >= 10 ? `${Math.round(v)}x` : `${Number(v.toFixed(1))}x`;
+        let desc;
+        if (v >= 20) desc = `${v >= 10 ? Math.round(v) : Number(v.toFixed(1))} upd/s${v >= 5000 ? ' (max)' : (v >= 1000 ? ' (ultra)' : (v >= 500 ? ' (turbo)' : ''))}`;
+        else if (v >= 1) desc = `${Number(v.toFixed(1)).toString().replace(/\.0$/, '')} upd per 1 sec`;
+        else desc = `1 upd per ${Math.max(1, Math.round(1 / v))} sec`;
+        return { val: v, label, desc };
+    }
     const IST_OFFSET_MS = 19800000; // UTC+5:30
     const TAB_REPLAY_SESSION_KEY = 'tv_tab_replay_session_v1';
 
@@ -142,7 +171,8 @@
             this.selectingBar = false;
             this.playing = false;
             this.cutoffSec = 0;
-            this.speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9; // default 1x (1 upd per 1 sec)
+            this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12; // default 1x (1 upd per 1 sec)
+            this.customSpeed = null;
             this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
             this.autoTfPace = false;      // when true, scales speed proportionally to chartRes & preserves smallest ticks
             this.paceAnchorSec = 60;      // base timeframe (sec) at which autoTfPace multiplier == 1x
@@ -221,7 +251,8 @@
                     updateInterval: String(this.updateInterval || 'auto'),
                     autoTfPace: Boolean(this.autoTfPace),
                     paceAnchorSec: Number(this.paceAnchorSec || 60),
-                    speedIdx: Number(this.speedIdx),
+                    speedIdx: Number(this._speedIdx),
+                    customSpeed: this.customSpeed > 0 ? Number(this.customSpeed) : null,
                     paperAccountId: (pt && typeof pt.isTabPaperMode === 'function' && pt.isTabPaperMode() && typeof pt.getTabAccountId === 'function')
                         ? String(pt.getTabAccountId() || '')
                         : '',
@@ -276,7 +307,12 @@
                 this.autoTfPace = Boolean(saved.autoTfPace);
                 if (Number(saved.paceAnchorSec) > 0) this.paceAnchorSec = Number(saved.paceAnchorSec);
                 if (Number.isFinite(Number(saved.speedIdx)) && SPEED_STEPS[Number(saved.speedIdx)]) {
-                    this.speedIdx = Number(saved.speedIdx);
+                    this._speedIdx = Number(saved.speedIdx);
+                }
+                if (Number(saved.customSpeed) > 0) {
+                    this.customSpeed = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(saved.customSpeed)));
+                } else {
+                    this.customSpeed = null;
                 }
                 if (saved.chartRes && chart && typeof chart.resolution === 'function' && String(chart.resolution()) !== String(saved.chartRes) && typeof chart.setResolution === 'function') {
                     await new Promise((resolve) => {
@@ -286,7 +322,12 @@
                         try { chart.setResolution(String(saved.chartRes), fin); } catch (_) { fin(); }
                     });
                 }
-                await this.jumpToTimestamp(Number(saved.cutoffSec), true);
+                this._restoringTabSession = true;
+                try {
+                    await this.jumpToTimestamp(Number(saved.cutoffSec), true);
+                } finally {
+                    this._restoringTabSession = false;
+                }
             } finally {
                 this._tabRestoreFinished = true;
             }
@@ -538,20 +579,58 @@
             try { targetDoc.addEventListener('keydown', this._onKeyDown, true); } catch (_) {}
         }
 
+        get speedIdx() { return this._speedIdx; }
+        set speedIdx(v) {
+            const n = Number(v);
+            if (Number.isFinite(n) && SPEED_STEPS[n]) {
+                this._speedIdx = n;
+                this.customSpeed = null;
+            }
+        }
+
+        _getCurrentSpeedMeta() {
+            if (this.customSpeed != null && Number(this.customSpeed) > 0) {
+                return formatSpeedMeta(Number(this.customSpeed));
+            }
+            return SPEED_STEPS[this._speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12];
+        }
+
+        setSpeed(val, reschedulePlaying = true) {
+            const clamped = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
+            const exactIdx = SPEED_STEPS.findIndex(s => Math.abs(s.val - clamped) < 1e-6);
+            if (exactIdx >= 0) {
+                this._speedIdx = exactIdx;
+                this.customSpeed = null;
+            } else {
+                this.customSpeed = clamped;
+            }
+            this._persistTabReplaySession();
+            if (reschedulePlaying && this.playing) {
+                this.pause();
+                this.play();
+            } else {
+                this._syncBarState();
+            }
+            return this._getCurrentSpeedMeta();
+        }
+
         _getEffectivePlaybackPlan() {
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
+            const sp = this._getCurrentSpeedMeta();
             const curSec = Math.max(1, resolutionToSec(this.chartRes || '60'));
             const anchorSec = Math.max(1, Number(this.paceAnchorSec || curSec));
             const tfMult = this.autoTfPace ? Math.max(0.25, curSec / anchorSec) : 1;
-            const effectiveRate = Math.min(2000, Math.max(0.1, Number((sp.val * tfMult).toFixed(2))));
+            const effectiveRate = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number((sp.val * tfMult).toFixed(2))));
             let intervalMs;
             let batch;
             if (effectiveRate <= 20) {
                 intervalMs = Math.max(40, Math.round(1000 / effectiveRate));
                 batch = 1;
-            } else {
+            } else if (effectiveRate <= 500) {
                 intervalMs = 40;
                 batch = Math.max(1, Math.round(effectiveRate / 25));
+            } else {
+                intervalMs = 25;
+                batch = Math.max(1, Math.round(effectiveRate / 40));
             }
             return {
                 baseRate: sp.val,
@@ -768,7 +847,7 @@
 
         closePanel() {
             if (this.active) {
-                this.exitReplay();
+                this.requestExitReplay();
                 return;
             }
             this.stopSelectBar();
@@ -1155,7 +1234,14 @@
                     }
                 } catch (_) {}
                 if (this._tradeReplayCtx) {
-                    setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 55);
+                    const syncVis = () => {
+                        if (!this.active || !this._tradeReplayCtx) return;
+                        this._syncTradeReplayVisuals();
+                        if (!this._tradeReplayStudyId && !(this._getLiveSeriesBarState().size > 0)) {
+                            setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 180);
+                        }
+                    };
+                    setTimeout(syncVis, 55);
                 }
             }
         }
@@ -1547,16 +1633,22 @@
             } catch (_) {}
         }
 
-        async jumpToTimestamp(targetSec, scrollRange = true, tradeCtx = undefined) {
+        async jumpToTimestamp(targetSec, scrollRange = true, tradeCtx = undefined, opts = {}) {
             const cutSec = Math.floor(Number(targetSec || 0));
             if (!(cutSec > 0)) return false;
 
-            if (this.active && cutSec < this.cutoffSec && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
-                const conf = await window.PaperTrading.getReplayConflictStats(cutSec);
+            const { chart: preChart } = this._getChartAndIframe();
+            let symNow = String(this.symbol || '');
+            if (preChart && typeof preChart.symbol === 'function') {
+                try { symNow = String(preChart.symbol() || symNow); } catch (_) {}
+            }
+            const isRewind = !opts?.skipRewindGuard && this.active && cutSec < this.cutoffSec;
+            if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
+                const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
                     const action = await this._promptRewindChoice(cutSec, conf);
                     if (!action) return false;
-                    await window.PaperTrading.rewindReplayAfter(cutSec, action);
+                    await window.PaperTrading.rewindReplayAfter(cutSec, action, null, symNow);
                 }
             }
 
@@ -1697,31 +1789,150 @@
                 const ex = document.getElementById('tv-replay-rewind-modal');
                 if (ex) ex.remove();
                 const { isDark } = this.getTheme();
-                const bg = isDark ? '#131722' : '#ffffff';
-                const border = isDark ? '#2a2e39' : '#d1d5db';
-                const fg = isDark ? '#e5e7eb' : '#131722';
-                const muted = isDark ? '#9ca3af' : '#64748b';
+                const bg = isDark ? '#1e222d' : '#ffffff';
+                const hoverBg = isDark ? '#2a2e39' : '#f0f3fa';
+                const border = isDark ? '#2a2e39' : '#e0e3eb';
+                const fg = isDark ? '#d1d4dc' : '#131722';
+                const muted = '#787b86';
+                const symLabel = escHtml(conf?.symbol || cleanSymName(this.symbol) || 'This Ticker');
+                const futureOrdersCnt = Number(conf?.futureActions || 0) || Number(conf?.futurePending || 0);
+                const canTT = conf?.canTimeTravel !== undefined ? Boolean(conf.canTimeTravel) : (futureOrdersCnt > 0);
+                const otherOpen = Number(conf?.otherTickersOpen || 0);
+                const otherPending = Number(conf?.otherTickersPending || 0);
+                const hasOtherActive = (otherOpen + otherPending) > 0;
+                const otherSyms = Array.isArray(conf?.otherActiveSymbols) && conf.otherActiveSymbols.length
+                    ? conf.otherActiveSymbols.slice(0, 3).join(', ') + (conf.otherActiveSymbols.length > 3 ? '…' : '')
+                    : 'other tickers';
+
+                const anchorEl = this._barEl?.querySelector('#tv-rp-cut') || this._barEl;
+                const winW = window.innerWidth || 1200;
+                const winH = window.innerHeight || 800;
+                const estW = Math.min(332, Math.max(240, winW - 16));
+                let leftPx = Math.round((winW - estW) / 2);
+                let bottomPx = 92;
+                if (anchorEl && anchorEl.getBoundingClientRect) {
+                    const r = anchorEl.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) {
+                        leftPx = Math.max(8, Math.min(winW - estW - 8, Math.round(r.left)));
+                        bottomPx = Math.max(48, Math.min(winH - 120, Math.round(winH - r.top + 8)));
+                    }
+                }
+
+                const parts = [];
+                if (Number(conf?.futureOpen || 0) > 0) parts.push(`Open ${conf.futureOpen}`);
+                if (Number(conf?.futurePending || 0) > 0) parts.push(`Pending ${conf.futurePending}`);
+                if (Number(conf?.futureClosed || 0) > 0) parts.push(`Closed ${conf.futureClosed}`);
+                if (!parts.length && Number(conf?.futureActions || 0) > 0) parts.push(`Actions ${conf.futureActions}`);
+
                 const m = document.createElement('div');
                 m.id = 'tv-replay-rewind-modal';
-                m.style.cssText = 'position:fixed;inset:0;z-index:100100;background:rgba(0,0,0,0.58);display:flex;align-items:center;justify-content:center;padding:12px;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;';
+                m.setAttribute('role', 'dialog');
+                m.style.cssText = `
+                    position:fixed;left:${leftPx}px;bottom:${bottomPx}px;z-index:100095;
+                    width:${estW}px;max-width:calc(100vw - 16px);max-height:min(390px,70vh);overflow-y:auto;
+                    background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
+                    padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);
+                    font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
+                    pointer-events:auto;box-sizing:border-box;
+                `;
                 m.innerHTML = `
-                    <div style="width:410px;max-width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;padding:16px;box-shadow:0 20px 44px rgba(0,0,0,0.45);">
-                        <div style="font-weight:800;font-size:14px;margin-bottom:6px;">Rewind Replay Before Existing Trades?</div>
-                        <div style="font-size:12px;color:${muted};line-height:1.45;margin-bottom:12px;">
-                            Target cutoff <strong>${fmtIstClock(targetSec * 1000)}</strong> is earlier than:
-                            <br>• Open: <strong>${conf.futureOpen}</strong> · Pending: <strong>${conf.futurePending}</strong> · Closed: <strong>${conf.futureClosed}</strong>
+                    <style>
+                        #tv-replay-rewind-modal .tv-rr-row {
+                            all:unset;box-sizing:border-box;width:100%;display:flex;align-items:flex-start;gap:8px;
+                            padding:7px 9px;border-radius:6px;cursor:pointer;text-align:left;color:${fg};
+                            transition:background-color 60ms ease;
+                        }
+                        #tv-replay-rewind-modal .tv-rr-row:hover { background:${hoverBg}; }
+                        #tv-replay-rewind-modal .tv-rr-ico { width:18px;text-align:center;flex-shrink:0;font-size:13px;line-height:1.35; }
+                        #tv-replay-rewind-modal .tv-rr-main { flex:1;min-width:0; }
+                        #tv-replay-rewind-modal .tv-rr-title { font-size:12.5px;font-weight:600;line-height:1.3; }
+                        #tv-replay-rewind-modal .tv-rr-sub { font-size:11px;color:${muted};line-height:1.3;margin-top:2px; }
+                        #tv-replay-rewind-modal .tv-rr-x { all:unset;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:13px;flex-shrink:0; }
+                        #tv-replay-rewind-modal .tv-rr-x:hover { background:${hoverBg};color:${fg}; }
+                    </style>
+                    <div style="padding:3px 6px 5px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                        <div style="min-width:0;">
+                            <div style="font-size:11px;font-weight:600;letter-spacing:0.4px;color:${muted};text-transform:uppercase;">Rewind · ${symLabel}</div>
+                            <div style="font-size:11.5px;color:${muted};margin-top:2px;">${escHtml(fmtIstClock(targetSec * 1000))}${parts.length ? ` · ${parts.join(' · ')}` : ''}</div>
                         </div>
-                        <div style="display:flex;flex-direction:column;gap:7px;">
-                            <button type="button" id="tv-rr-revert" style="padding:8px 10px;border-radius:6px;border:1px solid #f59e0b;background:rgba(245,158,11,0.12);color:#f59e0b;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Revert / Close Trades After Target Date</button>
-                            <button type="button" id="tv-rr-wipe" style="padding:8px 10px;border-radius:6px;border:1px solid #f23645;background:rgba(242,54,69,0.10);color:#f23645;font-weight:700;font-size:12px;cursor:pointer;text-align:left;transition:background-color 60ms ease,transform 60ms ease;">Clean Wipe Entire Replay Sub-Ledger</button>
-                            <button type="button" id="tv-rr-cancel" style="padding:7px 10px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-weight:600;font-size:12px;cursor:pointer;transition:background-color 60ms ease,transform 60ms ease;">Cancel Jump</button>
-                        </div>
+                        <button type="button" id="tv-rr-cancel" class="tv-rr-x" title="Cancel jump (Esc)">✕</button>
                     </div>
+                    <div style="height:1px;background:${border};margin:2px 4px 4px;"></div>
+                    ${canTT ? `
+                    <button type="button" id="tv-rr-timetravel" class="tv-rr-row">
+                        <span class="tv-rr-ico" style="color:#f59e0b;">⏳</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title" style="color:${isDark ? '#fbbf24' : '#b45309'};">Keep &amp; Re-run Future Orders</span>
+                            <span class="tv-rr-sub" style="display:block;">Time-Travel ${futureOrdersCnt} order${futureOrdersCnt > 1 ? 's' : ''} · add/net new trades</span>
+                        </span>
+                    </button>` : ''}
+                    <button type="button" id="tv-rr-revert" class="tv-rr-row">
+                        <span class="tv-rr-ico">↺</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title">Clean After Target Date</span>
+                            <span class="tv-rr-sub" style="display:block;">Revert ${symLabel} only · keep pre-cutoff trades</span>
+                        </span>
+                    </button>
+                    <button type="button" id="tv-rr-clean-sym" class="tv-rr-row">
+                        <span class="tv-rr-ico">🗑</span>
+                        <span class="tv-rr-main">
+                            <span class="tv-rr-title">Clean Full ${symLabel} Record</span>
+                            <span class="tv-rr-sub" style="display:block;">Fresh start for this ticker only</span>
+                        </span>
+                    </button>
+                    <div style="height:1px;background:${border};margin:4px 4px;"></div>
+                    <button type="button" id="tv-rr-wipe" class="tv-rr-row">
+                        <span class="tv-rr-ico" style="color:#f23645;">🧹</span>
+                        <span class="tv-rr-main">
+                            <span id="tv-rr-wipe-title" class="tv-rr-title" style="color:#f23645;">Clean Full Record (All Tickers)</span>
+                            <span id="tv-rr-wipe-sub" class="tv-rr-sub" style="display:block;">${hasOtherActive
+                                ? `<span style="color:#f59e0b;font-weight:600;">⚠ Warns: ${otherOpen} open, ${otherPending} pending on ${escHtml(otherSyms)}</span>`
+                                : 'Fresh start across every ticker'}</span>
+                        </span>
+                    </button>
                 `;
                 document.body.appendChild(m);
-                m.querySelector('#tv-rr-revert').onclick = () => { m.remove(); resolve('revert_future'); };
-                m.querySelector('#tv-rr-wipe').onclick = () => { m.remove(); resolve('wipe_replay'); };
-                m.querySelector('#tv-rr-cancel').onclick = () => { m.remove(); resolve(null); };
+
+                let settled = false;
+                let wipeArmed = false;
+                const finish = (val) => {
+                    if (settled) return;
+                    settled = true;
+                    document.removeEventListener('mousedown', onOut, true);
+                    document.removeEventListener('keydown', onKey, true);
+                    try { m.remove(); } catch (_) {}
+                    resolve(val);
+                };
+                const onOut = (ev) => {
+                    if (m && !m.contains(ev.target)) finish(null);
+                };
+                const onKey = (ev) => {
+                    if (ev.key === 'Escape') { ev.stopPropagation(); finish(null); }
+                };
+                setTimeout(() => {
+                    if (!settled) {
+                        document.addEventListener('mousedown', onOut, true);
+                        document.addEventListener('keydown', onKey, true);
+                    }
+                }, 0);
+
+                const ttBtn = m.querySelector('#tv-rr-timetravel');
+                if (ttBtn) ttBtn.onclick = () => finish('time_travel');
+                m.querySelector('#tv-rr-revert').onclick = () => finish('revert_ticker');
+                m.querySelector('#tv-rr-clean-sym').onclick = () => finish('clean_ticker');
+                m.querySelector('#tv-rr-wipe').onclick = (e) => {
+                    e.stopPropagation();
+                    if (hasOtherActive && !wipeArmed) {
+                        wipeArmed = true;
+                        const tEl = m.querySelector('#tv-rr-wipe-title');
+                        const sEl = m.querySelector('#tv-rr-wipe-sub');
+                        if (tEl) tEl.textContent = `⚠ Confirm Wipe All (${otherOpen} open, ${otherPending} pending)?`;
+                        if (sEl) sEl.innerHTML = `<span style="color:#f23645;font-weight:600;">Click again to erase ${escHtml(otherSyms)} too</span>`;
+                        return;
+                    }
+                    finish('wipe_all');
+                };
+                m.querySelector('#tv-rr-cancel').onclick = () => finish(null);
             });
         }
 
@@ -1756,7 +1967,120 @@
             }
         }
 
-        exitReplay() {
+        _promptExitWithFutureOrders(targets, anchorEl = null) {
+            return new Promise((resolve) => {
+                const old = document.getElementById('tv-replay-exit-modal');
+                if (old) old.remove();
+                const { isDark } = this.getTheme();
+                const bg = isDark ? '#1e222d' : '#ffffff';
+                const border = isDark ? '#2a2e39' : '#e0e3eb';
+                const fg = isDark ? '#d1d4dc' : '#131722';
+                const muted = '#787b86';
+                const totalQ = (targets || []).reduce((s, t) => s + Number(t.queuedCount || 0), 0);
+                const pt = window.PaperTrading;
+                const sym = String(this.symbol || window.TradeUIInstance?.currentSymbol || '').trim();
+                const qNow = pt?.getQueuedFutureOrders?.(sym) || [];
+                const nextEta = qNow.length > 0 ? this.getQueuedActionEta(qNow[0].ts, sym) : null;
+
+                const wrap = document.createElement('div');
+                wrap.id = 'tv-replay-exit-modal';
+                wrap.style.cssText = `
+                    position:fixed;left:50%;bottom:54px;transform:translateX(-50%);
+                    width:min(368px,calc(100vw - 24px));z-index:100110;pointer-events:auto;
+                    font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;
+                `;
+                try {
+                    const liveA = anchorEl || this._barEl?.querySelector('#tv-rp-realtime') || this._barEl;
+                    if (liveA && typeof liveA.getBoundingClientRect === 'function') {
+                        const r = liveA.getBoundingClientRect();
+                        if (r && r.width > 0) {
+                            const w = Math.min(368, (window.innerWidth || 1200) - 24);
+                            const left = Math.max(12, Math.min((window.innerWidth || 1200) - w - 12, Math.round(r.left + r.width / 2 - w / 2)));
+                            const bot = Math.max(52, Math.round((window.innerHeight || 800) - r.top + 8));
+                            wrap.style.left = `${left}px`;
+                            wrap.style.bottom = `${bot}px`;
+                            wrap.style.transform = 'none';
+                        }
+                    }
+                } catch (_) {}
+
+                wrap.innerHTML = `
+                    <style>
+                        #tv-replay-exit-modal .tv-re-card {
+                            width:100%;background:${bg};color:${fg};border:1px solid ${border};border-radius:10px;
+                            padding:12px 14px;box-shadow:0 12px 36px rgba(0,0,0,0.28);
+                        }
+                        #tv-replay-exit-modal .tv-re-btn {
+                            width:100%;text-align:left;padding:8px 10px;border-radius:6px;border:1px solid ${border};
+                            background:${isDark ? '#2a2e39' : '#f8fafc'};color:${fg};cursor:pointer;margin-top:7px;
+                            transition:background-color 80ms ease,border-color 80ms ease;font-family:inherit;
+                        }
+                        #tv-replay-exit-modal .tv-re-btn:hover { background:${isDark ? '#363a45' : '#f0f3fa'}; }
+                        #tv-replay-exit-modal .tv-re-title { font-size:12px;font-weight:700;display:block; }
+                        #tv-replay-exit-modal .tv-re-sub { font-size:10.5px;color:${muted};display:block;margin-top:2px;line-height:1.35; }
+                    </style>
+                    <div class="tv-re-card">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                            <div style="font-size:13px;font-weight:700;">⏳ End Replay with ${totalQ} Queued Order${totalQ > 1 ? 's' : ''}?</div>
+                            <button type="button" id="tv-re-close" style="all:unset;cursor:pointer;color:${muted};font-size:14px;padding:2px 4px;">✕</button>
+                        </div>
+                        <div style="font-size:11.5px;color:${muted};line-height:1.4;">
+                            You still have <b>${totalQ}</b> future order${totalQ > 1 ? 's' : ''} queued in Time-Travel${nextEta ? ` (<strong style="color:#f59e0b;font-variant-numeric:tabular-nums;">Next in ${escHtml(nextEta.barsText)} · ${escHtml(nextEta.dhmText)}</strong>)` : ''}.
+                        </div>
+                        <button type="button" class="tv-re-btn" id="tv-re-exec" style="border-color:rgba(41,98,255,0.5);background:${isDark ? 'rgba(41,98,255,0.14)' : 'rgba(41,98,255,0.08)'};">
+                            <span class="tv-re-title" style="color:${isDark ? '#60a5fa' : '#2962ff'};">⏩ Execute Queued Orders &amp; Go Live</span>
+                            <span class="tv-re-sub">Chronologically replay queued orders + SL/TP/limit fills right up to real-time.</span>
+                        </button>
+                        <button type="button" class="tv-re-btn" id="tv-re-drop" style="border-color:rgba(245,158,11,0.45);background:${isDark ? 'rgba(245,158,11,0.10)' : 'rgba(245,158,11,0.07)'};">
+                            <span class="tv-re-title" style="color:#f59e0b;">🗑 Discard Queued Orders &amp; Go Live</span>
+                            <span class="tv-re-sub">Drop remaining queued future orders; only catch up your active open/pending trades.</span>
+                        </button>
+                        <button type="button" class="tv-re-btn" id="tv-re-cancel" style="text-align:center;font-weight:600;font-size:12px;">Stay in Replay</button>
+                    </div>
+                `;
+                document.body.appendChild(wrap);
+                let done = false;
+                const finish = (choice) => {
+                    if (done) return;
+                    done = true;
+                    document.removeEventListener('mousedown', onOut, true);
+                    document.removeEventListener('keydown', onEsc, true);
+                    wrap.remove();
+                    resolve(choice);
+                };
+                const onOut = (ev) => { if (!wrap.contains(ev.target)) finish(null); };
+                const onEsc = (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); finish(null); } };
+                setTimeout(() => {
+                    document.addEventListener('mousedown', onOut, true);
+                    document.addEventListener('keydown', onEsc, true);
+                }, 0);
+                wrap.querySelector('#tv-re-exec').onclick = () => finish('execute');
+                wrap.querySelector('#tv-re-drop').onclick = () => finish('discard');
+                wrap.querySelector('#tv-re-cancel').onclick = () => finish(null);
+                wrap.querySelector('#tv-re-close').onclick = () => finish(null);
+            });
+        }
+
+        async requestExitReplay(anchorEl = null) {
+            if (!this.active) { this.exitReplay(); return true; }
+            const pt = window.PaperTrading;
+            const targets = (pt && typeof pt.getReplayCatchUpTargets === 'function')
+                ? pt.getReplayCatchUpTargets()
+                : [];
+            const totalQ = targets.reduce((s, t) => s + Number(t.queuedCount || 0), 0);
+            if (!(totalQ > 0)) {
+                this.exitReplay();
+                return true;
+            }
+            this.pause();
+            this._closeMenus();
+            const choice = await this._promptExitWithFutureOrders(targets, anchorEl);
+            if (!choice) return false;
+            this.exitReplay({ dropQueued: choice === 'discard' });
+            return true;
+        }
+
+        exitReplay(opts = {}) {
             this.pause();
             this.stopSelectBar();
             this._closeMenus();
@@ -1773,9 +2097,11 @@
             const queueSnap = (this._queue || []).slice();
             const rawSnap = (this._rawForwardBars || []).slice(this._rawForwardCursorIdx || 0);
             const futSnap = (this._preloadedFutureChartBars || []).slice();
+            const dropQueued = Boolean(opts && opts.dropQueued);
             const catchUpTargets = (window.PaperTrading && typeof window.PaperTrading.getReplayCatchUpTargets === 'function')
                 ? window.PaperTrading.getReplayCatchUpTargets()
                 : [];
+            const hasQueuedForCatchUp = !dropQueued && catchUpTargets.some(t => Number(t.queuedCount || 0) > 0);
             this._clearTabReplaySession();
             this._tabRestoreFinished = true;
             // NEVER write bars from another TF (or tiny <15 stubs) into wasRes cache key!
@@ -1786,7 +2112,7 @@
             this.panelOpen = false;
             this.cutoffSec = 0;
             if (window.PaperTrading && typeof window.PaperTrading.clearReplayCursor === 'function') {
-                window.PaperTrading.clearReplayCursor();
+                window.PaperTrading.clearReplayCursor(null, null, { preserveQueue: hasQueuedForCatchUp });
             }
             this._queue = [];
             this._rawForwardBars = [];
@@ -1873,6 +2199,11 @@
         }
 
         async _fetchForwardRangeDirect(symStr, tf, fromSec, toSec) {
+            const pt = window.PaperTrading;
+            if (pt && typeof pt.fetchSmallestHistoricalBars === 'function') {
+                const res = await pt.fetchSmallestHistoricalBars(symStr, fromSec, toSec, { fallbackRes: tf || this.chartRes || '60', bypassReplay: true });
+                if (res && Array.isArray(res.bars) && res.bars.length > 0) return res.bars;
+            }
             const clean = cleanSymName(symStr);
             const symUp = String(symStr || '').toUpperCase();
             const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
@@ -1967,6 +2298,11 @@
                                 totalFills += Number(r.fills || 0);
                                 totalCloses += Number(r.closes || 0);
                             }
+                        }
+                        if (typeof pt.flushQueuedActionsToLive === 'function') {
+                            const lastKnownPx = Number((bars[bars.length - 1] && bars[bars.length - 1].close) || 0);
+                            const fq = pt.flushQueuedActionsToLive(tgt.accountId, tgt.scope, sym, nowSec * 1000, lastKnownPx);
+                            totalFills += Number(fq?.executed || 0);
                         }
                     }
                     pt.flushScopeAfterCatchUp?.(tgt.accountId, tgt.scope);
@@ -2299,16 +2635,18 @@
                 : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:'));
 
             let candidateTfs;
+            const plan = window.PaperTrading?.getSmallestTimeframePlan?.(this.symbol);
             if (isAtChartTf) {
                 candidateTfs = [String(this.chartRes)];
             } else if (isIndian) {
-                // Request finest real exchange candles ('1' / '5S') so session closes & extensions come strictly from API data
-                const finePref = effSec < 60 ? ['1', '5S', '15S', String(this.chartRes)] : [effTf, '1', String(this.chartRes)];
+                // Fyers: smallest real TF is always 5S (when available) falling back to 1m ('1')
+                const finePref = effSec < 60 ? ['5S', '15S', '1', String(this.chartRes)] : [effTf, '5S', '1', String(this.chartRes)];
                 candidateTfs = Array.from(new Set(finePref.filter(tf => tf !== '1S' && !String(tf).toUpperCase().endsWith('T'))));
             } else {
+                // MT5: smallest real TF is Ticks ('1T') when available, else 1m ('1')
                 const finePref = effSec < 60
-                    ? [effTf, '1S', '5S', '15S', '1', String(this.chartRes)]
-                    : [effTf, '1', String(this.chartRes)];
+                    ? [effTf, ...(plan ? plan.candidates : ['1T', '1']), '1S', '5S', '15S', String(this.chartRes)]
+                    : [effTf, ...(plan ? plan.candidates : ['1T', '1']), String(this.chartRes)];
                 candidateTfs = Array.from(new Set(finePref));
             }
 
@@ -2444,7 +2782,7 @@
                     if (!this.playing || !this.active) return;
                     if (this.subscribers.size === 0) await this._waitForSubscriber(1500);
                     await this.advanceSteps(plan.batch || 1);
-                    if (this._queue.length < Math.max(300, (plan.batch || 1) * 16)) this._prefetchQueue();
+                    if (this._queue.length < Math.max(600, (plan.batch || 1) * 20)) this._prefetchQueue();
                     scheduleNext();
                 }, plan.intervalMs);
             };
@@ -2584,7 +2922,251 @@
                     return;
                 }
             }
+            if (window.PaperTrading?.isTimeTravelling?.(this.symbol)) {
+                window.TradeUIInstance?.renderOnChartWidget?.();
+                if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                    window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                }
+                if (this.openMenu === 'time_travel') {
+                    const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
+                    if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                }
+            }
             this._renderBar();
+        }
+
+        getQueuedActionEta(targetTsMs, symbol = null) {
+            const targetMs = Number(targetTsMs || 0);
+            const pt = window.PaperTrading;
+            const sym = String(symbol || this.symbol || window.TradeUIInstance?.currentSymbol || window._tvCurrentSymbol || '').trim();
+            const clean = cleanSymName(sym);
+            let curSec = 0;
+            if (this.active && (!clean || clean === cleanSymName(this.symbol)) && Number(this.cutoffSec || 0) > 0) {
+                curSec = Number(this.cutoffSec);
+            } else if (pt && typeof pt.getSavedReplayCursor === 'function' && clean) {
+                curSec = Number(pt.getSavedReplayCursor(sym, null)?.cutoffSec || 0);
+            }
+            if (!(curSec > 0)) curSec = Math.floor(Date.now() / 1000);
+            const curMs = curSec * 1000;
+
+            const diffMs = Math.max(0, targetMs - curMs);
+            const totalMins = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60000));
+            const dd = Math.floor(totalMins / 1440);
+            const hh = Math.floor((totalMins % 1440) / 60);
+            const mm = totalMins % 60;
+            const pad2 = (n) => String(n).padStart(2, '0');
+            const dhmText = `${pad2(dd)}d ${pad2(hh)}h ${pad2(mm)}m`;
+
+            let tf = String(this.chartRes || '');
+            if (!tf) {
+                try { tf = String(window.tvWidget?.activeChart?.()?.resolution?.() || '60'); } catch (_) { tf = '60'; }
+            }
+            const tfSec = Math.max(1, resolutionToSec(tf));
+            const tfMs = tfSec * 1000;
+            const off = this._getAnchorOffsetMs(clean, tf);
+            const curBucket = bucketStartMs(curMs, tf, off);
+            const targetBucket = bucketStartMs(targetMs, tf, off);
+
+            let barsLeft = 0;
+            let barsExact = false;
+            if (diffMs <= 0) {
+                barsLeft = 0;
+                barsExact = true;
+            } else {
+                const sameSym = this.active && (!clean || clean === cleanSymName(this.symbol));
+                const capBars = (sameSym && this._capturedBarsByRes && this._capturedBarsByRes.get(tf)) || [];
+                const preBars = sameSym ? (this._preloadedFutureChartBars || []) : [];
+                const qBars = sameSym ? (this._queue || []) : [];
+                const seenBuckets = new Set();
+                let maxKnownBarMs = 0;
+
+                const scanArr = (arr) => {
+                    for (let i = 0; i < arr.length; i++) {
+                        const b = arr[i];
+                        if (!b) continue;
+                        const tRaw = Number(b.time || 0);
+                        const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                        if (!(tMs > 0)) continue;
+                        if (tMs > maxKnownBarMs) maxKnownBarMs = tMs;
+                        const bkt = bucketStartMs(tMs, tf, off);
+                        if (bkt > curBucket && bkt <= targetBucket) {
+                            seenBuckets.add(bkt);
+                        }
+                    }
+                };
+                if (capBars.length) scanArr(capBars);
+                if (preBars.length) scanArr(preBars);
+                if (qBars.length) scanArr(qBars);
+
+                if (maxKnownBarMs > curMs) {
+                    const knownEndMs = maxKnownBarMs + tfMs;
+                    if (knownEndMs >= targetMs) {
+                        barsLeft = seenBuckets.size;
+                        barsExact = true;
+                    } else {
+                        barsLeft = seenBuckets.size + Math.max(0, Math.ceil((targetMs - knownEndMs) / tfMs));
+                        barsExact = false;
+                    }
+                } else {
+                    const bktSpan = Math.max(0, Math.round((targetBucket - curBucket) / tfMs));
+                    barsLeft = bktSpan;
+                    barsExact = bktSpan === 0 && diffMs < tfMs;
+                }
+            }
+
+            const barWord = barsLeft === 1 ? 'bar' : 'bars';
+            const prefix = barsExact ? '' : '~';
+            const barsText = `${prefix}${barsLeft} ${barWord}`;
+            const barsShort = `${prefix}${barsLeft}b`;
+            return {
+                barsLeft,
+                barsExact,
+                barsText,
+                barsShort,
+                diffMs,
+                dd,
+                hh,
+                mm,
+                dhmText,
+                combinedText: `${barsText} · ${dhmText}`
+            };
+        }
+
+        async fastForwardToQueuedOrder(actionId = null, symbol = null) {
+            if (this._fastForwarding) return { success: false, busy: true };
+            const pt = window.PaperTrading;
+            if (!pt || typeof pt.getQueuedFutureOrders !== 'function') {
+                return { success: false, error: 'Paper Trading not ready' };
+            }
+            const symArg = String(symbol || this.symbol || window.TradeUIInstance?.currentSymbol || window._tvCurrentSymbol || '').trim();
+            const queue = pt.getQueuedFutureOrders(symArg);
+            if (!queue.length) return { success: false, error: 'No queued future orders' };
+            const target = actionId
+                ? (queue.find(a => String(a.id) === String(actionId)) || queue[0])
+                : queue[0];
+            if (!target) return { success: false, error: 'Queued order not found' };
+
+            const targetSym = String(target.symbol || symArg || '').trim();
+            const targetMs = Number(target.ts || 0);
+            const targetSec = Math.floor(targetMs / 1000);
+            if (!(targetSec > 0)) return { success: false, error: 'Invalid queued order timestamp' };
+
+            this._fastForwarding = true;
+            this.pause();
+            this._closeMenus();
+            try {
+                const ui = window.TradeUIInstance;
+                // Ensure chart is on target symbol if invoked for another ticker from Paper dock
+                if (targetSym && cleanSymName(ui?.currentSymbol || this.symbol) !== cleanSymName(targetSym)) {
+                    if (ui && typeof ui.switchChartSymbol === 'function') {
+                        await Promise.resolve(ui.switchChartSymbol(targetSym));
+                        await new Promise(r => setTimeout(r, 120));
+                    }
+                }
+                if (!this.active || cleanSymName(this.symbol) !== cleanSymName(targetSym || this.symbol)) {
+                    await this.jumpToTimestamp(targetSec, true, undefined, { skipRewindGuard: true });
+                    await this._waitForSubscriber(1500);
+                    const px = Number(pt.getLivePrice?.(this.symbol)?.bid || pt.getLivePrice?.(this.symbol)?.last || 0);
+                    pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, targetSec * 1000), px);
+                    this._renderBar();
+                    ui?.renderOnChartWidget?.();
+                    window.FyersAPI?.showToast?.(`Fast-forwarded to ${target.label} (${target.timeIst})`, 'success');
+                    return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: 0 };
+                }
+
+                if (this.cutoffSec * 1000 > targetMs) {
+                    // Already past target timestamp; just process due actions if any remain
+                    const px = Number(pt.getLivePrice?.(this.symbol)?.bid || pt.getLivePrice?.(this.symbol)?.last || 0);
+                    pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, this.cutoffSec * 1000), px);
+                    this._renderBar();
+                    ui?.renderOnChartWidget?.();
+                    return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: 0 };
+                }
+
+                const stepBars = [];
+                const maxStepCap = 6000;
+                for (let hop = 0; hop < 60 && stepBars.length < maxStepCap; hop++) {
+                    this._drainRawSourceToQueue(2500);
+                    while (this._queue.length > 0 && Number(this._queue[0].time) <= targetMs) {
+                        stepBars.push(this._queue.shift());
+                    }
+                    if (this._queue.length > 0 && Number(this._queue[0].time) > targetMs) break;
+                    if (this._lastFetchHadError) break;
+                    if (this._queueFetchedToSec >= Math.max(targetSec + 5, this.cutoffSec + 5) && (!this._rawForwardBars || this._rawForwardBars.length === 0)) {
+                        break;
+                    }
+                    const prevFetchedTo = this._queueFetchedToSec;
+                    await this._prefetchQueue();
+                    this._drainRawSourceToQueue(2500);
+                    if (this._queue.length === 0 && this._queueFetchedToSec === prevFetchedTo) break;
+                }
+
+                // Fallback: if prefetch didn't yield bars before targetSec (e.g. instant in-memory snapshot covers target), pull from _preloadedFutureChartBars
+                if (stepBars.length === 0 && Array.isArray(this._preloadedFutureChartBars) && this._preloadedFutureChartBars.length > 0) {
+                    for (const fb of this._preloadedFutureChartBars) {
+                        if (!fb) continue;
+                        const tMs = Number(fb.time) > 1e12 ? Number(fb.time) : Number(fb.time) * 1000;
+                        if (tMs > this.cutoffSec * 1000 && tMs <= targetMs) {
+                            stepBars.push({ ...fb, time: tMs });
+                        }
+                    }
+                }
+
+                const spreadFn = ui && typeof ui._computeSyntheticSpread === 'function'
+                    ? (px) => ui._computeSyntheticSpread(px, this.symbol)
+                    : () => 0;
+                const isInd = Boolean(ui && typeof ui._isIndianSymbol === 'function' && ui._isIndianSymbol(this.symbol));
+
+                if (stepBars.length > 0 && stepBars.length <= 160) {
+                    for (let i = 0; i < stepBars.length; i++) {
+                        this._applyReplayBar(stepBars[i], i === stepBars.length - 1);
+                    }
+                } else if (stepBars.length > 160) {
+                    for (let i = 0; i < stepBars.length; i++) {
+                        const sb = stepBars[i];
+                        const barMs = Number(sb.time);
+                        this.cutoffSec = Math.floor(barMs / 1000);
+                        const openPx = Number(sb.open ?? sb.close ?? 0);
+                        const closePx = Number(sb.close ?? openPx);
+                        const sp = spreadFn(closePx);
+                        if (openPx > 0 && pt.onPriceTick) {
+                            pt.onPriceTick(this.symbol, openPx, Number((openPx + sp).toFixed(isInd ? 2 : 5)), barMs);
+                        }
+                        pt.processQueuedActionsUpTo?.(this.symbol, barMs, openPx);
+                        const isUp = closePx >= Number(sb.open ?? closePx);
+                        const pts = this.intrabarTicks
+                            ? (isUp ? [sb.open, sb.low, sb.high, sb.close] : [sb.open, sb.high, sb.low, sb.close])
+                            : [sb.close];
+                        for (const px of pts) {
+                            const nPx = Number(px);
+                            if (Number.isFinite(nPx) && pt.onPriceTick) {
+                                pt.onPriceTick(this.symbol, nPx, Number((nPx + sp).toFixed(isInd ? 2 : 5)), barMs);
+                            }
+                        }
+                    }
+                    await this.jumpToTimestamp(Math.max(this.cutoffSec, targetSec), false, undefined, { skipRewindGuard: true });
+                }
+
+                const finalCutoffSec = Math.max(this.cutoffSec, targetSec);
+                this.cutoffSec = finalCutoffSec;
+                const finalBar = stepBars.length > 0 ? stepBars[stepBars.length - 1] : null;
+                const finalPx = Number(finalBar?.close ?? pt.getLivePrice?.(this.symbol)?.bid ?? pt.getLivePrice?.(this.symbol)?.last ?? 0);
+                if (finalPx > 0 && ui && typeof ui.onLivePriceUpdate === 'function' && cleanSymName(ui.currentSymbol) === cleanSymName(this.symbol)) {
+                    const sp = spreadFn(finalPx);
+                    ui.onLivePriceUpdate(finalPx, this.symbol, finalPx, Number((finalPx + sp).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                }
+                pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, finalCutoffSec * 1000), finalPx);
+                pt.saveReplayCursor?.(this.cutoffSec, this.symbol, this.chartRes);
+                this._persistTabReplaySession();
+                this._syncTradeReplayVisuals();
+                this._renderBar();
+                ui?.renderOnChartWidget?.();
+                window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+                window.FyersAPI?.showToast?.(`Fast-forwarded to ${target.label} (${target.timeIst})`, 'success');
+                return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: stepBars.length };
+            } finally {
+                this._fastForwarding = false;
+            }
         }
 
         _applyReplayBar(srcBar, isBatchTail = true) {
@@ -2599,6 +3181,15 @@
             const spread = (ui && typeof ui._computeSyntheticSpread === 'function')
                 ? ui._computeSyntheticSpread(Number(srcBar.close), this.symbol)
                 : 0.0;
+
+            if (window.PaperTrading && typeof window.PaperTrading.processQueuedActionsUpTo === 'function') {
+                const openPx = Number(srcBar.open ?? srcBar.close ?? 0);
+                if (openPx > 0 && ui && typeof ui.onLivePriceUpdate === 'function' && cleanSymName(ui.currentSymbol) === cleanSymName(this.symbol)) {
+                    const isInd = typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
+                    ui.onLivePriceUpdate(openPx, this.symbol, openPx, Number((openPx + spread).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                }
+                window.PaperTrading.processQueuedActionsUpTo(this.symbol, barMs, openPx);
+            }
 
             for (const px of pts) {
                 const numPx = Number(px);
@@ -2735,6 +3326,10 @@
             const eligible = [];
             for (const acc of all) {
                 if (!acc || !acc.id) continue;
+                if (typeof pt.isAccountEligibleForChart === 'function') {
+                    if (pt.isAccountEligibleForChart(acc.id, { symbol: sym, replayActive: true }).ok) eligible.push(acc);
+                    continue;
+                }
                 const rep = typeof pt.canTradeReplay === 'function' ? pt.canTradeReplay(acc.id) : { ok: true };
                 const symRes = (!sym || typeof pt.canTradeSymbol !== 'function') ? { ok: true } : pt.canTradeSymbol(sym, acc.id);
                 if (rep && rep.ok && symRes && symRes.ok) eligible.push(acc);
@@ -2764,11 +3359,15 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'paper_acc' ? 276 : (kind === 'speed' ? 236 : (kind === 'start_point' ? 216 : 168));
+            const estW = kind === 'time_travel' ? 364 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 264 : (kind === 'start_point' ? 216 : 168)));
+            const isFixedCard = kind === 'speed';
+            const scrollThumb = isDark ? 'rgba(178,181,190,0.32)' : 'rgba(120,123,134,0.32)';
             menu.style.cssText = `
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
-                min-width:${estW}px;max-width:min(340px,calc(100vw - 16px));max-height:min(380px,65vh);overflow-y:auto;
+                ${isFixedCard ? `width:${estW}px;min-width:${estW}px;max-width:calc(100vw - 16px);overflow:hidden;display:flex;flex-direction:column;` : `min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));overflow-y:auto;overflow-x:hidden;`}
+                max-height:min(410px,68vh);box-sizing:border-box;
+                scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                 background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
                 font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;font-size:13px;
@@ -2796,21 +3395,79 @@
                 `;
             } else if (kind === 'speed') {
                 const plan = this._getEffectivePlaybackPlan();
+                const spNow = this._getCurrentSpeedMeta();
+                const sliderPos = speedValToSliderPos(spNow.val);
+                const pct = Math.max(0, Math.min(100, (Number(sliderPos) / 1000) * 100)).toFixed(2);
+                const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
+                const thumbBorder = '#2962ff';
+                const thumbFill = isDark ? '#1e222d' : '#ffffff';
                 menu.innerHTML = `
                     <style>
-                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:7px 10px; justify-content:space-between; gap:14px; }
+                        #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; flex-shrink:0; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover:not(.tv-rm-act) { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
                         #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
-                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:12px; white-space:nowrap; }
-                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
+                        #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.86); }
+                        #tv-replay-popup-menu .tv-rp-slider-wrap { padding:6px 10px 8px;margin-bottom:6px;border-bottom:1px solid ${border};flex-shrink:0; }
+                        #tv-replay-popup-menu #tv-rp-speed-slider {
+                            -webkit-appearance:none;appearance:none;display:block;width:100%;height:18px;margin:0;padding:0;
+                            background:transparent;cursor:pointer;outline:none;touch-action:pan-y;box-sizing:border-box;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-webkit-slider-runnable-track {
+                            height:4px;border-radius:999px;
+                            background:linear-gradient(90deg, #2962ff var(--rp-pct, 0%), ${trackBg} var(--rp-pct, 0%));
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-webkit-slider-thumb {
+                            -webkit-appearance:none;appearance:none;width:14px;height:14px;border-radius:50%;
+                            background:${thumbFill};border:2px solid ${thumbBorder};margin-top:-5px;
+                            box-shadow:0 1px 4px rgba(0,0,0,0.28);transition:transform 80ms ease,box-shadow 80ms ease;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider:hover::-webkit-slider-thumb {
+                            transform:scale(1.1);box-shadow:0 0 0 4px rgba(41,98,255,0.18);
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider:active::-webkit-slider-thumb,
+                        #tv-replay-popup-menu #tv-rp-speed-slider:focus-visible::-webkit-slider-thumb {
+                            transform:scale(1.15);box-shadow:0 0 0 5px rgba(41,98,255,0.24);
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-track {
+                            height:4px;border-radius:999px;background:${trackBg};
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-progress {
+                            height:4px;border-radius:999px;background:#2962ff;
+                        }
+                        #tv-replay-popup-menu #tv-rp-speed-slider::-moz-range-thumb {
+                            width:14px;height:14px;border-radius:50%;background:${thumbFill};
+                            border:2px solid ${thumbBorder};box-shadow:0 1px 4px rgba(0,0,0,0.28);
+                        }
+                        #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;user-select:none; }
+                        #tv-replay-popup-menu .tv-rp-spd-list {
+                            flex:1 1 auto;min-height:0;max-height:212px;overflow-y:auto;overflow-x:hidden;
+                            overscroll-behavior:contain;padding-right:2px;
+                            scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
+                        }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar,
+                        #tv-replay-popup-menu::-webkit-scrollbar { width:4px;height:4px; }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar-track,
+                        #tv-replay-popup-menu::-webkit-scrollbar-track { background:transparent; }
+                        #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar-thumb,
+                        #tv-replay-popup-menu::-webkit-scrollbar-thumb { background:${scrollThumb};border-radius:4px; }
                     </style>
-                    <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">REPLAY SPEED</div>
+                    <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;min-width:0;">
+                        <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};white-space:nowrap;flex-shrink:0;">REPLAY SPEED</span>
+                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${escHtml(spNow.desc)}</span>
+                    </div>
+                    <div class="tv-rp-slider-wrap">
+                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
+                        <div class="tv-rp-ticks"><span>0.1x</span><span>1x</span><span>25x</span><span>500x</span><span>5000x</span></div>
+                    </div>
                     <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
                         <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
                         <span class="tv-rm-sub">${this.autoTfPace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
                     </button>
-                    ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${idx === this.speedIdx ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                    <div class="tv-rp-spd-list">
+                        ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                    </div>
                 `;
             } else if (kind === 'chart_tf') {
                 const tfOpts = this.getChartTfOptions();
@@ -2851,14 +3508,59 @@
                     ${eligible.map((acc) => {
                         const isCur = isPaper && curId === acc.id;
                         const permTxt = acc.replayPermission === 'replay_dedicated' ? 'Replay' : 'Isolated';
-                        const scopeTxt = acc.tickerMode === 'whitelist' ? ' · Filtered' : '';
-                        const sub = `${acc.currency || 'USD'} · ${permTxt}${scopeTxt}`;
+                        const scopeTxt = acc.tickerMode === 'whitelist' ? ' · Ticker' : '';
+                        const bindTxt = acc.brokerBindMode === 'strict_broker_server' ? ` · 🔒 ${acc.boundServer || acc.boundBrokerKey || ''}` : '';
+                        const sub = `${acc.currency || 'USD'} · ${permTxt}${scopeTxt}${bindTxt}`;
                         return `<button type="button" class="tv-rm-item${isCur ? ' tv-rm-act' : ''}" data-pacc="${escHtml(acc.id)}" style="${rowCss}"><span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;">${escHtml(acc.name)}</span><span class="tv-rm-sub">${escHtml(sub)}</span></button>`;
                     }).join('')}
                     ${hiddenCount > 0 ? `<div style="padding:4px 10px 2px;font-size:10.5px;color:${muted};">${hiddenCount} account${hiddenCount > 1 ? 's' : ''} hidden by Replay / symbol criteria</div>` : ''}
                     <div style="height:1px;background:${border};margin:6px 4px;"></div>
                     <button type="button" class="tv-rm-item" data-pact="new_paper" style="${rowCss}color:#2962ff;font-weight:600;"><span>+ New Paper Account</span><span class="tv-rm-sub">Replay</span></button>
                     ${isPaper ? `<button type="button" class="tv-rm-item" data-pact="exit_paper" style="${rowCss}color:#f23645;font-weight:600;"><span>Exit Paper Mode</span><span class="tv-rm-sub">Live</span></button>` : ''}
+                `;
+            } else if (kind === 'time_travel') {
+                const pt = window.PaperTrading;
+                const sym = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || window._tvCurrentSymbol || '').trim();
+                const symShort = cleanSymName(sym) || 'Ticker';
+                const queue = (pt && typeof pt.getQueuedFutureOrders === 'function') ? pt.getQueuedFutureOrders(sym) : [];
+                const nextEta = queue.length > 0 ? this.getQueuedActionEta(queue[0].ts, sym) : null;
+                menu.innerHTML = `
+                    <style>
+                        #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; }
+                        #tv-replay-popup-menu .tv-rm-item:hover { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-tt-row { display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.06)'};border:1px solid rgba(245,158,11,0.28);margin-bottom:5px; }
+                        #tv-replay-popup-menu .tv-tt-ff { all:unset;height:22px;padding:0 7px;display:inline-flex;align-items:center;gap:3px;border-radius:4px;cursor:pointer;font-size:10.5px;font-weight:700;color:#2962ff;background:rgba(41,98,255,0.12);border:1px solid rgba(41,98,255,0.32);flex-shrink:0;transition:background-color 80ms ease; }
+                        #tv-replay-popup-menu .tv-tt-ff:hover { background:rgba(41,98,255,0.22); }
+                        #tv-replay-popup-menu .tv-tt-del { all:unset;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:12px;flex-shrink:0; }
+                        #tv-replay-popup-menu .tv-tt-del:hover { background:rgba(242,54,69,0.16);color:#f23645; }
+                    </style>
+                    <div style="padding:4px 8px 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <span style="font-size:11px;font-weight:700;letter-spacing:0.35px;color:#f59e0b;">⏳ TIME-TRAVELLING · ${escHtml(symShort)}</span>
+                        <span style="font-size:10.5px;font-weight:700;color:${muted};font-variant-numeric:tabular-nums;">${queue.length} queued</span>
+                    </div>
+                    ${nextEta ? `<div style="margin:0 6px 6px;padding:5px 8px;border-radius:6px;background:${isDark ? 'rgba(41,98,255,0.10)' : 'rgba(41,98,255,0.07)'};border:1px solid rgba(41,98,255,0.28);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span style="font-size:10.5px;font-weight:700;color:${isDark ? '#93c5fd' : '#1d4ed8'};font-variant-numeric:tabular-nums;">Next in ${escHtml(nextEta.barsText)} · ${escHtml(nextEta.dhmText)}</span>
+                        <button type="button" class="tv-tt-ff" data-tt-ff="${escHtml(queue[0].id)}" title="Fast-forward replay instantly to next queued order">⏩ Next</button>
+                    </div>` : `<div style="padding:0 8px 6px;font-size:11px;color:${muted};line-height:1.35;">Past orders below auto-execute at their timestamps and add/net onto new trades you place.</div>`}
+                    ${queue.length === 0 ? `<div style="padding:10px 8px;font-size:12px;color:${muted};">No queued future orders for ${escHtml(symShort)}.</div>` : ''}
+                    ${queue.map((a) => {
+                        const rowEta = this.getQueuedActionEta(a.ts, sym);
+                        return `
+                        <div class="tv-tt-row">
+                            <div style="min-width:0;flex:1;">
+                                <div style="font-size:11.5px;font-weight:700;color:${fg};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.label)}</div>
+                                <div style="font-size:10px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.timeIst || '')} · <strong style="color:#f59e0b;font-variant-numeric:tabular-nums;">${escHtml(rowEta.barsText)} · ${escHtml(rowEta.dhmText)} left</strong></div>
+                            </div>
+                            <button type="button" class="tv-tt-ff" data-tt-ff="${escHtml(a.id)}" title="Instant fast-forward to ${escHtml(a.timeIst || '')}">⏩ Go</button>
+                            <button type="button" class="tv-tt-del" data-tt-skip="${escHtml(a.id)}" title="Skip this queued order">✕</button>
+                        </div>
+                        `;
+                    }).join('')}
+                    <div style="height:1px;background:${border};margin:6px 4px;"></div>
+                    ${queue.length > 0 ? `<button type="button" class="tv-rm-item" data-tt-act="ff_next" style="${rowCss}font-size:12px;color:#2962ff;font-weight:700;"><span>⏩ Fast-Forward to Next Queued</span><span style="font-size:10.5px;color:${muted};font-variant-numeric:tabular-nums;">${escHtml(nextEta ? `${nextEta.barsShort} · ${nextEta.dhmText}` : '')}</span></button>` : ''}
+                    ${queue.length > 0 ? `<button type="button" class="tv-rm-item" data-tt-act="clear_q" style="${rowCss}font-size:12px;color:#f59e0b;font-weight:700;"><span>Clear Queued Orders Only</span><span style="font-size:10.5px;color:${muted};">${escHtml(symShort)}</span></button>` : ''}
+                    <button type="button" class="tv-rm-item" data-tt-act="clean_sym" style="${rowCss}font-size:12px;color:#ea580c;font-weight:600;"><span>🗑 Clean ${escHtml(symShort)} Fresh</span><span style="font-size:10.5px;color:${muted};">This ticker</span></button>
+                    <button type="button" class="tv-rm-item" data-tt-act="clean_all" style="${rowCss}font-size:12px;color:#f23645;font-weight:600;"><span>🧹 Clean All Tickers Fresh</span><span style="font-size:10.5px;color:${muted};">Full scope</span></button>
                 `;
             } else if (kind === 'interval') {
                 const ivOpts = this.getUpdateIntervalOptions();
@@ -2893,6 +3595,32 @@
                     this.applyLiveTickPreset(!this.autoTfPace);
                 };
             }
+            const spdSlider = menu.querySelector('#tv-rp-speed-slider');
+            if (spdSlider) {
+                const syncSliderUi = (meta) => {
+                    const curEl = menu.querySelector('#tv-rp-spd-cur');
+                    if (curEl) curEl.textContent = `${meta.label} · ${meta.desc}`;
+                    const pctNow = Math.max(0, Math.min(100, (Number(spdSlider.value) / 1000) * 100)).toFixed(2);
+                    spdSlider.style.setProperty('--rp-pct', `${pctNow}%`);
+                    menu.querySelectorAll('.tv-rm-item[data-spd]').forEach((b) => {
+                        const bi = Number(b.getAttribute('data-spd'));
+                        const match = this.customSpeed == null && bi === this._speedIdx;
+                        b.classList.toggle('tv-rm-act', match);
+                    });
+                };
+                spdSlider.oninput = (e) => {
+                    e.stopPropagation();
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const meta = this.setSpeed(nextVal, false);
+                    syncSliderUi(meta);
+                };
+                spdSlider.onchange = (e) => {
+                    e.stopPropagation();
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const meta = this.setSpeed(nextVal, true);
+                    syncSliderUi(meta);
+                };
+            }
 
             menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
                 btn.onclick = async () => {
@@ -2908,9 +3636,8 @@
                     else if (act === 'first') await this.jumpToFirstAvailable();
                     else if (act === 'random') await this.jumpToRandomBar();
                     else if (spd != null) {
-                        this.speedIdx = Number(spd);
-                        if (this.playing) { this.pause(); this.play(); }
-                        else this._renderBar();
+                        this.setSpeed(SPEED_STEPS[Number(spd)] ? SPEED_STEPS[Number(spd)].val : 1, true);
+                        if (!this.playing) this._renderBar();
                     } else if (ctf != null) {
                         await this.setChartTimeframe(ctf);
                     } else if (pacc) {
@@ -2928,6 +3655,7 @@
                         const isIndian = window.TradingEngine?.getMarketType?.(sym) === 'indian';
                         if (window.PaperAccountsUI && typeof window.PaperAccountsUI.openAccountModal === 'function') {
                             window.PaperAccountsUI.openAccountModal(null, {
+                                isReplay: true,
                                 defaultCurrency: isIndian ? 'INR' : 'USD',
                                 defaultReplayPermission: 'replay_dedicated',
                                 onSaved: (savedAcc) => {
@@ -2954,10 +3682,67 @@
                 };
             });
 
+            menu.querySelectorAll('.tv-tt-ff').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const actId = btn.getAttribute('data-tt-ff');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    this._closeMenus();
+                    await this.fastForwardToQueuedOrder(actId || null, symNow);
+                };
+            });
+
+            menu.querySelectorAll('.tv-tt-del').forEach((btn) => {
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    const actId = btn.getAttribute('data-tt-skip');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    if (actId && window.PaperTrading?.removeQueuedFutureOrder) {
+                        window.PaperTrading.removeQueuedFutureOrder(actId, symNow);
+                        this._closeMenus();
+                        if (window.PaperTrading.getQueuedFutureOrders?.(symNow)?.length > 0) {
+                            const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
+                            if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                        }
+                    }
+                };
+            });
+
+            menu.querySelectorAll('[data-tt-act]').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const act = btn.getAttribute('data-tt-act');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    const pt = window.PaperTrading;
+                    this._closeMenus();
+                    if (!pt) return;
+                    if (act === 'ff_next') {
+                        await this.fastForwardToQueuedOrder(null, symNow);
+                    } else if (act === 'clear_q') {
+                        pt.clearQueuedFutureOrders?.(symNow);
+                    } else if (act === 'clean_sym') {
+                        await pt.cleanWipeSymbol?.(symNow);
+                    } else if (act === 'clean_all') {
+                        const acc = pt.getAccountById?.();
+                        if (acc) await pt.cleanWipeAccount?.(acc.id, pt.getActiveScope?.(acc.id) || 'replay');
+                    }
+                };
+            });
+
             this._outsideMenuClick = (ev) => {
                 if (menu && !menu.contains(ev.target) && !liveAnchor.contains(ev.target)) this._closeMenus();
             };
             setTimeout(() => document.addEventListener('mousedown', this._outsideMenuClick, true), 0);
+        }
+
+        openTimeTravelPopover(anchorEl = null) {
+            if (!this.panelOpen) {
+                this.panelOpen = true;
+                this._renderBar();
+            }
+            const barBtn = this._barEl?.querySelector('#tv-rp-tt-btn');
+            const target = (barBtn && barBtn.offsetParent !== null) ? barBtn : (anchorEl || this._barEl || document.body);
+            this._openPopoverMenu('time_travel', target);
         }
 
         openDateJumpModal() {
@@ -3147,7 +3932,7 @@
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const muted = '#787b86';
-            const sp = SPEED_STEPS[this.speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 9];
+            const sp = this._getCurrentSpeedMeta();
             const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
             const sym = this.symbol || window.TradingEngine?.getActiveSymbol?.() || '';
@@ -3179,6 +3964,28 @@
                         paperBtn.setAttribute('data-tooltip', 'Switch into Paper Trading & select Replay account');
                     }
                 }
+            }
+
+            const ttBtn = this._barEl.querySelector('#tv-rp-tt-btn');
+            const ttQueue = (pt && typeof pt.getQueuedFutureOrders === 'function') ? pt.getQueuedFutureOrders(sym) : [];
+            const isTimeTravellingNow = Boolean(this.active && isPaper && ttQueue.length > 0);
+            if (ttBtn) {
+                ttBtn.style.display = isTimeTravellingNow ? 'inline-flex' : 'none';
+                if (isTimeTravellingNow) {
+                    const nextEta = this.getQueuedActionEta(ttQueue[0].ts, sym);
+                    ttBtn.classList.toggle('tv-rp-open', this.openMenu === 'time_travel');
+                    ttBtn.textContent = isMobile
+                        ? `⏳${ttQueue.length}·${nextEta.barsShort}`
+                        : `⏳ ${ttQueue.length} Queued · ${nextEta.barsShort} (${nextEta.dhmText})`;
+                    ttBtn.style.color = isDark ? '#fbbf24' : '#b45309';
+                    ttBtn.style.background = isDark ? 'rgba(245,158,11,0.14)' : 'rgba(245,158,11,0.12)';
+                    ttBtn.style.borderRadius = '5px';
+                    ttBtn.style.fontVariantNumeric = 'tabular-nums';
+                    ttBtn.setAttribute('data-tooltip', `Time-Travelling: ${ttQueue.length} queued · Next in ${nextEta.barsText} (${nextEta.dhmText}) — click to view/fast-forward`);
+                }
+            }
+            if (this._barEl) {
+                this._barEl.style.borderColor = isTimeTravellingNow ? '#f59e0b' : (isDark ? '#2a2e39' : '#e0e3eb');
             }
 
             const cutBtn = this._barEl.querySelector('#tv-rp-cut');
@@ -3272,8 +4079,8 @@
                 ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:${hiddenByFullscreen ? 'none' : 'flex'};align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
                 : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:${hiddenByFullscreen ? 'none' : 'inline-flex'};align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp3`;
-            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-charttf')) {
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp5`;
+            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-tt-btn')) {
                 this._syncBarState();
                 return;
             }
@@ -3301,6 +4108,7 @@
                 </style>
                 <div class="tv-rp-scroll">
                     <button type="button" id="tv-rp-paper-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Paper Trading Replay account" style="display:none;font-size:11.5px;font-weight:700;padding:0 8px;"></button>
+                    <button type="button" id="tv-rp-tt-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Time-Travelling: Queued Future Orders" style="display:none;font-size:11px;font-weight:700;padding:0 8px;margin-right:2px;"></button>
                     <div style="display:inline-flex;align-items:center;height:100%;">
                         <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
@@ -3317,7 +4125,7 @@
                     <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward" style="min-width:34px;padding:0 4px;">
                         ${SVG.forward}
                     </button>
-                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:34px;font-variant-numeric:tabular-nums;"></button>
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:58px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums;"></button>
                     <button type="button" id="tv-rp-charttf" class="tv-rp-b apply-common-tooltip" data-tooltip="Chart timeframe" style="min-width:40px;font-size:12.5px;font-weight:600;"></button>
                     <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Step interval" style="min-width:34px;"></button>
                     <div class="tv-rp-div"></div>
@@ -3333,6 +4141,8 @@
 
             const paperBtnEl = this._barEl.querySelector('#tv-rp-paper-btn');
             if (paperBtnEl) paperBtnEl.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('paper_acc', paperBtnEl); };
+            const ttBtnEl = this._barEl.querySelector('#tv-rp-tt-btn');
+            if (ttBtnEl) ttBtnEl.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('time_travel', ttBtnEl); };
             this._barEl.querySelector('#tv-rp-cut').onclick = () => {
                 if (this.selectingBar) this.stopSelectBar();
                 else this.startSelectBar();
@@ -3347,10 +4157,12 @@
             if (ctfBtn) ctfBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('chart_tf', ctfBtn); };
             const ivBtn = this._barEl.querySelector('#tv-rp-interval');
             if (ivBtn) ivBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('interval', ivBtn); };
-            this._barEl.querySelector('#tv-rp-realtime').onclick = () => this.exitReplay();
+            const rtBtn = this._barEl.querySelector('#tv-rp-realtime');
+            if (rtBtn) rtBtn.onclick = () => this.requestExitReplay(rtBtn);
             const clkEl = this._barEl.querySelector('#tv-rp-clock');
             if (clkEl) clkEl.onclick = () => this.openDateJumpModal();
-            this._barEl.querySelector('#tv-rp-exit').onclick = () => this.closePanel();
+            const exitBtn = this._barEl.querySelector('#tv-rp-exit');
+            if (exitBtn) exitBtn.onclick = () => this.closePanel();
             this._syncBarState();
         }
     }

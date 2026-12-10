@@ -12580,5 +12580,17 @@
         installPaneViewWatcher(uiNow);
         const docNow = uiNow && typeof uiNow._resolveIframeDoc === 'function' ? uiNow._resolveIframeDoc() : null;
         if (uiNow && docNow && !docNow._tvHoverScaleBound) bindIframeInteractions(uiNow, docNow);
+        if (uiNow && typeof uiNow._getAllChartGroupEntries === 'function' && typeof uiNow._patchLineOrderIdCanvasRenderer === 'function') {
+            for (const [ticket, d] of uiNow._getAllChartGroupEntries()) {
+                if (!d || d.destroyed) continue;
+                for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
+                    if (a) { uiNow._patchLineOrderIdCanvasRenderer(a, ticket, null, role); uiNow._forceLineRedraw?.(a); }
+                }
+            }
+            if (uiNow._hoverPreview && uiNow._hoverPreview.line) {
+                uiNow._patchLineOrderIdCanvasRenderer(uiNow._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
+                uiNow._forceLineRedraw?.(uiNow._hoverPreview.line);
+            }
+        }
     } catch (_) {}
 })();

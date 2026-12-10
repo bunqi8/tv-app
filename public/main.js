@@ -1025,21 +1025,6 @@ const _tvAppBootOnLoad = function() {
             .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
         window.__tvHoverScalePromise = orderUiKitPromise
             .then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261210exec12', { immediate: true }))
-            .then(() => {
-                const ui = window.TradeUIInstance;
-                if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
-                    for (const [ticket, d] of ui._getAllChartGroupEntries()) {
-                        if (!d || d.destroyed) continue;
-                        for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
-                            if (a) { ui._patchLineOrderIdCanvasRenderer(a, ticket, null, role); ui._forceLineRedraw?.(a); }
-                        }
-                    }
-                    if (ui._hoverPreview && ui._hoverPreview.line) {
-                        ui._patchLineOrderIdCanvasRenderer(ui._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
-                        ui._forceLineRedraw?.(ui._hoverPreview.line);
-                    }
-                }
-            })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
         const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm12', { immediate: true }))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
@@ -1090,8 +1075,8 @@ const _tvAppBootOnLoad = function() {
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm17', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp11', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm24', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp19', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
@@ -1099,7 +1084,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261210pnl16'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261210fyers21', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261210fyers37')),
+                .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261210fyers42')),
             bottomDockPromise
         ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
@@ -1108,6 +1093,9 @@ const _tvAppBootOnLoad = function() {
             window.TVBootProgress?.markStage?.('dock_modules', 'ok');
             if (window.PaperTrading?.readyPromise) {
                 await Promise.race([window.PaperTrading.readyPromise, new Promise(r => setTimeout(r, 900))]);
+            }
+            if (window.PaperTrading && typeof window.PaperTrading.scheduleOfflineCatchUp === 'function') {
+                window.PaperTrading.scheduleOfflineCatchUp(300);
             }
             try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
             window.TVBootProgress?.markStage?.('trade_lines', 'ok');
