@@ -3937,10 +3937,52 @@
         return this.getQueuedFutureOrders(sym, acc.id, sc).length > 0;
     };
 
+    engine.getQueuedActionEta = function (targetTsMs, symbol = null) {
+        const rb = window.TVBarReplay;
+        if (rb && typeof rb.getQueuedActionEta === 'function') {
+            return rb.getQueuedActionEta(targetTsMs, symbol);
+        }
+        const targetMs = Number(targetTsMs || 0);
+        const sym = symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '';
+        const saved = sym && typeof this.getSavedReplayCursor === 'function' ? this.getSavedReplayCursor(sym, null) : null;
+        const curSec = Number(saved?.cutoffSec || 0) || Math.floor(Date.now() / 1000);
+        const curMs = curSec * 1000;
+        const diffMs = Math.max(0, targetMs - curMs);
+        const totalMins = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60000));
+        const dd = Math.floor(totalMins / 1440);
+        const hh = Math.floor((totalMins % 1440) / 60);
+        const mm = totalMins % 60;
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const dhmText = `${pad2(dd)}d ${pad2(hh)}h ${pad2(mm)}m`;
+        let tfSec = 3600;
+        try {
+            const resStr = String(window.tvWidget?.activeChart?.()?.resolution?.() || '60').toUpperCase();
+            if (/^\d+$/.test(resStr)) tfSec = Number(resStr) * 60;
+            else if (resStr === '1D' || resStr === 'D') tfSec = 86400;
+        } catch (_) {}
+        const barsLeft = diffMs === 0 ? 0 : Math.max(0, Math.floor(diffMs / (tfSec * 1000)));
+        const barWord = barsLeft === 1 ? 'bar' : 'bars';
+        const barsText = `~${barsLeft} ${barWord}`;
+        return {
+            barsLeft,
+            barsExact: false,
+            barsText,
+            barsShort: `~${barsLeft}b`,
+            diffMs,
+            dd,
+            hh,
+            mm,
+            dhmText,
+            combinedText: `${barsText} · ${dhmText}`
+        };
+    };
+
     engine.getTimeTravelChartSig = function (symbol = null) {
         if (!this.isTimeTravelling(symbol)) return '';
         const q = this.getQueuedFutureOrders(symbol);
-        return q.length > 0 ? `${q.length}:${q[0].id || ''}` : '';
+        if (!q.length) return '';
+        const curSec = Number(window.TVBarReplay?.cutoffSec || 0);
+        return `${q.length}:${q[0].id || ''}:${Math.floor(curSec)}`;
     };
 
     engine.renderChartTimeTravelBannerHtml = function (symbol = null, theme = {}) {
@@ -3948,8 +3990,9 @@
         const q = this.getQueuedFutureOrders(symbol);
         if (!q.length) return '';
         const isDark = Boolean(theme && theme.isDark);
-        const nextTxt = q[0]?.timeIst || q[0]?.label || '';
-        return `<div id="tv-native-timetravel-banner" title="Time-Travelling: Past future orders queued to re-execute at their timestamps" style="margin-top:4px;padding:3px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.18)' : 'rgba(245,158,11,0.14)'};border:1px solid rgba(245,158,11,0.55);color:${isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;align-items:center;gap:6px;max-width:340px;pointer-events:auto;cursor:pointer;backdrop-filter:blur(6px);"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⏳ Time-Travelling · ${q.length} queued (${escHtml(nextTxt)})</span><button id="tv-native-tt-view" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.24);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Queue</button></div>`;
+        const eta = this.getQueuedActionEta(q[0].ts, symbol);
+        const etaLabel = `${eta.barsText} · ${eta.dhmText}`;
+        return `<div id="tv-native-timetravel-banner" title="Time-Travelling: ${q.length} queued · Next (${escHtml(q[0].label || '')} @ ${escHtml(q[0].timeIst || '')}) in ${escHtml(etaLabel)}" style="margin-top:4px;padding:4px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.18)' : 'rgba(245,158,11,0.14)'};border:1px solid rgba(245,158,11,0.55);color:${isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;flex-direction:column;gap:3px;max-width:340px;pointer-events:auto;cursor:pointer;backdrop-filter:blur(6px);"><div style="display:flex;align-items:center;justify-content:space-between;gap:6px;"><span style="white-space:nowrap;">⏳ Time-Travelling · ${q.length} queued</span><div style="display:flex;align-items:center;gap:4px;flex-shrink:0;"><button id="tv-native-tt-ff" type="button" title="Instant fast-forward replay to next queued order (${escHtml(q[0].timeIst || '')})" style="border:1px solid rgba(41,98,255,0.55);background:rgba(41,98,255,0.22);color:${isDark ? '#93c5fd' : '#1d4ed8'};border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">⏩ Fast-Fwd</button><button id="tv-native-tt-view" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.24);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Queue</button></div></div><div style="font-size:9.5px;font-weight:700;font-variant-numeric:tabular-nums;opacity:0.95;">Next in ${escHtml(etaLabel)}</div></div>`;
     };
 
     engine.removeQueuedFutureOrder = function (actionId, symbol = null, accountId = null) {

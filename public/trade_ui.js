@@ -2132,6 +2132,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
             const ttBanner = widget.querySelector('#tv-native-timetravel-banner');
             if (ttBanner) {
+                const ttFf = ttBanner.querySelector('#tv-native-tt-ff');
+                if (ttFf) {
+                    ttFf.onclick = (e) => {
+                        e.stopPropagation();
+                        window.TVBarReplay?.fastForwardToQueuedOrder?.(null, this.currentSymbol);
+                    };
+                }
                 ttBanner.onclick = (e) => {
                     e.stopPropagation();
                     window.TVBarReplay?.openTimeTravelPopover?.(ttBanner);

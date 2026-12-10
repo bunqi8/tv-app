@@ -1182,7 +1182,14 @@
                     }
                 } catch (_) {}
                 if (this._tradeReplayCtx) {
-                    setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 55);
+                    const syncVis = () => {
+                        if (!this.active || !this._tradeReplayCtx) return;
+                        this._syncTradeReplayVisuals();
+                        if (!this._tradeReplayStudyId && !(this._getLiveSeriesBarState().size > 0)) {
+                            setTimeout(() => { if (this.active) this._syncTradeReplayVisuals(); }, 180);
+                        }
+                    };
+                    setTimeout(syncVis, 55);
                 }
             }
         }
@@ -1256,7 +1263,7 @@
                 };
             }
 
-            const delays = [90, 260, 560, 980];
+            const delays = [90, 260, 560, 980, 1500];
             for (let i = 0; i < delays.length; i++) {
                 const tid = setTimeout(() => {
                     if (!this.active || gen !== this._cutViewportGen) return;
@@ -1477,7 +1484,7 @@
             } catch (_) {}
         }
 
-        async jumpToTimestamp(targetSec, scrollRange = true, tradeCtx = undefined) {
+        async jumpToTimestamp(targetSec, scrollRange = true, tradeCtx = undefined, opts = {}) {
             const cutSec = Math.floor(Number(targetSec || 0));
             if (!(cutSec > 0)) return false;
 
@@ -1486,7 +1493,7 @@
             if (preChart && typeof preChart.symbol === 'function') {
                 try { symNow = String(preChart.symbol() || symNow); } catch (_) {}
             }
-            const isRewind = this.active && cutSec < this.cutoffSec;
+            const isRewind = !opts?.skipRewindGuard && this.active && cutSec < this.cutoffSec;
             if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
                 const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
@@ -2624,7 +2631,251 @@
                     return;
                 }
             }
+            if (window.PaperTrading?.isTimeTravelling?.(this.symbol)) {
+                window.TradeUIInstance?.renderOnChartWidget?.();
+                if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                    window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                }
+                if (this.openMenu === 'time_travel') {
+                    const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
+                    if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                }
+            }
             this._renderBar();
+        }
+
+        getQueuedActionEta(targetTsMs, symbol = null) {
+            const targetMs = Number(targetTsMs || 0);
+            const pt = window.PaperTrading;
+            const sym = String(symbol || this.symbol || window.TradeUIInstance?.currentSymbol || window._tvCurrentSymbol || '').trim();
+            const clean = cleanSymName(sym);
+            let curSec = 0;
+            if (this.active && (!clean || clean === cleanSymName(this.symbol)) && Number(this.cutoffSec || 0) > 0) {
+                curSec = Number(this.cutoffSec);
+            } else if (pt && typeof pt.getSavedReplayCursor === 'function' && clean) {
+                curSec = Number(pt.getSavedReplayCursor(sym, null)?.cutoffSec || 0);
+            }
+            if (!(curSec > 0)) curSec = Math.floor(Date.now() / 1000);
+            const curMs = curSec * 1000;
+
+            const diffMs = Math.max(0, targetMs - curMs);
+            const totalMins = diffMs === 0 ? 0 : Math.max(1, Math.ceil(diffMs / 60000));
+            const dd = Math.floor(totalMins / 1440);
+            const hh = Math.floor((totalMins % 1440) / 60);
+            const mm = totalMins % 60;
+            const pad2 = (n) => String(n).padStart(2, '0');
+            const dhmText = `${pad2(dd)}d ${pad2(hh)}h ${pad2(mm)}m`;
+
+            let tf = String(this.chartRes || '');
+            if (!tf) {
+                try { tf = String(window.tvWidget?.activeChart?.()?.resolution?.() || '60'); } catch (_) { tf = '60'; }
+            }
+            const tfSec = Math.max(1, resolutionToSec(tf));
+            const tfMs = tfSec * 1000;
+            const off = this._getAnchorOffsetMs(clean, tf);
+            const curBucket = bucketStartMs(curMs, tf, off);
+            const targetBucket = bucketStartMs(targetMs, tf, off);
+
+            let barsLeft = 0;
+            let barsExact = false;
+            if (diffMs <= 0) {
+                barsLeft = 0;
+                barsExact = true;
+            } else {
+                const sameSym = this.active && (!clean || clean === cleanSymName(this.symbol));
+                const capBars = (sameSym && this._capturedBarsByRes && this._capturedBarsByRes.get(tf)) || [];
+                const preBars = sameSym ? (this._preloadedFutureChartBars || []) : [];
+                const qBars = sameSym ? (this._queue || []) : [];
+                const seenBuckets = new Set();
+                let maxKnownBarMs = 0;
+
+                const scanArr = (arr) => {
+                    for (let i = 0; i < arr.length; i++) {
+                        const b = arr[i];
+                        if (!b) continue;
+                        const tRaw = Number(b.time || 0);
+                        const tMs = tRaw > 1e12 ? tRaw : tRaw * 1000;
+                        if (!(tMs > 0)) continue;
+                        if (tMs > maxKnownBarMs) maxKnownBarMs = tMs;
+                        const bkt = bucketStartMs(tMs, tf, off);
+                        if (bkt > curBucket && bkt <= targetBucket) {
+                            seenBuckets.add(bkt);
+                        }
+                    }
+                };
+                if (capBars.length) scanArr(capBars);
+                if (preBars.length) scanArr(preBars);
+                if (qBars.length) scanArr(qBars);
+
+                if (maxKnownBarMs > curMs) {
+                    const knownEndMs = maxKnownBarMs + tfMs;
+                    if (knownEndMs >= targetMs) {
+                        barsLeft = seenBuckets.size;
+                        barsExact = true;
+                    } else {
+                        barsLeft = seenBuckets.size + Math.max(0, Math.ceil((targetMs - knownEndMs) / tfMs));
+                        barsExact = false;
+                    }
+                } else {
+                    const bktSpan = Math.max(0, Math.round((targetBucket - curBucket) / tfMs));
+                    barsLeft = bktSpan;
+                    barsExact = bktSpan === 0 && diffMs < tfMs;
+                }
+            }
+
+            const barWord = barsLeft === 1 ? 'bar' : 'bars';
+            const prefix = barsExact ? '' : '~';
+            const barsText = `${prefix}${barsLeft} ${barWord}`;
+            const barsShort = `${prefix}${barsLeft}b`;
+            return {
+                barsLeft,
+                barsExact,
+                barsText,
+                barsShort,
+                diffMs,
+                dd,
+                hh,
+                mm,
+                dhmText,
+                combinedText: `${barsText} · ${dhmText}`
+            };
+        }
+
+        async fastForwardToQueuedOrder(actionId = null, symbol = null) {
+            if (this._fastForwarding) return { success: false, busy: true };
+            const pt = window.PaperTrading;
+            if (!pt || typeof pt.getQueuedFutureOrders !== 'function') {
+                return { success: false, error: 'Paper Trading not ready' };
+            }
+            const symArg = String(symbol || this.symbol || window.TradeUIInstance?.currentSymbol || window._tvCurrentSymbol || '').trim();
+            const queue = pt.getQueuedFutureOrders(symArg);
+            if (!queue.length) return { success: false, error: 'No queued future orders' };
+            const target = actionId
+                ? (queue.find(a => String(a.id) === String(actionId)) || queue[0])
+                : queue[0];
+            if (!target) return { success: false, error: 'Queued order not found' };
+
+            const targetSym = String(target.symbol || symArg || '').trim();
+            const targetMs = Number(target.ts || 0);
+            const targetSec = Math.floor(targetMs / 1000);
+            if (!(targetSec > 0)) return { success: false, error: 'Invalid queued order timestamp' };
+
+            this._fastForwarding = true;
+            this.pause();
+            this._closeMenus();
+            try {
+                const ui = window.TradeUIInstance;
+                // Ensure chart is on target symbol if invoked for another ticker from Paper dock
+                if (targetSym && cleanSymName(ui?.currentSymbol || this.symbol) !== cleanSymName(targetSym)) {
+                    if (ui && typeof ui.switchChartSymbol === 'function') {
+                        await Promise.resolve(ui.switchChartSymbol(targetSym));
+                        await new Promise(r => setTimeout(r, 120));
+                    }
+                }
+                if (!this.active || cleanSymName(this.symbol) !== cleanSymName(targetSym || this.symbol)) {
+                    await this.jumpToTimestamp(targetSec, true, undefined, { skipRewindGuard: true });
+                    await this._waitForSubscriber(1500);
+                    const px = Number(pt.getLivePrice?.(this.symbol)?.bid || pt.getLivePrice?.(this.symbol)?.last || 0);
+                    pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, targetSec * 1000), px);
+                    this._renderBar();
+                    ui?.renderOnChartWidget?.();
+                    window.FyersAPI?.showToast?.(`Fast-forwarded to ${target.label} (${target.timeIst})`, 'success');
+                    return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: 0 };
+                }
+
+                if (this.cutoffSec * 1000 > targetMs) {
+                    // Already past target timestamp; just process due actions if any remain
+                    const px = Number(pt.getLivePrice?.(this.symbol)?.bid || pt.getLivePrice?.(this.symbol)?.last || 0);
+                    pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, this.cutoffSec * 1000), px);
+                    this._renderBar();
+                    ui?.renderOnChartWidget?.();
+                    return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: 0 };
+                }
+
+                const stepBars = [];
+                const maxStepCap = 6000;
+                for (let hop = 0; hop < 60 && stepBars.length < maxStepCap; hop++) {
+                    this._drainRawSourceToQueue(2500);
+                    while (this._queue.length > 0 && Number(this._queue[0].time) <= targetMs) {
+                        stepBars.push(this._queue.shift());
+                    }
+                    if (this._queue.length > 0 && Number(this._queue[0].time) > targetMs) break;
+                    if (this._lastFetchHadError) break;
+                    if (this._queueFetchedToSec >= Math.max(targetSec + 5, this.cutoffSec + 5) && (!this._rawForwardBars || this._rawForwardBars.length === 0)) {
+                        break;
+                    }
+                    const prevFetchedTo = this._queueFetchedToSec;
+                    await this._prefetchQueue();
+                    this._drainRawSourceToQueue(2500);
+                    if (this._queue.length === 0 && this._queueFetchedToSec === prevFetchedTo) break;
+                }
+
+                // Fallback: if prefetch didn't yield bars before targetSec (e.g. instant in-memory snapshot covers target), pull from _preloadedFutureChartBars
+                if (stepBars.length === 0 && Array.isArray(this._preloadedFutureChartBars) && this._preloadedFutureChartBars.length > 0) {
+                    for (const fb of this._preloadedFutureChartBars) {
+                        if (!fb) continue;
+                        const tMs = Number(fb.time) > 1e12 ? Number(fb.time) : Number(fb.time) * 1000;
+                        if (tMs > this.cutoffSec * 1000 && tMs <= targetMs) {
+                            stepBars.push({ ...fb, time: tMs });
+                        }
+                    }
+                }
+
+                const spreadFn = ui && typeof ui._computeSyntheticSpread === 'function'
+                    ? (px) => ui._computeSyntheticSpread(px, this.symbol)
+                    : () => 0;
+                const isInd = Boolean(ui && typeof ui._isIndianSymbol === 'function' && ui._isIndianSymbol(this.symbol));
+
+                if (stepBars.length > 0 && stepBars.length <= 160) {
+                    for (let i = 0; i < stepBars.length; i++) {
+                        this._applyReplayBar(stepBars[i], i === stepBars.length - 1);
+                    }
+                } else if (stepBars.length > 160) {
+                    for (let i = 0; i < stepBars.length; i++) {
+                        const sb = stepBars[i];
+                        const barMs = Number(sb.time);
+                        this.cutoffSec = Math.floor(barMs / 1000);
+                        const openPx = Number(sb.open ?? sb.close ?? 0);
+                        const closePx = Number(sb.close ?? openPx);
+                        const sp = spreadFn(closePx);
+                        if (openPx > 0 && pt.onPriceTick) {
+                            pt.onPriceTick(this.symbol, openPx, Number((openPx + sp).toFixed(isInd ? 2 : 5)), barMs);
+                        }
+                        pt.processQueuedActionsUpTo?.(this.symbol, barMs, openPx);
+                        const isUp = closePx >= Number(sb.open ?? closePx);
+                        const pts = this.intrabarTicks
+                            ? (isUp ? [sb.open, sb.low, sb.high, sb.close] : [sb.open, sb.high, sb.low, sb.close])
+                            : [sb.close];
+                        for (const px of pts) {
+                            const nPx = Number(px);
+                            if (Number.isFinite(nPx) && pt.onPriceTick) {
+                                pt.onPriceTick(this.symbol, nPx, Number((nPx + sp).toFixed(isInd ? 2 : 5)), barMs);
+                            }
+                        }
+                    }
+                    await this.jumpToTimestamp(Math.max(this.cutoffSec, targetSec), false, undefined, { skipRewindGuard: true });
+                }
+
+                const finalCutoffSec = Math.max(this.cutoffSec, targetSec);
+                this.cutoffSec = finalCutoffSec;
+                const finalBar = stepBars.length > 0 ? stepBars[stepBars.length - 1] : null;
+                const finalPx = Number(finalBar?.close ?? pt.getLivePrice?.(this.symbol)?.bid ?? pt.getLivePrice?.(this.symbol)?.last ?? 0);
+                if (finalPx > 0 && ui && typeof ui.onLivePriceUpdate === 'function' && cleanSymName(ui.currentSymbol) === cleanSymName(this.symbol)) {
+                    const sp = spreadFn(finalPx);
+                    ui.onLivePriceUpdate(finalPx, this.symbol, finalPx, Number((finalPx + sp).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                }
+                pt.processQueuedActionsUpTo?.(this.symbol, Math.max(targetMs, finalCutoffSec * 1000), finalPx);
+                pt.saveReplayCursor?.(this.cutoffSec, this.symbol, this.chartRes);
+                this._persistTabReplaySession();
+                this._syncTradeReplayVisuals();
+                this._renderBar();
+                ui?.renderOnChartWidget?.();
+                window.TVBrokerPanel?.renderOrPatch?.('paper', true);
+                window.FyersAPI?.showToast?.(`Fast-forwarded to ${target.label} (${target.timeIst})`, 'success');
+                return { success: true, targetId: target.id, cutoffSec: this.cutoffSec, processedBars: stepBars.length };
+            } finally {
+                this._fastForwarding = false;
+            }
         }
 
         _applyReplayBar(srcBar, isBatchTail = true) {
@@ -2813,7 +3064,7 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'time_travel' ? 316 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 264 : (kind === 'start_point' ? 216 : 168)));
+            const estW = kind === 'time_travel' ? 364 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 264 : (kind === 'start_point' ? 216 : 168)));
             const isFixedCard = kind === 'speed';
             const scrollThumb = isDark ? 'rgba(178,181,190,0.32)' : 'rgba(120,123,134,0.32)';
             menu.style.cssText = `
@@ -2976,30 +3227,41 @@
                 const sym = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || window._tvCurrentSymbol || '').trim();
                 const symShort = cleanSymName(sym) || 'Ticker';
                 const queue = (pt && typeof pt.getQueuedFutureOrders === 'function') ? pt.getQueuedFutureOrders(sym) : [];
+                const nextEta = queue.length > 0 ? this.getQueuedActionEta(queue[0].ts, sym) : null;
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; }
                         #tv-replay-popup-menu .tv-rm-item:hover { background:${hoverBg}; }
-                        #tv-replay-popup-menu .tv-tt-row { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.06)'};border:1px solid rgba(245,158,11,0.28);margin-bottom:5px; }
-                        #tv-replay-popup-menu .tv-tt-del { all:unset;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:12px;flex-shrink:0; }
+                        #tv-replay-popup-menu .tv-tt-row { display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:6px;background:${isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.06)'};border:1px solid rgba(245,158,11,0.28);margin-bottom:5px; }
+                        #tv-replay-popup-menu .tv-tt-ff { all:unset;height:22px;padding:0 7px;display:inline-flex;align-items:center;gap:3px;border-radius:4px;cursor:pointer;font-size:10.5px;font-weight:700;color:#2962ff;background:rgba(41,98,255,0.12);border:1px solid rgba(41,98,255,0.32);flex-shrink:0;transition:background-color 80ms ease; }
+                        #tv-replay-popup-menu .tv-tt-ff:hover { background:rgba(41,98,255,0.22); }
+                        #tv-replay-popup-menu .tv-tt-del { all:unset;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;cursor:pointer;color:${muted};font-size:12px;flex-shrink:0; }
                         #tv-replay-popup-menu .tv-tt-del:hover { background:rgba(242,54,69,0.16);color:#f23645; }
                     </style>
-                    <div style="padding:4px 8px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                    <div style="padding:4px 8px 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
                         <span style="font-size:11px;font-weight:700;letter-spacing:0.35px;color:#f59e0b;">⏳ TIME-TRAVELLING · ${escHtml(symShort)}</span>
-                        <span style="font-size:10.5px;font-weight:700;color:${muted};">${queue.length} queued</span>
+                        <span style="font-size:10.5px;font-weight:700;color:${muted};font-variant-numeric:tabular-nums;">${queue.length} queued</span>
                     </div>
-                    <div style="padding:0 8px 6px;font-size:11px;color:${muted};line-height:1.35;">Past orders below auto-execute at their timestamps and add/net onto new trades you place.</div>
+                    ${nextEta ? `<div style="margin:0 6px 6px;padding:5px 8px;border-radius:6px;background:${isDark ? 'rgba(41,98,255,0.10)' : 'rgba(41,98,255,0.07)'};border:1px solid rgba(41,98,255,0.28);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span style="font-size:10.5px;font-weight:700;color:${isDark ? '#93c5fd' : '#1d4ed8'};font-variant-numeric:tabular-nums;">Next in ${escHtml(nextEta.barsText)} · ${escHtml(nextEta.dhmText)}</span>
+                        <button type="button" class="tv-tt-ff" data-tt-ff="${escHtml(queue[0].id)}" title="Fast-forward replay instantly to next queued order">⏩ Next</button>
+                    </div>` : `<div style="padding:0 8px 6px;font-size:11px;color:${muted};line-height:1.35;">Past orders below auto-execute at their timestamps and add/net onto new trades you place.</div>`}
                     ${queue.length === 0 ? `<div style="padding:10px 8px;font-size:12px;color:${muted};">No queued future orders for ${escHtml(symShort)}.</div>` : ''}
-                    ${queue.map((a) => `
+                    ${queue.map((a) => {
+                        const rowEta = this.getQueuedActionEta(a.ts, sym);
+                        return `
                         <div class="tv-tt-row">
                             <div style="min-width:0;flex:1;">
                                 <div style="font-size:11.5px;font-weight:700;color:${fg};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.label)}</div>
-                                <div style="font-size:10px;color:${muted};">${escHtml(a.timeIst || '')}</div>
+                                <div style="font-size:10px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(a.timeIst || '')} · <strong style="color:#f59e0b;font-variant-numeric:tabular-nums;">${escHtml(rowEta.barsText)} · ${escHtml(rowEta.dhmText)} left</strong></div>
                             </div>
+                            <button type="button" class="tv-tt-ff" data-tt-ff="${escHtml(a.id)}" title="Instant fast-forward to ${escHtml(a.timeIst || '')}">⏩ Go</button>
                             <button type="button" class="tv-tt-del" data-tt-skip="${escHtml(a.id)}" title="Skip this queued order">✕</button>
                         </div>
-                    `).join('')}
+                        `;
+                    }).join('')}
                     <div style="height:1px;background:${border};margin:6px 4px;"></div>
+                    ${queue.length > 0 ? `<button type="button" class="tv-rm-item" data-tt-act="ff_next" style="${rowCss}font-size:12px;color:#2962ff;font-weight:700;"><span>⏩ Fast-Forward to Next Queued</span><span style="font-size:10.5px;color:${muted};font-variant-numeric:tabular-nums;">${escHtml(nextEta ? `${nextEta.barsShort} · ${nextEta.dhmText}` : '')}</span></button>` : ''}
                     ${queue.length > 0 ? `<button type="button" class="tv-rm-item" data-tt-act="clear_q" style="${rowCss}font-size:12px;color:#f59e0b;font-weight:700;"><span>Clear Queued Orders Only</span><span style="font-size:10.5px;color:${muted};">${escHtml(symShort)}</span></button>` : ''}
                     <button type="button" class="tv-rm-item" data-tt-act="clean_sym" style="${rowCss}font-size:12px;color:#ea580c;font-weight:600;"><span>🗑 Clean ${escHtml(symShort)} Fresh</span><span style="font-size:10.5px;color:${muted};">This ticker</span></button>
                     <button type="button" class="tv-rm-item" data-tt-act="clean_all" style="${rowCss}font-size:12px;color:#f23645;font-weight:600;"><span>🧹 Clean All Tickers Fresh</span><span style="font-size:10.5px;color:${muted};">Full scope</span></button>
@@ -3123,6 +3385,16 @@
                 };
             });
 
+            menu.querySelectorAll('.tv-tt-ff').forEach((btn) => {
+                btn.onclick = async (e) => {
+                    e.stopPropagation();
+                    const actId = btn.getAttribute('data-tt-ff');
+                    const symNow = String(this.symbol || window.TradingEngine?.getActiveSymbol?.() || '').trim();
+                    this._closeMenus();
+                    await this.fastForwardToQueuedOrder(actId || null, symNow);
+                };
+            });
+
             menu.querySelectorAll('.tv-tt-del').forEach((btn) => {
                 btn.onclick = (e) => {
                     e.stopPropagation();
@@ -3147,7 +3419,9 @@
                     const pt = window.PaperTrading;
                     this._closeMenus();
                     if (!pt) return;
-                    if (act === 'clear_q') {
+                    if (act === 'ff_next') {
+                        await this.fastForwardToQueuedOrder(null, symNow);
+                    } else if (act === 'clear_q') {
                         pt.clearQueuedFutureOrders?.(symNow);
                     } else if (act === 'clean_sym') {
                         await pt.cleanWipeSymbol?.(symNow);
@@ -3401,12 +3675,16 @@
             if (ttBtn) {
                 ttBtn.style.display = isTimeTravellingNow ? 'inline-flex' : 'none';
                 if (isTimeTravellingNow) {
+                    const nextEta = this.getQueuedActionEta(ttQueue[0].ts, sym);
                     ttBtn.classList.toggle('tv-rp-open', this.openMenu === 'time_travel');
-                    ttBtn.textContent = isMobile ? `⏳${ttQueue.length}` : `⏳ ${ttQueue.length} Queued`;
+                    ttBtn.textContent = isMobile
+                        ? `⏳${ttQueue.length}·${nextEta.barsShort}`
+                        : `⏳ ${ttQueue.length} Queued · ${nextEta.barsShort} (${nextEta.dhmText})`;
                     ttBtn.style.color = isDark ? '#fbbf24' : '#b45309';
                     ttBtn.style.background = isDark ? 'rgba(245,158,11,0.14)' : 'rgba(245,158,11,0.12)';
                     ttBtn.style.borderRadius = '5px';
-                    ttBtn.setAttribute('data-tooltip', `Time-Travelling: ${ttQueue.length} queued future order(s) — click to view/manage`);
+                    ttBtn.style.fontVariantNumeric = 'tabular-nums';
+                    ttBtn.setAttribute('data-tooltip', `Time-Travelling: ${ttQueue.length} queued · Next in ${nextEta.barsText} (${nextEta.dhmText}) — click to view/fast-forward`);
                 }
             }
             if (this._barEl) {

@@ -2670,27 +2670,43 @@
             const raw = Array.isArray(snap.queuedFutureOrders) ? snap.queuedFutureOrders : [];
             const shown = raw.filter((a) => a && this.matchesSymbolFilter(a.symbol));
             if (!shown.length) return '';
+            const pt = window.PaperTrading;
+            const getEta = (a) => (pt && typeof pt.getQueuedActionEta === 'function')
+                ? pt.getQueuedActionEta(a.ts, a.symbol)
+                : { barsText: '', dhmText: '', combinedText: '' };
+            const firstEta = getEta(shown[0]);
             return `
                 <div style="margin:6px 0 10px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);border-radius:8px;padding:8px 10px;">
                     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                        <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:#f59e0b;">
+                        <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:800;color:#f59e0b;flex-wrap:wrap;">
                             <span>⏳ Time-Travelling · Queued Future Orders (${shown.length})</span>
+                            ${firstEta.combinedText ? `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.14);color:#2962ff;font-size:10px;font-variant-numeric:tabular-nums;">Next: ${escHtml(firstEta.combinedText)}</span>` : ''}
                             <span style="font-size:10.5px;font-weight:500;color:${theme.muted};">Auto-executes at original timestamp &amp; adds/nets onto new positions</span>
                         </div>
-                        <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-clear" style="height:22px;padding:0 8px;font-size:10.5px;color:#f59e0b;border-color:rgba(245,158,11,0.42);">Clear Queue</button>
+                        <div style="display:flex;align-items:center;gap:6px;">
+                            <button type="button" class="tv-bp-btn tv-bp-tt-ff-next" data-tt-id="${escHtml(shown[0].id)}" data-tt-sym="${escHtml(shown[0].symbol || '')}" title="Instant fast-forward to next queued order" style="height:22px;padding:0 8px;font-size:10.5px;font-weight:700;color:#2962ff;background:rgba(41,98,255,0.12);border:1px solid rgba(41,98,255,0.35);">⏩ Next</button>
+                            <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-clear" style="height:22px;padding:0 8px;font-size:10.5px;color:#f59e0b;border-color:rgba(245,158,11,0.42);">Clear Queue</button>
+                        </div>
                     </div>
                     <div style="display:flex;flex-direction:column;gap:4px;">
-                        ${shown.slice(0, 40).map((a) => `
+                        ${shown.slice(0, 40).map((a) => {
+                            const rowEta = getEta(a);
+                            return `
                             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:${theme.bg};border:1px solid ${theme.border};font-size:11.5px;">
                                 <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;flex-wrap:wrap;">
                                     <span class="tv-bp-pill" style="background:rgba(245,158,11,0.16);color:#f59e0b;font-size:10px;">⏳ Time-Travelling</span>
                                     <strong style="color:${theme.text};">${escHtml(a.symbol || '')}</strong>
                                     <span style="color:${theme.text};font-weight:600;">${escHtml(a.label || '')}</span>
                                     <span style="color:${theme.muted};font-size:10.5px;">@ ${escHtml(a.timeIst || '')}</span>
+                                    ${rowEta.combinedText ? `<span style="color:#f59e0b;font-size:10.5px;font-weight:700;font-variant-numeric:tabular-nums;">(${escHtml(rowEta.combinedText)} left)</span>` : ''}
                                 </div>
-                                <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-skip" data-tt-id="${escHtml(a.id)}" data-tt-sym="${escHtml(a.symbol || '')}" title="Skip this queued order" style="height:22px;min-width:22px;padding:0 6px;font-size:11px;color:${theme.muted};flex-shrink:0;">✕ Skip</button>
+                                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                                    <button type="button" class="tv-bp-btn tv-bp-tt-ff" data-tt-id="${escHtml(a.id)}" data-tt-sym="${escHtml(a.symbol || '')}" title="Instant fast-forward replay to this queued order" style="height:22px;padding:0 7px;font-size:10.5px;font-weight:700;color:#2962ff;background:rgba(41,98,255,0.12);border:1px solid rgba(41,98,255,0.35);">⏩ Fast-Fwd</button>
+                                    <button type="button" class="tv-bp-btn tv-bp-btn-ghost tv-bp-tt-skip" data-tt-id="${escHtml(a.id)}" data-tt-sym="${escHtml(a.symbol || '')}" title="Skip this queued order" style="height:22px;min-width:22px;padding:0 6px;font-size:11px;color:${theme.muted};flex-shrink:0;">✕ Skip</button>
+                                </div>
                             </div>
-                        `).join('')}
+                        `;
+                        }).join('')}
                     </div>
                 </div>
             `;
@@ -8682,6 +8698,14 @@
                     }
                 };
             }
+            slot.querySelectorAll('.tv-bp-tt-ff, .tv-bp-tt-ff-next').forEach((b) => {
+                b.onclick = async (e) => {
+                    e.stopPropagation();
+                    const actId = b.getAttribute('data-tt-id') || null;
+                    const actSym = b.getAttribute('data-tt-sym') || null;
+                    await window.TVBarReplay?.fastForwardToQueuedOrder?.(actId, actSym);
+                };
+            });
             slot.querySelectorAll('.tv-bp-tt-skip').forEach((b) => {
                 b.onclick = (e) => {
                     e.stopPropagation();
