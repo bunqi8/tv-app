@@ -3600,6 +3600,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this.nativeLines.set(pos.ticket, data);
                 } else {
                     data.pos = pos;
+                    const actPend = this._pendingTargetConfirm;
+                    const hasActOwn = Boolean(this._isDraggingTargetLine || (actPend && (actPend.data === data || (actPend.clusterBundle && Array.isArray(actPend.clusterBundle.members) && actPend.clusterBundle.members.some(m => m && m.data === data)))));
+                    if (!hasActOwn && (data.pendingTpPrice != null || data.pendingSlPrice != null || data.pendingDynSlPrice != null || data.pendingTpCancel || data.pendingSlCancel || data.pendingDynSlCancel)) {
+                        data.pendingTpPrice = null; data.pendingSlPrice = null; data.pendingDynSlPrice = null;
+                        data.pendingTpCancel = false; data.pendingSlCancel = false; data.pendingDynSlCancel = false;
+                    }
                 }
                 const prevSlSeen = this._lastServerSlByTicket.get(String(pos.ticket));
                 const curSlVal = Number(pos.sl || 0);
@@ -9619,6 +9625,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const curPos = isPendingOrd ? this._asPositionLikeForOrd(data.ord) : ((data && data.pos) ? data.pos : fallbackPos);
             if (!curPos) return;
             const isDyn = Boolean(pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn');
+            if (pending.lineObj && (pending.lineObj === data.posLine || (!isDyn && pending.lineObj === data.dynSlLine))) {
+                pending.lineObj = isDyn ? (data.dynSlLine || null) : (data.slLine || null);
+            }
             const existingRule = this._getDynamicSlRuleForPos(curPos);
             const existingHardSl = Number(curPos.sl || 0);
             if (isDyn && pending.nextPrice > 0) {
@@ -9673,7 +9682,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!anchorLine && pending.data) {
                 if (pending.actionType === 'close_position' || pending.actionType === 'edit_both') anchorLine = pending.data.posLine;
                 else if (pending.actionType === 'cancel_order' || pending.actionType === 'edit_pending_order') anchorLine = pending.data.line;
-                else if (pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') anchorLine = pending.data.dynSlLine || pending.data.slLine || pending.data.posLine;
+                else if (pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') anchorLine = pending.data.dynSlLine || (pending.hybridPoolCreate ? null : (pending.data.slLine || pending.data.posLine));
                 else anchorLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
             }
             if ((pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') && pending.data && pending.data.dynSlLine) {
@@ -11957,7 +11966,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 posLine.setQuantity(posQtyText);
             }
             const nextProfitSign = dispPnl >= 0 ? 'positive' : 'negative';
-            if (data.lastPnl !== bodyText) {
+            if (data.lastPnl !== bodyText || (typeof posLine.getText === 'function' && posLine.getText() !== bodyText)) {
                 data.lastPnl = bodyText;
                 posLine.setText(bodyText);
             }
@@ -12055,7 +12064,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     tpLine.setPrice(tpPrice);
                 }
             }
-            if (data.lastTpText !== tpText) {
+            if (data.lastTpText !== tpText || (typeof tpLine.getText === 'function' && tpLine.getText() !== tpText)) {
                 data.lastTpText = tpText;
                 tpLine.setText(tpText);
             }
@@ -12167,7 +12176,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     slLine.setPrice(slPrice);
                 }
             }
-            if (data.lastSlText !== slText) {
+            if (data.lastSlText !== slText || (typeof slLine.getText === 'function' && slLine.getText() !== slText)) {
                 data.lastSlText = slText;
                 slLine.setText(slText);
             }
@@ -12248,7 +12257,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastDynSl = dynPrice;
                 dynLine.setPrice(dynPrice);
             }
-            if (data.lastDynSlText !== dynText) {
+            if (data.lastDynSlText !== dynText || (typeof dynLine.getText === 'function' && dynLine.getText() !== dynText)) {
                 data.lastDynSlText = dynText;
                 dynLine.setText(dynText);
             }

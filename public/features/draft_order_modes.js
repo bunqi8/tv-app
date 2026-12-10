@@ -5866,19 +5866,7 @@
             }
             let didSave = false;
             try {
-                if (window.TradeUI && window.TradeUI.prototype && typeof window.TradeUI.prototype._executeDynSlConfirm === 'function' && !window.TradeUI.prototype._tvHybridPoolDynWrapped) {
-        const origDynExec = window.TradeUI.prototype._executeDynSlConfirm;
-        window.TradeUI.prototype._tvHybridPoolDynWrapped = true;
-        window.TradeUI.prototype._executeDynSlConfirm = function (pending) {
-            if (pending && pending.hybridPoolCreate) {
-                const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
-                return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
-            }
-            return origDynExec.apply(this, arguments);
-        };
-    }
-
-    if (window.TradingEngine) {
+                if (window.TradingEngine) {
                     const prevEffTp = ui._getEffectiveTargetPrice(pos, 'tp');
                     const prevEffSl = ui._getEffectiveTargetPrice(pos, 'sl');
                     const sRule = ui._getStealthRuleForPos(pos);
@@ -6399,17 +6387,23 @@
         pop.querySelector('#tv-dsc-discard').onclick = async () => { close(); await onChoose('discard'); };
     }
 
-    if (window.TradeUI && window.TradeUI.prototype && typeof window.TradeUI.prototype._executeDynSlConfirm === 'function' && !window.TradeUI.prototype._tvHybridPoolDynWrapped) {
-        const origDynExec = window.TradeUI.prototype._executeDynSlConfirm;
-        window.TradeUI.prototype._tvHybridPoolDynWrapped = true;
-        window.TradeUI.prototype._executeDynSlConfirm = function (pending) {
-            if (pending && pending.hybridPoolCreate) {
-                const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
-                return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
-            }
-            return origDynExec.apply(this, arguments);
-        };
-    }
+    (() => {
+        const uiInst = window.TradeUIInstance || window.TradeUI;
+        const targetObj = (uiInst && typeof uiInst._executeDynSlConfirm === 'function')
+            ? (Object.prototype.hasOwnProperty.call(uiInst, '_executeDynSlConfirm') ? uiInst : Object.getPrototypeOf(uiInst))
+            : null;
+        if (targetObj && typeof targetObj._executeDynSlConfirm === 'function' && !targetObj._tvHybridPoolDynWrapped) {
+            const origDynExec = targetObj._executeDynSlConfirm;
+            targetObj._tvHybridPoolDynWrapped = true;
+            targetObj._executeDynSlConfirm = function (pending) {
+                if (pending && pending.hybridPoolCreate) {
+                    const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
+                    return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
+                }
+                return origDynExec.apply(this, arguments);
+            };
+        }
+    })();
 
     if (window.TradingEngine) {
         window.TradingEngine.detachFromMergedTarget = detachFromMergedTarget;

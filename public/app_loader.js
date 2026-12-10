@@ -36,9 +36,9 @@
     { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261210tab1' },
     { src: 'paper_trading.js?v=20261210p2' },
-    { src: 'trade_manager.js?v=20261211pool1' },
+    { src: 'trade_manager.js?v=20261211pool2' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261210fyers10' },
+    { src: 'trade_ui.js?v=20261211pool2' },
     { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {

@@ -10553,6 +10553,7 @@
 
     function _queueHybridPoolCreateConfirm(ui, curPos, data, targetType, targetPrice, opts = {}) {
         const isTpEdit = targetType === 'tp';
+        const useDyn = Boolean(opts.useDyn && !isTpEdit);
         const role = isTpEdit ? 'tp' : 'sl';
         const sym = curPos.symbol || ui.currentSymbol;
         const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(sym) : 2;
@@ -10563,6 +10564,9 @@
         const roleSum = sum && sum[role] ? sum[role] : null;
         const freeLots = roleSum ? Number(roleSum.remainingFreeLots || 0) : Number(curPos.lots || 0);
         if (!(freeLots > 1e-6)) {
+            if (opts.revertSession && typeof ui._revertBranchDuringPosDrag === 'function') {
+                ui._revertBranchDuringPosDrag(opts.revertSession, targetType);
+            }
             const firstEntry = roleSum && Array.isArray(roleSum.entries) && roleSum.entries[0] ? roleSum.entries[0] : null;
             if (firstEntry && window.TVDraftOrderModes?.openHybridManageMergedTarget) {
                 window.FyersAPI?.showToast?.(`All ${role.toUpperCase()} qty allocated (${sum.totalOpenLots}). Split or adjust an existing exit.`, 'info');
@@ -10574,20 +10578,38 @@
         }
         const defTf = typeof ui._getDefaultDynamicSlTimeframe === 'function' ? ui._getDefaultDynamicSlTimeframe(curPos) : { timeframe: '15', source: 'chart' };
         const initStealth = typeof ui._resolveInitialPendingStealth === 'function' ? ui._resolveInitialPendingStealth(curPos, role) : false;
-        const useDyn = Boolean(opts.useDyn && !isTpEdit);
         const resolvedHard = (!isTpEdit && rounded > 0 && typeof ui._resolveSafetyHardSlForDyn === 'function')
             ? ui._resolveSafetyHardSlForDyn(curPos, rounded, null)
             : 0;
         if (ui._confirmAutoHideTimer) { clearTimeout(ui._confirmAutoHideTimer); ui._confirmAutoHideTimer = null; }
+        if (data && !data.destroyed) {
+            if (useDyn) {
+                data.pendingDynSlCancel = false;
+                data.pendingDynSlPrice = rounded;
+                data.pendingSlCancel = false;
+                data.pendingSlPrice = resolvedHard > 0 ? resolvedHard : null;
+            } else if (isTpEdit) {
+                data.pendingTpCancel = false;
+                data.pendingTpPrice = rounded;
+            } else {
+                data.pendingDynSlCancel = false;
+                data.pendingDynSlPrice = null;
+                data.pendingSlCancel = false;
+                data.pendingSlPrice = rounded;
+            }
+        }
+        const initLineObj = data
+            ? (useDyn ? (data.dynSlLine || null) : (isTpEdit ? (data.tpLine || null) : (data.slLine || null)))
+            : null;
         ui._pendingTargetConfirm = {
-            actionType: 'modify_target',
+            actionType: useDyn ? 'modify_dyn_sl' : 'modify_target',
             _openedAt: Date.now(),
-            key: `hybrid_pool:${role}:${rounded}`,
+            key: `hybrid_pool:${useDyn ? 'dyn_sl' : role}:${rounded}`,
             ticket: curPos.ticket,
             data,
             fallbackPos: curPos,
-            lineObj: (data && data.posLine) || null,
-            field: role,
+            lineObj: initLineObj,
+            field: useDyn ? 'dyn_sl' : role,
             isTpEdit,
             hybridPoolCreate: true,
             hybridPoolLots: freeLots,
@@ -10596,7 +10618,7 @@
             hideTarget: initStealth,
             mode: opts.mode || 'confirm',
             status: 'idle',
-            statusText: `Pool ${freeLots} lots`,
+            statusText: '',
             isDraft: true,
             decimals: dec,
             slMode: useDyn ? 'dyn' : 'hard',
@@ -10611,6 +10633,11 @@
             _hardSlUserEdited: false
         };
         stopDragPriceRange(ui);
+        if (useDyn && typeof ui._syncDynSlConfirmChartLines === 'function') {
+            ui._syncDynSlConfirmChartLines(ui._pendingTargetConfirm);
+        } else if (typeof ui.syncNativeChartLines === 'function') {
+            ui.syncNativeChartLines();
+        }
         if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
         return true;
     }
@@ -10619,11 +10646,13 @@
         if (!ui || !session) return false;
         const dragSym = session.pos?.symbol || ui.currentSymbol;
         if ((targetType === 'tp' || targetType === 'sl') && window.TradingEngine?.isHybridMode?.(dragSym)) {
-            if (typeof ui._revertBranchDuringPosDrag === 'function') {
-                ui._revertBranchDuringPosDrag(session, targetType);
-            }
             const leadPos = session.data?.pos || session.pos;
-            if (leadPos) return _queueHybridPoolCreateConfirm(ui, leadPos, session.data, targetType, targetPrice, { mode: 'confirm' });
+            if (leadPos) {
+                return _queueHybridPoolCreateConfirm(ui, leadPos, session.data, targetType, targetPrice, {
+                    mode: 'confirm',
+                    revertSession: session
+                });
+            }
         }
         if (!session.clusterBundle || session.clusterBundle.count < 2) return false;
         const b = session.clusterBundle;

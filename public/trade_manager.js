@@ -691,23 +691,18 @@
             return (live && live[fn]) ? live[fn].call(live, k, sym) : defVal;
         }
         getMergedTargets(symbol = null, accountId = null) { return this._poolSync('getMergedTargets', symbol, accountId, []); }
-        getExitPoolSummary(symbol = null, accountId = null) { return this._poolSync('getExitPoolSummary', symbol, accountId, { symbol: symbol || '', totalOpenLots: 0, tp: { allocatedLots: 0, remainingFreeLots: 0, entries: [] }, sl: { allocatedLots: 0, remainingFreeLots: 0, entries: [] } }); }
-        async _poolAsync(fn, p = {}, reqHybrid = true) {
+        getExitPoolSummary(s = null, a = null) { return this._poolSync('getExitPoolSummary', s, a, { symbol: s || '', totalOpenLots: 0, tp: { allocatedLots: 0, remainingFreeLots: 0, entries: [] }, sl: { allocatedLots: 0, remainingFreeLots: 0, entries: [] } }); }
+        async _poolAsync(fn, p = {}, r = true) {
             const k = this.getActiveBrokerKey(p.symbol);
-            if (reqHybrid && !this.isHybridMode(p.symbol)) return { success: false, error: 'Hybrid mode required' };
+            if (r && !this.isHybridMode(p.symbol)) return { success: false, error: 'Hybrid mode required' };
             const pt = k === 'paper' ? window.PaperTrading : null;
             if (pt && pt[fn]) return pt[fn].call(pt, p);
-            const live = window.TVDraftOrderModes?.liveMergedTargets;
-            if (!live || !live[fn]) return { success: false, error: 'Feature loading' };
-            return live[fn].length >= 3 ? live[fn].call(live, this, k, p) : live[fn].call(live, k, p);
+            const lv = window.TVDraftOrderModes?.liveMergedTargets;
+            return (lv && lv[fn]) ? (lv[fn].length >= 3 ? lv[fn].call(lv, this, k, p) : lv[fn].call(lv, k, p)) : { success: false, error: 'Loading' };
         }
-        createPoolExit(p = {}) { return this._poolAsync('createPoolExit', p, true); }
-        splitPoolExit(p = {}) { return this._poolAsync('splitPoolExit', p, false); }
-        mergePoolExits(p = {}) { return this._poolAsync('mergePoolExits', p, true); }
-        setMergedTarget(p = {}) { return this._poolAsync('setMergedTarget', p, true); }
-        modifyMergedTarget(p = {}) { return this._poolAsync('modifyMergedTarget', p, false); }
-        deleteMergedTarget(p = {}) { return this._poolAsync('deleteMergedTarget', p, false); }
-        closeMergedTarget(p = {}) { return this._poolAsync('closeMergedTarget', p, false); }
+    }
+    for (const [m, r] of [['createPoolExit',1],['splitPoolExit',0],['mergePoolExits',1],['setMergedTarget',1],['modifyMergedTarget',0],['deleteMergedTarget',0],['closeMergedTarget',0]]) {
+        TradingEngine.prototype[m] = function (p = {}) { return this._poolAsync(m, p, Boolean(r)); };
     }
 
     function roundPrice(price, symbol) {
