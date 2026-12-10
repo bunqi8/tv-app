@@ -1571,6 +1571,111 @@
         };
     })();
 
+    // Compact Live Boot Progression Pill (Wave 1 early -> adopts into #tv-dock-status-slot)
+    (function installBootProgress() {
+        if (window.TVBootProgress) return;
+        const STAGES = [
+            ['chart', 'Chart & Datafeed'],
+            ['wave2', 'Core Trading Engines'],
+            ['ui_kit', 'Order & Canvas Controls'],
+            ['dock_modules', 'Dock & Broker Panels'],
+            ['trade_lines', 'Account & Trade Lines']
+        ];
+        const cleanMod = (p) => String(p || '').split('?')[0].replace(/^.*\//, '');
+        const darkMode = () => Boolean(window.TVBottomDock?.getTheme?.()?.isDark || document.documentElement?.classList?.contains('theme-dark'));
+        const bp = {
+            t0: Date.now(), doneAt: 0, compact: false, popoverOpen: false, _ct: null, _raf: false,
+            STAGES,
+            stages: Object.fromEntries(STAGES.map(([id]) => [id, { status: 'pending', ms: 0 }])),
+            modules: new Map(),
+            markStage(id, status = 'ok') {
+                const s = this.stages[id]; if (!s) return;
+                s.status = status;
+                if (status === 'ok' || status === 'error') s.ms = Math.max(1, Date.now() - this.t0);
+                this._syncReady(); this.render();
+            },
+            trackModule(relPath, status = 'loading', src = '') {
+                const name = cleanMod(relPath); if (!name) return;
+                const prev = this.modules.get(name) || { name, relPath: String(relPath || ''), status: 'queued', startedAt: Date.now(), ms: 0, src: '' };
+                if (status === 'loading' && prev.status !== 'ok') prev.startedAt = Date.now();
+                prev.status = status; if (src) prev.src = src; if (relPath) prev.relPath = String(relPath);
+                if (status === 'ok' || status === 'error') prev.ms = Math.max(1, Date.now() - (prev.startedAt || this.t0));
+                this.modules.set(name, prev); this._syncReady(); this.render();
+            },
+            _syncReady() {
+                const sv = Object.values(this.stages), mv = Array.from(this.modules.values());
+                const ok = sv.every(s => s.status === 'ok') && !mv.some(m => m.status === 'loading' || m.status === 'queued' || m.status === 'error');
+                if (ok) {
+                    if (!this.doneAt) {
+                        this.doneAt = Date.now();
+                        this._ct = setTimeout(() => { this.compact = true; this.render(); }, 4200);
+                    }
+                } else {
+                    this.doneAt = 0; this.compact = false;
+                    if (this._ct) { clearTimeout(this._ct); this._ct = null; }
+                }
+            },
+            adoptIntoDockSlot(slotEl) {
+                if (!slotEl || typeof document === 'undefined') return;
+                this.ensureDOM();
+                if (this.pill && this.pill.parentElement !== slotEl) slotEl.appendChild(this.pill);
+                this.render();
+            },
+            ensureDOM() {
+                if (typeof document === 'undefined' || !document.body) return false;
+                if (!document.getElementById('tv-bp-prog-css')) {
+                    const st = document.createElement('style'); st.id = 'tv-bp-prog-css';
+                    st.textContent = `@keyframes tvBootSpin{to{transform:rotate(360deg)}}#tv-boot-progress-pill{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:5px;font:600 11px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif;cursor:pointer;user-select:none;flex-shrink:0;pointer-events:auto;box-sizing:border-box}#tv-boot-progress-pill.is-floating{position:fixed;bottom:10px;left:12px;z-index:99999;box-shadow:0 3px 12px rgba(15,23,42,0.16)}#tv-boot-progress-bar{position:absolute;left:0;bottom:0;height:2px;transition:width .18s ease}.tv-bp-spin{width:10px;height:10px;border:1.8px solid currentColor;border-top-color:transparent;border-radius:50%;animation:tvBootSpin .7s linear infinite;flex-shrink:0}`;
+                    (document.head || document.documentElement).appendChild(st);
+                }
+                if (!this.pill) {
+                    const p = document.createElement('div'); p.id = 'tv-boot-progress-pill';
+                    p.innerHTML = '<span id="tv-bp-prog-ico"></span><span id="tv-bp-prog-lbl">Loading…</span><span id="tv-boot-progress-bar" style="width:8%"></span>';
+                    p.onclick = (e) => {
+                        e.stopPropagation();
+                        this.popoverOpen = !this.popoverOpen;
+                        if (this.popoverOpen) window.__tvCloseOtherFloatingPopups?.('boot_progress');
+                        if (typeof this.renderPopover === 'function') this.renderPopover();
+                    };
+                    document.body.appendChild(p); this.pill = p;
+                }
+                return true;
+            },
+            render() {
+                if (this._raf) return; this._raf = true;
+                const draw = () => {
+                    this._raf = false; if (!this.ensureDOM()) return;
+                    const dk = darkMode(), ico = this.pill.querySelector('#tv-bp-prog-ico'), lbl = this.pill.querySelector('#tv-bp-prog-lbl'), bar = this.pill.querySelector('#tv-boot-progress-bar');
+                    if (!ico || !lbl || !bar) return;
+                    const doneSt = STAGES.filter(([id]) => this.stages[id].status === 'ok').length, mods = Array.from(this.modules.values());
+                    const okM = mods.filter(m => m.status === 'ok').length, errM = mods.filter(m => m.status === 'error'), ready = Boolean(this.doneAt && !errM.length);
+                    const slot = document.getElementById('tv-dock-status-slot'), docked = Boolean(slot && window.TVBottomDock?._bootRevealed && this.pill.parentElement === slot);
+                    this.pill.classList.toggle('is-floating', !docked);
+                    this.pill.style.background = dk ? '#1e222d' : '#ffffff';
+                    this.pill.style.color = errM.length ? '#f23645' : (ready ? '#089981' : (dk ? '#d1d4dc' : '#131722'));
+                    this.pill.style.border = `1px solid ${errM.length ? 'rgba(242,54,69,0.5)' : (ready ? 'rgba(8,153,129,0.42)' : (dk ? '#363c4e' : '#d1d4dc'))}`;
+                    if (errM.length) {
+                        ico.className = ''; ico.textContent = '⚠'; lbl.textContent = `${errM.length} module failed`; bar.style.cssText = 'width:100%;background:#f23645';
+                    } else if (ready) {
+                        const s = ((this.doneAt - this.t0) / 1000).toFixed(1);
+                        ico.className = ''; ico.textContent = '✓'; lbl.textContent = this.compact ? 'OK' : `OK · All loaded (${s}s)`;
+                        bar.style.cssText = 'width:0%;display:none'; this.pill.title = `Everything loaded (${okM} modules in ${s}s) — click for module status`;
+                    } else {
+                        const act = STAGES.find(([id]) => this.stages[id].status !== 'ok') || STAGES[STAGES.length - 1];
+                        const pct = Math.min(96, Math.max(8, Math.round(((doneSt + okM) / (STAGES.length + Math.max(1, mods.length))) * 100)));
+                        ico.className = 'tv-bp-spin'; ico.textContent = '';
+                        lbl.textContent = `${act[1]} (${doneSt}/${STAGES.length}${mods.length ? ` · ${okM}/${mods.length}` : ''})`;
+                        bar.style.cssText = `display:block;width:${pct}%;background:#2962ff`; this.pill.title = 'Loading modules & trade lines — click for details';
+                    }
+                    if (typeof this.renderPopover === 'function') this.renderPopover();
+                };
+                if (typeof requestAnimationFrame === 'function') requestAnimationFrame(draw); else setTimeout(draw, 0);
+            }
+        };
+        window.TVBootProgress = bp;
+        if (document.readyState !== 'loading') bp.render(); else document.addEventListener('DOMContentLoaded', () => bp.render(), { once: true });
+    })();
+
     // Instantiate and expose globally
     window.FlightRecorder = new FlightRecorder();
 

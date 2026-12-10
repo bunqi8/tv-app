@@ -517,6 +517,7 @@ function bootWidget() {
         if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
             window.FlightRecorder.markBootPhase('bootWidget_call', { symbol: urlSymbol, interval: urlInterval });
         }
+        window.TVBootProgress?.markStage?.('chart', 'loading');
     } catch (_) {}
     const widget = new TradingView.widget(widgetOptions);
     window.tvWidget = widget;
@@ -712,6 +713,7 @@ function bootWidget() {
                 if (window.FlightRecorder && typeof window.FlightRecorder.markBootPhase === 'function') {
                     window.FlightRecorder.markBootPhase('chart_ready');
                 }
+                window.TVBootProgress?.markStage?.('chart', 'ok');
             } catch (_) {}
             try {
                 window.dispatchEvent(new CustomEvent('tv:chartReady', {
@@ -895,18 +897,20 @@ const _tvAppBootOnLoad = function() {
         if (!clean) return Promise.reject(new Error('Invalid feature script path'));
         window.__tvLazyLoadedScripts = window.__tvLazyLoadedScripts || new Map();
         if (window.__tvLazyLoadedScripts.has(clean)) return window.__tvLazyLoadedScripts.get(clean);
+        window.TVBootProgress?.trackModule?.(clean, 'queued');
         const promise = new Promise((resolve, reject) => {
             const run = () => {
+                window.TVBootProgress?.trackModule?.(clean, 'loading');
                 if (typeof window.__tvLoadCachedScript === 'function') {
-                    window.__tvLoadCachedScript(clean).then(() => resolve(clean), (err) => reject(err || new Error(`Failed to load lazy feature: ${clean}`)));
+                    window.__tvLoadCachedScript(clean).then(() => { window.TVBootProgress?.trackModule?.(clean, 'ok'); resolve(clean); }, (err) => { window.TVBootProgress?.trackModule?.(clean, 'error'); reject(err || new Error(`Failed to load lazy feature: ${clean}`)); });
                     return;
                 }
                 const sc = document.createElement('script');
                 const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
                 sc.src = appBase + clean;
                 sc.async = true;
-                sc.onload = () => resolve(clean);
-                sc.onerror = () => reject(new Error(`Failed to load lazy feature: ${clean}`));
+                sc.onload = () => { window.TVBootProgress?.trackModule?.(clean, 'ok'); resolve(clean); };
+                sc.onerror = () => { window.TVBootProgress?.trackModule?.(clean, 'error'); reject(new Error(`Failed to load lazy feature: ${clean}`)); };
                 document.head.appendChild(sc);
             };
             if (opts && opts.immediate) {
@@ -1037,8 +1041,12 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm12', { immediate: true }))
+        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm12', { immediate: true }))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
+        window.TVBootProgress?.markStage?.('ui_kit', 'loading');
+        Promise.all([orderUiKitPromise, window.__tvHoverScalePromise, draftModesPromise])
+            .then(() => window.TVBootProgress?.markStage?.('ui_kit', 'ok'))
+            .catch(() => window.TVBootProgress?.markStage?.('ui_kit', 'error'));
 
         waitForChartToolbars(2400).then(() => {
         if (!window.__tvOciGuardStarted) {
@@ -1053,6 +1061,7 @@ const _tvAppBootOnLoad = function() {
             : Promise.resolve(true);
 
         wave2Promise.then(() => {
+            window.TVBootProgress?.markStage?.('wave2', 'ok');
             if (typeof window.__tvEnsureCustomIndicatorsSetup === 'function') window.__tvEnsureCustomIndicatorsSetup();
             if (typeof window.__tvUpdateUrlParams === 'function') window.__tvUpdateUrlParams();
             if (window.tvWidget && typeof window.tvWidget.headerReady === 'function') {
@@ -1078,6 +1087,7 @@ const _tvAppBootOnLoad = function() {
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261210fyers12', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
+        window.TVBootProgress?.markStage?.('dock_modules', 'loading');
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm17', { immediate: true }),
@@ -1091,11 +1101,17 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261210fyers21', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261210fyers37')),
             bottomDockPromise
-        ])).then(() => {
+        ])).then(async () => {
             if (window.TVBottomDock && typeof window.TVBottomDock.applyInitialExistingPanels === 'function') {
-                window.TVBottomDock.applyInitialExistingPanels();
+                await window.TVBottomDock.applyInitialExistingPanels();
             }
-        }).catch((err) => console.error('[BottomDock] Lazy load failed:', err));
+            window.TVBootProgress?.markStage?.('dock_modules', 'ok');
+            if (window.PaperTrading?.readyPromise) {
+                await Promise.race([window.PaperTrading.readyPromise, new Promise(r => setTimeout(r, 900))]);
+            }
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
+            window.TVBootProgress?.markStage?.('trade_lines', 'ok');
+        }).catch((err) => { window.TVBootProgress?.markStage?.('dock_modules', 'error'); console.error('[BottomDock] Lazy load failed:', err); });
         });
     });
 
