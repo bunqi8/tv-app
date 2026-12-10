@@ -16,7 +16,52 @@
     const HOT_CACHE_KEY = 'tv_paper_hot_v2';
     const TAB_MODE_KEY = 'tv_tab_paper_mode';
     const TAB_ACC_KEY = 'tv_tab_paper_account_id';
+    const TAB_ID_KEY = 'tv_paper_tab_id_v1';
+    const PRESENCE_KEY = 'tv_paper_presence_v1';
+    const TAB_REPLAY_SESSION_KEY = 'tv_tab_replay_session_v1';
     const SYNC_CHANNEL = 'tv_paper_sync_v1';
+    const PRESENCE_TTL_MS = 25000;
+    const WINDOW_INSTANCE_ID = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+    function mintTabId() {
+        return `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+
+    function ensureTabId() {
+        try {
+            let id = sessionStorage.getItem(TAB_ID_KEY);
+            if (!id) {
+                id = mintTabId();
+                sessionStorage.setItem(TAB_ID_KEY, id);
+            }
+            return id;
+        } catch (_) {
+            return WINDOW_INSTANCE_ID;
+        }
+    }
+
+    function readTabReplaySession() {
+        try {
+            const raw = sessionStorage.getItem(TAB_REPLAY_SESSION_KEY);
+            if (!raw) return null;
+            const p = JSON.parse(raw);
+            return (p && p.active && Number(p.cutoffSec) > 0) ? p : null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function formatReplayClockShort(sec) {
+        const s = Number(sec || 0);
+        if (!(s > 0)) return '';
+        try {
+            const d = new Date(s * 1000 + 19800000);
+            const p = (n) => String(n).padStart(2, '0');
+            return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} IST`;
+        } catch (_) {
+            return '';
+        }
+    }
 
     function cleanSym(sym) {
         return String(sym || '').split(':').pop().toUpperCase().trim();
@@ -434,6 +479,10 @@
     engine._statsCache = new Map();
     engine._hydratedScopes = new Set();
     engine._scopeMutationSeq = new Map();
+    engine._tabId = ensureTabId();
+    engine._windowInstanceId = WINDOW_INSTANCE_ID;
+    engine._takeoverChartConflicts = new Set();
+    engine._lastConflictToastKey = '';
 
     // Sync initial URL query params for per-tab mode
     try {
@@ -482,7 +531,9 @@
             window.TradingEngine.activeBrokerMode = enabled ? 'paper' : (localStorage.getItem('tv_trading_broker_mode') || 'auto');
             if (window.TradingEngine.activeBrokerMode === 'paper' && !enabled) window.TradingEngine.activeBrokerMode = 'auto';
         }
-        this._syncEngineActiveState();
+            this._syncEngineActiveState();
+            this.publishTabPresence?.();
+            this.notifySameChartConflictIfAny?.();
         this.notifyListeners();
         if (window.TradingEngine) {
             window.TradingEngine.notifyPositionListeners();
@@ -495,7 +546,7 @@
             window.TradeUIInstance.renderHeader?.();
             if (window.TradeUIInstance.isOrderTicketOpen) window.TradeUIInstance.renderSideOrderTicket?.();
         }
-        if (window.TVBrokerPanel && typeof window.TVBrokerPanel.renderAll === 'function') {
+        if (window.TVBrokerPanel) {
             window.TVBrokerPanel.syncBadgesToDock?.();
             window.TVBrokerPanel.renderOrPatch?.('paper', true);
         }
@@ -509,6 +560,8 @@
         } catch (_) {}
         this.hydrateScope(accountId, this.getActiveScope(accountId));
         this._syncEngineActiveState();
+        this.publishTabPresence?.();
+        this.notifySameChartConflictIfAny?.(null, accountId);
         if (enablePaperMode && window.TradingEngine) {
             window.TradingEngine.activeBrokerMode = 'paper';
             window.TradingEngine.notifyPositionListeners();
@@ -536,10 +589,31 @@
         return (this._meta.accounts || []).find(a => a.id === id) || (this._meta.accounts || [])[0];
     };
 
+    engine.getTabId = function () {
+        if (!this._tabId) this._tabId = ensureTabId();
+        return this._tabId;
+    };
+
+    engine.hasPendingTabReplayRestore = function (symbol = null) {
+        if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive()) {
+            return false;
+        }
+        if (window.TVBarReplay && window.TVBarReplay._tabRestoreFinished) return false;
+        const sess = readTabReplaySession();
+        if (!sess || !sess.active || !(Number(sess.cutoffSec) > 0)) return false;
+        if (!symbol) return true;
+        const c = cleanSym(symbol);
+        const sSym = cleanSym(sess.symbol);
+        return !sSym || !c || c === sSym;
+    };
+
     engine.getActiveScope = function (accountId = null) {
         const acc = this.getAccountById(accountId);
         if (!acc) return 'main';
-        const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
+        const isReplay = Boolean(
+            (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive())
+            || this.hasPendingTabReplayRestore()
+        );
         if (isReplay && acc.replayPermission === 'both_isolated') {
             return 'replay';
         }
@@ -761,8 +835,9 @@
         }
         writeHotCache(this._hotCache);
         dbStore.putOpenState({ ...rec }).catch(() => {});
+        this.publishTabPresence?.(true);
         if (bc) {
-            try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, ts: Date.now() }); } catch (_) {}
+            try { bc.postMessage({ type: broadcastReason, scopeKey: targetKey, accountId: acc?.id, tabId: this.getTabId(), windowId: WINDOW_INSTANCE_ID, ts: Date.now() }); } catch (_) {}
         }
         this.notifyListeners();
     };
@@ -853,11 +928,268 @@
         await engine.hydrateScope(engine.getTabAccountId(), engine.getActiveScope());
     })();
 
-    // Cross-tab BroadcastChannel sync
+    // Cross-tab BroadcastChannel + Presence + Same-Chart Conflict Guard
+    engine._getCurrentChartSymbol = function () {
+        try {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            if (ui && ui.currentSymbol) return String(ui.currentSymbol).trim();
+            if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
+                const s = window.tvWidget.activeChart().symbol();
+                if (s) return String(s).trim();
+            }
+            if (window.TVBarReplay && window.TVBarReplay.symbol) return String(window.TVBarReplay.symbol).trim();
+        } catch (_) {}
+        return String(window.tvActiveSymbol || '').trim();
+    };
+
+    engine._readTabPresences = function (includeSelf = false) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(PRESENCE_KEY) || '{}') || {};
+            const now = Date.now();
+            const myId = this.getTabId();
+            const out = [];
+            let dirty = false;
+            for (const [k, v] of Object.entries(raw)) {
+                if (!v || !v.tabId || (now - Number(v.updatedAt || 0)) > PRESENCE_TTL_MS) {
+                    delete raw[k];
+                    dirty = true;
+                    continue;
+                }
+                if (includeSelf || v.tabId !== myId) out.push(v);
+            }
+            if (dirty) localStorage.setItem(PRESENCE_KEY, JSON.stringify(raw));
+            return out;
+        } catch (_) {
+            return [];
+        }
+    };
+
+    engine.publishTabPresence = function (skipBc = false) {
+        try {
+            const raw = JSON.parse(localStorage.getItem(PRESENCE_KEY) || '{}') || {};
+            const now = Date.now();
+            for (const k of Object.keys(raw)) {
+                if (!raw[k] || (now - Number(raw[k].updatedAt || 0)) > PRESENCE_TTL_MS) delete raw[k];
+            }
+            const myId = this.getTabId();
+            const paperOn = this.isTabPaperMode();
+            const acc = this.getAccountById();
+            const sym = this._getCurrentChartSymbol();
+            const cSym = cleanSym(sym);
+            const rep = window.TVBarReplay;
+            const repAct = Boolean(rep && typeof rep.isActive === 'function' && rep.isActive());
+            const sc = acc ? this.getActiveScope(acc.id) : 'main';
+            raw[myId] = {
+                tabId: myId,
+                windowId: WINDOW_INSTANCE_ID,
+                paperMode: paperOn,
+                accountId: acc ? acc.id : '',
+                scope: sc,
+                symbol: sym,
+                cleanSymbol: cSym,
+                replayActive: repAct,
+                replayCutoffSec: repAct ? Number(rep.cutoffSec || 0) : 0,
+                updatedAt: now
+            };
+            localStorage.setItem(PRESENCE_KEY, JSON.stringify(raw));
+            if (!skipBc && bc) {
+                try { bc.postMessage({ type: 'presence_only', accountId: acc?.id || '', tabId: myId, windowId: WINDOW_INSTANCE_ID, ts: now }); } catch (_) {}
+            }
+        } catch (_) {}
+    };
+
+    engine._clearOwnTabPresence = function () {
+        try {
+            const raw = JSON.parse(localStorage.getItem(PRESENCE_KEY) || '{}') || {};
+            const myId = this.getTabId();
+            if (raw[myId]) {
+                delete raw[myId];
+                localStorage.setItem(PRESENCE_KEY, JSON.stringify(raw));
+                if (bc) {
+                    try { bc.postMessage({ type: 'presence_only', tabId: myId, windowId: WINDOW_INSTANCE_ID, ts: Date.now() }); } catch (_) {}
+                }
+            }
+        } catch (_) {}
+    };
+
+    engine._getScopeChartSummary = function (accountId, scope, targetClean) {
+        const key = `${accountId}::${scope}`;
+        const hot = this._hotCache[key] || readHotCache()[key] || null;
+        if (!hot) return { scope, hot: null, orders: [], positions: [], ordersOnSym: 0, posOnSym: 0, replayCursorSec: 0, replaySymbol: '', cursorMatches: false };
+        const orders = (hot.orders || []).filter(o => o && cleanSym(o.symbol) === targetClean);
+        const positions = (hot.positions || []).filter(p => p && cleanSym(p.symbol) === targetClean);
+        const ordersOnSym = orders.length;
+        const posOnSym = positions.length;
+        const rSym = cleanSym(hot.replaySymbol);
+        const rCut = Number(hot.replayCursorSec || 0);
+        const cursorMatches = Boolean(rCut > 0 && (!rSym || rSym === targetClean) && (rSym === targetClean || ordersOnSym > 0 || posOnSym > 0));
+        return { scope, hot, orders, positions, ordersOnSym, posOnSym, replayCursorSec: rCut, replaySymbol: rSym, cursorMatches };
+    };
+
+    engine._isReplayOwnedByOtherLiveTab = function (accountId, targetClean) {
+        if (!accountId || !targetClean) return false;
+        const others = this._readTabPresences(false);
+        return others.some(p => p.paperMode && p.accountId === accountId && p.replayActive && (!p.cleanSymbol || p.cleanSymbol === targetClean));
+    };
+
+    engine.getSameChartPendingConflict = function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const targetClean = cleanSym(symbol || this._getCurrentChartSymbol());
+        if (!acc || !targetClean) return { hasConflict: false };
+
+        const overrideKey = `${acc.id}::${targetClean}`;
+        if (this._takeoverChartConflicts && this._takeoverChartConflicts.has(overrideKey)) {
+            return { hasConflict: false, overridden: true };
+        }
+
+        const myTabId = this.getTabId();
+        const thisTabInReplay = Boolean(
+            (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && cleanSym(window.TVBarReplay.symbol) === targetClean)
+            || this.hasPendingTabReplayRestore(targetClean)
+        );
+        const mainInfo = this._getScopeChartSummary(acc.id, 'main', targetClean);
+        const repInfo = acc.replayPermission === 'both_isolated' ? this._getScopeChartSummary(acc.id, 'replay', targetClean) : null;
+        const others = this._readTabPresences(false);
+        const otherSameAccSym = others.filter(p => p.paperMode && p.accountId === acc.id && p.cleanSymbol === targetClean);
+
+        // 1. Another live browser tab has active Bar Replay on this SAME account + chart symbol
+        for (const ot of otherSameAccSym) {
+            if (!ot.replayActive) continue;
+            const otScopeInfo = (ot.scope === 'replay' && repInfo) ? repInfo : mainInfo;
+            const effPending = otScopeInfo.ordersOnSym;
+            const effOpen = otScopeInfo.posOnSym;
+            const counts = [];
+            if (effPending > 0) counts.push(`${effPending} pending`);
+            if (effOpen > 0) counts.push(`${effOpen} open`);
+            const countTxt = counts.length ? ` (${counts.join(', ')})` : '';
+            return {
+                hasConflict: true,
+                reasonCode: 'paper_chart_pending_conflict',
+                code: 'paper_chart_pending_conflict',
+                conflictType: 'other_tab_replay',
+                accountId: acc.id,
+                accountName: acc.name,
+                symbol: targetClean,
+                pendingCount: effPending,
+                openCount: effOpen,
+                replayCursorSec: Number(ot.replayCutoffSec || otScopeInfo.replayCursorSec || 0),
+                otherTabLive: true,
+                canTakeOver: false,
+                shortLabel: `Replay in other tab (${effPending}p/${effOpen}o)`,
+                reason: `Account "${acc.name}" has pending Replay state for ${targetClean}${countTxt} active in another tab. Use a different chart or exit Replay there first.`
+            };
+        }
+
+        // 2. Saved un-exited Replay pending state for this chart symbol (e.g. opened in a new/other tab while NOT in Replay for this chart)
+        if (!thisTabInReplay) {
+            const repSrc = acc.replayPermission === 'both_isolated'
+                ? repInfo
+                : (acc.replayPermission === 'replay_dedicated' ? mainInfo : null);
+            const hasSavedPendingOrPos = Boolean(
+                repSrc && (
+                    (acc.replayPermission === 'both_isolated' && (repSrc.ordersOnSym > 0 || repSrc.posOnSym > 0 || repSrc.cursorMatches))
+                    || (acc.replayPermission === 'replay_dedicated' && repSrc.replayCursorSec > 0 && (repSrc.ordersOnSym > 0 || repSrc.posOnSym > 0 || repSrc.cursorMatches))
+                )
+            );
+            if (hasSavedPendingOrPos) {
+                const counts = [];
+                if (repSrc.ordersOnSym > 0) counts.push(`${repSrc.ordersOnSym} pending`);
+                if (repSrc.posOnSym > 0) counts.push(`${repSrc.posOnSym} open`);
+                const clk = formatReplayClockShort(repSrc.replayCursorSec);
+                const whenTxt = clk ? `${counts.length ? ' · ' : ''}${clk}` : '';
+                const detailTxt = (counts.length || whenTxt) ? ` (${counts.join(', ')}${whenTxt})` : '';
+                return {
+                    hasConflict: true,
+                    reasonCode: 'paper_chart_pending_conflict',
+                    code: 'paper_chart_pending_conflict',
+                    conflictType: 'saved_replay_pending',
+                    accountId: acc.id,
+                    accountName: acc.name,
+                    symbol: targetClean,
+                    pendingCount: repSrc.ordersOnSym,
+                    openCount: repSrc.posOnSym,
+                    replayCursorSec: repSrc.replayCursorSec,
+                    otherTabLive: false,
+                    canTakeOver: true,
+                    shortLabel: `Pending Replay (${repSrc.ordersOnSym}p/${repSrc.posOnSym}o)`,
+                    reason: `Account "${acc.name}" has pending Replay state for ${targetClean}${detailTxt}. Resume Replay on ${targetClean} or trade another chart.`
+                };
+            }
+        }
+
+        return { hasConflict: false };
+    };
+
+    engine.notifySameChartConflictIfAny = function (symbol = null, accountId = null, force = false) {
+        if (!this.isTabPaperMode()) return null;
+        const c = this.getSameChartPendingConflict(symbol, accountId);
+        if (!c || !c.hasConflict) {
+            if (!c?.overridden) this._lastConflictToastKey = '';
+            return c;
+        }
+        const k = `${c.accountId}::${c.symbol}::${c.conflictType}::${c.pendingCount}::${c.openCount}::${c.otherTabLive ? 1 : 0}`;
+        if (force || this._lastConflictToastKey !== k) {
+            this._lastConflictToastKey = k;
+            window.FyersAPI?.showToast?.(c.reason, 'warning');
+        }
+        return c;
+    };
+
+    engine.takeOverSameChartConflict = async function (symbol = null, accountId = null) {
+        const acc = this.getAccountById(accountId);
+        const targetClean = cleanSym(symbol || this._getCurrentChartSymbol());
+        if (!acc || !targetClean) return false;
+        const conf = this.getSameChartPendingConflict(targetClean, acc.id);
+        if (conf && conf.otherTabLive) {
+            window.FyersAPI?.showToast?.(conf.reason, 'warning');
+            return false;
+        }
+        if (conf && conf.conflictType === 'saved_replay_pending' && conf.replayCursorSec > 0 && window.TVBarReplay && typeof window.TVBarReplay.jumpToTimestamp === 'function') {
+            await window.TVBarReplay.jumpToTimestamp(conf.replayCursorSec, true);
+            this._syncEngineActiveState();
+            this.notifyListeners();
+            return true;
+        }
+        this._takeoverChartConflicts.add(`${acc.id}::${targetClean}`);
+        this._syncEngineActiveState();
+        this.notifyListeners();
+        if (window.TradeUIInstance) {
+            window.TradeUIInstance.renderOnChartWidget?.();
+            if (window.TradeUIInstance.isOrderTicketOpen) window.TradeUIInstance.renderSideOrderTicket?.();
+        }
+        if (window.TVBrokerPanel) window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        return true;
+    };
+
+    engine.onChartSymbolChanged = function (symbol = null) {
+        this.publishTabPresence(false);
+        this.notifySameChartConflictIfAny(symbol);
+    };
+
     if (bc) {
         bc.onmessage = (ev) => {
             const msg = ev && ev.data;
             if (!msg) return;
+            if (msg.type === 'tab_id_ping') {
+                if (msg.tabId === engine.getTabId() && msg.windowId !== WINDOW_INSTANCE_ID) {
+                    try { bc.postMessage({ type: 'tab_id_pong', tabId: msg.tabId, requesterWindowId: msg.windowId, ownerWindowId: WINDOW_INSTANCE_ID }); } catch (_) {}
+                }
+                return;
+            }
+            if (msg.type === 'tab_id_pong') {
+                if (msg.tabId === engine.getTabId() && msg.requesterWindowId === WINDOW_INSTANCE_ID) {
+                    const fresh = mintTabId();
+                    engine._tabId = fresh;
+                    try { sessionStorage.setItem(TAB_ID_KEY, fresh); } catch (_) {}
+                    engine.publishTabPresence(false);
+                }
+                return;
+            }
+            if (msg.type === 'presence_only') {
+                engine._syncSameChartConflictUi?.();
+                return;
+            }
+            if (msg.windowId === WINDOW_INSTANCE_ID) return;
             engine._meta = readMetaRegistry();
             engine._hotCache = readHotCache();
             if (msg.scopeKey && msg.accountId) {
@@ -868,15 +1200,59 @@
             }
             engine._syncEngineActiveState();
             engine.notifyListeners();
-            if (window.TradeUIInstance) {
-                window.TradeUIInstance.syncNativeChartLines?.();
-                window.TradeUIInstance.renderOnChartWidget?.();
+            if (engine.isTabPaperMode()) {
+                engine.notifySameChartConflictIfAny?.();
+                if (window.TradeUIInstance && (!msg.accountId || msg.accountId === engine.getTabAccountId()) && msg.type !== 'cursor') {
+                    window.TradeUIInstance.syncNativeChartLines?.();
+                    window.TradeUIInstance.renderOnChartWidget?.();
+                }
             }
             if (window.TVBrokerPanel) {
                 window.TVBrokerPanel.renderOrPatch?.('paper', true);
                 window.TVBrokerPanel.syncBadgesToDock?.();
             }
         };
+        try { bc.postMessage({ type: 'tab_id_ping', tabId: engine.getTabId(), windowId: WINDOW_INSTANCE_ID }); } catch (_) {}
+    }
+
+    engine._syncSameChartConflictUi = function () {
+        if (!this.isTabPaperMode()) return;
+        this.notifySameChartConflictIfAny?.();
+        const ui = window.TradeUIInstance;
+        if (ui) {
+            const curConf = this.getSameChartPendingConflict(ui.currentSymbol);
+            const nextDis = Boolean(curConf && curConf.hasConflict);
+            const prevDis = ui._lastChartTradeEnabled === false && ui._lastChartTradeReason === (curConf && curConf.reason);
+            if (nextDis !== prevDis) {
+                ui.renderOnChartWidget?.();
+            }
+        }
+        if (window.TVBrokerPanel && window.TVBottomDock?.isOpen && window.TVBottomDock?.activeTabId === 'paper') {
+            window.TVBrokerPanel.renderOrPatch?.('paper', true);
+        }
+    };
+
+    if (typeof window !== 'undefined') {
+        engine.publishTabPresence(false);
+        if (!engine._presenceTimer) {
+            engine._presenceTimer = setInterval(() => engine.publishTabPresence(true), 8000);
+        }
+        window.addEventListener('pagehide', () => engine._clearOwnTabPresence());
+        window.addEventListener('beforeunload', () => engine._clearOwnTabPresence());
+        window.addEventListener('storage', (ev) => {
+            if (!ev) return;
+            if (ev.key === PRESENCE_KEY) {
+                engine._syncSameChartConflictUi?.();
+                return;
+            }
+            if (ev.key === HOT_CACHE_KEY) {
+                engine._hotCache = readHotCache();
+                if (engine.isTabPaperMode()) {
+                    engine._syncEngineActiveState();
+                    engine._syncSameChartConflictUi?.();
+                }
+            }
+        });
     }
 
     // =========================================================
@@ -1378,7 +1754,8 @@
                     comment: `Order #${ord.ticket} Filled`,
                     ts,
                     iso,
-                    entryTimeframe: ord.entryTimeframe
+                    entryTimeframe: ord.entryTimeframe,
+                    ownerTabId: ord.ownerTabId || this.getTabId()
                 });
                 dirty = true;
                 fills++;
@@ -1485,13 +1862,23 @@
 
         // Outside Replay: if replay_dedicated still has active positions/orders started in Replay, keep them running live;
         // if both_isolated still has open Replay positions/orders in 'replay' scope, keep that replay sub-ledger running too!
+        // Never allow live ticks to prematurely fill/close un-exited Replay positions during reload restore or while another tab is actively replaying!
         const hasActiveOnScope = (h) => Boolean((h?.positions?.length > 0) || (h?.orders?.length > 0));
         if (!isReplay && acc.replayPermission === 'replay_dedicated' && !hasActiveOnScope(hot)) return;
+        if (!isReplay && this.hasPendingTabReplayRestore(cSym)) return;
+        const ownedByOtherReplayTab = !isReplay && this._isReplayOwnedByOtherLiveTab(acc.id, cSym);
+        if (ownedByOtherReplayTab && acc.replayPermission === 'replay_dedicated') return;
 
-        const res = this._evaluateScopeTick(acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: isReplay });
-        if (!isReplay && acc.replayPermission === 'both_isolated') {
+        const savedUnexitedPrimary = !isReplay && acc.replayPermission === 'replay_dedicated'
+            && Number(hot.replayCursorSec || 0) > 0
+            && (!hot.replaySymbol || cleanSym(hot.replaySymbol) === cSym);
+        const res = (savedUnexitedPrimary || ownedByOtherReplayTab && sc === 'replay')
+            ? { dirty: false, pnlDirty: false, fills: 0, closes: 0 }
+            : this._evaluateScopeTick(acc, sc, hot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: isReplay });
+        if (!isReplay && acc.replayPermission === 'both_isolated' && !ownedByOtherReplayTab) {
             const repHot = this._ensureScopeHot(acc.id, 'replay');
-            if (hasActiveOnScope(repHot)) {
+            const repSavedUnexited = Number(repHot.replayCursorSec || 0) > 0 && (!repHot.replaySymbol || cleanSym(repHot.replaySymbol) === cSym);
+            if (hasActiveOnScope(repHot) && !repSavedUnexited) {
                 const repRes = this._evaluateScopeTick(acc, 'replay', repHot, cSym, adjBid, adjAsk, feedCtx, spec, ts, iso, { updateCursor: false });
                 if (repRes.dirty) this._persistHot(repHot.scopeKey, 'live_replay_cont');
                 else if (repRes.pnlDirty) this._scheduleTickPersist(repHot.scopeKey);
@@ -1703,7 +2090,8 @@
         return rec;
     };
 
-    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe, productType, _closeReason = null }) {
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, comment, ts, iso, entryTimeframe, productType, ownerTabId = null, _closeReason = null }) {
+        const effOwnerTabId = ownerTabId || this.getTabId();
         const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
         const feedCtx = this.getUnderlyingFeedContext(rawSymbol || symbol);
@@ -1822,6 +2210,7 @@
                     open_ts: ts,
                     update_ts: ts,
                     open_time: iso,
+                    ownerTabId: effOwnerTabId,
                     comment: comment || (scope === 'replay' ? 'Replay Net Position' : 'Paper Net Position')
                 };
                 hot.positions.unshift(pos);
@@ -2097,6 +2486,7 @@
             open_ts: ts,
             update_ts: ts,
             open_time: iso,
+            ownerTabId: effOwnerTabId,
             comment: comment || (scope === 'replay' ? 'Replay Paper Trade' : 'Paper Trade')
         };
         hot.positions = hot.positions || [];
@@ -2282,6 +2672,13 @@
         const symCheck = this.canTradeSymbol(params.symbol, acc.id);
         if (!symCheck.ok) return { success: false, error: symCheck.reason };
 
+        if (!params._internalBypass) {
+            const chartConf = this.getSameChartPendingConflict(params.symbol, acc.id);
+            if (chartConf && chartConf.hasConflict) {
+                return { success: false, code: chartConf.reasonCode, error: chartConf.reason };
+            }
+        }
+
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
         if (isReplay) {
             const repCheck = this.canTradeReplay(acc.id);
@@ -2385,7 +2782,7 @@
                 syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
             hot.orders.push(ord);
             this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
             applyStealthOnPlace(ord.ticket, cSym);
@@ -2402,7 +2799,7 @@
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: pendingType, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: pendingType, lots, price: targetPx, sl, tp, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
         hot.orders.push(ord);
         this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
         applyStealthOnPlace(ord.ticket, cSym);
@@ -3155,9 +3552,30 @@
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         hot.replayCursorSec = Number(cutoffSec || 0) || null;
+        hot.replayOwnerTabId = this.getTabId();
         if (symbol) hot.replaySymbol = symbol;
         if (resolution) hot.replayResolution = resolution;
         this._persistHot(hot.scopeKey, 'cursor');
+    };
+
+    engine.clearReplayCursor = function (accountId = null, scope = null) {
+        const list = accountId ? [this.getAccountById(accountId)].filter(Boolean) : this.getAccounts();
+        for (const acc of list) {
+            const scopes = scope ? [scope] : (acc.replayPermission === 'both_isolated' ? ['replay', 'main'] : ['main']);
+            for (const sc of scopes) {
+                const key = `${acc.id}::${sc}`;
+                const hot = this._hotCache[key];
+                if (!hot) continue;
+                if (hot.replayCursorSec || hot.replaySymbol || hot.replayResolution) {
+                    hot.replayCursorSec = null;
+                    hot.replaySymbol = '';
+                    hot.replayResolution = '';
+                    writeHotCache(this._hotCache);
+                    dbStore.putOpenState({ ...hot }).catch(() => {});
+                }
+            }
+        }
+        this.publishTabPresence?.(false);
     };
 
     // =========================================================
@@ -3197,9 +3615,17 @@
                     : (acc.feeMode === 'fyers_standard'
                         ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(41,98,255,0.14);color:#2962ff;font-size:9px;font-weight:700;">FYERS Fees</span>`
                         : '');
-                const rowBorder = isCur ? '#2962ff' : border;
+                const chartConf = cleanSym ? engine.getSameChartPendingConflict(cleanSym, acc.id) : { hasConflict: false };
+                const confBadge = chartConf.hasConflict
+                    ? `<span style="padding:1px 4px;border-radius:3px;background:rgba(245,158,11,0.18);color:#f59e0b;font-size:9px;font-weight:800;" title="${escHtml(chartConf.reason)}">⚠ ${escHtml(chartConf.shortLabel || `Pending ${cleanSym}`)}</span>`
+                    : '';
+                const rowBorder = isCur ? '#2962ff' : (chartConf.hasConflict ? 'rgba(245,158,11,0.45)' : border);
                 const rowBg = isCur ? (isDark ? 'rgba(41,98,255,0.14)' : 'rgba(41,98,255,0.08)') : cardBg;
-                const warnTxt = !symOk ? (engine.canTradeSymbol(cleanSym, acc.id).reason || `Restricts ${escHtml(cleanSym)}`) : (!repOk ? 'No Replay Perm' : `${acc.leverage}:1 · ${acc.currency}`);
+                const warnTxt = !symOk
+                    ? (engine.canTradeSymbol(cleanSym, acc.id).reason || `Restricts ${escHtml(cleanSym)}`)
+                    : (!repOk
+                        ? 'No Replay Perm'
+                        : (chartConf.hasConflict ? escHtml(chartConf.reason) : `${acc.leverage}:1 · ${acc.currency}`));
                 return `
                     <div class="tv-paper-sw-row" data-paper-id="${escHtml(acc.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;margin-bottom:4px;border-radius:6px;border:1px solid ${rowBorder};background:${rowBg};cursor:pointer;opacity:${symOk ? '1' : '0.68'};transition:background-color 60ms ease,border-color 60ms ease;">
                         <div style="min-width:0;">
@@ -3207,9 +3633,9 @@
                                 <span style="width:7px;height:7px;border-radius:50%;background:${isCur ? '#2962ff' : '#787b86'};flex-shrink:0;"></span>
                                 <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(acc.name)}</span>
                                 ${isCur ? '<span style="padding:1px 5px;border-radius:3px;background:#2962ff;color:#fff;font-size:8.5px;font-weight:700;">TAB ACTIVE</span>' : ''}
-                                ${permBadge}${feeBadge}${tickBadge}${bindBadge}
+                                ${permBadge}${feeBadge}${tickBadge}${bindBadge}${confBadge}
                             </div>
-                            <div style="font-size:9.5px;color:${symOk && repOk ? muted : '#f59e0b'};margin-top:2px;">${warnTxt}</div>
+                            <div style="font-size:9.5px;color:${symOk && repOk && !chartConf.hasConflict ? muted : '#f59e0b'};margin-top:2px;">${warnTxt}</div>
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
                             <div style="text-align:right;font-weight:700;font-size:11px;font-variant-numeric:tabular-nums;">${fmtMoney(sum.equity, acc.currency)}</div>

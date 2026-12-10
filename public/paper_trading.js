@@ -115,7 +115,13 @@
         }
         getActiveScope(id = null) {
             const acc = this.getAccountById(id);
-            const isRep = Boolean(window.TVBarReplay && window.TVBarReplay.isActive && window.TVBarReplay.isActive());
+            let isRep = Boolean(window.TVBarReplay && window.TVBarReplay.isActive && window.TVBarReplay.isActive());
+            if (!isRep) {
+                try {
+                    const s = JSON.parse(sessionStorage.getItem('tv_tab_replay_session_v1') || 'null');
+                    if (s && s.active && Number(s.cutoffSec) > 0) isRep = true;
+                } catch (_) {}
+            }
             return (isRep && acc && acc.replayPermission === 'both_isolated') ? 'replay' : 'main';
         }
         canTradeSymbol() { return { ok: true }; }

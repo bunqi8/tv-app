@@ -341,6 +341,12 @@
                         return { enabled: false, reasonCode: 'paper_live_denied', reason: liveCheck.reason || 'Replay-Dedicated account: start Bar Replay to trade' };
                     }
                 }
+                if (window.PaperTrading && typeof window.PaperTrading.getSameChartPendingConflict === 'function') {
+                    const chartConf = window.PaperTrading.getSameChartPendingConflict(symbol);
+                    if (chartConf && chartConf.hasConflict) {
+                        return { enabled: false, reasonCode: 'paper_chart_pending_conflict', reason: chartConf.reason, conflict: chartConf };
+                    }
+                }
                 return { enabled: true, reasonCode: 'ok', reason: '' };
             }
             if (activeKey === 'mt5') {
@@ -1067,6 +1073,7 @@
                     this._waitingForDataLoaded = false;
                     const activeBrokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(newSym) : 'mt5';
                     this._syncDefaultLotsForSymbol(newSym);
+                    window.PaperTrading?.onChartSymbolChanged?.(newSym);
                     if (activeBrokerKey === 'paper' && window.PaperTrading) {
                         this.positions = window.PaperTrading.getPositions();
                         this.orders = window.PaperTrading.getOrders();
@@ -2087,6 +2094,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         </div>
                     </div>
                 </div>
+                ${(tradeAvail.reasonCode === 'paper_chart_pending_conflict' && tradeAvail.conflict) ? `
+                <div id="tv-native-pending-banner" title="${this._escHtml(tradeAvail.reason || '')}" style="margin-top:4px;padding:3px 7px;border-radius:6px;background:${theme.isDark ? 'rgba(245,158,11,0.16)' : 'rgba(245,158,11,0.12)'};border:1px solid rgba(245,158,11,0.45);color:${theme.isDark ? '#fbbf24' : '#b45309'};font-size:10px;font-weight:700;display:flex;align-items:center;gap:6px;max-width:340px;pointer-events:auto;backdrop-filter:blur(6px);">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚠ Pending state for ${this._escHtml(tradeAvail.conflict.symbol || '')} (${this._escHtml(tradeAvail.conflict.shortLabel || '')})</span>
+                    ${(!tradeAvail.conflict.otherTabLive && tradeAvail.conflict.canTakeOver) ? `<button id="tv-native-pending-takeover" type="button" style="border:1px solid rgba(245,158,11,0.55);background:rgba(245,158,11,0.22);color:inherit;border-radius:4px;padding:1px 6px;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Resume</button>` : ''}
+                </div>` : ''}
                 <div id="${this.tooltipId}" class="tv-legend-tooltip"></div>
             `;
 
@@ -2105,6 +2117,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const btnLotInc = widget.querySelector('#tv-native-lot-inc');
             const lotInput = widget.querySelector('#tv-native-lot-input');
             const accPill = widget.querySelector('#tv-native-acc-pill');
+            const takeoverBtn = widget.querySelector('#tv-native-pending-takeover');
+            if (takeoverBtn) {
+                takeoverBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    window.PaperTrading?.takeOverSameChartConflict?.(this.currentSymbol);
+                };
+            }
             const existingTips = Array.from(iframeDoc.querySelectorAll('#' + this.tooltipId));
             let tooltip = existingTips[0] || widget.querySelector('#' + this.tooltipId);
             for (let i = 1; i < existingTips.length; i++) existingTips[i].remove();
