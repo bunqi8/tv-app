@@ -6633,6 +6633,26 @@
                 if (hideSl !== null && hideSl !== undefined) payload.hide_sl = Boolean(hideSl);
                 if (hideTp !== null && hideTp !== undefined) payload.hide_tp = Boolean(hideTp);
 
+                const applyOptimisticPendingOrder = (resObj) => {
+                    if (!resObj || resObj.success === false || !Array.isArray(this.orders)) return;
+                    const idx = this.orders.findIndex(o => String(o && o.ticket) === String(ticket));
+                    if (idx >= 0) {
+                        const prev = this.orders[idx];
+                        const next = { ...prev };
+                        if (payload.price !== undefined) next.price = payload.price;
+                        if (payload.lots !== undefined) next.lots = payload.lots;
+                        if (payload.sl !== undefined) next.sl = payload.sl;
+                        if (payload.tp !== undefined) next.tp = payload.tp;
+                        if (payload.hide_sl !== undefined) next.hide_sl = payload.hide_sl;
+                        if (payload.hide_tp !== undefined) next.hide_tp = payload.hide_tp;
+                        if (resObj.new_ticket || resObj.ticket) next.ticket = resObj.new_ticket || resObj.ticket;
+                        this.orders[idx] = next;
+                        if (typeof this.notifyOrderListeners === 'function') {
+                            this.notifyOrderListeners(this.orders);
+                        }
+                    }
+                };
+
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 let wsReady = Boolean(sock && sock.readyState === WebSocket.OPEN);
                 if (!wsReady) wsReady = await this.waitForWebSocketReady(ep.id, 2200);
@@ -6640,6 +6660,7 @@
                     try {
                         const wsRes = await this.wsRequest(ep.id, { action: 'order_modify_pending', ...payload }, 15000);
                         if (wsRes && (wsRes.success !== undefined || wsRes.ticket !== undefined)) {
+                            applyOptimisticPendingOrder(wsRes);
                             this.fetchOrders(targetAcc).catch(() => {});
                             return wsRes;
                         }
@@ -6652,6 +6673,7 @@
                     body: JSON.stringify(payload)
                 });
                 const data = await res.json();
+                applyOptimisticPendingOrder(data);
                 this.fetchOrders(targetAcc).catch(() => {});
                 return data || { success: false, error: 'Invalid response' };
             } catch (e) {

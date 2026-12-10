@@ -451,7 +451,7 @@
         const title = info.isFavored
             ? `Favored Market (${info.exitRef.toFixed(dec)} vs Last Close ${pxStr}): click to close instantly at discount/favored Market`
             : `Exit via Limit TP at Last Close (${pxStr})`;
-        return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
+        return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-right:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
     }
 
     function syncDraftEntryLine(ui, data, line, fallbackOrd, commitMove = false) {
@@ -698,19 +698,27 @@
                 ui.syncNativeChartLines();
             } else if (window.TradingEngine) {
                 data.lastPrice = p;
+                if (curOrd && !curOrd.isDraft) {
+                    try { curOrd.price = p; } catch (_) {}
+                }
                 if (data.ord) data.ord = { ...curOrd, price: p };
+                try { line.setPrice(p); } catch (_) {}
                 const res = await window.TradingEngine.modifyOrder({ ticket: curOrd.ticket, price: p, accountId: curOrd.account_id });
                 if (res && res.success === false) {
                     if (window.FyersAPI && window.FyersAPI.showToast) {
                         window.FyersAPI.showToast(`Modify order #${curOrd.ticket} failed: ${res.error || 'Rejected'}`, 'error');
                     }
                     data.lastPrice = prevOrdPx;
+                    if (curOrd && !curOrd.isDraft && prevOrdPx > 0) {
+                        try { curOrd.price = prevOrdPx; } catch (_) {}
+                    }
                     if (data.ord) data.ord = { ...curOrd, price: prevOrdPx };
                     try { line.setPrice(prevOrdPx); } catch (_) {}
                     ui.syncNativeChartLines();
                 } else {
                     data.lastPrice = p;
                     if (data.ord) data.ord = { ...curOrd, price: p };
+                    try { line.setPrice(p); } catch (_) {}
                     const activePend = ui._pendingTargetConfirm;
                     if (activePend && activePend.actionType === 'edit_pending_order' && String(activePend.ticket) === String(curOrd.ticket)) {
                         activePend.nextPrice = p;
@@ -723,7 +731,11 @@
             } else if (window.PaperTrading) {
                 window.PaperTrading.modifyOrder({ ticket: curOrd.ticket, price: p });
                 data.lastPrice = p;
+                if (curOrd && !curOrd.isDraft) {
+                    try { curOrd.price = p; } catch (_) {}
+                }
                 if (data.ord) data.ord = { ...curOrd, price: p };
+                try { line.setPrice(p); } catch (_) {}
                 if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending #${curOrd.ticket} @ ${p.toFixed(dec)}`);
                 ui.syncNativeChartLines();
             }
@@ -4098,10 +4110,123 @@
         window.TVDraftOrderModes.playOrderBeep = playOrderBeep;
     }
 
+    function isNettingPosition(ui, pos) {
+        if (!pos) return false;
+        if (pos.executionMode === 'fyers') return true;
+        const brokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(pos.symbol || (ui && ui.currentSymbol)) : 'paper';
+        if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getExecutionMode === 'function') {
+            return window.PaperTrading.getExecutionMode(pos.account_id) === 'fyers';
+        }
+        return false;
+    }
+
+    function buildNetSplitChipHtml(ui, pending, curPos, opts) {
+        if (!ui || !pending || !curPos || !opts) return '';
+        const { isClosePos, isCancelOrder, isEditBoth, isDynActive, isDynLineEdit, badgeColor, textColor, pillInStyle } = opts;
+        const isEligible = Boolean(
+            !isClosePos && !isCancelOrder && !isEditBoth && !isDynActive && !isDynLineEdit &&
+            !pending.clusterBundle && pending.actionType === 'modify_target' && pending.nextPrice > 0 &&
+            isNettingPosition(ui, curPos)
+        );
+        if (!isEligible) return '';
+        const minLots = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(curPos.symbol) || 0.01) : 0.01;
+        if (!(Number(curPos.lots || 0) > minLots + 1e-6)) return '';
+        if (!(pending.netSplitLots > 0)) {
+            const halfLots = Math.max(minLots, Number((Number(curPos.lots) / 2).toFixed(4)));
+            pending.netSplitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(halfLots, curPos.symbol) : halfLots;
+        }
+        return `<button id="tv-net-split-toggle" type="button" class="tv-seg-btn tv-seg-mode${pending.netSplitMode ? ' is-on' : ''}" title="${pending.netSplitMode ? 'Split Leg ON: Adds partial TP/SL order without replacing full-position target' : 'Click to set a partial TP/SL leg at this price (Netting Split)'}" style="cursor:pointer;color:${pending.netSplitMode ? badgeColor : textColor};display:inline-flex;align-items:center;">${pending.netSplitMode ? 'Split' : 'All'}</button>${pending.netSplitMode ? `<input id="tv-net-split-qty" type="number" min="${minLots}" max="${Number(curPos.lots)}" step="${minLots}" value="${Number(pending.netSplitLots || minLots)}" title="Partial qty to close at this ${pending.isTpEdit ? 'TP' : 'SL'}" style="${pillInStyle(badgeColor, 40)}" />` : ''}`;
+    }
+
+    function bindNetSplitControls(ui, bar, pending, curPos, syncTypedPrice) {
+        if (!ui || !bar || !pending) return;
+        const btnSplit = bar.querySelector('#tv-net-split-toggle');
+        if (btnSplit) {
+            btnSplit.onclick = () => {
+                if (typeof syncTypedPrice === 'function') syncTypedPrice();
+                pending.netSplitMode = !pending.netSplitMode;
+                pending.statusText = '';
+                ui._renderTargetConfirmBar();
+            };
+        }
+        const splitQtyIn = bar.querySelector('#tv-net-split-qty');
+        if (splitQtyIn) {
+            splitQtyIn.oninput = () => {
+                const qv = Number(splitQtyIn.value || 0);
+                if (Number.isFinite(qv) && qv > 0) {
+                    pending.netSplitLots = curPos ? Math.min(Number(curPos.lots || qv), qv) : qv;
+                }
+            };
+            splitQtyIn.onkeydown = (ev) => {
+                if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); ui._confirmPendingTarget(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ui._dismissTargetConfirmBar({ revert: true }); }
+            };
+        }
+    }
+
+    function confirmNetSplitOrder(ui, pending, curPos, isTpEdit, nextPrice) {
+        if (!ui || !pending || !pending.netSplitMode || !(nextPrice > 0) || !curPos) return null;
+        if (!window.TradingEngine || typeof window.TradingEngine.placeOrder !== 'function') return null;
+        const maxLots = Number(curPos.lots || 0);
+        const splitLotsRaw = Math.min(maxLots, Number(pending.netSplitLots || 0));
+        const splitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(splitLotsRaw, curPos.symbol) : splitLotsRaw;
+        if (!(splitLots > 0 && splitLots < maxLots - 1e-6)) return null;
+        const oppSide = String(curPos.type || 'BUY').toUpperCase() === 'BUY' ? 'SELL' : 'BUY';
+        const splitType = isTpEdit ? 'limit' : 'stop';
+        pending.status = 'sending';
+        pending.statusText = `Adding Split ${isTpEdit ? 'TP' : 'SL'} (${splitLots})…`;
+        ui._renderTargetConfirmBar();
+        return window.TradingEngine.placeOrder({
+            symbol: curPos.symbol || ui.currentSymbol,
+            accountId: curPos.account_id,
+            type: oppSide,
+            orderType: splitType,
+            lots: splitLots,
+            price: nextPrice,
+            hideTp: isTpEdit && Boolean(pending.hideTarget),
+            hideSl: !isTpEdit && Boolean(pending.hideTarget),
+            reduceOnly: true,
+            netExitRole: isTpEdit ? 'tp' : 'sl',
+            netParentTicket: curPos.ticket,
+            comment: `Split ${isTpEdit ? 'TP' : 'SL'} (${splitLots})`
+        }).then((res) => {
+            if (res && res.success === false) {
+                throw new Error(res.error || 'Split target failed');
+            }
+            ui.logActivity(`Split ${isTpEdit ? 'TP' : 'SL'} Added`, `${splitLots} @ ${nextPrice.toFixed(pending.decimals || 2)}`);
+            ui._dismissTargetConfirmBar({ revert: true });
+            ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
+        }).catch((err) => {
+            pending.status = 'error';
+            pending.statusText = String((err && err.message) || err);
+            ui._renderTargetConfirmBar();
+        });
+    }
+
+    function formatNetSplitOrderText(ui, ord, ordLike, ordPrice) {
+        const netRole = ord.netExitRole;
+        const ordSym = String(ord.symbol || '').split(':').pop().toUpperCase();
+        const parentPos = Array.isArray(ui.positions)
+            ? ui.positions.find(p => p && String(p.symbol || '').split(':').pop().toUpperCase() === ordSym)
+            : null;
+        const refPos = parentPos ? { ...parentPos, lots: Number(ord.lots || 0) } : ordLike;
+        const netPnl = ui._estimatePositionPnlAtPrice(refPos, ordPrice);
+        const cSym = ui._getCurrencySymbol();
+        const netSign = netRole === 'tp' ? (netPnl >= 0 ? '+' : '-') : (netPnl > 0.004 ? '+' : '-');
+        const isSt = Boolean(netRole === 'tp' ? ord.hide_tp : ord.hide_sl);
+        return `${netRole.toUpperCase()} ${isSt ? '🥷 ' : ''}${netSign}${cSym}${Math.abs(netPnl).toFixed(2)}`;
+    }
+
     window.TVDraftOrderModes.isBrokerHiddenFallbackEligible = isBrokerHiddenFallbackEligible;
     window.TVDraftOrderModes.buildHiddenFallbackActionHtml = buildHiddenFallbackActionHtml;
     window.TVDraftOrderModes.formatBrokerRejectAskText = formatBrokerRejectAskText;
     window.TVDraftOrderModes.bindHiddenFallbackAction = bindHiddenFallbackAction;
+    window.TVDraftOrderModes.isNettingPosition = isNettingPosition;
+    window.TVDraftOrderModes.buildNetSplitChipHtml = buildNetSplitChipHtml;
+    window.TVDraftOrderModes.bindNetSplitControls = bindNetSplitControls;
+    window.TVDraftOrderModes.confirmNetSplitOrder = confirmNetSplitOrder;
+    window.TVDraftOrderModes.formatNetSplitOrderText = formatNetSplitOrderText;
 
     installCleanChartMode();
     installGlobalFullTooltips();

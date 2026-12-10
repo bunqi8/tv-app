@@ -1799,6 +1799,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.stopDragPriceRange === 'function') {
                         window.TVHoverPriceScale.stopDragPriceRange(this);
                     }
+                    const dragEntrySnap = (this._activeEntryDragRef && this._activeEntryDragRef.data && this._activeEntryDragRef.data._isEntryDragging)
+                        ? this._activeEntryDragRef
+                        : null;
+                    if (dragEntrySnap) {
+                        setTimeout(() => {
+                            if (dragEntrySnap.data && !dragEntrySnap.data.destroyed && dragEntrySnap.data._isEntryDragging && typeof dragEntrySnap.data._commitEntryDragMove === 'function') {
+                                const curPx = dragEntrySnap.line && typeof dragEntrySnap.line.getPrice === 'function' ? Number(dragEntrySnap.line.getPrice()) : Number(dragEntrySnap.data.lastPrice || 0);
+                                const prevPx = Number(dragEntrySnap.data._dragStartPrice || (dragEntrySnap.ord && dragEntrySnap.ord.price) || 0);
+                                dragEntrySnap.data._commitEntryDragMove(curPx > 0 ? curPx : null, prevPx > 0 ? prevPx : null);
+                            }
+                        }, 45);
+                    }
                     if (this._isDraggingTargetLine) {
                         setTimeout(() => {
                             this._isDraggingTargetLine = false;
@@ -2656,7 +2668,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _isLeftSideOrderData(data) {
-            return Boolean(data && data.isPendingOrderData && !(data.ord && data.ord.isDraft));
+            return Boolean(data && data.isPendingOrderData && !(data.ord && (data.ord.isDraft || (data.ord.reduceOnly && data.ord.netExitRole))));
+        }
+
+        _isNettingPosition(pos) {
+            return Boolean(window.TVDraftOrderModes && window.TVDraftOrderModes.isNettingPosition(this, pos));
         }
 
         _getChartActiveBarsCollection(chart) {
@@ -10607,6 +10623,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 ? `<button id="tv-stealth-leg-toggle" type="button" class="tv-seg-btn tv-seg-stealth${isHideLegOn ? ' is-on' : ''}" title="${isHideLegOn ? 'Stealth ON: Hidden from MT5 until price enters arm zone' : 'Stealth OFF: Sent directly to MT5 broker'}" style="${stealthBtnStyle(isHideLegOn)}">${iconStealthSvg}<span>${isHideLegOn ? 'Hide' : 'MT5'}</span></button>`
                 : '';
 
+            const netSplitChipHtml = (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.buildNetSplitChipHtml === 'function')
+                ? window.TVDraftOrderModes.buildNetSplitChipHtml(this, pending, curPos, { isClosePos, isCancelOrder, isEditBoth, isDynActive, isDynLineEdit, badgeColor, textColor, pillInStyle })
+                : '';
+
             const bindLegModeAndStealth = (editPriceInp = null) => {
                 const syncTypedPrice = () => {
                     if (!editPriceInp) return;
@@ -10615,6 +10635,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         pending.nextPrice = v === 0 ? 0 : this._roundTargetPrice(v, curPos && curPos.symbol);
                     }
                 };
+                if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.bindNetSplitControls === 'function') {
+                    window.TVDraftOrderModes.bindNetSplitControls(this, bar, pending, curPos, syncTypedPrice);
+                }
                 const btnStealth = bar.querySelector('#tv-stealth-leg-toggle');
                 if (btnStealth) {
                     btnStealth.onclick = () => {
@@ -10669,8 +10692,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : '';
                 const dynEditControlsHtml = isDynActive ? buildDynControlsHtml(false) : '';
                 const errHint = pending.statusText ? `<span title="${errTitleSafe}" style="color:#f23645;font-size:10.5px;font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;">! ${pending.statusText}</span>` : '';
-                const editLegHtml = (stealthChipHtml || (!isDynActive && slModeChipHtml))
-                    ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${!isDynActive ? slModeChipHtml : ''}</span>`
+                const editLegHtml = (stealthChipHtml || (!isDynActive && slModeChipHtml) || netSplitChipHtml)
+                    ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${!isDynActive ? slModeChipHtml : ''}${netSplitChipHtml}</span>`
                     : '';
                 bar.innerHTML = `
                     ${ticketTag}
@@ -10928,8 +10951,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             const dynControlsHtml = buildDynControlsHtml(true);
 
-            const legTogglesHtml = (stealthChipHtml || slModeChipHtml)
-                ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${slModeChipHtml}</span>`
+            const legTogglesHtml = (stealthChipHtml || slModeChipHtml || netSplitChipHtml)
+                ? `<span class="tv-seg-group tv-seg-leg">${stealthChipHtml}${slModeChipHtml}${netSplitChipHtml}</span>`
                 : '';
             if (isDestructive) {
                 if (isErr) {
@@ -11176,6 +11199,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             this._renderTargetConfirmBar();
 
             const lineObj = isTpEdit ? data.tpLine : data.slLine;
+            const netSplitPromise = (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.confirmNetSplitOrder === 'function')
+                ? window.TVDraftOrderModes.confirmNetSplitOrder(this, pending, curPos, isTpEdit, nextPrice)
+                : null;
+            if (netSplitPromise) return netSplitPromise;
             const patch = isTpEdit ? { tp: nextPrice } : { sl: nextPrice };
             return this._modifyPositionTarget(data, fallbackPos, patch, lineObj, pending);
         }
@@ -12432,11 +12459,16 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const isHovered = this._hoveredOrderTicket != null && String(ord.ticket) === String(this._hoveredOrderTicket);
             const ordTag = this._getOrderTicketTag(ord);
             let ordText;
+            const isNetSplitTarget = Boolean(ord && !ord.isDraft && ord.reduceOnly && (ord.netExitRole === 'tp' || ord.netExitRole === 'sl'));
             if (!ord.isDraft) {
-                const shortKind = baseTxt;
-                const minKind = shortKind.replace(/^(BUY|SELL)\s+/i, '').trim() || shortKind;
-                const ordBundle = this._getActiveClusterBundle(ord && ord.ticket, 'pos');
-                ordText = ordBundle ? `×${ordBundle.count} ${minKind}` : minKind;
+                if (isNetSplitTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.formatNetSplitOrderText === 'function') {
+                    ordText = window.TVDraftOrderModes.formatNetSplitOrderText(this, ord, ordLike, ordPrice);
+                } else {
+                    const shortKind = baseTxt;
+                    const minKind = shortKind.replace(/^(BUY|SELL)\s+/i, '').trim() || shortKind;
+                    const ordBundle = this._getActiveClusterBundle(ord && ord.ticket, 'pos');
+                    ordText = ordBundle ? `×${ordBundle.count} ${minKind}` : minKind;
+                }
             } else {
                 const isEditingDraft = Boolean(
                     this._pendingTargetConfirm &&
@@ -12519,20 +12551,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     styleDraftChartLine(draftKind);
                 }
                 updateDraftExecIndicator(draftKind);
-            } else {
-                const isPendCrossStyle = Boolean(isEditingPendPx && this._pendingTargetConfirm && (this._pendingTargetConfirm.actionType === 'pending_market_exec' || (this._pendingTargetConfirm.actionType === 'pending_batch_move' && this._pendingTargetConfirm.isMarketCross)));
-                const isDarkLive = Boolean(this.getTheme && this.getTheme().isDark);
-                const ordColorKey = `${isBuy ? 'B' : 'S'}:${isDarkLive ? 'D' : 'L'}:${isPendCrossStyle ? 'XM' : 'N'}`;
-                if (data.lastDirDraft !== ordColorKey) {
-                    data.lastDirDraft = ordColorKey;
-                    try {
-                        line.setDirection(isBuy ? 'buy' : 'sell');
-                        line.setLineStyle(isPendCrossStyle ? 0 : 2);
-                        this._styleOrderTargetLine(line, isPendCrossStyle ? '#d97706' : (isBuy ? '#2962ff' : '#f23645'), 1);
-                    } catch (_) {}
-                }
             }
-
             const activePend = isEditingPendPx ? this._pendingTargetConfirm : null;
             const allowDraftLiveTrack = Boolean(
                 ord.isDraft &&
@@ -12543,6 +12562,26 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const desiredPrice = (activePend && !allowDraftLiveTrack && Number(activePend.nextPrice) > 0)
                 ? Number(activePend.nextPrice)
                 : ordPrice;
+            const isLiveCrossMkt = Boolean(
+                isEditingPendPx &&
+                activePend &&
+                desiredPrice > 0 &&
+                (activePend.actionType === 'pending_market_exec' || (activePend.actionType === 'pending_batch_move' && activePend.isMarketCross)) &&
+                window.TVHoverPriceScale?.isPendingCrossingMarket?.(this, [ord], desiredPrice, ordPrice)
+            );
+            if (!draftKind) {
+                const isDarkLive = Boolean(this.getTheme && this.getTheme().isDark);
+                const ordColorKey = `${isNetSplitTarget ? ord.netExitRole : (isBuy ? 'B' : 'S')}:${isDarkLive ? 'D' : 'L'}:${isLiveCrossMkt ? 'XM' : 'N'}`;
+                if (data.lastDirDraft !== ordColorKey) {
+                    data.lastDirDraft = ordColorKey;
+                    try {
+                        line.setDirection(isBuy ? 'buy' : 'sell');
+                        line.setLineStyle(isLiveCrossMkt ? 0 : (isNetSplitTarget ? 1 : 2));
+                        const lineCol = isLiveCrossMkt ? '#d97706' : (isNetSplitTarget ? (ord.netExitRole === 'tp' ? '#089981' : '#f97316') : (isBuy ? '#2962ff' : '#f23645'));
+                        this._styleOrderTargetLine(line, lineCol, 1);
+                    } catch (_) {}
+                }
+            }
             const ordBundleLots = (!ord.isDraft) ? this._getActiveClusterBundle(ord && ord.ticket, 'pos') : null;
             const desiredLots = ordBundleLots
                 ? Number(ordBundleLots.totalLots)
@@ -12558,8 +12597,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastLots = ordQtyText;
                 line.setQuantity(ordQtyText);
             }
-            const effOrdText = (isEditingPendPx && this._pendingTargetConfirm && this._pendingTargetConfirm.actionType === 'pending_market_exec' && Number(this._pendingTargetConfirm.nextPrice) > 0)
-                ? `⚡ EXEC MKT? ${Number(this._pendingTargetConfirm.nextPrice).toFixed(dec)}`
+            const effOrdText = isLiveCrossMkt
+                ? `⚡ EXEC MKT? ${Number(activePend.nextPrice).toFixed(dec)}`
                 : ordText;
             if (data.lastType !== effOrdText) {
                 data.lastType = effOrdText;
