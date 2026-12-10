@@ -54,7 +54,7 @@
                 },
                 closePosition: async (params) => {
                     if (!window.PaperTrading) return { success: false };
-                    return window.PaperTrading.closePosition(params.ticket, params.lots);
+                    return window.PaperTrading.closePosition(params.ticket, params.lots, params);
                 },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
@@ -63,7 +63,7 @@
                 closePartial: async (position, percent = 50) => {
                     if (!position || !position.ticket) return { success: false };
                     const closeLots = Math.max(0.01, Math.round((position.lots * (percent / 100)) * 100) / 100);
-                    return window.PaperTrading.closePosition(position.ticket, closeLots);
+                    return window.PaperTrading.closePosition(position.ticket, closeLots, { reason: 'Partial Close', exitOrderType: 'MARKET CLOSE (Partial)' });
                 },
                 onPositionUpdate: (cb) => {
                     if (window.PaperTrading) {

@@ -1949,6 +1949,49 @@
                         font-size: 11px;
                     }
                     .tv-bp-hist-table tbody tr.tv-bp-hist-leg-row td[data-col="px"]::before { content: ''; }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-detail-row {
+                        display: block !important;
+                        padding: 8px 10px !important;
+                    }
+                    .tv-bp-hist-table tbody tr.tv-bp-hist-detail-row > td {
+                        display: block !important;
+                        width: 100% !important;
+                        white-space: normal !important;
+                    }
+                }
+                .tv-bp-hist-detail-grid {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+                    gap: 8px;
+                    padding: 8px 12px;
+                }
+                .tv-bp-hist-detail-card {
+                    border-radius: 6px;
+                    padding: 7px 9px;
+                    font-size: 11px;
+                    line-height: 1.4;
+                    min-width: 0;
+                }
+                .tv-bp-hist-submeta {
+                    display: flex;
+                    align-items: center;
+                    flex-wrap: wrap;
+                    gap: 4px;
+                    margin-top: 2px;
+                    font-size: 10px;
+                    line-height: 1.25;
+                    font-variant-numeric: tabular-nums;
+                }
+                .tv-bp-hist-method-tag {
+                    display: inline-flex;
+                    align-items: center;
+                    padding: 0 4px;
+                    height: 15px;
+                    border-radius: 3px;
+                    font-size: 9.5px;
+                    font-weight: 700;
+                    letter-spacing: 0.02em;
+                    white-space: nowrap;
                 }
             `;
             document.head.appendChild(style);
@@ -6063,6 +6106,88 @@
                 if (!brk) return '';
                 return `Est. (${String(brk.plan || 'standard').toUpperCase()} ₹${brk.capPerOrder || 20}/ord) · Brokerage: ${curSym}${fmtNum(brk.brokerage, 2)} | STT/CTT: ${curSym}${fmtNum(brk.stt, 2)} | Exch+CM: ${curSym}${fmtNum(brk.transaction, 2)} | Stamp: ${curSym}${fmtNum(brk.stamp, 2)} | SEBI: ${curSym}${fmtNum(brk.sebi, 2)}${brk.ipft ? ` | IPFT: ${curSym}${fmtNum(brk.ipft, 2)}` : ''} | GST 18%: ${curSym}${fmtNum(brk.gst, 2)} · Turnover: ${curSym}${fmtNum(brk.turnover, 2)}`;
             };
+            const compactOrdBadge = (rawMethod) => {
+                const u = String(rawMethod || '').trim().toUpperCase().replace(/_/g, ' ');
+                if (!u) return '';
+                if (u === 'MARKET') return 'MKT';
+                if (u === 'MARKET CLOSE') return 'MKT CLOSE';
+                if (u === 'MARKET CLOSE (PARTIAL)') return 'PARTIAL MKT';
+                if (u === 'MARKET CLOSE (FORCED)') return 'FORCED MKT';
+                if (u === 'EXACT LIMIT') return 'EXACT LMT';
+                if (u === 'LIMIT') return 'LMT';
+                if (u === 'STOP') return 'STP';
+                if (u === 'STOP LIMIT') return 'STP LMT';
+                if (u === 'TAKE PROFIT (LMT)' || u === 'TAKE PROFIT') return 'TP LMT';
+                if (u === 'STEALTH TP (LMT)' || u === 'STEALTH TP') return 'STEALTH TP';
+                if (u === 'STOP LOSS (STP)' || u === 'STOP LOSS') return 'SL STP';
+                if (u === 'STEALTH SL (STP)' || u === 'STEALTH SL') return 'STEALTH SL';
+                if (u === 'DYNAMIC SL' || u === 'DYN SL') return 'DYN SL';
+                if (u === 'SPLIT TP (LMT)' || u === 'SPLIT TP') return 'SPLIT TP';
+                if (u === 'SPLIT SL (STP)' || u === 'SPLIT SL') return 'SPLIT SL';
+                if (u === 'REDUCE LIMIT') return 'REDUCE LMT';
+                return u.length > 14 ? u.slice(0, 13) + '…' : u;
+            };
+            const methodChipStyle = (badge, isExit = false) => {
+                const u = String(badge || '').toUpperCase();
+                if (u.includes('TP')) return 'background:rgba(8,153,129,0.13);color:#089981;';
+                if (u.includes('DYN')) return 'background:rgba(139,92,246,0.14);color:#8b5cf6;';
+                if (u.includes('SL') || u.includes('FORCED')) return 'background:rgba(242,54,69,0.13);color:#f23645;';
+                if (u.includes('EXACT') || u.includes('LMT') || u.includes('STP')) return 'background:rgba(41,98,255,0.12);color:#2962ff;';
+                return isExit ? `background:${theme.pillBg};color:${theme.text};` : `background:${theme.pillBg};color:${theme.muted};`;
+            };
+            const renderInlineFeeChips = (brk, entryChg, exitChg, commVal, swpVal, curSym, showSwapCol) => {
+                const chips = [];
+                if (brk) {
+                    if (Number(brk.brokerage) > 0) chips.push(`Brk ${curSym}${fmtNum(brk.brokerage, 2)}`);
+                    if (Number(brk.stt) > 0) chips.push(`STT ${curSym}${fmtNum(brk.stt, 2)}`);
+                    if (Number(brk.transaction) > 0) chips.push(`Exch ${curSym}${fmtNum(brk.transaction, 2)}`);
+                    const stSebi = Number(brk.stamp || 0) + Number(brk.sebi || 0) + Number(brk.ipft || 0);
+                    if (stSebi > 0) chips.push(`St/SEBI ${curSym}${fmtNum(stSebi, 2)}`);
+                    if (Number(brk.gst) > 0) chips.push(`GST ${curSym}${fmtNum(brk.gst, 2)}`);
+                } else {
+                    const eTot = Number((entryChg && entryChg.total) || 0);
+                    const xTot = Number((exitChg && exitChg.total) || 0);
+                    if (eTot > 0 || xTot > 0) {
+                        chips.push(`In ${curSym}${fmtNum(eTot, 2)} + Out ${curSym}${fmtNum(xTot, 2)}`);
+                    } else if (commVal !== 0) {
+                        chips.push(`Comm ${fmtSignedMoney(commVal, curSym)}`);
+                    }
+                    if (!showSwapCol && swpVal !== 0) chips.push(`Swap ${fmtSignedMoney(swpVal, curSym)}`);
+                }
+                return chips.length
+                    ? `<div class="tv-bp-hist-submeta" style="color:${theme.muted};">${chips.map(c => `<span>${escHtml(c)}</span>`).join('<span style="opacity:0.45;">·</span>')}</div>`
+                    : '';
+            };
+            const resolveRowProvenance = (rowObj) => {
+                const legsArr = Array.isArray(rowObj.legs) ? rowObj.legs : [];
+                const ordL = Array.isArray(rowObj.orderLegs) && rowObj.orderLegs.length ? rowObj.orderLegs : legsArr;
+                const rowSide = String(rowObj.type || 'BUY').toUpperCase();
+                const inLeg = ordL.find(l => l && String(l.type || '').toUpperCase() === rowSide) || legsArr[0] || null;
+                const outLeg = ordL.slice().reverse().find(l => l && String(l.type || '').toUpperCase() !== rowSide) || (legsArr.length > 1 ? legsArr[legsArr.length - 1] : null);
+                const cTxt = String(rowObj.comment || rowObj.reason || '');
+                const hit = String(rowObj.hitTarget || '').toLowerCase();
+                let eMethod = String(rowObj.entryOrderType || (inLeg && inLeg.orderType) || '');
+                if (!eMethod && cTxt) {
+                    if (/exact/i.test(cTxt)) eMethod = 'EXACT LIMIT';
+                    else if (/limit/i.test(cTxt)) eMethod = 'LIMIT';
+                    else if (/stop/i.test(cTxt)) eMethod = 'STOP';
+                    else if (/market|mkt|paper|replay/i.test(cTxt)) eMethod = 'MARKET';
+                }
+                let xMethod = String(rowObj.exitOrderType || (outLeg && outLeg.orderType) || '');
+                if (!xMethod) {
+                    if (hit === 'tp') xMethod = rowObj.stealth_tp ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)';
+                    else if (hit === 'dyn_sl') xMethod = 'DYNAMIC SL';
+                    else if (hit === 'sl') xMethod = rowObj.stealth_sl ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)';
+                    else if (hit === 'so') xMethod = 'STOP OUT';
+                    else if (rowObj.reason && typeof rowObj.reason === 'string') xMethod = String(rowObj.reason);
+                }
+                const entryExec = Number(rowObj.entryExecPrice || rowObj.open_price || 0);
+                const entryAsked = Number(rowObj.entryAskedPrice || (inLeg && (inLeg.askedPrice || inLeg.requestedPrice || inLeg.limitPrice)) || 0);
+                const exitExec = Number(rowObj.exitExecPrice || rowObj.close_price || 0);
+                const exitAsked = Number(rowObj.exitAskedPrice || (outLeg && (outLeg.askedPrice || outLeg.requestedPrice || outLeg.limitPrice)) || (hit === 'tp' ? rowObj.tp : (hit === 'sl' ? rowObj.sl : (hit === 'dyn_sl' ? rowObj.dyn_sl : 0))) || 0);
+                return { eMethod, xMethod, entryExec, entryAsked, exitExec, exitAsked, inLeg, outLeg, hit };
+            };
+            const pairedColCount = 8 + (showProd ? 1 : 0) + (showSlTp ? 1 : 0) + (showSwap ? 1 : 0) + (showComm ? 1 : 0);
             const tzLabel = this.getHistoryTzLabel(snap);
             const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;min-block-size:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;"><span>Time (${escHtml(tzLabel)})</span>${BP_SVG.sync}</button>`;
             const sliceRows = rowsList.slice(0, 150);
@@ -6109,13 +6234,17 @@
                                 const swp = Number(r.swap || 0);
                                 const comm = Number(r.commission || 0);
                                 const sideCol = r.type === 'BUY' ? '#089981' : '#f23645';
-                                const cKey = String(r.campaignId || `${r.symbol || ''}_${r.openTime || 0}_${rIdx}`);
+                                const cKey = String(r.campaignId || `${r.symbol || ''}_${r.ticket || rIdx}_${r.openTime || 0}`);
                                 const ordLegs = r.isCampaign ? this.getCampaignOrderLegs(r) : [];
                                 const hasLegs = ordLegs.length > 0;
-                                const isExpanded = Boolean(r.isCampaign && hasLegs && this.expandedCampaignKeys && this.expandedCampaignKeys.has(cKey));
-                                const expandBtn = (r.isCampaign && hasLegs)
-                                    ? `<button type="button" class="tv-bp-hist-expand" data-camp-key="${escHtml(cKey)}" title="${isExpanded ? 'Collapse orders & fees' : `Expand ${ordLegs.length} orders${r.fillCount > ordLegs.length ? ` (${r.fillCount} fills)` : ''} & per-order fees`}" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:5px;padding:0;border:1px solid ${theme.border};border-radius:5px;background:${isExpanded ? theme.accent : theme.subBg};color:${isExpanded ? '#fff' : theme.text};cursor:pointer;vertical-align:middle;transition:background-color 60ms ease,transform 70ms ease;">${isExpanded ? BP_SVG.chevDown : BP_SVG.chevRight}</button>`
+                                const canExpandTrade = r.kind !== 'balance';
+                                const isExpanded = Boolean(canExpandTrade && this.expandedCampaignKeys && this.expandedCampaignKeys.has(cKey));
+                                const expandBtn = canExpandTrade
+                                    ? `<button type="button" class="tv-bp-hist-expand" data-camp-key="${escHtml(cKey)}" title="${isExpanded ? 'Collapse execution, TP/SL & fee details' : `Expand full execution, TP/SL & fee breakout${hasLegs ? ` (${ordLegs.length} legs)` : ''}`}" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:5px;padding:0;border:1px solid ${theme.border};border-radius:5px;background:${isExpanded ? theme.accent : theme.subBg};color:${isExpanded ? '#fff' : theme.text};cursor:pointer;vertical-align:middle;transition:background-color 60ms ease,transform 70ms ease;">${isExpanded ? BP_SVG.chevDown : BP_SVG.chevRight}</button>`
                                     : '';
+                                const prov = resolveRowProvenance(r);
+                                const eBadge = compactOrdBadge(prov.eMethod);
+                                const xBadge = compactOrdBadge(prov.xMethod);
                                 const tags = [
                                     r.isExpiredContract ? `<span class="tv-bp-pill" style="background:rgba(245,158,11,0.14);color:#d97706;">Expired</span>` : '',
                                     r.isPriorWindowExit ? `<span class="tv-bp-pill" style="background:rgba(245,158,11,0.12);color:#d97706;" title="Exit without opening leg in current FY — click + Prior FY above">Prior FY</span>` : '',
@@ -6130,31 +6259,38 @@
                                 ].filter(Boolean).join(' ');
                                 let slTpHtml = '';
                                 if (showSlTp) {
-                                    const hitTarget = r.hitTarget || '';
+                                    const hitTarget = prov.hit;
                                     const slExec = hitTarget === 'sl';
+                                    const dynExec = hitTarget === 'dyn_sl';
                                     const tpExec = hitTarget === 'tp';
                                     const soExec = hitTarget === 'so';
-                                    const fmtTargetChip = (lbl, pxVal, isExec, col) => {
+                                    const fmtTargetChip = (lbl, pxVal, isExec, col, isStealth = false, titleHint = '') => {
                                         if (!(pxVal > 0) && !isExec) return '';
-                                        const txt = pxVal > 0 ? `${lbl} ${fmtNum(pxVal, pxDec)}` : lbl;
+                                        const stBadge = isStealth ? '🥷 ' : '';
+                                        const txt = pxVal > 0 ? `${stBadge}${lbl} ${fmtNum(pxVal, pxDec)}` : `${stBadge}${lbl}`;
                                         if (isExec) {
-                                            return `<span style="display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:3px;background:${col === '#089981' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${col};border:1px solid ${col === '#089981' ? 'rgba(8,153,129,0.4)' : 'rgba(242,54,69,0.4)'};font-weight:700;" title="${escHtml(lbl)} executed on close">✓ ${txt} (Hit)</span>`;
+                                            return `<span style="display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:3px;background:${col === '#089981' ? 'rgba(8,153,129,0.14)' : (col === '#8b5cf6' ? 'rgba(139,92,246,0.14)' : 'rgba(242,54,69,0.14)')};color:${col};border:1px solid ${col === '#089981' ? 'rgba(8,153,129,0.4)' : (col === '#8b5cf6' ? 'rgba(139,92,246,0.4)' : 'rgba(242,54,69,0.4)')};font-weight:700;" title="${escHtml(titleHint || lbl)} executed on close">✓ ${txt} (Hit)</span>`;
                                         }
-                                        return `<span style="color:${col};opacity:${(slExec || tpExec) ? '0.68' : '1'};" title="${escHtml(lbl)} target">${txt}</span>`;
+                                        return `<span style="color:${col};opacity:${(slExec || tpExec || dynExec) ? '0.68' : '1'};" title="${escHtml(titleHint || lbl)} set when closed">${txt}</span>`;
                                     };
                                     const targetParts = [
-                                        fmtTargetChip('SL', Number(r.sl || 0), slExec, '#f23645'),
-                                        fmtTargetChip('TP', Number(r.tp || 0), tpExec, '#089981'),
+                                        fmtTargetChip('SL', Number(r.sl || 0), slExec, '#f23645', Boolean(r.stealth_sl), r.stealth_sl ? 'Stealth SL' : 'Hard SL'),
+                                        fmtTargetChip('⚡Dyn', Number(r.dyn_sl || 0), dynExec, '#8b5cf6', false, 'Dynamic SL'),
+                                        fmtTargetChip('TP', Number(r.tp || 0), tpExec, '#089981', Boolean(r.stealth_tp), r.stealth_tp ? 'Stealth TP' : 'Take Profit'),
                                         soExec ? `<span style="color:#f23645;font-weight:700;">⚡ SO</span>` : ''
                                     ].filter(Boolean);
+                                    const outcomeSub = targetParts.length && !slExec && !tpExec && !dynExec && !soExec && xBadge
+                                        ? `<div class="tv-bp-hist-submeta" style="color:${theme.muted};">Closed: ${escHtml(xBadge)}</div>`
+                                        : '';
                                     slTpHtml = targetParts.length
-                                        ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">${targetParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
-                                        : `<span style="color:${theme.muted};">—</span>`;
+                                        ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">${targetParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>${outcomeSub}`
+                                        : (xBadge ? `<span style="color:${theme.muted};font-size:10.5px;">None (${escHtml(xBadge)})</span>` : `<span style="color:${theme.muted};">—</span>`);
                                 }
                                 const feeTip = r.chargesBreakdown
                                     ? `Gross: ${fmtSignedMoney(gross, snap.currencySym)} | Charges: ${fmtSignedMoney(comm, snap.currencySym)} | Net: ${fmtSignedMoney(net, snap.currencySym)}\n${formatFeeTip(r.chargesBreakdown, snap.currencySym)}`
                                     : `Gross: ${fmtSignedMoney(gross, snap.currencySym)}${showSwap ? ` | Swap: ${fmtSignedMoney(swp, snap.currencySym)}` : ''}${showComm ? ` | Comm: ${fmtSignedMoney(comm, snap.currencySym)}` : ''}`;
                                 const commTip = r.chargesBreakdown ? formatFeeTip(r.chargesBreakdown, snap.currencySym) : '';
+                                const inlineFeeHtml = renderInlineFeeChips(r.chargesBreakdown, r.entryCharges, r.exitCharges, comm, swp, snap.currencySym, showSwap);
                                 const durStr = paMod && typeof paMod.fmtDuration === 'function' ? paMod.fmtDuration(r.durationMs) : '';
                                 const closeStr = r.closeTime > 0 ? this.formatHistoryTime(r.closeTime, snap, mainLeg) : (r.openTime > 0 ? this.formatHistoryTime(r.openTime, snap, openLeg) : '—');
                                 const openStr = (r.openTime && Number(r.openTime) !== Number(r.closeTime)) ? this.formatHistoryTime(r.openTime, snap, openLeg) : '';
@@ -6162,20 +6298,92 @@
                                 const idLbl = isFyers
                                     ? (r.isCampaign ? `${r.orderCount || r.fillCount || 1} ord · #${r.ticket || ''}` : `#${r.ticket || r.positionId || ''}`)
                                     : `Pos #${r.positionId || r.ticket || ''}`;
-                                const closePxHtml = r.close_price > 0
+                                const openAskDiff = prov.entryAsked > 0 && prov.entryExec > 0 ? Math.abs(prov.entryExec - prov.entryAsked) : 0;
+                                const openAskHtml = prov.entryExec > 0
+                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${fmtNum(prov.entryExec, pxDec)}${eBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(eBadge, false)}" title="Entry order method: ${escHtml(prov.eMethod)}">${escHtml(eBadge)}</span>` : ''}</span>${prov.entryAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${openAskDiff > 1e-6 ? '#d97706' : theme.muted};" title="Price Asked vs Executed (${openAskDiff > 1e-6 ? `diff ${fmtNum(prov.entryExec - prov.entryAsked, pxDec)}` : 'exact fill'})">Ask ${fmtNum(prov.entryAsked, pxDec)}</span>` : ''}</span>`
+                                    : '—';
+                                const closePxMain = r.close_price > 0
                                     ? fmtNum(r.close_price, pxDec)
                                     : (r.isExpiredContract && r.close_price === 0 && !r.isOpenInventory && !r.isPriorWindowExit ? '₹0 (Exp)' : '—');
+                                const closeAskDiff = prov.exitAsked > 0 && prov.exitExec > 0 ? Math.abs(prov.exitExec - prov.exitAsked) : 0;
+                                const closePxHtml = (r.close_price > 0 || xBadge)
+                                    ? `<span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${closePxMain}${xBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(xBadge, true)}" title="Exit method: ${escHtml(prov.xMethod)}">${escHtml(xBadge)}</span>` : ''}</span>${prov.exitAsked > 0 && r.close_price > 0 ? `<span class="tv-bp-hist-submeta" style="color:${closeAskDiff > 1e-6 ? '#d97706' : theme.muted};" title="Exit Asked vs Executed (${closeAskDiff > 1e-6 ? `diff ${fmtNum(prov.exitExec - prov.exitAsked, pxDec)}` : 'exact fill'})">Ask ${fmtNum(prov.exitAsked, pxDec)}</span>` : ''}</span>`
+                                    : closePxMain;
                                 const hideNetProfit = r.isOpenInventory || r.isPriorWindowExit || (r.isExpiredContract && r.close_price === 0 && Number(r.gross_profit) === 0);
+                                const showGrossSub = !hideNetProfit && (Math.abs(gross - net) >= 0.005 || Math.abs(comm) >= 0.005);
                                 const netHtml = hideNetProfit
                                     ? `<span style="color:${theme.muted};font-weight:600;">—</span>`
-                                    : `<span style="font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};" title="${escHtml(feeTip)}">${fmtSignedMoney(net, snap.currencySym)}</span>`;
-                                const legRowsHtml = isExpanded ? ordLegs.map((lg, lIdx) => {
+                                    : `<span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span style="font-weight:700;color:${net >= 0 ? '#089981' : '#f23645'};" title="${escHtml(feeTip)}">${fmtSignedMoney(net, snap.currencySym)}</span>${showGrossSub ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">Gross ${fmtSignedMoney(gross, snap.currencySym)}</span>` : ''}</span>`;
+                                const detailStripHtml = isExpanded ? (() => {
+                                    const cardBg = theme.isDark ? 'rgba(255,255,255,0.035)' : 'rgba(19,23,34,0.03)';
+                                    const eSlip = (prov.entryAsked > 0 && prov.entryExec > 0) ? (prov.entryExec - prov.entryAsked) : 0;
+                                    const xSlip = (prov.exitAsked > 0 && prov.exitExec > 0) ? (prov.exitExec - prov.exitAsked) : 0;
+                                    const fmtSlip = (dVal) => Math.abs(dVal) > 1e-6 ? `<span style="color:#d97706;">${dVal > 0 ? '+' : ''}${fmtNum(dVal, pxDec)}</span>` : `<span style="color:#089981;">0 (Exact)</span>`;
+                                    const brkObj = r.chargesBreakdown || null;
+                                    const eFeeDisp = r.entryCharges ? Number(r.entryCharges.total || 0) : 0;
+                                    const xFeeDisp = r.exitCharges ? Number(r.exitCharges.total || 0) : 0;
+                                    const feeLines = brkObj
+                                        ? [
+                                            ['Brokerage', brkObj.brokerage],
+                                            ['STT / CTT', brkObj.stt],
+                                            ['Exch + CM', brkObj.transaction],
+                                            ['Stamp Duty', brkObj.stamp],
+                                            ['SEBI + IPFT', Number(brkObj.sebi || 0) + Number(brkObj.ipft || 0)],
+                                            ['GST (18%)', brkObj.gst]
+                                        ].filter(([, v]) => Number(v || 0) > 0).map(([k, v]) => `<span>${escHtml(k)}: <strong>${escHtml(snap.currencySym)}${fmtNum(v, 2)}</strong></span>`).join(' · ')
+                                        : `${comm !== 0 ? `<span>Comm: <strong>${fmtSignedMoney(comm, snap.currencySym)}</strong></span>` : '<span>Comm: <strong>0</strong></span>'}${swp !== 0 ? ` · <span>Swap: <strong>${fmtSignedMoney(swp, snap.currencySym)}</strong></span>` : ''}`;
+                                    const slDispTxt = Number(r.sl || 0) > 0 ? `${r.stealth_sl ? '🥷 ' : ''}${fmtNum(r.sl, pxDec)}` : 'Not set';
+                                    const dynDispTxt = Number(r.dyn_sl || 0) > 0 ? `⚡ ${fmtNum(r.dyn_sl, pxDec)}` : '';
+                                    const tpDispTxt = Number(r.tp || 0) > 0 ? `${r.stealth_tp ? '🥷 ' : ''}${fmtNum(r.tp, pxDec)}` : 'Not set';
+                                    const hitStatusTxt = prov.hit === 'tp' ? '✓ TP Executed'
+                                        : (prov.hit === 'dyn_sl' ? '✓ Dynamic SL Executed'
+                                            : (prov.hit === 'sl' ? '✓ SL Executed'
+                                                : (prov.hit === 'so' ? '⚡ Stop Out' : (r.isOpenInventory ? 'Still Open' : `Closed via ${prov.xMethod || 'Manual Close'}`))));
+                                    const hitBadgeCol = prov.hit === 'tp' ? '#089981' : (prov.hit === 'dyn_sl' ? '#8b5cf6' : (prov.hit === 'sl' || prov.hit === 'so' ? '#f23645' : theme.muted));
+                                    return `
+                                        <tr class="tv-bp-hist-detail-row" style="background:${theme.isDark ? 'rgba(255,255,255,0.018)' : 'rgba(19,23,34,0.018)'};">
+                                            <td colspan="${pairedColCount}" style="padding:0;border-bottom:1px solid ${theme.border};">
+                                                <div class="tv-bp-hist-detail-grid">
+                                                    <div class="tv-bp-hist-detail-card" style="background:${cardBg};border:1px solid ${theme.border};">
+                                                        <div style="font-weight:700;color:${sideCol};margin-bottom:3px;">ENTRY · ${escHtml(r.type || 'BUY')} ${escHtml(prov.eMethod || 'MARKET')}</div>
+                                                        <div>Asked: <strong>${prov.entryAsked > 0 ? fmtNum(prov.entryAsked, pxDec) : '—'}</strong> · Exec: <strong>${prov.entryExec > 0 ? fmtNum(prov.entryExec, pxDec) : '—'}</strong></div>
+                                                        <div style="color:${theme.muted};font-size:10.5px;">Diff: ${fmtSlip(eSlip)}${r.entryCharges ? ` · Entry Fee: <strong>${escHtml(snap.currencySym)}${fmtNum(eFeeDisp, 2)}</strong>` : ''}</div>
+                                                        ${openStr ? `<div style="color:${theme.muted};font-size:10px;">At ${escHtml(openStr)}</div>` : ''}
+                                                    </div>
+                                                    <div class="tv-bp-hist-detail-card" style="background:${cardBg};border:1px solid ${theme.border};">
+                                                        <div style="font-weight:700;color:${theme.text};margin-bottom:3px;">EXIT · ${escHtml(prov.xMethod || 'MARKET CLOSE')}</div>
+                                                        <div>Asked: <strong>${prov.exitAsked > 0 ? fmtNum(prov.exitAsked, pxDec) : '—'}</strong> · Exec: <strong>${prov.exitExec > 0 ? fmtNum(prov.exitExec, pxDec) : closePxMain}</strong></div>
+                                                        <div style="color:${theme.muted};font-size:10.5px;">Diff: ${fmtSlip(xSlip)}${r.exitCharges ? ` · Exit Fee: <strong>${escHtml(snap.currencySym)}${fmtNum(xFeeDisp, 2)}</strong>` : ''}</div>
+                                                        <div style="color:${theme.muted};font-size:10px;">At ${escHtml(closeStr)}${durStr && durStr !== '—' ? ` · Dur ${escHtml(durStr)}` : ''}</div>
+                                                    </div>
+                                                    <div class="tv-bp-hist-detail-card" style="background:${cardBg};border:1px solid ${theme.border};">
+                                                        <div style="font-weight:700;color:${hitBadgeCol};margin-bottom:3px;">TP / SL · ${escHtml(hitStatusTxt)}</div>
+                                                        <div>SL Set: <strong style="color:${Number(r.sl) > 0 ? '#f23645' : theme.muted};">${escHtml(slDispTxt)}</strong>${dynDispTxt ? ` · <strong style="color:#8b5cf6;">${escHtml(dynDispTxt)}</strong>` : ''}</div>
+                                                        <div>TP Set: <strong style="color:${Number(r.tp) > 0 ? '#089981' : theme.muted};">${escHtml(tpDispTxt)}</strong></div>
+                                                        ${r.reason ? `<div style="color:${theme.muted};font-size:10px;">Reason: ${escHtml(String(r.reason))}</div>` : ''}
+                                                    </div>
+                                                    <div class="tv-bp-hist-detail-card" style="background:${cardBg};border:1px solid ${theme.border};">
+                                                        <div style="font-weight:700;color:${theme.text};margin-bottom:3px;">FEE &amp; P&amp;L BREAKOUT</div>
+                                                        <div>Gross: <strong style="color:${gross >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(gross, snap.currencySym)}</strong> · Fees: <strong style="color:${comm < 0 ? '#f23645' : theme.text};">${fmtSignedMoney(comm, snap.currencySym)}</strong> · Net: <strong style="color:${net >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(net, snap.currencySym)}</strong></div>
+                                                        <div style="color:${theme.muted};font-size:10.5px;margin-top:2px;">${feeLines || 'No extra charges'}</div>
+                                                        ${brkObj && Number(brkObj.turnover) > 0 ? `<div style="color:${theme.muted};font-size:10px;">Turnover: ${escHtml(snap.currencySym)}${fmtNum(brkObj.turnover, 2)} (${escHtml(String(brkObj.plan || 'standard').toUpperCase())})</div>` : ''}
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    `;
+                                })() : '';
+                                const legRowsHtml = (isExpanded && hasLegs) ? ordLegs.map((lg, lIdx) => {
                                     const lSide = String(lg.type || (Number(lg.side) === 1 ? 'BUY' : 'SELL')).toUpperCase();
                                     const lIsBuy = lSide === 'BUY';
                                     const lQty = Number(lg.tradedQty ?? lg.lots ?? lg.volume ?? 0);
                                     const lPx = Number(lg.tradePrice || lg.price || lg.close_price || 0);
+                                    const lAsked = Number(lg.askedPrice || lg.requestedPrice || lg.limitPrice || 0);
+                                    const lOrdType = compactOrdBadge(lg.orderType || '');
                                     const lFee = Number(lg._estCharge || 0);
-                                    const lFeeTip = lg._orderChargeBrk ? formatFeeTip(lg._orderChargeBrk, snap.currencySym) : '';
+                                    const lBrk = lg._orderChargeBrk || lg.chargesBreakdown || null;
+                                    const lFeeTip = lBrk ? formatFeeTip(lBrk, snap.currencySym) : '';
+                                    const lFeeInline = lBrk ? renderInlineFeeChips(lBrk, null, null, -lFee, 0, snap.currencySym, false) : '';
                                     const lTime = Number(lg.time || lg.updatedAtMs || 0);
                                     const lTimeStr = lTime > 0 ? this.formatHistoryTime(lTime, snap, lg) : (lg.orderDateTime || '—');
                                     const lFillsN = Number(lg.fillCount || (Array.isArray(lg.fills) ? lg.fills.length : 1));
@@ -6185,33 +6393,32 @@
                                     const fillSubBadge = lFillsN > 1 ? ` <span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.muted};">${lFillsN} fills</span>` : '';
                                     return `
                                         <tr class="tv-bp-hist-row tv-bp-hist-leg-row" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" data-symbol="${escHtml(lg.symbol || r.symbol || '')}" title="Click to plot full order flow on chart &amp; point directly to this order leg" style="cursor:pointer;background:${theme.isDark ? 'rgba(255,255,255,0.025)' : 'rgba(19,23,34,0.025)'};">
-                                            <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ ${ordLabel}${fillSubBadge}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
+                                            <td data-col="legid" style="border-bottom:1px solid ${theme.border};padding-left:28px;font-size:11px;color:${theme.muted};">↳ ${ordLabel}${lOrdType ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(lOrdType, !lIsBuy)}">${escHtml(lOrdType)}</span>` : ''}${fillSubBadge}${lg._splitReversal ? ` <span class="tv-bp-pill" style="background:rgba(14,165,233,0.12);color:#0284c7;">Split ${fmtNum(lQty, qtyDec)}/${fmtNum(lg._origQty || lQty, qtyDec)}</span>` : ''}</td>
                                             ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">${escHtml(lg.productType || '—')}</td>` : ''}
                                             <td data-col="side" style="border-bottom:1px solid ${theme.border};font-size:10.5px;font-weight:700;color:${lIsBuy ? '#089981' : '#f23645'};">${escHtml(lSide)}</td>
                                             <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;">${fmtNum(lQty, qtyDec)}</td>
-                                            <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)} <span style="color:${theme.muted};font-size:10px;">(Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)})</span></td>
-                                            ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
+                                            <td data-col="px" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;" colspan="2">${snap.currencySym}${fmtNum(lPx, pxDec)}${lAsked > 0 && Math.abs(lAsked - lPx) > 1e-6 ? ` <span style="color:#d97706;font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : (lAsked > 0 ? ` <span style="color:${theme.muted};font-size:10px;">(Ask ${fmtNum(lAsked, pxDec)})</span>` : '')} <span style="color:${theme.muted};font-size:10px;">· Val ${snap.currencySym}${fmtNum(Number(lg.tradeValue || (lQty * lPx)), 0)}</span></td>
+                                            ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};font-size:10px;color:${theme.muted};">${lg.reason ? escHtml(lg.reason) : ''}</td>` : ''}
                                             ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};"></td>` : ''}
-                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}">${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</td>` : ''}
+                                            ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-size:11px;font-variant-numeric:tabular-nums;color:${lFee > 0 ? '#f23645' : theme.muted};" title="${escHtml(lFeeTip)}"><div>${lFee > 0 ? fmtSignedMoney(-lFee, snap.currencySym) : '—'}</div>${lFeeInline}</td>` : ''}
                                             <td data-col="legno" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};">Leg ${lIdx + 1}</td>
                                             <td data-col="time" style="border-bottom:1px solid ${theme.border};font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">${escHtml(lTimeStr)}</td>
                                             <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;"><button type="button" class="tv-bp-btn tv-bp-hist-leg-chart" data-hist-idx="${rIdx}" data-leg-idx="${lIdx}" style="height:22px;min-block-size:22px;padding:0 7px;font-size:10.5px;background:${theme.pillBg};color:${theme.accent};border-color:${theme.border};" title="Show full campaign flow &amp; point chart to this order leg">${BP_SVG.pin}<span>Leg</span></button></td>
                                         </tr>
                                     `;
                                 }).join('') : '';
-                                const canExpandLegs = Boolean(r.isCampaign && hasLegs);
                                 const isReturnFlash = Boolean(this._flashHistReturnKey && this._flashHistReturnKey === cKey);
                                 return `
-                                    <tr class="tv-bp-hist-row${canExpandLegs ? ' tv-bp-hist-expandable' : ''}${isReturnFlash ? ' tv-bp-hist-return-flash' : ''}" data-hist-idx="${rIdx}" data-row-key="${escHtml(cKey)}" ${canExpandLegs ? `data-camp-key="${escHtml(cKey)}"` : ''} data-symbol="${escHtml(r.symbol || '')}" title="${canExpandLegs ? 'Click row to expand/collapse legs · Click Chart to plot on chart' : 'Click Chart to plot on chart'}" style="${canExpandLegs ? 'cursor:pointer;' : ''}">
+                                    <tr class="tv-bp-hist-row tv-bp-hist-expandable${isReturnFlash ? ' tv-bp-hist-return-flash' : ''}" data-hist-idx="${rIdx}" data-row-key="${escHtml(cKey)}" data-camp-key="${escHtml(cKey)}" data-symbol="${escHtml(r.symbol || '')}" title="Click row to expand/collapse execution, TP/SL &amp; fee details · Click Chart to plot on chart" style="cursor:pointer;">
                                         <td data-col="sym" style="border-bottom:1px solid ${theme.border};">${expandBtn}<strong>${escHtml(r.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">${escHtml(idLbl)}</span> ${tags}</td>
                                         ${showProd ? `<td data-col="prod" style="border-bottom:1px solid ${theme.border};"><span class="tv-bp-pill" style="background:${theme.pillBg};color:${theme.text};">${escHtml(r.productType || '—')}</span></td>` : ''}
                                         <td data-col="side" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${sideCol};">${escHtml(r.type || 'TRADE')}</td>
                                         <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${fmtNum(r.lots, qtyDec)}${r.isPartialExit && r.totalPosLots && Number(r.totalPosLots) > Number(r.lots) ? `<span style="color:${theme.muted};font-size:10.5px;"> / ${fmtNum(r.totalPosLots, qtyDec)}</span>` : ''}</td>
-                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${r.open_price ? fmtNum(r.open_price, pxDec) : '—'}</td>
+                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${openAskHtml}</td>
                                         <td data-col="close" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${closePxHtml}</td>
                                         ${showSlTp ? `<td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>` : ''}
                                         ${showSwap ? `<td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp > 0.004 ? '#089981' : (swp < -0.004 ? '#f23645' : theme.muted)};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>` : ''}
-                                        ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</td>` : ''}
+                                        ${showComm ? `<td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : (comm > 0.004 ? '#089981' : theme.muted)};" title="${escHtml(commTip)}"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0`}</span>${inlineFeeHtml}</span></td>` : ''}
                                         <td data-col="net" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${netHtml}</td>
                                         <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;" title="${escHtml(timeTip)}">${durStr && durStr !== '—' ? `<strong style="color:${theme.text};">${escHtml(durStr)}</strong> · ` : ''}${escHtml(closeStr)}</td>
                                         <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">
@@ -6222,6 +6429,7 @@
                                             </span>
                                         </td>
                                     </tr>
+                                    ${detailStripHtml}
                                     ${legRowsHtml}
                                 `;
                             }).join('')}
@@ -6252,28 +6460,35 @@
                             const qtyVal = Number(h.lots ?? h.tradedQty ?? h.volume ?? 0);
                             const valAmt = Number(h.tradeValue || (qtyVal * pxVal) || 0);
                             let slTpHtml = '';
-                            if (!isFyers) {
-                                const rCode = Number(h.reason);
-                                const cLow = String(h.comment || '').toLowerCase();
-                                const rHit = h.exit_reason || (rCode === 5 || cLow.includes('[tp') ? 'tp' : (rCode === 4 || cLow.includes('[sl') ? 'sl' : (rCode === 6 ? 'so' : '')));
+                            const rProv = resolveRowProvenance(h);
+                            const rEBadge = compactOrdBadge(rProv.eMethod);
+                            const rXBadge = compactOrdBadge(rProv.xMethod);
+                            const rFeeBrk = h.chargesBreakdown || fyLegBrk || null;
+                            const rawComm = rFeeBrk ? -Number(rFeeBrk.total || comm) : comm;
+                            const rawFeeInline = renderInlineFeeChips(rFeeBrk, h.entryCharges, h.exitCharges, rawComm, swp, snap.currencySym, !isFyers);
+                            if (!isFyers || brokerKey === 'paper') {
+                                const rHit = rProv.hit || h.exit_reason || '';
                                 const slExec = rHit === 'sl';
+                                const dynExec = rHit === 'dyn_sl';
                                 const tpExec = rHit === 'tp';
-                                const fmtRawTgt = (lbl, pv, isExec, col) => {
+                                const fmtRawTgt = (lbl, pv, isExec, col, isSt = false) => {
                                     if (!(pv > 0) && !isExec) return '';
-                                    const txt = pv > 0 ? `${lbl} ${fmtNum(pv, pxDec)}` : lbl;
+                                    const stB = isSt ? '🥷 ' : '';
+                                    const txt = pv > 0 ? `${stB}${lbl} ${fmtNum(pv, pxDec)}` : `${stB}${lbl}`;
                                     if (isExec) {
-                                        return `<span style="display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:3px;background:${col === '#089981' ? 'rgba(8,153,129,0.14)' : 'rgba(242,54,69,0.14)'};color:${col};border:1px solid ${col === '#089981' ? 'rgba(8,153,129,0.4)' : 'rgba(242,54,69,0.4)'};font-weight:700;" title="${escHtml(lbl)} executed">✓ ${txt} (Hit)</span>`;
+                                        return `<span style="display:inline-flex;align-items:center;gap:2px;padding:0 5px;border-radius:3px;background:${col === '#089981' ? 'rgba(8,153,129,0.14)' : (col === '#8b5cf6' ? 'rgba(139,92,246,0.14)' : 'rgba(242,54,69,0.14)')};color:${col};border:1px solid ${col === '#089981' ? 'rgba(8,153,129,0.4)' : (col === '#8b5cf6' ? 'rgba(139,92,246,0.4)' : 'rgba(242,54,69,0.4)')};font-weight:700;" title="${escHtml(lbl)} executed">✓ ${txt} (Hit)</span>`;
                                     }
-                                    return `<span style="color:${col};opacity:${(slExec || tpExec) ? '0.68' : '1'};">${txt}</span>`;
+                                    return `<span style="color:${col};opacity:${(slExec || tpExec || dynExec) ? '0.68' : '1'};">${txt}</span>`;
                                 };
                                 const rawTgtParts = [
-                                    fmtRawTgt('SL', Number(h.sl || 0), slExec, '#f23645'),
-                                    fmtRawTgt('TP', Number(h.tp || 0), tpExec, '#089981'),
+                                    fmtRawTgt('SL', Number(h.sl || 0), slExec, '#f23645', Boolean(h.stealth_sl)),
+                                    fmtRawTgt('⚡Dyn', Number(h.dyn_sl || 0), dynExec, '#8b5cf6', false),
+                                    fmtRawTgt('TP', Number(h.tp || 0), tpExec, '#089981', Boolean(h.stealth_tp)),
                                     rHit === 'so' ? `<span style="color:#f23645;font-weight:700;">⚡ SO</span>` : ''
                                 ].filter(Boolean);
                                 slTpHtml = rawTgtParts.length
-                                    ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">${rawTgtParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
-                                    : `<span style="color:${theme.muted};">—</span>`;
+                                    ? `<span class="tv-bp-hist-sltp" style="font-size:11px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;">${rawTgtParts.join(`<span style="color:${theme.muted};opacity:0.45;">·</span>`)}</span>`
+                                    : (rXBadge ? `<span style="color:${theme.muted};font-size:10.5px;">None (${escHtml(rXBadge)})</span>` : `<span style="color:${theme.muted};">—</span>`);
                             }
                             const isBuy = String(h.type || '').toUpperCase() === 'BUY';
                             const sideBadge = isFyers
@@ -6281,6 +6496,7 @@
                                 : `${escHtml(h.type || 'TRADE')}${h.entry ? ` <span style="color:${theme.muted};font-size:10.5px;">(${escHtml(h.entry)})</span>` : ''}`;
                             const tMs = h.closeTime || h.close_ts || h.close_time || h.time;
                             const timeDisp = tMs > 0 ? this.formatHistoryTime(tMs, snap, h) : (h.orderDateTime || '—');
+                            const rawGross = h.gross_profit != null ? Number(h.gross_profit) : prof;
                             return `
                                 <tr class="tv-bp-hist-row" data-hist-idx="${rIdx}" data-symbol="${escHtml(h.symbol || '')}" title="Click to jump chart to execution candle">
                                     <td data-col="sym" style="border-bottom:1px solid ${theme.border};"><strong>${escHtml(h.symbol || '—')}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(h.ticket || h.tradeNumber || h.deal || '')}${h.orderNumber ? ` · Ord #${escHtml(h.orderNumber)}` : ''}</span></td>
@@ -6288,16 +6504,16 @@
                                     <td data-col="side" style="border-bottom:1px solid ${theme.border};">${sideBadge}</td>
                                     <td data-col="qty" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(qtyVal || '—')}</td>
                                     ${isFyers ? `
-                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(pxVal, 2)}</td>
-                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;">${escHtml(snap.currencySym || '₹')}${fmtNum(valAmt, 2)}</td>
-                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym || '₹') : `${escHtml(snap.currencySym || '₹')}0`}</td>
+                                        <td data-col="px" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${escHtml(snap.currencySym || '₹')}${fmtNum(pxVal, 2)}${rEBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rEBadge, false)}">${escHtml(rEBadge)}</span>` : ''}${rXBadge && pxVal !== Number(h.open_price || 0) ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rXBadge, true)}">${escHtml(rXBadge)}</span>` : ''}</span>${Number(h.open_price || 0) > 0 && pxVal > 0 && Number(h.open_price) !== pxVal ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">In ${fmtNum(h.open_price, pxDec)} → Out ${fmtNum(pxVal, pxDec)}</span>` : ''}</span></td>
+                                        <td data-col="val" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${escHtml(snap.currencySym || '₹')}${fmtNum(valAmt, 2)}</span>${slTpHtml ? `<span class="tv-bp-hist-submeta">${slTpHtml}</span>` : ''}</span></td>
+                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};font-variant-numeric:tabular-nums;color:${comm < -0.004 ? '#f23645' : theme.muted};" title="${escHtml(rawCommTip)}"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym || '₹') : `${escHtml(snap.currencySym || '₹')}0`}</span>${rawFeeInline}</span></td>
                                     ` : `
-                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};">${h.open_price ? fmtNum(h.open_price, 3) : '—'}</td>
-                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};">${pxVal ? fmtNum(pxVal, 3) : '—'}</td>
+                                        <td data-col="open" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${h.open_price ? fmtNum(h.open_price, pxDec) : '—'}${rEBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rEBadge, false)}">${escHtml(rEBadge)}</span>` : ''}</span>${rProv.entryAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">Ask ${fmtNum(rProv.entryAsked, pxDec)}</span>` : ''}</span></td>
+                                        <td data-col="close" style="border-bottom:1px solid ${theme.border};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${pxVal ? fmtNum(pxVal, pxDec) : '—'}${rXBadge ? ` <span class="tv-bp-hist-method-tag" style="${methodChipStyle(rXBadge, true)}">${escHtml(rXBadge)}</span>` : ''}</span>${rProv.exitAsked > 0 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};">Ask ${fmtNum(rProv.exitAsked, pxDec)}</span>` : ''}</span></td>
                                         <td data-col="sltp" style="border-bottom:1px solid ${theme.border};">${slTpHtml}</td>
                                         <td data-col="swap" style="border-bottom:1px solid ${theme.border};color:${swp < -0.004 ? '#f23645' : theme.muted};">${swp !== 0 ? fmtSignedMoney(swp, snap.currencySym) : `${snap.currencySym}0.00`}</td>
-                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};">${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</td>
-                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};">${fmtSignedMoney(prof, snap.currencySym)}</td>
+                                        <td data-col="fee" style="border-bottom:1px solid ${theme.border};color:${comm < -0.004 ? '#f23645' : theme.muted};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${comm !== 0 ? fmtSignedMoney(comm, snap.currencySym) : `${snap.currencySym}0.00`}</span>${rawFeeInline}</span></td>
+                                        <td data-col="net" style="border-bottom:1px solid ${theme.border};font-weight:700;color:${prof >= 0 ? '#089981' : '#f23645'};"><span style="display:inline-flex;flex-direction:column;vertical-align:top;"><span>${fmtSignedMoney(prof, snap.currencySym)}</span>${Math.abs(rawGross - prof) >= 0.005 ? `<span class="tv-bp-hist-submeta" style="color:${theme.muted};font-weight:500;">Gross ${fmtSignedMoney(rawGross, snap.currencySym)}</span>` : ''}</span></td>
                                     `}
                                     <td data-col="time" style="border-bottom:1px solid ${theme.border};color:${theme.muted};font-size:11px;font-variant-numeric:tabular-nums;">${escHtml(timeDisp)}</td>
                                     <td data-col="act" style="border-bottom:1px solid ${theme.border};text-align:right;white-space:nowrap;">

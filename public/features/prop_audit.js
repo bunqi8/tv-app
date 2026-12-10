@@ -134,14 +134,16 @@
 
     function extractDealHitTarget(d) {
         if (!d) return '';
+        if (d.hitTarget) return String(d.hitTarget).toLowerCase();
         if (d.exit_reason) return String(d.exit_reason).toLowerCase();
         const r = Number(d.reason);
         if (r === 5) return 'tp';
         if (r === 4) return 'sl';
         if (r === 6) return 'so';
-        const c = String(d.comment || '').toLowerCase();
-        if (c.includes('[tp')) return 'tp';
-        if (c.includes('[sl')) return 'sl';
+        const c = String(d.comment || d.reason || '').toLowerCase();
+        if (c.includes('dynamic sl') || c.includes('dyn sl')) return 'dyn_sl';
+        if (c.includes('[tp') || c.includes('take profit') || c.includes('stealth tp') || c.includes('split tp')) return 'tp';
+        if (c.includes('[sl') || c.includes('stop loss') || c.includes('stealth sl') || c.includes('split sl')) return 'sl';
         return '';
     }
 
@@ -228,8 +230,14 @@
                     tradedQty: 0,
                     tradeValue: 0,
                     _pxQtySum: 0,
+                    _askPxQtySum: 0,
+                    _askQtySum: 0,
                     tradePrice: 0,
+                    askedPrice: Number(lg.askedPrice || lg.requestedPrice || lg.limitPrice || 0),
                     price: 0,
+                    orderType: String(lg.orderType || ''),
+                    reason: String(lg.reason || ''),
+                    hitTarget: String(lg.hitTarget || ''),
                     time: lTime,
                     updatedAtMs: lTime,
                     orderDateTime: lg.orderDateTime || '',
@@ -249,6 +257,14 @@
             ol.tradedQty += fm.qty;
             ol.tradeValue += fm.effVal;
             ol._pxQtySum += fm.price * fm.qty;
+            const lgAsk = Number(lg.askedPrice || lg.requestedPrice || lg.limitPrice || fm.price || 0);
+            if (lgAsk > 0) {
+                ol._askPxQtySum += lgAsk * fm.qty;
+                ol._askQtySum += fm.qty;
+            }
+            if (!ol.orderType && lg.orderType) ol.orderType = String(lg.orderType);
+            if (!ol.reason && lg.reason) ol.reason = String(lg.reason);
+            if (!ol.hitTarget && lg.hitTarget) ol.hitTarget = String(lg.hitTarget);
             if (lTime > ol.time) {
                 ol.time = lTime;
                 ol.updatedAtMs = lTime;
@@ -270,7 +286,10 @@
             const oAvg = ol.tradedQty > 1e-8 ? (ol._pxQtySum / ol.tradedQty) : Number(ol.fills[0]?.tradePrice || ol.fills[0]?.price || 0);
             ol.tradePrice = Math.round(oAvg * 10000) / 10000;
             ol.price = ol.tradePrice;
+            if (ol._askQtySum > 1e-8) ol.askedPrice = Math.round((ol._askPxQtySum / ol._askQtySum) * 10000) / 10000;
             delete ol._pxQtySum;
+            delete ol._askPxQtySum;
+            delete ol._askQtySum;
             if (ol._orderChargeBrk && Number.isFinite(Number(ol._orderChargeBrk.total))) {
                 ol._estCharge = Math.round(Number(ol._orderChargeBrk.total) * 100) / 100;
             } else {
@@ -660,6 +679,8 @@
                     isCampaign: Boolean(d.isCampaign || legsArr.length > 1),
                     fillCount: Number(d.fillCount || legsArr.length || 1),
                     productType: d.productType || '',
+                    executionMode: d.executionMode || '',
+                    feeMode: d.feeMode || '',
                     symbol: String(d.symbol || '—'),
                     rawSymbol: String(d.rawSymbol || d.symbol || ''),
                     type: String(d.type || 'TRADE').toUpperCase(),
@@ -669,14 +690,27 @@
                     isScaledIn: false,
                     open_price: Number(d.open_price || 0),
                     close_price: Number(d.close_price || d.price || 0),
+                    entryOrderType: d.entryOrderType || '',
+                    entryAskedPrice: Number(d.entryAskedPrice || 0),
+                    entryExecPrice: Number(d.entryExecPrice || d.open_price || 0),
+                    exitOrderType: d.exitOrderType || '',
+                    exitAskedPrice: Number(d.exitAskedPrice || 0),
+                    exitExecPrice: Number(d.exitExecPrice || d.close_price || d.price || 0),
                     sl: tg.sl,
                     tp: tg.tp,
+                    stealth_sl: Boolean(d.stealth_sl),
+                    stealth_tp: Boolean(d.stealth_tp),
+                    dyn_sl: Number(d.dyn_sl || 0),
                     hitTarget,
+                    reason: d.reason || '',
                     gross_profit: grossVal,
                     swap: Number(d.swap || 0),
                     commission: commVal,
                     profit: netVal,
                     chargesBreakdown: d.chargesBreakdown || null,
+                    entryCharges: d.entryCharges || null,
+                    exitCharges: d.exitCharges || null,
+                    orderLegs: Array.isArray(d.orderLegs) ? d.orderLegs : null,
                     hasReversalFlip: Boolean(d.hasReversalFlip),
                     openTime: openT,
                     closeTime: closeT,

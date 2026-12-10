@@ -8335,6 +8335,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             exactLimit: kind.engineOrderType === 'exact_limit',
                             lots: nextLots,
                             price: isLiveMarket ? 0 : nextPrice,
+                            requestedPrice: Number(nextPrice || 0) || (kind.side === 'BUY' ? this.currentAsk : this.currentBid) || 0,
                             sl: nextSl,
                             tp: nextTp,
                             hideSl: wantHideSl,
@@ -8650,9 +8651,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             try {
                 const t0 = Date.now();
+                const closeAskBid = curPos.type === 'BUY' ? Number(this.currentBid || curPos.current_price || 0) : Number(this.currentAsk || curPos.current_price || 0);
                 const res = await window.TradingEngine.closePosition({
                     ticket: curPos.ticket,
-                    accountId: curPos.account_id
+                    accountId: curPos.account_id,
+                    requestedPrice: closeAskBid,
+                    exitOrderType: (pending && pending._lastForceMarketConfirm) ? 'MARKET CLOSE (Forced)' : 'MARKET CLOSE'
                 });
                 if (res && res.success === false) {
                     throw new Error(res.error || 'Broker rejected position close');

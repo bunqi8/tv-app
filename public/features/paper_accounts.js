@@ -1701,7 +1701,15 @@
                 delete hot.mergedTargets[String(mt.id)];
                 if (targetPositions.length > 0) {
                     const reasonLabel = mtRole === 'tp' ? 'Merged Take Profit' : 'Merged Stop Loss';
-                    this._executeMergedTargetClose(acc, sc, hot, targetPositions, trigPx, reasonLabel, ts, iso);
+                    this._executeMergedTargetClose(acc, sc, hot, targetPositions, trigPx, reasonLabel, ts, iso, {
+                        hitTarget: mtRole,
+                        exitOrderType: mtRole === 'tp' ? (mt.hideTarget ? 'STEALTH TP (Merged)' : 'MERGED TP (LMT)') : (mt.hideTarget ? 'STEALTH SL (Merged)' : 'MERGED SL (STP)'),
+                        exitRequestedPrice: trigPx,
+                        overrideTp: mtRole === 'tp' ? trigPx : undefined,
+                        overrideSl: mtRole === 'sl' ? trigPx : undefined,
+                        stealthTp: mtRole === 'tp' ? Boolean(mt.hideTarget) : false,
+                        stealthSl: mtRole === 'sl' ? Boolean(mt.hideTarget) : false
+                    });
                     for (const tpPos of targetPositions) closedByMerged.add(Number(tpPos.ticket));
                     hot.positions = (hot.positions || []).filter(p => !closedByMerged.has(Number(p.ticket)));
                     dirty = true;
@@ -1717,20 +1725,35 @@
                 continue;
             }
             const stRule = (hot.stealthTargets && hot.stealthTargets[String(pos.ticket)]) || null;
+            const dynRuleHit = (hot.dynRules && hot.dynRules[String(pos.ticket)]) || null;
             const effTp = (stRule && stRule.hide_tp && Number(stRule.tp) > 0) ? Number(stRule.tp) : Number(pos.tp || 0);
             const effSl = (stRule && stRule.hide_sl && Number(stRule.sl) > 0) ? Number(stRule.sl) : Number(pos.sl || 0);
+            const stealthTpOn = Boolean(stRule && stRule.hide_tp && Number(stRule.tp) > 0);
+            const stealthSlOn = Boolean(stRule && stRule.hide_sl && Number(stRule.sl) > 0);
+            const dynSlPx = Number((dynRuleHit && dynRuleHit.trigger_price) || 0);
             if (effTp > 0) {
                 const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
-                    const tpReason = (stRule && stRule.hide_tp) ? 'Stealth TP' : 'Take Profit';
+                    const tpReason = stealthTpOn ? 'Stealth TP' : 'Take Profit';
+                    const tpOrderType = stealthTpOn ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)';
+                    const exitMeta = {
+                        exitOrderType: tpOrderType,
+                        exitRequestedPrice: effTp,
+                        hitTarget: 'tp',
+                        overrideSl: effSl,
+                        overrideTp: effTp,
+                        stealthSl: stealthSlOn,
+                        stealthTp: stealthTpOn,
+                        dynSl: dynSlPx
+                    };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effTp, reason: tpReason });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effTp, reason: tpReason, exitMeta });
                     } else {
                         const tpPnl = this._computePositionPnL(pos, effTp, spec);
                         pos.profit = tpPnl.profit;
                         pos.pips = tpPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effTp, tpReason, ts, iso);
+                        this._finalizeClose(acc.id, sc, hot, pos, effTp, tpReason, ts, iso, exitMeta);
                     }
                     dirty = true;
                     closes++;
@@ -1740,15 +1763,26 @@
             if (effSl > 0) {
                 const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
-                    const slReason = (stRule && stRule.hide_sl) ? 'Stealth SL' : 'Stop Loss';
+                    const slReason = stealthSlOn ? 'Stealth SL' : 'Stop Loss';
+                    const slOrderType = stealthSlOn ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)';
+                    const exitMeta = {
+                        exitOrderType: slOrderType,
+                        exitRequestedPrice: effSl,
+                        hitTarget: 'sl',
+                        overrideSl: effSl,
+                        overrideTp: effTp,
+                        stealthSl: stealthSlOn,
+                        stealthTp: stealthTpOn,
+                        dynSl: dynSlPx
+                    };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effSl, reason: slReason });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: effSl, reason: slReason, exitMeta });
                     } else {
                         const slPnl = this._computePositionPnL(pos, effSl, spec);
                         pos.profit = slPnl.profit;
                         pos.pips = slPnl.pips;
-                        this._finalizeClose(acc.id, sc, hot, pos, effSl, slReason, ts, iso);
+                        this._finalizeClose(acc.id, sc, hot, pos, effSl, slReason, ts, iso, exitMeta);
                     }
                     dirty = true;
                     closes++;
@@ -1764,6 +1798,10 @@
                 type: fx.type,
                 lots: fx.lots,
                 price: fx.price,
+                requestedPrice: fx.exitMeta ? fx.exitMeta.exitRequestedPrice : fx.price,
+                orderType: fx.exitMeta ? fx.exitMeta.exitOrderType : 'MARKET',
+                hitTarget: fx.exitMeta ? fx.exitMeta.hitTarget : '',
+                _exitMeta: fx.exitMeta || null,
                 comment: fx.reason,
                 _closeReason: fx.reason,
                 ts,
@@ -1822,6 +1860,9 @@
                         type: ord.type.startsWith('BUY') ? 'BUY' : 'SELL',
                         lots: execLots,
                         price: fillPx,
+                        requestedPrice: Number(ord.requestedPrice || ord.price || fillPx),
+                        orderType: ord.reduceOnly ? (ord.netExitRole === 'tp' ? 'SPLIT TP (LMT)' : (ord.netExitRole === 'sl' ? 'SPLIT SL (STP)' : 'REDUCE LIMIT')) : (ord.orderType || (ord.exact_limit ? 'EXACT LIMIT' : ord.type)),
+                        hitTarget: ord.netExitRole === 'tp' ? 'tp' : (ord.netExitRole === 'sl' ? 'sl' : ''),
                         sl: ord.reduceOnly ? 0 : ord.sl,
                         tp: ord.reduceOnly ? 0 : ord.tp,
                         _reduceOnly: Boolean(ord.reduceOnly),
@@ -2867,7 +2908,7 @@
         return changed;
     };
 
-    engine._executeMergedTargetClose = function (acc, sc, hot, targetPositions, exitPrice, reason, ts, iso) {
+    engine._executeMergedTargetClose = function (acc, sc, hot, targetPositions, exitPrice, reason, ts, iso, extraCloseOpts = null) {
         if (!acc || !hot || !Array.isArray(targetPositions) || targetPositions.length === 0) return;
         const feeMode = String(acc.feeMode || 'custom_lot');
         const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
@@ -2921,13 +2962,14 @@
                 };
                 if (shareBrk) shareBrk.total = shareExitFee;
                 closeOpts = {
+                    ...(extraCloseOpts || {}),
                     exitCommOverride: shareExitFee,
                     exitOnlyChargesOverride: shareBrk,
                     totalChargesOverride: totalBrk,
                     skipMergedPrune: true
                 };
             } else {
-                closeOpts = { skipMergedPrune: true };
+                closeOpts = { ...(extraCloseOpts || {}), skipMergedPrune: true };
             }
             this._finalizeClose(acc.id, sc, hot, pos, exitPrice, reason, ts, iso, closeOpts);
         }
@@ -3126,6 +3168,7 @@
             remainingQuantity: Number(ordEv.remainingQuantity || 0),
             limitPrice: Number(ordEv.limitPrice || 0),
             stopPrice: Number(ordEv.stopPrice || 0),
+            askedPrice: Number(ordEv.askedPrice || ordEv.requestedPrice || ordEv.limitPrice || ordEv.stopPrice || 0),
             tradedPrice: Number(ordEv.tradedPrice || 0),
             statusCode: Number(ordEv.statusCode != null ? ordEv.statusCode : 6),
             status: ordEv.status || 'Pending',
@@ -3156,6 +3199,10 @@
             tradedQty: Number(fillEv.qty || fillEv.lots || 0),
             lots: Number(fillEv.lots || 0),
             tradePrice: Number(fillEv.price || 0),
+            askedPrice: Number(fillEv.askedPrice || fillEv.requestedPrice || fillEv.price || 0),
+            orderType: String(fillEv.orderType || ''),
+            reason: String(fillEv.reason || ''),
+            hitTarget: String(fillEv.hitTarget || ''),
             tradeValue: Math.round(Number(fillEv.qty || fillEv.lots || 0) * Number(fillEv.price || 0) * 100) / 100,
             charges: Number(fillEv.charges || 0),
             chargesBreakdown: fillEv.chargesBreakdown || null,
@@ -3235,7 +3282,7 @@
         hot.orders = nextOrds;
     };
 
-    engine._executeReduceOnlyCloseOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, sideU, lots, price, ts, iso, comment, _closeReason, netParentTicket = null, _netUnpackedScope = '' }) {
+    engine._executeReduceOnlyCloseOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, sideU, lots, price, requestedPrice = 0, orderType = '', hitTarget = '', ts, iso, comment, _closeReason, netParentTicket = null, _netUnpackedScope = '' }) {
         const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
         const feedCtx = this.getUnderlyingFeedContext(rawSymbol || symbol);
@@ -3245,6 +3292,10 @@
         const feeMode = String((acc && acc.feeMode) || 'custom_lot');
         const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
         const px = Number(price || 0);
+        const exitAsked = Number(requestedPrice || px);
+        const cReasonLower = String(_closeReason || comment || '').toLowerCase();
+        const exitHitTarget = hitTarget || (cReasonLower.includes('tp') || cReasonLower.includes('take profit') ? 'tp' : (cReasonLower.includes('sl') || cReasonLower.includes('stop loss') ? 'sl' : ''));
+        const exitOrdType = String(orderType || (exitHitTarget === 'tp' ? 'SPLIT TP (LMT)' : (exitHitTarget === 'sl' ? 'SPLIT SL (STP)' : 'REDUCE LIMIT')));
         const finalTicket = ticket || (hot.nextTicket = Number(hot.nextTicket || 100101) + 1);
 
         let candidates = (hot.positions || []).filter(p =>
@@ -3300,7 +3351,15 @@
                         }
                     }
                 }
-                this._finalizeClose(accountId, scope, hot, partPos, px, reason, ts, iso, { preserveTicketMeta: true, skipMergedPrune: true });
+                this._finalizeClose(accountId, scope, hot, partPos, px, reason, ts, iso, {
+                    preserveTicketMeta: true,
+                    skipMergedPrune: true,
+                    exitOrderType: exitOrdType,
+                    exitRequestedPrice: exitAsked,
+                    hitTarget: exitHitTarget,
+                    overrideTp: exitHitTarget === 'tp' && exitAsked > 0 ? exitAsked : undefined,
+                    overrideSl: exitHitTarget === 'sl' && exitAsked > 0 ? exitAsked : undefined
+                });
                 lastAffectedPos = p;
             } else {
                 const pIdx = (hot.positions || []).indexOf(p);
@@ -3308,7 +3367,13 @@
                 const fullPnl = this._computePositionPnL(p, px, spec);
                 p.profit = fullPnl.profit;
                 p.pips = fullPnl.pips;
-                this._finalizeClose(accountId, scope, hot, p, px, reason, ts, iso);
+                this._finalizeClose(accountId, scope, hot, p, px, reason, ts, iso, {
+                    exitOrderType: exitOrdType,
+                    exitRequestedPrice: exitAsked,
+                    hitTarget: exitHitTarget,
+                    overrideTp: exitHitTarget === 'tp' && exitAsked > 0 ? exitAsked : undefined,
+                    overrideSl: exitHitTarget === 'sl' && exitAsked > 0 ? exitAsked : undefined
+                });
                 lastAffectedPos = p;
             }
             closedTotal = Math.round((closedTotal + takeLots) * 1e6) / 1e6;
@@ -3338,7 +3403,18 @@
         return lastAffectedPos || { ticket: finalTicket, symbol: cSym, closed: true, reduceOnly: true };
     };
 
-    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, sl, tp, hideSl = false, hideTp = false, comment, ts, iso, entryTimeframe, productType, ownerTabId = null, _closeReason = null, _reduceOnly = false, netParentTicket = null, _netUnpackedScope = '' }) {
+    engine._normalizeOrderMethodLabel = function (rawType = '', sideU = '') {
+        let s = String(rawType || '').trim().toUpperCase();
+        if (!s) return 'MARKET';
+        s = s.replace(/_/g, ' ');
+        if (sideU && s.startsWith(sideU + ' ')) s = s.slice(sideU.length + 1).trim();
+        if (s === 'BUY' || s === 'SELL' || s === 'MKT') return 'MARKET';
+        if (s === 'EXACT_LIMIT' || s === 'EXACT LIMIT') return 'EXACT LIMIT';
+        if (s === 'STOP_LIMIT' || s === 'STOP LIMIT') return 'STOP LIMIT';
+        return s;
+    };
+
+    engine._executeFillOnScope = function (accountId, scope, hot, { ticket, symbol, rawSymbol, type, lots, price, requestedPrice = 0, orderType = '', hitTarget = '', _exitMeta = null, sl, tp, hideSl = false, hideTp = false, comment, ts, iso, entryTimeframe, productType, ownerTabId = null, _closeReason = null, _reduceOnly = false, netParentTicket = null, _netUnpackedScope = '' }) {
         const effOwnerTabId = ownerTabId || this.getTabId();
         const acc = this.getAccountById(accountId);
         const spec = this.getSymbolSpec(symbol, accountId);
@@ -3347,6 +3423,8 @@
         const usesFyersFees = feeMode === 'fyers_standard' || feeMode === 'fyers_prime';
         const execMode = this.getExecutionMode(accountId);
         const sideU = String(type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const ordMethodNorm = this._normalizeOrderMethodLabel(orderType || (comment && comment.includes('Limit') ? 'LIMIT' : 'MARKET'), sideU);
+        const reqPxNum = Number(requestedPrice || (_exitMeta && _exitMeta.exitRequestedPrice) || price || 0);
         const cSym = cleanSym(symbol);
         const rawSym = feedCtx.rawSymbol || rawSymbol || symbol;
         const contractSize = Number(spec.contractSize || 1);
@@ -3395,6 +3473,10 @@
                 lots: Number(lots),
                 qty: qtyUnits,
                 price: px,
+                askedPrice: reqPxNum || px,
+                orderType: ordMethodNorm,
+                reason: _closeReason || comment || '',
+                hitTarget: hitTarget || (_exitMeta && _exitMeta.hitTarget) || '',
                 charges: legFee,
                 chargesBreakdown: legCharges,
                 ts,
@@ -3406,10 +3488,13 @@
                 symbol: cSym,
                 rawSymbol: rawSym,
                 side: sideU,
-                orderType: comment && comment.includes('Limit') ? `${sideU} LIMIT` : `${sideU} MARKET`,
+                orderType: `${sideU} ${ordMethodNorm}`,
                 qty: qtyUnits,
                 filledQty: qtyUnits,
                 remainingQuantity: 0,
+                askedPrice: reqPxNum || px,
+                limitPrice: ordMethodNorm.includes('LIMIT') ? (reqPxNum || px) : 0,
+                stopPrice: ordMethodNorm.includes('STOP') ? (reqPxNum || px) : 0,
                 tradedPrice: px,
                 statusCode: 2,
                 status: 'Filled',
@@ -3444,6 +3529,9 @@
                     sellQty: sideU === 'SELL' ? qtyUnits : 0,
                     contractSize,
                     open_price: px,
+                    entryOrderType: ordMethodNorm,
+                    entryAskedPrice: reqPxNum || px,
+                    entryExecPrice: px,
                     current_price: px,
                     sl: Number(sl || 0),
                     tp: Number(tp || 0),
@@ -3635,6 +3723,16 @@
             }
 
             // Net position reached 0! Close campaign completely into History & P&L
+            const netStSnap = (hot.stealthTargets && hot.stealthTargets[String(pos.ticket)]) ? { ...hot.stealthTargets[String(pos.ticket)] } : null;
+            const netDynSnap = (hot.dynRules && hot.dynRules[String(pos.ticket)]) ? { ...hot.dynRules[String(pos.ticket)] } : null;
+            const netClosedSl = Number((_exitMeta && _exitMeta.overrideSl) || (netStSnap && netStSnap.hide_sl && Number(netStSnap.sl) > 0 ? netStSnap.sl : pos.sl) || 0);
+            const netClosedTp = Number((_exitMeta && _exitMeta.overrideTp) || (netStSnap && netStSnap.hide_tp && Number(netStSnap.tp) > 0 ? netStSnap.tp : pos.tp) || 0);
+            const netClosedDynSl = Number((_exitMeta && _exitMeta.dynSl) || (netDynSnap && netDynSnap.trigger_price) || 0);
+            const netStealthSl = Boolean((_exitMeta && _exitMeta.stealthSl) || (netStSnap && netStSnap.hide_sl && Number(netStSnap.sl) > 0));
+            const netStealthTp = Boolean((_exitMeta && _exitMeta.stealthTp) || (netStSnap && netStSnap.hide_tp && Number(netStSnap.tp) > 0));
+            const netReasonStr = _closeReason || (excessLots > 1e-6 ? 'Reversed @ 0' : 'Squared Off (0→0)');
+            const netRLower = String(netReasonStr).toLowerCase();
+            const netHitTarget = hitTarget || (_exitMeta && _exitMeta.hitTarget) || (netRLower.includes('dynamic sl') ? 'dyn_sl' : (netRLower.includes('take profit') || netRLower.includes('stealth tp') || netRLower.includes('split tp') ? 'tp' : (netRLower.includes('stop loss') || netRLower.includes('stealth sl') || netRLower.includes('split sl') ? 'sl' : '')));
             hot.positions.splice(matchIdx, 1);
             if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
             if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
@@ -3644,19 +3742,34 @@
             const campNet = Math.round((campGross - campFees) * 100) / 100;
             const paperFills = (pos.entryFills || []).slice();
             const paperOrdLegs = this._buildPaperOrderLegs(paperFills);
-            // Combine charges breakdown across order legs if available
-            let combinedBrk = null;
-            for (const fl of (paperOrdLegs.length ? paperOrdLegs : paperFills)) {
-                const b = fl && (fl._orderChargeBrk || fl.chargesBreakdown);
-                if (!b) continue;
-                if (!combinedBrk) combinedBrk = { ...b };
-                else {
-                    for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
-                        combinedBrk[k] = Math.round((Number(combinedBrk[k] || 0) + Number(b[k] || 0)) * 100) / 100;
+            const entryFillsArr = paperFills.filter(f => f && String(f.type || '').toUpperCase() === String(pos.type || '').toUpperCase());
+            const exitFillsArr = paperFills.filter(f => f && String(f.type || '').toUpperCase() !== String(pos.type || '').toUpperCase());
+            const entryTypesSet = Array.from(new Set(entryFillsArr.map(f => String(f.orderType || '')).filter(Boolean)));
+            const campEntryOrderType = entryTypesSet.length ? entryTypesSet.join(' + ') : (pos.entryOrderType || 'MARKET');
+            const eAskSum = entryFillsArr.reduce((s, f) => s + Number(f.askedPrice || f.tradePrice || 0) * Number(f.lots || 0), 0);
+            const eLotSum = entryFillsArr.reduce((s, f) => s + Number(f.lots || 0), 0);
+            const campEntryAskedPx = eLotSum > 1e-8 ? (eAskSum / eLotSum) : Number(pos.entryAskedPrice || pos.open_price || 0);
+            const campExitOrderType = String((_exitMeta && _exitMeta.exitOrderType) || ordMethodNorm || (excessLots > 1e-6 ? 'REVERSAL' : 'MARKET CLOSE'));
+            const campExitAskedPx = Number((_exitMeta && _exitMeta.exitRequestedPrice) || reqPxNum || px);
+            // Combine charges breakdown across order legs (plus entry vs exit sub-totals)
+            const mergeBrkList = (items) => {
+                let accB = null;
+                for (const fl of items) {
+                    const b = fl && (fl._orderChargeBrk || fl.chargesBreakdown);
+                    if (!b) continue;
+                    if (!accB) accB = { ...b };
+                    else {
+                        for (const k of ['turnover', 'buyTurnover', 'sellTurnover', 'brokerage', 'transaction', 'stt', 'stamp', 'sebi', 'ipft', 'gst', 'total']) {
+                            accB[k] = Math.round((Number(accB[k] || 0) + Number(b[k] || 0)) * 100) / 100;
+                        }
                     }
                 }
-            }
-            const totalEntryLots = paperFills.filter(f => f && f.type === pos.type).reduce((s, f) => s + Number(f.lots || 0), 0) || openLots;
+                return accB;
+            };
+            const combinedBrk = mergeBrkList(paperOrdLegs.length ? paperOrdLegs : paperFills);
+            const campEntryCharges = mergeBrkList(entryFillsArr);
+            const campExitCharges = mergeBrkList(exitFillsArr);
+            const totalEntryLots = entryFillsArr.reduce((s, f) => s + Number(f.lots || 0), 0) || openLots;
             const row = {
                 accountId,
                 scope,
@@ -3664,6 +3777,7 @@
                 campaignId: `paper_net_${pos.ticket}_${ts}`,
                 isCampaign: true,
                 executionMode: 'fyers',
+                feeMode,
                 productType: pos.productType || 'INTRADAY',
                 symbol: pos.symbol,
                 rawSymbol: pos.rawSymbol || pos.symbol,
@@ -3671,6 +3785,18 @@
                 lots: totalEntryLots,
                 open_price: pos.open_price,
                 close_price: px,
+                entryOrderType: campEntryOrderType,
+                entryAskedPrice: campEntryAskedPx,
+                entryExecPrice: Number(pos.open_price || 0),
+                exitOrderType: campExitOrderType,
+                exitAskedPrice: campExitAskedPx,
+                exitExecPrice: px,
+                sl: netClosedSl,
+                tp: netClosedTp,
+                stealth_sl: netStealthSl,
+                stealth_tp: netStealthTp,
+                dyn_sl: netClosedDynSl,
+                hitTarget: netHitTarget,
                 open_time: pos.open_time,
                 open_ts: pos.open_ts || Date.parse(pos.open_time) || ts,
                 close_time: iso,
@@ -3680,6 +3806,8 @@
                 profit: campNet,
                 commission: campFees > 0 ? -campFees : 0,
                 chargesBreakdown: combinedBrk,
+                entryCharges: campEntryCharges,
+                exitCharges: campExitCharges,
                 orderLegs: paperOrdLegs,
                 fills: paperFills,
                 legs: paperFills,
@@ -3687,7 +3815,7 @@
                 fillCount: paperFills.length,
                 hasReversalFlip: excessLots > 1e-6,
                 hasSplitReversal: excessLots > 1e-6 || paperFills.some(f => f && f._splitReversal),
-                reason: _closeReason || (excessLots > 1e-6 ? 'Reversed @ 0' : 'Squared Off (0→0)'),
+                reason: netReasonStr,
                 comment: pos.comment || ''
             };
             const list = this._historyMemCache.get(hot.scopeKey) || [];
@@ -3730,6 +3858,9 @@
                     sellQty: sideU === 'SELL' ? revQty : 0,
                     contractSize,
                     open_price: px,
+                    entryOrderType: ordMethodNorm,
+                    entryAskedPrice: reqPxNum || px,
+                    entryExecPrice: px,
                     current_price: px,
                     sl: Number(sl || 0),
                     tp: Number(tp || 0),
@@ -3763,6 +3894,9 @@
                 sideU,
                 lots,
                 price,
+                requestedPrice: reqPxNum || price,
+                orderType: ordMethodNorm,
+                hitTarget,
                 ts,
                 iso,
                 comment,
@@ -3810,6 +3944,9 @@
             lots: Number(lots),
             contractSize,
             open_price: Number(price),
+            entryOrderType: ordMethodNorm,
+            entryAskedPrice: reqPxNum || Number(price),
+            entryExecPrice: Number(price),
             current_price: Number(price),
             sl: Number(sl || 0),
             tp: Number(tp || 0),
@@ -3847,6 +3984,23 @@
 
     engine._finalizeClose = function (accountId, scope, hot, pos, exitPrice, reason, ts, iso, closeOpts = null) {
         const preserveMeta = Boolean(closeOpts && closeOpts.preserveTicketMeta);
+        const stSnap = (hot.stealthTargets && hot.stealthTargets[String(pos.ticket)]) ? { ...hot.stealthTargets[String(pos.ticket)] } : null;
+        const dynSnap = (hot.dynRules && hot.dynRules[String(pos.ticket)]) ? { ...hot.dynRules[String(pos.ticket)] } : null;
+        const closedSl = Number((closeOpts && closeOpts.overrideSl !== undefined ? closeOpts.overrideSl : (stSnap && stSnap.hide_sl && Number(stSnap.sl) > 0 ? stSnap.sl : pos.sl)) || 0);
+        const closedTp = Number((closeOpts && closeOpts.overrideTp !== undefined ? closeOpts.overrideTp : (stSnap && stSnap.hide_tp && Number(stSnap.tp) > 0 ? stSnap.tp : pos.tp)) || 0);
+        const closedDynSl = Number((closeOpts && closeOpts.dynSl !== undefined ? closeOpts.dynSl : (dynSnap && dynSnap.trigger_price)) || 0);
+        const stealthSlFlag = Boolean((closeOpts && closeOpts.stealthSl) || (stSnap && stSnap.hide_sl && Number(stSnap.sl) > 0));
+        const stealthTpFlag = Boolean((closeOpts && closeOpts.stealthTp) || (stSnap && stSnap.hide_tp && Number(stSnap.tp) > 0));
+        const reasonLower = String(reason || '').toLowerCase();
+        const resolvedHitTarget = (closeOpts && closeOpts.hitTarget)
+            || (reasonLower.includes('dynamic sl') || reasonLower.includes('dyn sl') ? 'dyn_sl'
+                : (reasonLower.includes('take profit') || reasonLower.includes('stealth tp') || reasonLower.includes('split tp') ? 'tp'
+                    : (reasonLower.includes('stop loss') || reasonLower.includes('stealth sl') || reasonLower.includes('split sl') ? 'sl' : '')));
+        const resolvedExitOrderType = String((closeOpts && closeOpts.exitOrderType)
+            || (resolvedHitTarget === 'tp' ? (stealthTpFlag ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)')
+                : (resolvedHitTarget === 'dyn_sl' ? 'DYNAMIC SL'
+                    : (resolvedHitTarget === 'sl' ? (stealthSlFlag ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)') : 'MARKET CLOSE'))));
+        const resolvedExitAsked = Number((closeOpts && closeOpts.exitRequestedPrice) || pos.current_price || exitPrice || 0);
         if (!preserveMeta) {
             if (hot.stealthTargets) delete hot.stealthTargets[String(pos.ticket)];
             if (hot.dynRules) delete hot.dynRules[String(pos.ticket)];
@@ -3922,6 +4076,8 @@
                 side: entrySideU === 'BUY' ? 1 : -1,
                 lots: pos.lots,
                 tradedQty: qtyUnits,
+                orderType: pos.entryOrderType || 'MARKET',
+                askedPrice: Number(pos.entryAskedPrice || pos.open_price || 0),
                 price: pos.open_price,
                 tradePrice: pos.open_price,
                 tradeValue: Math.round(qtyUnits * Number(pos.open_price || 0) * 100) / 100,
@@ -3941,6 +4097,10 @@
                 side: exitSideU === 'BUY' ? 1 : -1,
                 lots: pos.lots,
                 tradedQty: qtyUnits,
+                orderType: resolvedExitOrderType,
+                askedPrice: resolvedExitAsked,
+                reason: reason || 'Closed',
+                hitTarget: resolvedHitTarget,
                 price: exitPrice,
                 tradePrice: exitPrice,
                 tradeValue: Math.round(qtyUnits * Number(exitPrice || 0) * 100) / 100,
@@ -3959,18 +4119,34 @@
             rawSymbol: pos.rawSymbol || pos.symbol,
             productType: pos.productType || (usesFyersFees ? 'INTRADAY' : ''),
             executionMode: pos.executionMode || 'mt5',
+            feeMode,
             type: pos.type,
             lots: pos.lots,
             open_price: pos.open_price,
             close_price: exitPrice,
+            entryOrderType: pos.entryOrderType || 'MARKET',
+            entryAskedPrice: Number(pos.entryAskedPrice || pos.open_price || 0),
+            entryExecPrice: Number(pos.entryExecPrice || pos.open_price || 0),
+            exitOrderType: resolvedExitOrderType,
+            exitAskedPrice: resolvedExitAsked,
+            exitExecPrice: Number(exitPrice || 0),
+            sl: closedSl,
+            tp: closedTp,
+            stealth_sl: stealthSlFlag,
+            stealth_tp: stealthTpFlag,
+            dyn_sl: closedDynSl,
+            hitTarget: resolvedHitTarget,
             open_time: openIso,
             open_ts: openTsMs,
             close_time: closeIso,
             close_ts: ts,
+            durationMs: Math.max(0, ts - openTsMs),
             gross_profit: grossPnl,
             profit: rowProfit,
             commission: rowCommission,
             chargesBreakdown: totalCharges,
+            entryCharges: pos.entryCharges || null,
+            exitCharges: exitOnlyCharges || null,
             legs: synthLegs,
             pips: pos.pips || 0,
             reason: reason || 'Closed',
@@ -4134,19 +4310,21 @@
             } catch (_) {}
         };
 
+        const askedPxInit = Number(params.requestedPrice || targetPx || (sideU === 'BUY' ? liveAsk : liveBid) || 0);
+        const ordMethodLabel = this._normalizeOrderMethodLabel(ordType, sideU);
         if (ordType === 'exact_limit') {
             const favorable = sideU === 'BUY' ? (liveAsk > 0 && liveAsk <= targetPx) : (liveBid > 0 && liveBid >= targetPx);
             if (favorable) {
                 const fillPx = sideU === 'BUY' ? liveAsk : liveBid;
-                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
+                const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || targetPx || fillPx, orderType: 'EXACT LIMIT', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
                 applyStealthOnPlace(pos.ticket, cSym);
                 this._persistHot(hot.scopeKey, 'place');
                 syncUiAfterPlace(pos.ticket, 'exact_limit_fill');
                 return { success: true, ticket: pos.ticket, fillPrice: fillPx, price: fillPx, pending: false, exact_limit: true };
             }
-            const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: `${sideU}_LIMIT`, lots, price: targetPx, sl, tp, hide_tp: Boolean(hideTp), hide_sl: Boolean(hideSl), reduceOnly: Boolean(params.reduceOnly), netExitRole: params.netExitRole || null, netParentTicket: params.netParentTicket || null, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+            const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: `${sideU}_LIMIT`, orderType: 'EXACT LIMIT', exact_limit: true, requestedPrice: targetPx, lots, price: targetPx, sl, tp, hide_tp: Boolean(hideTp), hide_sl: Boolean(hideSl), reduceOnly: Boolean(params.reduceOnly), netExitRole: params.netExitRole || null, netParentTicket: params.netParentTicket || null, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
             hot.orders.push(ord);
-            this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
+            this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} EXACT LIMIT`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: targetPx, askedPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
             applyStealthOnPlace(ord.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(ord.ticket, 'exact_limit_pending');
@@ -4154,33 +4332,33 @@
         }
         if (ordType === 'market') {
             const fillPx = targetPx > 0 ? targetPx : (sideU === 'BUY' ? liveAsk : liveBid);
-            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
+            const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol: cSym, rawSymbol: params.symbol || cSym, productType: params.productType || 'INTRADAY', type: sideU, lots, price: fillPx, requestedPrice: askedPxInit || fillPx, orderType: 'MARKET', sl, tp, hideSl, hideTp, comment, ts, iso, entryTimeframe: entryTf });
             applyStealthOnPlace(pos.ticket, cSym);
             this._persistHot(hot.scopeKey, 'place');
             syncUiAfterPlace(pos.ticket, 'market_fill');
             return { success: true, ticket: pos.ticket, fillPrice: fillPx };
         }
         const pendingType = `${sideU}_${ordType.toUpperCase()}`;
-        const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: pendingType, lots, price: targetPx, sl, tp, hide_tp: Boolean(hideTp), hide_sl: Boolean(hideSl), reduceOnly: Boolean(params.reduceOnly), netExitRole: params.netExitRole || null, netParentTicket: params.netParentTicket || null, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
+        const ord = { ticket, account_id: acc.id, scope: sc, ownerTabId: this.getTabId(), symbol: cSym, rawSymbol: feedCtx.rawSymbol || params.symbol || cSym, type: pendingType, orderType: ordMethodLabel, requestedPrice: targetPx, lots, price: targetPx, sl, tp, hide_tp: Boolean(hideTp), hide_sl: Boolean(hideSl), reduceOnly: Boolean(params.reduceOnly), netExitRole: params.netExitRole || null, netParentTicket: params.netParentTicket || null, entryTimeframe: entryTf, feedBroker: feedCtx.brokerKey, feedServer: feedCtx.server, time: iso, ts, update_ts: ts, comment };
         hot.orders.push(ord);
-        this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
+        this._recordOrderEvent(hot, { id: String(ord.ticket), ticket: ord.ticket, symbol: cSym, rawSymbol: ord.rawSymbol, side: sideU, orderType: `${sideU} ${ordType.toUpperCase()}`, qty: lots, filledQty: 0, remainingQuantity: lots, limitPrice: ordType.includes('limit') ? targetPx : 0, stopPrice: ordType.includes('stop') ? targetPx : 0, askedPrice: targetPx, statusCode: 6, status: 'Pending', message: comment, ts, orderDateTime: iso });
         applyStealthOnPlace(ord.ticket, cSym);
         this._persistHot(hot.scopeKey, 'place');
         syncUiAfterPlace(ord.ticket, 'pending_place');
         return { success: true, ticket: ord.ticket, pending: true };
     };
 
-    engine.executeFill = function ({ ticket, symbol, type, lots, price, sl, tp, comment }) {
+    engine.executeFill = function ({ ticket, symbol, type, lots, price, requestedPrice = 0, orderType = 'MARKET', sl, tp, comment }) {
         const acc = this.getAccountById();
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const { ts, iso } = this._nowIso();
-        const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol, type, lots, price, sl, tp, comment, ts, iso });
+        const pos = this._executeFillOnScope(acc.id, sc, hot, { ticket, symbol, type, lots, price, requestedPrice, orderType, sl, tp, comment, ts, iso });
         this._persistHot(hot.scopeKey, 'fill');
         return pos;
     };
 
-    engine.closePosition = function (ticket, closeLots = null) {
+    engine.closePosition = function (ticket, closeLots = null, closeOpts = null) {
         const acc = this.getAccountById();
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
@@ -4188,18 +4366,25 @@
         if (idx === -1) return { success: false, error: 'Position not found' };
         const pos = hot.positions[idx];
         const curPx = pos.current_price || pos.open_price;
+        const reqClosePx = Number((closeOpts && closeOpts.requestedPrice) || curPx || 0);
+        const isPart = Boolean(closeLots && Number(closeLots) > 0 && Number(closeLots) < Number(pos.lots));
+        const exitOrdType = String((closeOpts && closeOpts.exitOrderType) || (isPart ? 'MARKET CLOSE (Partial)' : 'MARKET CLOSE'));
+        const closeReasonTxt = String((closeOpts && closeOpts.reason) || (isPart ? 'Partial Close' : 'Manual Close'));
         const { ts, iso } = this._nowIso();
 
         if (this.getExecutionMode(acc.id) === 'fyers' || pos.executionMode === 'fyers') {
-            const exitLots = (closeLots && Number(closeLots) > 0 && Number(closeLots) < Number(pos.lots)) ? Number(closeLots) : Number(pos.lots);
+            const exitLots = isPart ? Number(closeLots) : Number(pos.lots);
             const oppSide = pos.type === 'BUY' ? 'SELL' : 'BUY';
             const fillOut = this._executeFillOnScope(acc.id, sc, hot, {
                 symbol: pos.rawSymbol || pos.symbol,
                 type: oppSide,
                 lots: exitLots,
                 price: curPx,
-                comment: closeLots && exitLots < pos.lots ? 'Partial Net Exit' : 'Manual Square-Off',
-                _closeReason: closeLots && exitLots < pos.lots ? 'Partial Close' : 'Manual Close',
+                requestedPrice: reqClosePx,
+                orderType: exitOrdType,
+                _exitMeta: { exitOrderType: exitOrdType, exitRequestedPrice: reqClosePx, hitTarget: '' },
+                comment: isPart ? 'Partial Net Exit' : 'Manual Square-Off',
+                _closeReason: closeReasonTxt,
                 ts,
                 iso
             });
@@ -4207,7 +4392,7 @@
             return { success: true, ticket, profit: fillOut?.profit ?? pos.realized_profit ?? 0, fill_price: curPx, partial: exitLots < pos.lots };
         }
 
-        if (closeLots && Number(closeLots) < Number(pos.lots)) {
+        if (isPart) {
             const spec = this.getSymbolSpec(pos.symbol, acc.id);
             const curLots = Number(pos.lots || 0);
             const takeLots = Number(closeLots);
@@ -4228,14 +4413,14 @@
             const remPnl = this._computePositionPnL(pos, curPx, spec);
             pos.profit = remPnl.profit;
             pos.pips = remPnl.pips;
-            this._finalizeClose(acc.id, sc, hot, partPos, curPx, 'Partial Close', ts, iso, { preserveTicketMeta: true, skipMergedPrune: true });
+            this._finalizeClose(acc.id, sc, hot, partPos, curPx, closeReasonTxt, ts, iso, { preserveTicketMeta: true, skipMergedPrune: true, exitOrderType: exitOrdType, exitRequestedPrice: reqClosePx, hitTarget: '' });
             this._syncReduceOnlyOrdersForScope(hot, cleanSym(pos.symbol), pos);
             this._persistHot(hot.scopeKey, 'close');
             return { success: true, partial: true, remainingLots: pos.lots, realized_profit: partPnl.profit };
         }
 
         hot.positions.splice(idx, 1);
-        this._finalizeClose(acc.id, sc, hot, pos, curPx, 'Manual Close', ts, iso);
+        this._finalizeClose(acc.id, sc, hot, pos, curPx, closeReasonTxt, ts, iso, { exitOrderType: exitOrdType, exitRequestedPrice: reqClosePx, hitTarget: '' });
         this._persistHot(hot.scopeKey, 'close');
         return { success: true, ticket, profit: pos.profit, fill_price: curPx, realized_profit: pos.profit };
     };
@@ -4498,7 +4683,10 @@
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
-        if (price != null && Number(price) > 0) ord.price = Number(price);
+        if (price != null && Number(price) > 0) {
+            ord.price = Number(price);
+            ord.requestedPrice = Number(price);
+        }
         if (lots != null && Number(lots) > 0) ord.lots = Number(lots);
         if (hideSl !== undefined || hideTp !== undefined) {
             this.setStealthTarget({ ticket, accountId: acc.id, sl, tp, hideSl, hideTp });
