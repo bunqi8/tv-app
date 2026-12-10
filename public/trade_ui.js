@@ -674,6 +674,7 @@
 
             // Bind to live ticks from broker: execute SL/TP immediately on raw tick, coalesce DOM writes to rAF
             this._mt5TickHandler = (tick) => {
+                if (window.TVBarReplay && (window.TVBarReplay.isActive?.() || window.TVBarReplay._isCatchingUp)) return;
                 if (tick && (tick.daily_open || tick.daily_change !== undefined)) {
                     this._recordSymbolDailyMeta(tick.symbol || this.currentSymbol, {
                         dailyOpen: tick.daily_open,
@@ -954,7 +955,7 @@
                 if (!isReplay) this.detectSymbolChange();
                 if (isReplay || !this._isMatchingSymbol(symbol)) {
                     // Inactive/secondary series: route SL/TP only under its own symbol, never overwrite active UI quotes
-                    if (window.PaperTrading) window.PaperTrading.onPriceTick(symbol, nextBid, nextAsk);
+                    if (window.PaperTrading && !isReplay) window.PaperTrading.onPriceTick(symbol, nextBid, nextAsk);
                     return;
                 }
             }
@@ -967,16 +968,29 @@
         }
 
         getChartPrice() {
-            // Priority 0: In Bar Replay mode, read active replay series last candle close
-            try {
-                if (window.TVBarReplay?.isActive?.() && window.tvWidget) {
-                    const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart?.();
-                    const barsList = ch && this._getChartActiveBarsCollection(ch)?.barsList;
-                    const lb = Array.isArray(barsList) && barsList[barsList.length - 1];
-                    const c = Number(lb && (lb.close ?? lb.value?.[3]));
-                    if (Number.isFinite(c) && c > 0) return (this.lastLiveCandlePrice = c);
-                }
-            } catch (_) {}
+            // Priority 0: In Bar Replay mode, read active replay bar close and never fall back to live market caches
+            if (window.TVBarReplay?.isActive?.()) {
+                try {
+                    const rp = Number(window.TVBarReplay.getCurrentPrice?.(this.currentSymbol));
+                    if (Number.isFinite(rp) && rp > 0) return (this.lastLiveCandlePrice = rp);
+                    if (window.tvWidget) {
+                        const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart?.();
+                        const bl = ch && this._getChartActiveBarsCollection(ch)?.barsList;
+                        let lb = null;
+                        if (Array.isArray(bl) && bl.length) {
+                            lb = bl[bl.length - 1];
+                        } else if (bl && typeof bl.lastIndex === 'function' && typeof bl.valueAt === 'function') {
+                            const li = bl.lastIndex();
+                            if (li != null) lb = bl.valueAt(li);
+                        } else if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
+                            lb = bl._items[bl._end - 1]?.value || bl._items[bl._end - 1];
+                        }
+                        const c = Number(Array.isArray(lb) ? lb[4] : (lb && (lb.close ?? lb.value?.[4])));
+                        if (Number.isFinite(c) && c > 0) return (this.lastLiveCandlePrice = c);
+                    }
+                } catch (_) {}
+                return 0;
+            }
 
             // Priority 1: Verified live candle price (from datafeed / broker)
             if (this.lastLiveCandlePrice && !isNaN(this.lastLiveCandlePrice) && this.lastLiveCandlePrice > 0) {

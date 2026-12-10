@@ -366,6 +366,53 @@
 
         isActive() { return Boolean(this.active); }
         getCurrentTimeMs() { return this.active && this.cutoffSec > 0 ? this.cutoffSec * 1000 : Date.now(); }
+        getCurrentPrice(sym = this.symbol, res = this.chartRes) {
+            if (!this.active) return 0;
+            const targetClean = cleanSymName(sym || this.symbol);
+            const selfClean = cleanSymName(this.symbol);
+            if (targetClean && selfClean && targetClean !== selfClean) return 0;
+            const key = `${selfClean || targetClean}_${String(res || this.chartRes || '60')}`;
+            const delivered = this._lastDeliveredBarByRes?.get?.(key);
+            const dc = Number(delivered?.close);
+            if (Number.isFinite(dc) && dc > 0) return dc;
+            if (this._lastDeliveredBarByRes?.size) {
+                for (const [k, bar] of this._lastDeliveredBarByRes.entries()) {
+                    if (!selfClean || k.startsWith(`${selfClean}_`)) {
+                        const bc = Number(bar?.close);
+                        if (Number.isFinite(bc) && bc > 0) return bc;
+                    }
+                }
+            }
+            const past = this._preloadedPastChartBars;
+            if (Array.isArray(past) && past.length) {
+                const pc = Number(past[past.length - 1]?.close);
+                if (Number.isFinite(pc) && pc > 0) return pc;
+            }
+            return 0;
+        }
+        _syncReplayQuoteNow(closePx, barMs = 0) {
+            const c = Number(closePx);
+            if (!Number.isFinite(c) || c <= 0) return;
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const isInd = ui && typeof ui._isIndianSymbol === 'function'
+                ? ui._isIndianSymbol(this.symbol)
+                : (window.TradingEngine?.getMarketType?.(this.symbol) === 'indian');
+            const spread = (ui && typeof ui._computeSyntheticSpread === 'function')
+                ? Number(ui._computeSyntheticSpread(c, this.symbol) || 0)
+                : (isInd ? 0.05 : Number((c * 0.0001).toFixed(5)));
+            const askPx = Number((c + spread).toFixed(isInd ? 2 : 5));
+            const tsMs = Number(barMs || (this.cutoffSec ? this.cutoffSec * 1000 : 0) || Date.now());
+            if (ui) {
+                ui._hasBrokerBidAsk = false;
+                ui.lastLiveCandlePrice = c;
+            }
+            if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
+                try { window.PaperTrading.onPriceTick(this.symbol, c, askPx, tsMs, { _fromReplay: true }); } catch (_) {}
+            }
+            if (ui && typeof ui.onLivePriceUpdate === 'function') {
+                try { ui.onLivePriceUpdate(c, this.symbol, c, askPx, { _fromReplay: true }); } catch (_) {}
+            }
+        }
 
         getTheme() {
             const ui = window.TradeUIInstance;
@@ -1458,6 +1505,21 @@
             this._anchorOffsetByRes.clear();
 
             this._purgeSymbolDataCache(this.symbol);
+            const ui = window.TradeUIInstance || window.TradeUI;
+            if (ui) {
+                ui._hasBrokerBidAsk = false;
+                ui.lastLiveCandlePrice = 0;
+                ui.currentBid = 0;
+                ui.currentAsk = 0;
+            }
+            if (window.PaperTrading && window.PaperTrading._lastQuotesBySym) {
+                const cSym = cleanSymName(this.symbol);
+                if (cSym) delete window.PaperTrading._lastQuotesBySym[cSym];
+            }
+            const lastPastBar = this._preloadedPastChartBars.length ? this._preloadedPastChartBars[this._preloadedPastChartBars.length - 1] : null;
+            if (lastPastBar && Number(lastPastBar.close) > 0) {
+                this._syncReplayQuoteNow(lastPastBar.close, cutMs || lastPastBar.time);
+            }
             this._resetChartForReplay(chart, scrollRange);
             this._notifyTradingStateChanged();
 

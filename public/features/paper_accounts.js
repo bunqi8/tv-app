@@ -1954,13 +1954,19 @@
         this._persistHot(hot.scopeKey, 'replay_catchup');
     };
 
-    engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null) {
+    engine.onPriceTick = function (symbol, bid, ask, tickTimeMs = null, meta = null) {
         if (!bid || !ask || isNaN(bid) || isNaN(ask)) return;
         if (window.TVBarReplay && window.TVBarReplay._isCatchingUp) return;
         const acc = this.getAccountById();
         if (!acc) return;
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
         if (isReplay && !this.canTradeReplay(acc.id).ok) return;
+        if (isReplay) {
+            const rpSym = cleanSym(window.TVBarReplay.symbol || '');
+            const cSymIn = cleanSym(symbol || '');
+            const isReplayTick = Boolean(meta?._fromReplay || (tickTimeMs != null && Number.isFinite(Number(tickTimeMs))));
+            if (!isReplayTick && (!rpSym || !cSymIn || rpSym === cSymIn)) return;
+        }
 
         const sc = this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
@@ -4256,11 +4262,17 @@
         const ui = window.TradeUIInstance || window.TradeUI;
         const uiMatchesSym = Boolean(ui && cleanSym(ui.currentSymbol) === cSym);
         const symQuote = this._lastQuotesBySym && this._lastQuotesBySym[cSym];
+        const replayPx = isReplay ? Number(window.TVBarReplay?.getCurrentPrice?.(cSym) || 0) : 0;
+        const isIndSym = ui && typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(cSym) : /NIFTY|BANKNIFTY|FINNIFTY|SENSEX|INDIA/.test(cSym);
+        const replaySpread = (replayPx > 0 && ui && typeof ui._computeSyntheticSpread === 'function')
+            ? Number(ui._computeSyntheticSpread(replayPx, cSym) || 0)
+            : (replayPx > 0 && isIndSym ? 0.05 : 0);
+        const replayAsk = replayPx > 0 ? Number((replayPx + replaySpread).toFixed(isIndSym ? 2 : 5)) : 0;
         const liveAsk = isReplay
-            ? Number((uiMatchesSym && ui.currentAsk) || (symQuote && symQuote.ask) || targetPx || (ui && ui.currentAsk) || 1)
+            ? Number(replayAsk || (uiMatchesSym && ui.currentAsk) || (symQuote && symQuote.ask) || targetPx || 1)
             : Number((symQuote && symQuote.ask) || (uiMatchesSym && ui.currentAsk) || targetPx || (ui && ui.currentAsk) || 1);
         const liveBid = isReplay
-            ? Number((uiMatchesSym && ui.currentBid) || (symQuote && symQuote.bid) || targetPx || (ui && ui.currentBid) || 1)
+            ? Number(replayPx || (uiMatchesSym && ui.currentBid) || (symQuote && symQuote.bid) || targetPx || 1)
             : Number((symQuote && symQuote.bid) || (uiMatchesSym && ui.currentBid) || targetPx || (ui && ui.currentBid) || 1);
 
         const applyStealthOnPlace = (placedTicket, placedSym) => {
