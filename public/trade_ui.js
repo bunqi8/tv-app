@@ -985,6 +985,10 @@
                         } else if (bl && Array.isArray(bl._items) && bl._end > bl._start) {
                             lb = bl._items[bl._end - 1]?.value || bl._items[bl._end - 1];
                         }
+                        const lbTs = Number(Array.isArray(lb) ? lb[0] : (lb && (lb.time ?? lb.value?.[0])));
+                        const lbMs = lbTs > 1e12 ? lbTs : lbTs * 1000;
+                        const cutMs = Number(window.TVBarReplay.cutoffSec || 0) * 1000;
+                        if (cutMs > 0 && lbMs > cutMs) return 0;
                         const c = Number(Array.isArray(lb) ? lb[4] : (lb && (lb.close ?? lb.value?.[4])));
                         if (Number.isFinite(c) && c > 0) return (this.lastLiveCandlePrice = c);
                     }
@@ -16660,6 +16664,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
             this.syncPricesWithChart();
             const price = side === 'BUY' ? this.currentAsk : this.currentBid;
+            if (!(price > 0) && window.TVBarReplay?.isActive?.()) {
+                window.FyersAPI?.showToast?.('Waiting for replay bar price…', 'warning');
+                return;
+            }
             const spec = this._getSymbolVolumeSpec(this.currentSymbol);
             const lots = this._snapLotsToSpec(this.lots || spec.min_lot, this.currentSymbol);
 
@@ -16753,6 +16761,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const price = this.orderType === 'market' 
                 ? (isBuy ? this.currentAsk : this.currentBid)
                 : (Number(this.limitPrice) || (isBuy ? this.currentAsk : this.currentBid));
+            if (!(price > 0) && window.TVBarReplay?.isActive?.()) {
+                if (btn) btn.style.opacity = '1';
+                window.FyersAPI?.showToast?.('Waiting for replay bar price…', 'warning');
+                return;
+            }
 
             let sl = 0.0;
             let tp = 0.0;
@@ -17404,6 +17417,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const spreadStep = isInd ? (chartP < 20 ? 0.05 : this._computeSyntheticSpread(chartP)) : this._computeSyntheticSpread(chartP);
                 this.currentBid = chartP;
                 this.currentAsk = Number((chartP + spreadStep).toFixed(isInd ? 2 : 5));
+            } else if (isReplay) {
+                this._hasBrokerBidAsk = false;
+                this.lastLiveCandlePrice = 0;
+                this.currentBid = 0;
+                this.currentAsk = 0;
             }
         }
 
@@ -17429,81 +17447,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         injectCSS() {
             const style = document.createElement('style');
-            style.innerHTML = `
-                .lastCharSup-OH8c8Nc3 {
-                    font-size: 10px !important;
-                    font-weight: 590 !important;
-                    line-height: 14px !important;
-                    vertical-align: top !important;
-                    display: inline-block !important;
-                }
-                .orderTicket-u3DtG1BP *,
-                .trading-panel-content-wspftEtf * {
-                    font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
-                }
-                .scrollWrapper-u3DtG1BP::-webkit-scrollbar,
-                #tv-dom-ladder-scroll::-webkit-scrollbar {
-                    width: 5px;
-                }
-                .scrollWrapper-u3DtG1BP::-webkit-scrollbar-thumb,
-                #tv-dom-ladder-scroll::-webkit-scrollbar-thumb {
-                    background: rgba(120, 123, 134, 0.25);
-                    border-radius: 4px;
-                }
-                .scrollWrapper-u3DtG1BP::-webkit-scrollbar-thumb:hover,
-                #tv-dom-ladder-scroll::-webkit-scrollbar-thumb:hover {
-                    background: rgba(120, 123, 134, 0.45);
-                }
-                .tv-ticket-input-row:focus-within {
-                    border-color: #2962ff !important;
-                    box-shadow: 0 0 0 1px #2962ff !important;
-                }
-                input[type=number]::-webkit-inner-spin-button,
-                input[type=number]::-webkit-outer-spin-button {
-                    -webkit-appearance: none;
-                    margin: 0;
-                }
-                input[type=number] {
-                    -moz-appearance: textfield;
-                }
-                .tv-toggle-switch {
-                    position: relative;
-                    display: inline-block;
-                    width: 32px;
-                    height: 18px;
-                }
-                .tv-toggle-switch input {
-                    opacity: 0;
-                    width: 0;
-                    height: 0;
-                }
-                .tv-toggle-slider {
-                    position: absolute;
-                    cursor: pointer;
-                    top: 0; left: 0; right: 0; bottom: 0;
-                    background-color: #b2b5be;
-                    transition: .15s;
-                    border-radius: 18px;
-                }
-                .tv-toggle-slider:before {
-                    position: absolute;
-                    content: "";
-                    height: 14px;
-                    width: 14px;
-                    left: 2px;
-                    bottom: 2px;
-                    background-color: white;
-                    transition: .15s;
-                    border-radius: 50%;
-                    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-                }
-                .tv-toggle-switch input:checked + .tv-toggle-slider {
-                    background-color: #2962ff;
-                }
-                .tv-toggle-switch input:checked + .tv-toggle-slider:before {
-                    transform: translateX(14px);
-                }
-            `;
+            style.innerHTML = `.lastCharSup-OH8c8Nc3{font-size:10px!important;font-weight:590!important;line-height:14px!important;vertical-align:top!important;display:inline-block!important}.orderTicket-u3DtG1BP *,.trading-panel-content-wspftEtf *{font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif}.scrollWrapper-u3DtG1BP::-webkit-scrollbar,#tv-dom-ladder-scroll::-webkit-scrollbar{width:5px}.scrollWrapper-u3DtG1BP::-webkit-scrollbar-thumb,#tv-dom-ladder-scroll::-webkit-scrollbar-thumb{background:rgba(120,123,134,.25);border-radius:4px}.scrollWrapper-u3DtG1BP::-webkit-scrollbar-thumb:hover,#tv-dom-ladder-scroll::-webkit-scrollbar-thumb:hover{background:rgba(120,123,134,.45)}.tv-ticket-input-row:focus-within{border-color:#2962ff!important;box-shadow:0 0 0 1px #2962ff!important}input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}input[type=number]{-moz-appearance:textfield}.tv-toggle-switch{position:relative;display:inline-block;width:32px;height:18px}.tv-toggle-switch input{opacity:0;width:0;height:0}.tv-toggle-slider{position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background-color:#b2b5be;transition:.15s;border-radius:18px}.tv-toggle-slider:before{position:absolute;content:"";height:14px;width:14px;left:2px;bottom:2px;background-color:#fff;transition:.15s;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.2)}.tv-toggle-switch input:checked+.tv-toggle-slider{background-color:#2962ff}.tv-toggle-switch input:checked+.tv-toggle-slider:before{transform:translateX(14px)}`;
             document.head.appendChild(style);
         }
     }

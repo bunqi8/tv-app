@@ -858,7 +858,7 @@
             this._updateHeaderBtnState();
         }
 
-        _captureCurrentSeriesBars(chart) {
+        _captureCurrentSeriesBars(chart, opts = {}) {
             const barsOut = [];
             try {
                 // 1. Live TV series collection
@@ -879,12 +879,17 @@
                     }
                 }
             } catch (_) {}
-            // 2. Fallback / merge from Datafeed's _barsCache for current symbol/res (never cross-contaminate TFs!)
+            // 2. Fallback / merge from Datafeed's _barsCache (or existing preloaded bars for this same resolution)
             try {
                 const clean = cleanSymName(this.symbol);
                 let liveRes = String(this.chartRes || '60');
                 try { if (chart && typeof chart.resolution === 'function') liveRes = String(chart.resolution() || liveRes); } catch (_) {}
                 const m = new Map();
+                if (opts && opts.mergeExisting && this._preloadedAllRes === liveRes && Array.isArray(this._preloadedAllChartBars)) {
+                    for (const b of this._preloadedAllChartBars) {
+                        if (b && b.time > 0) m.set(Number(b.time), b);
+                    }
+                }
                 for (const b of barsOut) m.set(b.time, b);
                 if (!this.active && window._barsCache) {
                     if (!this._capturedCacheEntries) this._capturedCacheEntries = new Map();
@@ -1206,31 +1211,25 @@
                     }
                 }
             } catch (_) {}
+            const prevDelivered = this._lastDeliveredBarByRes.get(key);
+            const deliveredTimeMs = Number(last.time || 0);
+            // Never let older historical pan-left backfill chunks overwrite the active replay cut bar & live quotes!
+            if (prevDelivered && Number(prevDelivered.time || 0) > deliveredTimeMs) {
+                return;
+            }
             if (stepMs > 0 && stepMs < 86400000) {
                 this._anchorOffsetByRes.set(key, ((anchorTimeMs % stepMs) + stepMs) % stepMs);
             }
             this._lastDeliveredBarByRes.set(key, {
-                time: Number(last.time), open: Number(last.open),
+                time: deliveredTimeMs, open: Number(last.open),
                 high: Number(last.high), low: Number(last.low),
                 close: Number(last.close), volume: Number(last.volume || 1)
             });
             if (this.active && String(resolution || '') === String(this.chartRes || '')) {
                 try {
-                    const ui = window.TradeUIInstance;
                     const lastPx = Number(last.close || 0);
                     if (lastPx > 0) {
-                        const spread = (ui && typeof ui._computeSyntheticSpread === 'function')
-                            ? ui._computeSyntheticSpread(lastPx, this.symbol)
-                            : 0.0;
-                        const isInd = ui && typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
-                        const askPx = Number((lastPx + spread).toFixed(isInd ? 2 : 5));
-                        if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
-                            window.PaperTrading.onPriceTick(this.symbol, lastPx, askPx, Number(this.cutoffSec || 0) * 1000 || Number(last.time));
-                        }
-                        if (ui && typeof ui.onLivePriceUpdate === 'function') {
-                            ui._hasBrokerBidAsk = false;
-                            ui.onLivePriceUpdate(lastPx, this.symbol, lastPx, askPx, { _fromReplay: true });
-                        }
+                        this._syncReplayQuoteNow(lastPx, deliveredTimeMs || (Number(this.cutoffSec || 0) * 1000));
                     }
                 } catch (_) {}
                 if (this._tradeReplayCtx) {
@@ -1677,10 +1676,8 @@
                 } catch (_) {}
             }
 
-            // Capture current series bars BEFORE purging _barsCache so playback has an instant guaranteed buffer!
-            if (!this.active || this._preloadedAllChartBars.length === 0) {
-                this._captureCurrentSeriesBars(chart);
-            }
+            // Always capture/merge visible series bars BEFORE purging caches so re-selecting an earlier/first bar keeps its exact close!
+            this._captureCurrentSeriesBars(chart, { mergeExisting: this.active });
             const cutMs = cutSec * 1000;
             this._preloadedPastChartBars = (this._preloadedAllChartBars || []).filter(b => b.time <= cutMs);
             this._preloadedFutureChartBars = (this._preloadedAllChartBars || []).filter(b => b.time > cutMs);
@@ -1712,7 +1709,14 @@
             }
             const lastPastBar = this._preloadedPastChartBars.length ? this._preloadedPastChartBars[this._preloadedPastChartBars.length - 1] : null;
             if (lastPastBar && Number(lastPastBar.close) > 0) {
-                this._syncReplayQuoteNow(lastPastBar.close, cutMs || lastPastBar.time);
+                const seedKey = `${cleanSymName(this.symbol)}_${String(this.chartRes || '60')}`;
+                this._lastDeliveredBarByRes.set(seedKey, {
+                    time: Number(lastPastBar.time), open: Number(lastPastBar.open),
+                    high: Number(lastPastBar.high), low: Number(lastPastBar.low),
+                    close: Number(lastPastBar.close), volume: Number(lastPastBar.volume || 1),
+                    _isPreResetSeed: true
+                });
+                this._syncReplayQuoteNow(lastPastBar.close, lastPastBar.time || cutMs);
             }
             this._resetChartForReplay(chart, scrollRange);
             this._notifyTradingStateChanged();
