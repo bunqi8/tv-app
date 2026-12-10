@@ -9174,6 +9174,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
             pending.nextPrice = rounded;
             pending.mode = 'confirm';
+            if (rounded === 0) pending._openedAt = Date.now();
             if (pending.data && !pending.data.destroyed) {
                 const isCancel = rounded === 0;
                 const fmtTarget = (fld, px) => isPendingOrdTarget
@@ -9878,9 +9879,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const renderActionPair = ({ confirmBg, confirmHoverBg = null, confirmColor = '#fff', confirmPad = '0 9px', confirmSvg, confirmHtml = null, confirmTitle, undoTitle, showEdit = false, hideUndo = false, editTitle = `Edit exact ${targetKindLabel} price`, extraActionHtml = '' }) => {
                 const isDraftOrderAct = Boolean(curOrd && (curOrd.isDraft || String(curOrd.ticket) === '__DRAFT__'));
                 const isSafeDefaultFirst = Boolean(!isDestructive && !isErr && !isDraftOrderAct && !isMktConfirm);
+                const isRightSideAct = Boolean(!(pending.data && this._isLeftSideOrderData && this._isLeftSideOrderData(pending.data)));
                 if (actionsEl.dataset) {
                     actionsEl.dataset.safeDefaultFirst = isSafeDefaultFirst ? '1' : '0';
-                    actionsEl.dataset.flexDir = (isDestructive && !isErr) ? 'row' : (isSafeDefaultFirst ? 'row' : 'row-reverse');
+                    actionsEl.dataset.flexDir = (isDestructive && !isErr) ? (isRightSideAct ? 'row-reverse' : 'row') : (isSafeDefaultFirst ? 'row' : 'row-reverse');
                 }
                 const editBtnHtml = showEdit
                     ? `<button id="tv-target-confirm-edit" type="button" title="${editTitle}" style="cursor:pointer;border:none;height:100%;padding:0 7px;background:transparent;color:${mutedColor};display:inline-flex;align-items:center;justify-content:center;">${iconEditSvg}</button>`
@@ -11141,9 +11143,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _confirmPendingTarget(opts = {}) {
             const pending = this._pendingTargetConfirm;
             if (!pending || pending.status === 'sending') return;
-            // Anti-accidental double-click safety: ignore rapid click within 280ms of opening destructive close confirmation
+            // Anti-accidental double-click safety: ignore rapid click within 500ms of opening destructive close confirmation
             if (pending.status === 'idle' && (pending.actionType === 'close_position' || pending.actionType === 'cancel_order' || pending.nextPrice === 0)) {
-                if ((Date.now() - Number(pending._openedAt || 0)) < 280) return;
+                if ((Date.now() - Number(pending._openedAt || 0)) < 500) return;
             }
             pending._lastConfirmKind = 'standard';
             pending._lastForceMarketConfirm = Boolean(opts.forceMarketConfirm);

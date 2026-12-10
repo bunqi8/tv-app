@@ -2642,6 +2642,7 @@
                 bottom: c.bottom,
             };
 
+        ensureConfirmCardCss();
         let picker = document.getElementById('tv-cluster-picker');
         if (!picker) {
             picker = document.createElement('div');
@@ -2730,7 +2731,7 @@
         };
 
         const pendingRowKey = picker._tvPendingRowCloseKey != null ? String(picker._tvPendingRowCloseKey) : '';
-        const structKey = `${bundle.key}:${bundle.execCount || 0}:${bundle.pendingCount || 0}:${curFilter}:${pnlFilter}:${sortMode}:${searchQuery}:${pendingRowKey}:${filteredMembers.map(x => `${_getMemberKey(bundle, x)}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
+        const structKey = `${bundle.key}:${bundle.execCount || 0}:${bundle.pendingCount || 0}:${cSym}:${curFilter}:${pnlFilter}:${sortMode}:${searchQuery}:${pendingRowKey}:${filteredMembers.map(x => `${_getMemberKey(bundle, x)}:${x.isBuy ? 1 : 0}:${(x.pos && x.pos.lots) || 0}`).join(',')}:${isDark ? 1 : 0}:${roleTag}:${filteredMembers.map(x => _getClusterRowProtTagsHtml(ui, bundle, x, dec, isDark)).join('|')}`;
         if (picker.style.display !== 'none' && picker._tvStructKey === structKey) {
             const sumEl = picker.querySelector('#tv-cp-sum');
             if (sumEl) sumEl.textContent = headerSum;
@@ -2835,13 +2836,13 @@
                 const rowVerb = mRole === 'pos' ? (mem.isPending || (!bundle.hasMixedRoles && bundle.isPending) ? 'Cancel' : 'Close') : 'Clear';
                 const _oui = window.TVOrderUI;
                 const _icoTrash = (_oui && _oui.ICONS && _oui.ICONS.trash) || '&#10005;';
-                const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '';
+                const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '&#8617;';
                 const rightActionHtml = isConfirmingRow
-                    ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:center;gap:2px;padding:0 3px;border-left:1px solid ${hairCol};background:${isDark ? 'rgba(242,54,69,0.14)' : 'rgba(242,54,69,0.08)'};flex-shrink:0;">
-                        <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:17px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#fff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
-                        <button type="button" class="tv-cp-row-no" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:17px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:${cardBg};color:${textCol};font-size:9.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">${_icoUndo}<span>No</span></button>
+                    ? `<span class="tv-cp-row-confirm" style="display:inline-flex;align-items:stretch;gap:0;padding:0;flex-shrink:0;">
+                        <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Confirm ${rowVerb} #${shortT}" style="height:100%;padding:0 7px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
+                        <button type="button" class="tv-cp-row-no" data-safe-default="1" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Cancel (keep order)" style="height:100%;min-width:24px;padding:0 6px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:${isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)'};color:${textCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${_icoUndo}</button>
                     </span>`
-                    : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} #${shortT}" style="width:20px;border:none;border-left:1px solid ${hairCol};background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
+                    : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} #${shortT}" style="width:22px;height:100%;border:none;border-left:1px solid ${hairCol};border-radius:0;background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
                     <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                         <button type="button" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
@@ -2936,24 +2937,30 @@
             if (cm) cm.style.display = 'none';
             if (!footer || !subB) return;
             const prevHtml = footer.innerHTML;
+            footer._tvConfirmOpenedAt = Date.now();
             const dirLbl = scopeDir === 'buy' ? ' Buy' : (scopeDir === 'sell' ? ' Sell' : (scopeDir === 'pending' ? ' Pend' : ''));
             const pnlLbl = scopeSuffix && !dirLbl ? scopeSuffix : '';
             const promptLbl = `${closeVerb}${dirLbl || pnlLbl} &#215;${subB.count}?`;
+            const _ouiF = window.TVOrderUI;
+            const _fTrash = (_ouiF && _ouiF.ICONS && _ouiF.ICONS.trash) || '';
+            const _fUndo = (_ouiF && _ouiF.ICONS && _ouiF.ICONS.undo) || 'Cancel';
             footer.innerHTML = `
                 <span style="font-size:10px;font-weight:800;color:#f23645;white-space:nowrap;">${promptLbl}</span>
-                <button id="tv-cp-confirm-go" type="button" style="height:18px;padding:0 6px;border:none;border-radius:3px;background:#f23645;color:#ffffff;font-size:10px;font-weight:800;cursor:pointer;">Confirm</button>
-                <button id="tv-cp-confirm-cancel" type="button" style="height:18px;padding:0 5px;border:1px solid ${hairCol};border-radius:3px;background:transparent;color:${textCol};font-size:10px;font-weight:700;cursor:pointer;">Cancel</button>
+                <button id="tv-cp-confirm-go" type="button" title="Confirm ${promptLbl}" style="height:18px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_fTrash}<span>Confirm</span></button>
+                <button id="tv-cp-confirm-cancel" type="button" data-safe-default="1" title="Cancel (keep orders)" style="height:18px;padding:0 6px;border:1px solid ${hairCol};border-radius:3px;background:${isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)'};color:${textCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${_fUndo}</button>
             `;
             const btnNo = footer.querySelector('#tv-cp-confirm-cancel');
             const btnGo = footer.querySelector('#tv-cp-confirm-go');
             if (btnNo) {
                 btnNo.onclick = () => {
+                    footer._tvConfirmOpenedAt = 0;
                     footer.innerHTML = prevHtml;
                     bindFooterControls();
                 };
             }
             if (btnGo) {
                 btnGo.onclick = async () => {
+                    if ((Date.now() - Number(footer._tvConfirmOpenedAt || 0)) < 500) return;
                     btnGo.disabled = true;
                     if (btnNo) btnNo.disabled = true;
                     btnGo.textContent = (!bundle.hasMixedRoles && bundle.role === 'pos') ? 'Closing…' : 'Clearing…';
@@ -3195,6 +3202,7 @@
                 const mKey = String(xBtn.getAttribute('data-mkey') || '');
                 const mem = _findBundleMember(bundle, mKey, xBtn.getAttribute('data-ticket'), xBtn.getAttribute('data-role'));
                 picker._tvPendingRowCloseKey = mem ? _getMemberKey(bundle, mem) : mKey;
+                picker._tvPendingRowCloseAt = Date.now();
                 ui._isPointerInClusterPicker = true;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
@@ -3203,6 +3211,7 @@
             noBtn.onclick = (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
                 picker._tvPendingRowCloseKey = null;
+                picker._tvPendingRowCloseAt = 0;
                 ui._isPointerInClusterPicker = true;
                 renderDesktopClusterPicker(ui, bundle, adapter, docRef, picker._tvActiveRowT ?? activeTicketOverride, picker._tvAnchorRect || anchorRectOverride);
             };
@@ -3210,6 +3219,7 @@
         picker.querySelectorAll('.tv-cp-row-yes').forEach((yesBtn) => {
             yesBtn.onclick = async (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                if ((Date.now() - Number(picker._tvPendingRowCloseAt || 0)) < 500) return;
                 const mem = _findBundleMember(bundle, yesBtn.getAttribute('data-mkey'), yesBtn.getAttribute('data-ticket'), yesBtn.getAttribute('data-role'));
                 yesBtn.disabled = true;
                 yesBtn.textContent = '…';
@@ -3248,12 +3258,15 @@
                 picker._tvActionBundle = actionB;
                 const sym = (refreshed.members[0] && refreshed.members[0].pos && refreshed.members[0].pos.symbol) || ui.currentSymbol;
                 const dec = ui._getSymbolDecimals ? ui._getSymbolDecimals(sym) : 2;
-                const headerSum = (actionB.role === 'tp' || actionB.role === 'sl' || actionB.role === 'dyn')
+                const cSymLive = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
+                const headerSum = (actionB.hasMixedRoles || actionB.role === 'tp' || actionB.role === 'sl' || actionB.role === 'dyn')
                     ? (() => {
-                        const tot = ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(actionB, actionB.role) : 0;
-                        return `${tot >= 0 ? '+' : '-'}$${Math.abs(tot).toFixed(2)}`;
+                        const tot = actionB.hasMixedRoles
+                            ? sumClusterTargetPnl(ui, actionB, actionB.role)
+                            : (ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(actionB, actionB.role) : 0);
+                        return `${tot >= 0 ? '+' : '-'}${cSymLive}${Math.abs(tot).toFixed(2)}`;
                     })()
-                    : (actionB.isPending ? `${actionB.count} Pending` : `${actionB.totalPnl >= 0 ? '+' : '-'}$${Math.abs(actionB.totalPnl).toFixed(2)}`);
+                    : (actionB.isPending ? `${actionB.count} Pending` : `${actionB.totalPnl >= 0 ? '+' : '-'}${cSymLive}${Math.abs(actionB.totalPnl).toFixed(2)}`);
                 const sumEl = picker.querySelector('#tv-cp-sum');
                 if (sumEl && sumEl.textContent !== headerSum) sumEl.textContent = headerSum;
                 picker.querySelectorAll('.tv-cp-row').forEach((rEl) => {
@@ -5637,7 +5650,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v8';
+            const cardCssVer = 'v9';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -5977,6 +5990,51 @@
                         background: #f23645 !important;
                         color: #ffffff !important;
                     }
+                    #tv-cluster-picker button {
+                        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, opacity 0.12s ease, transform 0.08s ease;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        touch-action: manipulation;
+                    }
+                    #tv-cluster-picker button:active {
+                        transform: scale(0.95);
+                    }
+                    #tv-cluster-picker .tv-cp-row {
+                        transition: background 0.12s ease;
+                    }
+                    #tv-cluster-picker .tv-cp-row:hover {
+                        background: rgba(128,134,148,0.12) !important;
+                    }
+                    #tv-cluster-picker .tv-cp-row-yes,
+                    #tv-cluster-picker #tv-cp-confirm-go {
+                        background: rgba(242,54,69,0.08) !important;
+                        color: #f23645 !important;
+                    }
+                    #tv-cluster-picker .tv-cp-x:hover,
+                    #tv-cluster-picker .tv-cp-row-yes:hover,
+                    #tv-cluster-picker #tv-cp-closeall:hover:not(:disabled),
+                    #tv-cluster-picker #tv-cp-confirm-go:hover:not(:disabled) {
+                        background: #f23645 !important;
+                        color: #ffffff !important;
+                        border-color: #f23645 !important;
+                    }
+                    #tv-cluster-picker .tv-cp-row-no[data-safe-default="1"],
+                    #tv-cluster-picker #tv-cp-confirm-cancel[data-safe-default="1"] {
+                        background: rgba(128,134,148,0.12) !important;
+                    }
+                    #tv-cluster-picker .tv-cp-row-no:hover,
+                    #tv-cluster-picker #tv-cp-confirm-cancel:hover,
+                    #tv-cluster-picker #tv-cp-dismiss:hover,
+                    #tv-cluster-picker #tv-cp-sort:hover {
+                        background: rgba(128,134,148,0.22) !important;
+                    }
+                    #tv-cluster-picker .tv-cp-tab:hover,
+                    #tv-cluster-picker .tv-cp-pnl-tab:hover {
+                        filter: brightness(0.92);
+                    }
+                    #tv-cluster-picker #tv-cp-fanout:hover {
+                        background: rgba(41,98,255,0.14) !important;
+                    }
                 `;
                 if (!prevCardCss) document.head.appendChild(cardCss);
             }
@@ -6250,7 +6308,9 @@
             btnCloseAll.onclick = () => {
                 const footer = hud.querySelector('#tv-mob-cluster-footer');
                 if (!footer) return;
+                footer._tvMobConfirmAt = Date.now();
                 const execMobClose = (dir) => {
+                    if ((Date.now() - Number(footer._tvMobConfirmAt || 0)) < 500) return;
                     const subB = subsetClusterBundle(bundle, dir, ui) || bundle;
                     hideMobileOrderHud(ui);
                     if (typeof ui._queueClusterActionConfirm === 'function') {
@@ -7830,7 +7890,7 @@
                 setIf(actionsEl, 'background', slotBg);
                 setIf(actionsEl, 'boxShadow', 'none');
                 setIf(actionsEl, 'justifyContent', 'flex-end');
-                setIf(actionsEl, 'flexDirection', actDir === 'row' ? 'row' : 'row');
+                setIf(actionsEl, 'flexDirection', (isDestructiveSlot && !isLeftCard && actDir === 'row-reverse') ? 'row-reverse' : 'row');
                 return true;
             }
         }
@@ -7876,7 +7936,8 @@
                 setIf(actionsEl, 'borderRadius', '0px');
                 setIf(actionsEl, 'border', 'none');
                 setIf(actionsEl, 'borderLeft', `1px solid ${hairC}`);
-                setIf(actionsEl, 'flexDirection', 'row');
+                const actFlexFallback = (actionsEl && actionsEl.dataset && actionsEl.dataset.flexDir === 'row-reverse') ? 'row-reverse' : 'row';
+                setIf(actionsEl, 'flexDirection', isDestructiveSlot ? actFlexFallback : 'row');
                 return true;
             }
             const actTop = hasBadge ? Math.max(coords.minTop || 6, Math.round(coords.boxTop)) : coords.top;
