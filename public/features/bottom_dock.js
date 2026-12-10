@@ -36,6 +36,21 @@
         return s.length * 6.8;
     }
 
+    const UI_DIAG_MAX_MEM = 500;
+    const UI_DIAG_MAX_STORE = 350;
+    let _uiDiagSaveTimer = null;
+    function _flushUiDiagStorage(buf) {
+        if (_uiDiagSaveTimer) { clearTimeout(_uiDiagSaveTimer); _uiDiagSaveTimer = null; }
+        try {
+            const src = Array.isArray(buf) ? buf : (window.FlightRecorder && Array.isArray(window.FlightRecorder.uiEvents) ? window.FlightRecorder.uiEvents : (window.__tvPendingUiEvents || []));
+            localStorage.setItem(UI_DIAG_STORAGE_KEY, JSON.stringify(src.slice(-UI_DIAG_MAX_STORE)));
+        } catch (_) {}
+    }
+    if (typeof window !== 'undefined' && !window.__tvUiDiagPagehideBound) {
+        window.__tvUiDiagPagehideBound = true;
+        window.addEventListener('pagehide', () => _flushUiDiagStorage(null));
+    }
+    const _uiDiagThrottleMap = new Map();
     function recordUiDiag(category, message, meta = {}) {
         try {
             const now = Date.now();
@@ -67,19 +82,35 @@
                 buf = window.__tvPendingUiEvents;
             }
             buf.push(entry);
-            if (buf.length > 260) buf.splice(0, buf.length - 260);
-            try { localStorage.setItem(UI_DIAG_STORAGE_KEY, JSON.stringify(buf.slice(-200))); } catch (_) {}
+            if (buf.length > UI_DIAG_MAX_MEM) buf.splice(0, buf.length - UI_DIAG_MAX_MEM);
+            if (!_uiDiagSaveTimer) {
+                _uiDiagSaveTimer = setTimeout(() => _flushUiDiagStorage(buf), 350);
+            }
             if (!window.__tvUiDiagNotifyTimer) {
                 window.__tvUiDiagNotifyTimer = setTimeout(() => {
                     window.__tvUiDiagNotifyTimer = null;
                     try { window.dispatchEvent(new CustomEvent('tv_fr_logs_updated')); } catch (_) {}
-                }, 90);
+                }, 140);
             }
         } catch (_) {}
     }
 
-    window.TVDiag = window.TVDiag || {
+    const _prevDiagPending = (window.TVDiag && typeof window.TVDiag.getEvents === 'function') ? window.TVDiag.getEvents() : [];
+    window.TVDiag = {
         log: (cat, msg, meta) => recordUiDiag(cat, msg, meta),
+        logThrottled: (key, minMs, cat, msg, meta) => {
+            const now = Date.now();
+            const k = String(key || `${cat}:${msg}`);
+            if ((now - (_uiDiagThrottleMap.get(k) || 0)) < (minMs || 150)) return false;
+            _uiDiagThrottleMap.set(k, now);
+            recordUiDiag(cat, msg, meta);
+            return true;
+        },
+        clear: () => {
+            if (window.FlightRecorder && Array.isArray(window.FlightRecorder.uiEvents)) window.FlightRecorder.uiEvents = [];
+            window.__tvPendingUiEvents = [];
+            try { localStorage.removeItem(UI_DIAG_STORAGE_KEY); } catch (_) {}
+        },
         getEvents: () => {
             const fr = window.FlightRecorder;
             if (fr && Array.isArray(fr.uiEvents)) return fr.uiEvents.slice();
@@ -88,8 +119,14 @@
     };
     if (window.FlightRecorder && typeof window.FlightRecorder.recordUiEvent !== 'function') {
         window.FlightRecorder.recordUiEvent = (c, m, mt) => recordUiDiag(c, m, mt);
-        if (Array.isArray(window.__tvPendingUiEvents) && window.__tvPendingUiEvents.length) {
-            window.FlightRecorder.uiEvents = (window.FlightRecorder.uiEvents || []).concat(window.__tvPendingUiEvents).slice(-260);
+        const pendingAll = (window.__tvPendingUiEvents || []).concat(_prevDiagPending);
+        if (pendingAll.length) {
+            const seen = new Set();
+            window.FlightRecorder.uiEvents = (window.FlightRecorder.uiEvents || []).concat(pendingAll).filter((it) => {
+                if (!it || !it.id || seen.has(it.id)) return false;
+                seen.add(it.id);
+                return true;
+            }).slice(-UI_DIAG_MAX_MEM);
             window.__tvPendingUiEvents = [];
         }
     }
