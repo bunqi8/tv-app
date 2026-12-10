@@ -7524,6 +7524,11 @@
             clearPrevShift();
             return false;
         }
+        if (shiftLine._tvClusterHiddenPeer || (Number.isFinite(shiftLine._tvGroupOpacity) && shiftLine._tvGroupOpacity <= 0.01)) {
+            shiftLine._tvClusterHiddenPeer = false;
+            shiftLine._tvGroupOpacity = 1;
+            refreshOrderGroupHighlight(ui);
+        }
         const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
         const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
@@ -7615,7 +7620,22 @@
         const isDarkPos = Boolean(ui.getTheme && ui.getTheme().isDark);
         const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
-        const hasSlot = Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight) && (coords.slotRight - coords.slotLeft) >= 16;
+        const rawSlotW = (Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight)) ? (coords.slotRight - coords.slotLeft) : 0;
+        const wantSlotPx = Number(pending._shiftRightPx || 0);
+        const curAppliedSlotPx = pending._shiftLineObj ? Number(pending._shiftLineObj._tvAppliedSlotPx || 0) : 0;
+        const editTargetAd = pending._shiftLineObj || pending.lineObj;
+        const editTargetVisible = !(editTargetAd && Number.isFinite(editTargetAd._tvGroupOpacity) && editTargetAd._tvGroupOpacity <= 0.01);
+        const needMinSlotW = (pending.actionType === 'close_position' || pending.actionType === 'cancel_order')
+            ? 16
+            : Math.max(40, Math.min(Number(pending._inCardBarW || 0) + Number(pending._inCardActW || 0) - 10, wantSlotPx > 0 ? wantSlotPx - 12 : 40));
+        const appliedSlotReady = !(pending._shiftLineObj && wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12);
+        const hasSlot = Boolean(
+            editTargetVisible &&
+            appliedSlotReady &&
+            Number.isFinite(coords.slotLeft) &&
+            Number.isFinite(coords.slotRight) &&
+            rawSlotW >= needMinSlotW
+        );
 
         const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
         const editMinH = isEditNormalSize ? 24 : 0;
@@ -8852,11 +8872,14 @@
             const isDragActive = dragActiveTicket != null && String(ticket) === String(dragActiveTicket);
             const hiddenByHover = Boolean(isolateExists && !isDraft && String(ticket) !== String(isolateTarget));
             const entryAd = data.posLine || data.line;
+            const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
+            const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
             const clusterBundle = (adClusters && entryAd) ? adClusters.get(entryAd) : null;
             const isClusterLeader = Boolean(clusterBundle && String(clusterBundle.leaderTicket) === String(ticket));
             const isClusterPeer = Boolean((hiddenAds && entryAd && hiddenAds.has(entryAd)) || (!isolateExists && ui._tvClusterHiddenPeers && ui._tvClusterHiddenPeers.has(String(ticket))));
             const isSameOrdRoleHidden = (ad, adRole) => {
                 if (!ad) return false;
+                if (isEditingThis && editLineObj && ad === editLineObj) return false;
                 if (hiddenAds && hiddenAds.has(ad)) return true;
                 if (isolateExists && !hiddenByHover && ad._tvClusterHiddenPeer && rawHiddenAds && rawHiddenAds.has(ad)) {
                     if (actClusterSel && actClusterSel.selectedMemberKey && String(actClusterSel.selectedTicket) === String(ticket)) {
@@ -8873,11 +8896,18 @@
                 }
                 return false;
             };
-            const tpClusterL = (adClusters && data.tpLine) ? adClusters.get(data.tpLine) : null;
-            const slClusterL = (!isolateExists || (!hiddenByHover && ui._hoveredLineAdapter !== data.slLine && !(actClusterSel && String(actClusterSel.selectedTicket) === String(ticket))))
-                ? (rawAdClusters && data.slLine ? rawAdClusters.get(data.slLine) : null)
-                : ((adClusters && data.slLine) ? adClusters.get(data.slLine) : null);
-            const dynClusterL = (adClusters && data.dynSlLine) ? adClusters.get(data.dynSlLine) : null;
+            const isEditingStopOrDyn = Boolean(isEditingThis && editLineObj && (editLineObj === data.slLine || editLineObj === data.dynSlLine));
+            const tpClusterL = (isEditingThis && editLineObj === data.tpLine)
+                ? null
+                : ((adClusters && data.tpLine) ? adClusters.get(data.tpLine) : null);
+            const slClusterL = isEditingStopOrDyn
+                ? null
+                : ((!isolateExists || (!hiddenByHover && ui._hoveredLineAdapter !== data.slLine && !(actClusterSel && String(actClusterSel.selectedTicket) === String(ticket))))
+                    ? (rawAdClusters && data.slLine ? rawAdClusters.get(data.slLine) : null)
+                    : ((adClusters && data.slLine) ? adClusters.get(data.slLine) : null));
+            const dynClusterL = isEditingStopOrDyn
+                ? null
+                : ((adClusters && data.dynSlLine) ? adClusters.get(data.dynSlLine) : null);
             const tpPeer = isSameOrdRoleHidden(data.tpLine, 'tp');
             const slPeer = isSameOrdRoleHidden(data.slLine, 'sl');
             const dynPeer = isSameOrdRoleHidden(data.dynSlLine, 'dyn');
@@ -8913,8 +8943,6 @@
                 width = 1;
                 opacity = 1;
             }
-            const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
-            const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
             const editRoleSig = isEditingThis && editLineObj
                 ? (editLineObj === data.tpLine ? 'tp' : (editLineObj === data.slLine ? 'sl' : (editLineObj === data.dynSlLine ? 'dyn' : 'main')))
                 : '';
