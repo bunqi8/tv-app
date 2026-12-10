@@ -410,6 +410,9 @@
                     -webkit-tap-highlight-color: transparent;
                     transition: background-color 80ms ease, border-color 80ms ease, color 80ms ease, transform 70ms ease, opacity 80ms ease;
                 }
+                .tv-bp-btn > svg, .tv-bp-btn > span, .tv-bp-icon-btn > svg, .tv-bp-hist-expand > svg, .tv-bp-mob-sub-trigger > svg, .tv-bp-mob-qtab > svg {
+                    pointer-events: none;
+                }
                 .tv-bp-btn svg, .tv-bp-icon-btn svg, .tv-bp-hist-expand svg, .tv-bp-mob-sub-trigger svg, .tv-bp-mob-qtab svg {
                     width: 12px;
                     height: 12px;
@@ -557,6 +560,10 @@
                     .tv-bp-btn-soft-accent:not(:disabled):hover {
                         background-color: rgba(124, 58, 237, 0.16);
                         border-color: rgba(124, 58, 237, 0.45);
+                    }
+                    .tv-bp-dark .tv-bp-btn-soft-accent:not(:disabled):hover {
+                        background-color: rgba(139, 92, 246, 0.24);
+                        border-color: rgba(139, 92, 246, 0.55);
                     }
                     .tv-bp-btn-danger:not(:disabled):hover {
                         background-color: rgba(242, 54, 69, 0.10);
@@ -3458,9 +3465,12 @@
             const shSig = shMeta ? `${shMeta.verifiedCount}:${shMeta.failedCount}:${shMeta.partialCount}:${shMeta.pendingCount}:${shMeta.allVerified ? 1 : 0}` : '';
             const histOrdStSig = this.fyersHistOrderStatuses instanceof Set ? Array.from(this.fyersHistOrderStatuses).sort().join(',') : 'ALL';
             const liveOrdStSig = this.fyersLiveOrderStatuses instanceof Set ? Array.from(this.fyersLiveOrderStatuses).sort().join(',') : 'ALL';
-            const fyersSig = (brokerKey === 'fyers' || brokerKey === 'paper')
-                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+            const execSig = (window.TradingEngine && typeof window.TradingEngine.getBrokerExecutionMode === 'function')
+                ? window.TradingEngine.getBrokerExecutionMode(brokerKey)
                 : '';
+            const fyersSig = (brokerKey === 'fyers' || brokerKey === 'paper')
+                ? `${brokerKey === 'fyers' ? 'FY' : 'PP'}:${execSig}:${snap.executionMode || 'mt5'}:${snap.paperUiStyle || 'mt5'}:${snap.hasApiToken ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.dataSource || ''}:${snap.rateLimitStats ? snap.rateLimitStats.plan : ''}:${this.fyersOrdersShowAll ? 1 : 0}:${this.fyersHistoryMode}:${histOrdStSig}:${liveOrdStSig}:${this.fyersSyncMatrixOpen ? 1 : 0}:${this.fyersSyncMatrixOnlyErrors ? 1 : 0}:${shSig}:${(snap.allOrders || []).length}:${(snap.trades || []).length}:${(snap.holdings || []).length}:${(snap.historyTrades || []).length}:${(snap.historyOrders || []).length}:${(snap.historyLedger || []).length}:${(snap.historyCharges || []).length}:${(snap.historyRealisedPnl || []).length}:${snap.totalHistoryCount || 0}:${snap.historyMeta ? `${snap.historyMeta.loading}:${snap.historyMeta.reportsLoading ? 1 : 0}:${snap.historyMeta.reportsLoadedOnce ? 1 : 0}:${snap.historyMeta.pageNo}:${snap.historyMeta.fromDate}:${snap.historyMeta.toDate}:${snap.historyMeta.priorFyLoaded ? 1 : 0}:${snap.historyMeta.fullHistoryComplete ? 1 : 0}:${snap.historyMeta.error || ''}:${snap.historyMeta.reportsError || ''}` : ''}:${snap.funds ? 1 : 0}:${snap.profile ? 1 : 0}:${snap.lastError || ''}`
+                : `MT5:${execSig}`;
             return [
                 brokerKey, targetId, snap.activeAccountId, snap.isInspectingOther,
                 activeSub, this.mobileSubtabsOpen ? 1 : 0, this.mobileDetailsOpen ? 1 : 0, rowLim, symQ, symSelSig, accSig, posSig, ordSig, histSig, propSig, actLen, fltSig,
@@ -3615,21 +3625,41 @@
             );
             slot._tvHdrCollapsed = keepCollapsed;
             slot._tvMobCompactIcons = keepCompactIcons;
-            slot.innerHTML = `
-                <div class="tv-bp-wrap${theme.isDark ? ' tv-bp-dark' : ''}${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}" style="--bp-bg:${theme.bg};--bp-sub:${theme.subBg || theme.bg};--bp-fg:${theme.text};--bp-muted:${theme.muted};--bp-br:${theme.border};--bp-br-strong:${theme.isDark ? '#434651' : '#b2b5be'};--bp-hover:${theme.isDark ? '#2a2e39' : '#f0f3fa'};--bp-pill:${theme.pillBg};--bp-accent:${theme.accent};background:${theme.bg};color:${theme.text};">
-                    <div class="tv-bp-chrome-collapse">
-                        <div class="tv-bp-chrome-inner">
-                            ${this.renderHeaderHtml(brokerKey, snap, theme)}
-                            ${brokerKey === 'fyers' ? this.renderFyersSyncBannerHtml(snap, theme) : ''}
+            const curWrap = slot.firstElementChild && slot.firstElementChild.classList && slot.firstElementChild.classList.contains('tv-bp-wrap') ? slot.firstElementChild : null;
+            const curChromeInner = curWrap ? curWrap.querySelector('.tv-bp-chrome-inner') : null;
+            const curToolbar = curWrap ? curWrap.querySelector('.tv-bp-toolbar') : null;
+            const toolbarOnlySig = `${brokerKey}:${snap.activeAccountId}:${snap.targetAccount ? (snap.targetAccount.id || snap.targetAccount.fy_id || '') : ''}:${snap.accounts.length}:${Boolean(snap.isArchivedReadOnly)}:${Boolean(snap.isInspectingOther)}:${snap.connected ? 1 : 0}:${snap.executionMode || ''}:${window.TradingEngine?.getBrokerExecutionMode?.(brokerKey) || ''}:${snap.paperScope || ''}:${snap.chartPendingConflict?.hasConflict ? 1 : 0}:${this.confirmActionKey || ''}:${Array.from(this.exitingAccountKeys || []).sort().join(',')}:${this.mobileDetailsOpen ? 1 : 0}:${theme.isDark ? 1 : 0}:${snap.positions.length}:${snap.orders.length}:${snap.targetAccount?.trade_allowed ? 1 : 0}:${snap.orderWsConnected ? 1 : 0}:${snap.orderWsConnecting ? 1 : 0}:${snap.hasApiToken ? 1 : 0}:${this.fyersSyncMatrixOpen ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`;
+            const canPreserveChrome = Boolean(curWrap && curChromeInner && curToolbar && slot._tvToolbarSig === toolbarOnlySig && slot._tvChromeTheme === (theme.isDark ? '1' : '0'));
+            const nextSubHtml = this.renderSubBarHtml(brokerKey, snap, activeSub, theme);
+            const nextBodyHtml = this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme);
+
+            if (canPreserveChrome) {
+                curWrap.className = `tv-bp-wrap${theme.isDark ? ' tv-bp-dark' : ''}${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}`;
+                const curSub = curWrap.querySelector('.tv-bp-subbar');
+                if (curSub) {
+                    curSub.outerHTML = nextSubHtml;
+                }
+                const curBody = curWrap.querySelector('.tv-bp-body');
+                if (curBody) curBody.innerHTML = nextBodyHtml;
+            } else {
+                const nextChromeHtml = `${this.renderHeaderHtml(brokerKey, snap, theme)}${brokerKey === 'fyers' ? this.renderFyersSyncBannerHtml(snap, theme) : ''}`;
+                slot._tvToolbarSig = toolbarOnlySig;
+                slot._tvChromeTheme = theme.isDark ? '1' : '0';
+                slot.innerHTML = `
+                    <div class="tv-bp-wrap${theme.isDark ? ' tv-bp-dark' : ''}${keepCollapsed ? ' tv-bp-hdr-collapsed' : ''}${keepCompactIcons ? ' tv-bp-mob-compact-icons' : ''}" style="--bp-bg:${theme.bg};--bp-sub:${theme.subBg || theme.bg};--bp-fg:${theme.text};--bp-muted:${theme.muted};--bp-br:${theme.border};--bp-br-strong:${theme.isDark ? '#434651' : '#b2b5be'};--bp-hover:${theme.isDark ? '#2a2e39' : '#f0f3fa'};--bp-pill:${theme.pillBg};--bp-accent:${theme.accent};background:${theme.bg};color:${theme.text};">
+                        <div class="tv-bp-chrome-collapse">
+                            <div class="tv-bp-chrome-inner">
+                                ${nextChromeHtml}
+                            </div>
                         </div>
+                        ${nextSubHtml}
+                        <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
+                            ${nextBodyHtml}
+                        </div>
+                        <button type="button" class="tv-bp-btn tv-bp-hdr-reveal-btn" title="Expand account summary &amp; broker tabs" style="background:${theme.subBg};color:${theme.accent};border:1px solid ${theme.border};">${BP_SVG.chevDown}<span>Header</span></button>
                     </div>
-                    ${this.renderSubBarHtml(brokerKey, snap, activeSub, theme)}
-                    <div class="tv-bp-body" style="background:${theme.bg};contain:layout style;">
-                        ${this.renderBodyHtml(brokerKey, snap, activeSub, filteredPos, filteredOrd, theme)}
-                    </div>
-                    <button type="button" class="tv-bp-btn tv-bp-hdr-reveal-btn" title="Expand account summary &amp; broker tabs" style="background:${theme.subBg};color:${theme.accent};border:1px solid ${theme.border};">${BP_SVG.chevDown}<span>Header</span></button>
-                </div>
-            `;
+                `;
+            }
 
             const newSubTabsEl = slot.querySelector('.tv-bp-subtabs');
             if (newSubTabsEl) {
@@ -3648,6 +3678,7 @@
                 arr.push(el);
             });
             slot._liveElMap = liveMap;
+            if (canPreserveChrome) this.patchLiveNumbers(brokerKey, slot, snap, activeSub);
 
             const wrapEl = slot.querySelector('.tv-bp-wrap');
             const newMatrixScroll = slot.querySelector('.tv-bp-fy-sync-scroll');
@@ -7684,11 +7715,14 @@
 
             const sel = slot.querySelector('.tv-bp-select');
             if (sel) {
-                const holdSelect = () => { this._selectInteractingUntil = Date.now() + 12000; };
-                sel.addEventListener('pointerdown', holdSelect, { passive: true });
-                sel.addEventListener('touchstart', holdSelect, { passive: true });
-                sel.addEventListener('focus', holdSelect, { passive: true });
-                sel.addEventListener('blur', () => { this._selectInteractingUntil = 0; });
+                if (!sel._tvSelEventsBound) {
+                    sel._tvSelEventsBound = true;
+                    const holdSelect = () => { this._selectInteractingUntil = Date.now() + 12000; };
+                    sel.addEventListener('pointerdown', holdSelect, { passive: true });
+                    sel.addEventListener('touchstart', holdSelect, { passive: true });
+                    sel.addEventListener('focus', holdSelect, { passive: true });
+                    sel.addEventListener('blur', () => { this._selectInteractingUntil = 0; });
+                }
                 sel.onchange = async (e) => {
                     this._selectInteractingUntil = 0;
                     const id = String(e.target.value);
