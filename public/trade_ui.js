@@ -4110,7 +4110,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 window.TVFleetMirror.syncGhostLines(this);
             }
             this._refreshOrderGroupHighlight();
-            this._scheduleLayoutOverlappingLines();
+            if (this._hoveredOrderTicket == null && !this._pendingTargetConfirm) {
+                this._scheduleLayoutOverlappingLines();
+            }
         }
 
         _scheduleLayoutOverlappingLines(delayMs = 50) {
@@ -11767,11 +11769,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 data.lastLots = posQtyText;
                 posLine.setQuantity(posQtyText);
             }
-            if (data.lastPnl !== bodyText || data._lastClusterDispPnl !== dispPnl) {
+            const nextProfitSign = dispPnl >= 0 ? 'positive' : 'negative';
+            if (data.lastPnl !== bodyText) {
                 data.lastPnl = bodyText;
-                data._lastClusterDispPnl = dispPnl;
                 posLine.setText(bodyText);
-                posLine.setProfitState(dispPnl >= 0 ? 'positive' : 'negative');
+            }
+            if (data._lastProfitSign !== nextProfitSign) {
+                data._lastProfitSign = nextProfitSign;
+                posLine.setProfitState(nextProfitSign);
             }
         }
 

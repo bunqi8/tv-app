@@ -3122,7 +3122,7 @@
         if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return;
         const allEntries = ui._getAllChartGroupEntries();
         if (allEntries.length === 0) return;
-        if (ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._pendingTargetConfirm) return;
+        if (ui._mouseIsDownInChart || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._pendingTargetConfirm || ui._hoveredOrderTicket != null) return;
         try {
             const restoreAdapterLayout = (adapter, data) => {
                 if (!adapter || !adapter._tvStaggerApplied || !adapter._tvBaseLineLoc || typeof adapter.setLineLength !== 'function') return false;
@@ -4494,51 +4494,71 @@
             };
             if (oB) r._bodyWidth = function (c) {
                 const la = this._tvLineAdapter;
-                if (la && la._tvMixedBuySell) {
-                    const ml = _getMixedCardRowLabels(la._tvMixedBuySell);
-                    const bFont = this._adapter?.getBodyFont?.() || this._adapter?.getQuantityFont?.();
-                    const tierM = (la._tvSqueezeTier || 0);
-                    const wCnt = measure(c, bFont, ml.sumCount);
-                    const wTot = measure(c, bFont, ml.sumPnl);
-                    return Math.round((tierM >= 1 ? 10 : 14) + wCnt + 5 + wTot + (isOrder ? 4 : 0));
-                }
-                const tier = (la && la._tvSqueezeTier) || 0;
-                const isCmp = Boolean(la && la._tvCompactTarget);
-                const t = this._adapter?.getText?.() || '';
-                if (!t) return 0;
-                const effFont = getEffBodyFont(this, la);
                 const prog = getHoverProg(this);
-                if (isOrder) {
-                    const pad = (prog >= 0.45 || (!isCmp && tier === 0)) ? 14 : (tier >= 2 ? 9 : (tier === 1 ? 11 : 13));
+                const hovActive = isHoverExpanded(this) || prog > 0.01;
+                const computeRawBodyW = () => {
+                    if (la && la._tvMixedBuySell) {
+                        const ml = _getMixedCardRowLabels(la._tvMixedBuySell);
+                        const bFont = this._adapter?.getBodyFont?.() || this._adapter?.getQuantityFont?.();
+                        const tierM = (la._tvSqueezeTier || 0);
+                        const wCnt = measure(c, bFont, ml.sumCount);
+                        const wTot = measure(c, bFont, ml.sumPnl);
+                        return Math.round((tierM >= 1 ? 10 : 14) + wCnt + 5 + wTot + (isOrder ? 4 : 0));
+                    }
+                    const tier = (la && la._tvSqueezeTier) || 0;
+                    const isCmp = Boolean(la && la._tvCompactTarget);
+                    const t = this._adapter?.getText?.() || '';
+                    if (!t) return 0;
+                    const effFont = getEffBodyFont(this, la);
+                    if (isOrder) {
+                        const pad = (prog >= 0.45 || (!isCmp && tier === 0)) ? 14 : (tier >= 2 ? 9 : (tier === 1 ? 11 : 13));
+                        return Math.round(pad + measure(c, effFont, t));
+                    }
+                    if (prog >= 0.45 || (!isCmp && tier === 0)) return oB.apply(this, arguments);
+                    const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 14);
                     return Math.round(pad + measure(c, effFont, t));
+                };
+                const rawB = computeRawBodyW();
+                if (la && hovActive) {
+                    if (!(la._tvHoveredBodyW >= rawB)) la._tvHoveredBodyW = rawB;
+                    return la._tvHoveredBodyW;
                 }
-                if (prog >= 0.45 || (!isCmp && tier === 0)) return oB.apply(this, arguments);
-                const pad = tier >= 2 ? 9 : (tier === 1 ? 11 : 14);
-                return Math.round(pad + measure(c, effFont, t));
+                if (la) la._tvHoveredBodyW = null;
+                return rawB;
             };
             if (oQ) r._quantityWidth = function (c) {
                 const la = this._tvLineAdapter;
-                if (la && la._tvMixedBuySell) {
-                    const tierM = (la._tvSqueezeTier || 0);
-                    const qFont = this._adapter?.getQuantityFont?.() || this._adapter?.getBodyFont?.();
-                    const padSide = tierM >= 1 ? 8 : 12;
-                    const wB = measure(c, qFont, `+${la._tvMixedBuySell.buyLots}`) + padSide;
-                    const wS = measure(c, qFont, `-${la._tvMixedBuySell.sellLots}`) + padSide;
-                    return Math.round(wB + wS);
-                }
-                const tier = (la && la._tvSqueezeTier) || 0;
-                const isCmp = Boolean(la && la._tvCompactTarget);
-                const q = this._getQuantity?.() || '';
-                if (!q) return 0;
-                if (!isCmp && tier === 0) return oQ.apply(this, arguments);
-                const effFont = getEffQtyFont(this, la);
                 const prog = getHoverProg(this);
-                if (prog >= 0.45) {
-                    const measuredQ = Math.round(10 + measure(c, effFont, q));
-                    return Math.max(24, measuredQ);
+                const hovActive = isHoverExpanded(this) || prog > 0.01;
+                const computeRawQtyW = () => {
+                    if (la && la._tvMixedBuySell) {
+                        const tierM = (la._tvSqueezeTier || 0);
+                        const qFont = this._adapter?.getQuantityFont?.() || this._adapter?.getBodyFont?.();
+                        const padSide = tierM >= 1 ? 8 : 12;
+                        const wB = measure(c, qFont, `+${la._tvMixedBuySell.buyLots}`) + padSide;
+                        const wS = measure(c, qFont, `-${la._tvMixedBuySell.sellLots}`) + padSide;
+                        return Math.round(wB + wS);
+                    }
+                    const tier = (la && la._tvSqueezeTier) || 0;
+                    const isCmp = Boolean(la && la._tvCompactTarget);
+                    const q = this._getQuantity?.() || '';
+                    if (!q) return 0;
+                    if (!isCmp && tier === 0) return oQ.apply(this, arguments);
+                    const effFont = getEffQtyFont(this, la);
+                    if (prog >= 0.45) {
+                        const measuredQ = Math.round(10 + measure(c, effFont, q));
+                        return Math.max(24, measuredQ);
+                    }
+                    const pad = tier >= 2 ? 5 : (tier === 1 ? 6 : 8);
+                    return Math.round(Math.max(this._height(), pad + measure(c, effFont, q)));
+                };
+                const rawQ = computeRawQtyW();
+                if (la && hovActive) {
+                    if (!(la._tvHoveredQtyW >= rawQ)) la._tvHoveredQtyW = rawQ;
+                    return la._tvHoveredQtyW;
                 }
-                const pad = tier >= 2 ? 5 : (tier === 1 ? 6 : 8);
-                return Math.round(Math.max(this._height(), pad + measure(c, effFont, q)));
+                if (la) la._tvHoveredQtyW = null;
+                return rawQ;
             };
         }
         if (r._tvPatchedRoundedCard) return false;
@@ -8562,12 +8582,13 @@
                 }
             }
             const isPend = Boolean(data.isPendingOrderData);
-            const tpNear = !hiddenByHover && !isPend && multi && data.tpLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingTpPrice != null ? data.pendingTpPrice : posLike.tp, 'tp');
-            const slNear = !hiddenByHover && !isPend && multi && data.slLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingSlPrice != null ? data.pendingSlPrice : posLike.sl, 'sl');
-            const dynNear = !hiddenByHover && !isPend && multi && data.dynSlLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingDynSlPrice != null ? data.pendingDynSlPrice : (ui._getDynamicSlRuleForPos(posLike)?.trigger_price || 0), 'dyn_sl');
-            const tpNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:tp`));
-            const slNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:sl`));
-            const dynNext = Boolean(!hiddenByHover && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:dyn_sl`));
+            const freezeNearFlicker = isHovered || isDragActive;
+            const tpNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.tpLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingTpPrice != null ? data.pendingTpPrice : posLike.tp, 'tp');
+            const slNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.slLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingSlPrice != null ? data.pendingSlPrice : posLike.sl, 'sl');
+            const dynNear = !hiddenByHover && !freezeNearFlicker && !isPend && multi && data.dynSlLine && posLike && ui._isTargetNearMarketPrice(posLike, data.pendingDynSlPrice != null ? data.pendingDynSlPrice : (ui._getDynamicSlRuleForPos(posLike)?.trigger_price || 0), 'dyn_sl');
+            const tpNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:tp`));
+            const slNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:sl`));
+            const dynNext = Boolean(!hiddenByHover && !freezeNearFlicker && !isPend && multi && ui._nearestTargetKeys && ui._nearestTargetKeys.has(`${ticket}:dyn_sl`));
             if (!isDraft && (isHovered || isDragActive)) {
                 width = 1;
                 opacity = 1;
