@@ -556,15 +556,27 @@
             const c = m && m.cache;
             if (!c || !Number.isFinite(c.top) || !Number.isFinite(c.bottom) || !Number.isFinite(c.left) || !Number.isFinite(c.right)) continue;
             if (Math.abs(c.top) > yLim || Math.abs(c.bottom) > yLim) continue;
+            const pend = ui._pendingTargetConfirm;
+            const isPredCard = Boolean(
+                (ui._hoveredOrderTicket != null && String(ui._hoveredOrderTicket) === String(ticket) && (a === ui._hoveredLineAdapter || a._tvCardRole === 'main'))
+                || (pend && String(pend.ticket) === String(ticket) && (a === pend.lineObj || a === pend._shiftLineObj || a._tvCardRole === 'main'))
+            );
+            if (isPredCard && (!Number.isFinite(c._tvTargetLeft) || !Number.isFinite(c._tvTargetRight))) {
+                _computePredictedHoverBounds(ui, a, paneW);
+            }
+            const effTop = (isPredCard && Number.isFinite(c._tvTargetTop)) ? c._tvTargetTop : c.top;
+            const effBot = (isPredCard && Number.isFinite(c._tvTargetBottom)) ? c._tvTargetBottom : c.bottom;
+            const effLeft = (isPredCard && Number.isFinite(c._tvTargetLeft)) ? c._tvTargetLeft : c.left;
+            const effRight = (isPredCard && Number.isFinite(c._tvTargetRight)) ? c._tvTargetRight : c.right;
             count++;
-            if (c.top < minTop) minTop = c.top;
-            if (c.bottom > maxBottom) maxBottom = c.bottom;
-            if (c.left < minLeft) minLeft = c.left;
-            if (c.right > maxRight) maxRight = c.right;
-            const box = { left: Math.max(2, c.left - 14), right: Math.min(paneW || 4000, c.right + 14), top: c.top - 10, bottom: c.bottom + 10 };
+            if (effTop < minTop) minTop = effTop;
+            if (effBot > maxBottom) maxBottom = effBot;
+            if (effLeft < minLeft) minLeft = effLeft;
+            if (effRight > maxRight) maxRight = effRight;
+            const box = { left: Math.max(2, effLeft - 14), right: Math.min(paneW || 4000, effRight + 14), top: effTop - 10, bottom: effBot + 10 };
             cardRects.push(box);
             if (a === data.posLine || a === data.line) {
-                entryRects.push({ left: c.left, right: c.right, top: c.top, bottom: c.bottom });
+                entryRects.push({ left: effLeft, right: effRight, top: effTop, bottom: effBot });
             }
         }
 
@@ -4156,6 +4168,85 @@
         return Number.isFinite(la._tvHoverProg) ? la._tvHoverProg : tgt;
     }
 
+    let _sharedMeasureCtx = null;
+    function _getCardMeasureCtx() {
+        if (_sharedMeasureCtx) return _sharedMeasureCtx;
+        try {
+            if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+                const cv = document.createElement('canvas');
+                if (cv && typeof cv.getContext === 'function') {
+                    const ctx = cv.getContext('2d');
+                    if (ctx) {
+                        _sharedMeasureCtx = ctx;
+                        return ctx;
+                    }
+                }
+            }
+        } catch (_) {}
+        return { save() {}, restore() {}, font: '', measureText: (s) => ({ width: String(s || '').length * 6.2 }) };
+    }
+
+    function _computePredictedHoverBounds(ui, ad, paneW) {
+        if (!ui || !ad || typeof ui._getLineCanvasHitMetrics !== 'function') return null;
+        const m = ui._getLineCanvasHitMetrics(ad);
+        const c = m && m.cache;
+        if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right) || !Number.isFinite(c.top) || !Number.isFinite(c.bottom)) return null;
+        const t = ad._tvGroupTicket != null ? String(ad._tvGroupTicket) : '';
+        const isMain = ad._tvCardRole === 'main';
+        const isDraft = t === '__DRAFT__';
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const effAvailW = (paneW > 0) ? paneW : ((m.pane && typeof m.pane.width === 'function' && Number(m.pane.width()) > 0) ? Number(m.pane.width()) : 1200);
+        const pin = ad._tvBasePin;
+        const unit = typeof ad.getLineLengthUnit === 'function' ? ad.getLineLengthUnit() : 'pixel';
+        const lenVal = typeof ad.getLineLength === 'function' ? Number(ad.getLineLength()) : 16;
+        const isLeft = pin ? Boolean(pin.isLeft) : Boolean(unit === 'pixel' && lenVal < 0);
+        const coreW = (Number.isFinite(c._uiQtyW) && Number.isFinite(c._uiBodyW))
+            ? (c._uiQtyW + c._uiBodyW + (isDraft && c._uiCloseW ? c._uiCloseW : 0))
+            : (c.right - c.left);
+        const baseL = (pin && Number.isFinite(pin.left)) ? pin.left : c.left;
+        const baseR = (pin && Number.isFinite(pin.right)) ? pin.right : c.right;
+
+        const pend = ui._pendingTargetConfirm;
+        const isCloseConf = Boolean(pend && (pend.actionType === 'close_position' || pend.actionType === 'cancel_order') && String(pend.ticket) === t);
+        const hasCloseCap = !isCloseConf && (typeof ad.isOnCancelCallbackPresent === 'function' ? Boolean(ad.isOnCancelCallbackPresent()) : (typeof ad.isOnCloseCallbackPresent === 'function' ? Boolean(ad.isOnCloseCallbackPresent()) : true));
+        const hasRevCap = !isCloseConf && isMain && t !== '' && !isDraft && !ad._tvMixedBuySell && !pend;
+        const fullCloseW = hasCloseCap ? 22 : 0;
+        const fullRevW = hasRevCap ? 22 : 0;
+        let fullSlotW = 0;
+        if (pend && pend._shiftRightPx > 0 && (pend._shiftLineObj === ad || (pend._shiftLineObj && pend._shiftLineObj._line === ad._line))) {
+            fullSlotW = Number(pend._shiftRightPx) || 0;
+        } else if (!isCloseConf && !ad._tvMixedBuySell) {
+            const spec = _buildCardHoverChips(_getCardMeasureCtx(), ui, ad, isDark);
+            fullSlotW = spec && spec.totalW > 0 ? spec.totalW : 0;
+        }
+        const extraCore = isDraft ? fullRevW : (fullRevW + fullCloseW);
+        const maxWing = isLeft
+            ? Math.max(0, effAvailW - 6 - (baseL + coreW + extraCore))
+            : Math.max(0, baseR - (coreW + extraCore) - 6);
+        const clampedWing = fullSlotW > 0 ? Math.min(fullSlotW, maxWing >= 60 ? maxWing : Math.max(0, effAvailW - coreW - fullRevW - fullCloseW - 24)) : 0;
+        const fullW = coreW + (isDraft ? fullRevW : (fullRevW + fullCloseW)) + clampedWing;
+
+        let tLeft, tRight;
+        if (isLeft) {
+            tLeft = Math.max(6, Math.round(baseL));
+            if (tLeft + fullW > effAvailW - 6) tLeft = Math.max(6, Math.round(effAvailW - 6 - fullW));
+            tRight = tLeft + fullW;
+        } else {
+            tRight = Math.min(effAvailW - 6, Math.round(baseR));
+            if (tRight - fullW < 6) tRight = Math.min(effAvailW - 6, Math.round(6 + fullW));
+            tLeft = tRight - fullW;
+        }
+        const cy = Number.isFinite(m.y) ? Math.round(m.y) : Math.round((c.top + c.bottom) / 2);
+        const expH = Math.max(24, Math.round(c.bottom - c.top));
+        const tTop = Math.round(cy - (expH + 1) / 2);
+        const tBottom = tTop + expH;
+        c._tvTargetLeft = tLeft;
+        c._tvTargetRight = tRight;
+        c._tvTargetTop = tTop;
+        c._tvTargetBottom = tBottom;
+        return { left: tLeft, right: tRight, top: tTop, bottom: tBottom };
+    }
+
     function _findEntryForAdapter(mgr, la) {
         if (!mgr || !la || typeof mgr._getAllChartGroupEntries !== 'function') return null;
         const t = la._tvGroupTicket != null ? String(la._tvGroupTicket) : '';
@@ -4522,7 +4613,7 @@
                 let slotSide = isLeftCard ? 'after_body' : 'left_of_qty';
                 if (pendDraw && pendDraw._shiftRightPx > 0 && laDraw && (pendDraw._shiftLineObj === laDraw || (pendDraw._shiftLineObj && pendDraw._shiftLineObj._line === la))) {
                     targetEditSlotW = Number(pendDraw._shiftRightPx) || 0;
-                } else if (hoverT > 0.01 && !(laDraw && laDraw._tvMixedBuySell)) {
+                } else if ((hoverActiveNow || hoverT > 0.01) && !(laDraw && laDraw._tvMixedBuySell)) {
                     chipsSpec = _buildCardHoverChips(ctx, mgrDraw, laDraw, isDarkCardAll);
                 }
 
@@ -4680,6 +4771,40 @@
                 this._cache.bodyRight = left + fakeBodyW;
                 this._cache.quantityRight = left + fakeBodyW + fakeQtyW;
                 this._cache.reverseButtonRight = right - fakeCloseW;
+                if (hoverActiveNow || isEditExpanded(this) || hoverT > 0.01) {
+                    const hasFullClose = !isCloseConfirmCard && (isOrder ? Boolean(la?.isOnCancelCallbackPresent?.()) : Boolean(la?.isOnCloseCallbackPresent?.()));
+                    const fullRevW = (!isCloseConfirmCard && (revActiveNow || this._tvLastHadRev)) ? 22 : 0;
+                    const fullCloseW = hasFullClose ? 22 : 0;
+                    const extraFull = isDraftCard ? fullRevW : (fullRevW + fullCloseW);
+                    const fullMaxExpand = isLeftCard
+                        ? Math.max(0, availW - 6 - (pinRec.left + qtyW + bodyW + extraFull))
+                        : Math.max(0, pinRec.right - (coreW + extraFull) - 6);
+                    const fullFallback = Math.max(0, availW - (qtyW + bodyW + fullRevW + fullCloseW) - 24);
+                    const fullCap = fullMaxExpand >= 60 ? fullMaxExpand : fullFallback;
+                    const fullSlot = rawTargetWingW > 0 ? Math.min(rawTargetWingW, fullCap) : 0;
+                    const fullTotal = qtyW + bodyW + fullRevW + fullCloseW + fullSlot;
+                    let tLeft, tRight;
+                    if (isLeftCard) {
+                        tLeft = Math.max(6, Math.round(pinRec.left));
+                        if (tLeft + fullTotal > availW - 6) tLeft = Math.max(6, Math.round(availW - 6 - fullTotal));
+                        tRight = tLeft + fullTotal;
+                    } else {
+                        tRight = Math.min(availW - 6, Math.round(pinRec.right));
+                        if (tRight - fullTotal < 6) tRight = Math.min(availW - 6, Math.round(6 + fullTotal));
+                        tLeft = tRight - fullTotal;
+                    }
+                    const fullH = Math.max(24, Number(h) || 24);
+                    const tTop = Math.round(centerY - (fullH + 1) / 2);
+                    this._cache._tvTargetLeft = tLeft;
+                    this._cache._tvTargetRight = tRight;
+                    this._cache._tvTargetTop = tTop;
+                    this._cache._tvTargetBottom = tTop + fullH;
+                } else {
+                    this._cache._tvTargetLeft = null;
+                    this._cache._tvTargetRight = null;
+                    this._cache._tvTargetTop = null;
+                    this._cache._tvTargetBottom = null;
+                }
 
                 const cleanHideCards = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
                 // Ensure Quantity and Price/PnL pills always stay on top of other order/target horizontal lines
