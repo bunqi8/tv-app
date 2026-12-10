@@ -519,7 +519,7 @@
         const isLeft = (typeof ui._isLeftSideOrderData === 'function')
             ? ui._isLeftSideOrderData(data)
             : Boolean(data.isPendingOrderData && !(data.ord && data.ord.isDraft));
-        const adapters = [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine, data.projTpLine, data.tpArmLine, data.slArmLine];
+        const adapters = [data.posLine, data.line, data.tpLine, data.slLine, data.dynSlLine];
         let minTop = Infinity;
         let maxBottom = -Infinity;
         let minLeft = Infinity;
@@ -561,7 +561,7 @@
             if (c.bottom > maxBottom) maxBottom = c.bottom;
             if (c.left < minLeft) minLeft = c.left;
             if (c.right > maxRight) maxRight = c.right;
-            const box = { left: c.left - 24, right: c.right + 30, top: c.top - 16, bottom: c.bottom + 16 };
+            const box = { left: Math.max(2, c.left - 14), right: Math.min(paneW || 4000, c.right + 14), top: c.top - 10, bottom: c.bottom + 10 };
             cardRects.push(box);
             if (a === data.posLine || a === data.line) {
                 entryRects.push({ left: c.left, right: c.right, top: c.top, bottom: c.bottom });
@@ -578,34 +578,22 @@
             entryRects.push({ left: origRect.left, right: origRect.right, top: origRect.top, bottom: origRect.bottom });
         }
 
-        // Also include exact price->Y coordinates for all order targets so off-screen/unpainted TP/SL anchors still guard corridor
+        // Only include visible on-pane target prices when zoomed so safe zone stays strictly within reachable canvas bounds
         const isExpanded = Boolean(ui._hoverScaleState && ui._hoverScaleState.isExpanded && !ui._hoverScaleState.restoring);
-        if (isExpanded) {
-            const p2y = getMainSeriesPriceToY(ui);
-            if (p2y) {
-                for (const px of collectOrderScalePrices(ui, ticket)) {
-                    const cy = p2y(px);
-                    if (Number.isFinite(cy)) {
-                        if (cy - 12 < minTop) minTop = cy - 12;
-                        if (cy + 12 > maxBottom) maxBottom = cy + 12;
-                    }
-                }
-            }
-        }
 
         if (count === 0 && !Number.isFinite(minTop)) return null;
-        if (!(paneW > 0)) paneW = Math.max(820, (Number.isFinite(maxRight) ? maxRight + 32 : 820));
-        if (!(paneH > 0)) paneH = Math.max(400, (Number.isFinite(maxBottom) ? maxBottom + 32 : 400));
+        if (!(paneW > 0)) paneW = Math.max(820, (Number.isFinite(maxRight) ? maxRight + 24 : 820));
+        if (!(paneH > 0)) paneH = Math.max(400, (Number.isFinite(maxBottom) ? maxBottom + 24 : 400));
         if (!Number.isFinite(minLeft)) minLeft = Math.max(0, paneW - 180);
         if (!Number.isFinite(maxRight)) maxRight = Math.min(paneW, 180);
 
-        const padX = 28;
-        const padY = 22;
-        const floatPad = 12;
-        const baseLeft = isLeft ? 0 : Math.max(0, minLeft - padX);
-        const baseRight = isLeft ? Math.min(paneW, maxRight + padX) : paneW;
-        const cardTop = minTop - padY;
-        const cardBottom = maxBottom + padY;
+        const padX = 14;
+        const padY = 10;
+        const floatPad = 8;
+        const baseLeft = Math.max(2, Math.round(minLeft - padX));
+        const baseRight = Math.min(paneW - 2, Math.round(maxRight + padX));
+        const cardTop = Math.max(2, Math.round(minTop - padY));
+        const cardBottom = Math.min(paneH - 2, Math.round(maxBottom + padY));
 
         let floatCardLeft = Infinity;
         let floatCardRight = -Infinity;
@@ -665,12 +653,12 @@
             }
         } catch (_) {}
 
-        const corrLeft = Number.isFinite(floatCardLeft) ? Math.max(0, Math.min(baseLeft, floatCardLeft - floatPad)) : baseLeft;
+        const corrLeft = Number.isFinite(floatCardLeft) ? Math.max(2, Math.min(baseLeft, floatCardLeft - floatPad)) : baseLeft;
         const corrRight = Number.isFinite(floatCardRight)
-            ? (isLeft ? Math.min(paneW, Math.max(baseRight, floatCardRight + floatPad)) : Math.max(baseRight, floatCardRight + floatPad))
+            ? Math.min(paneW - 2, Math.max(baseRight, floatCardRight + floatPad))
             : baseRight;
-        const corrTopRaw = Number.isFinite(floatCardTop) ? Math.min(cardTop, floatCardTop - floatPad) : cardTop;
-        const corrBottomRaw = Number.isFinite(floatCardBottom) ? Math.max(cardBottom, floatCardBottom + floatPad) : cardBottom;
+        const corrTopRaw = Number.isFinite(floatCardTop) ? Math.max(2, Math.min(cardTop, floatCardTop - floatPad)) : cardTop;
+        const corrBottomRaw = Number.isFinite(floatCardBottom) ? Math.min(paneH - 2, Math.max(cardBottom, floatCardBottom + floatPad)) : cardBottom;
 
         const outLeft = corrLeft;
         const outRight = corrRight;
