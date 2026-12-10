@@ -7692,11 +7692,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const prevPrice = isDynEdit
                 ? (dynRule ? Number(dynRule.trigger_price || 0) : 0)
                 : (isTpEdit ? Number(curOrd.tp || 0) : Number(curOrd.sl || 0));
+            const seededTgt = (!isDynEdit && opts && Number(opts.seedTargetPrice) > 0) ? Number(opts.seedTargetPrice) : 0;
             const currentVal = isDynEdit
                 ? (data.pendingDynSlPrice > 0 ? data.pendingDynSlPrice : (opts.seedTriggerPrice > 0 ? Number(opts.seedTriggerPrice) : prevPrice))
                 : (isTpEdit
-                    ? (data.pendingTpPrice > 0 ? data.pendingTpPrice : prevPrice)
-                    : (data.pendingSlPrice > 0 ? data.pendingSlPrice : prevPrice));
+                    ? (data.pendingTpPrice > 0 ? data.pendingTpPrice : (prevPrice > 0 ? prevPrice : seededTgt))
+                    : (data.pendingSlPrice > 0 ? data.pendingSlPrice : (prevPrice > 0 ? prevPrice : seededTgt)));
             const key = isDynEdit ? `${curOrd.ticket}:dyn_sl` : `${curOrd.ticket}:pend:${targetType}`;
 
             if (this._confirmAutoHideTimer) {
@@ -7750,7 +7751,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._syncDynSlConfirmChartLines(this._pendingTargetConfirm);
                 this._renderTargetConfirmBar();
                 if (!(prevPrice > 0) && startPrice > 0 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.sync === 'function') {
-                    window.TVHoverPriceScale.sync(this, curPos.ticket, this._hoveredOrderOrigRect || null);
+                    window.TVHoverPriceScale.sync(this, curOrd.ticket, this._hoveredOrderOrigRect || null);
                 }
                 return;
             }
@@ -7792,6 +7793,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : (existingHardSl > 0 ? existingHardSl : 0),
                 _hardSlUserEdited: !isTpEdit && hardLocked
             };
+            if (!(prevPrice > 0) && startPrice > 0) {
+                if (isTpEdit) data.pendingTpPrice = startPrice;
+                else data.pendingSlPrice = startPrice;
+            }
             this._renderTargetConfirmBar();
             this.syncNativeChartLines();
         }
@@ -8707,11 +8712,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : 0)
                 : this._getEffectiveTargetPrice(curPos, targetType);
             const seededTrig = (isDynEdit && opts && Number(opts.seedTriggerPrice) > 0) ? Number(opts.seedTriggerPrice) : 0;
+            const seededTgt = (!isDynEdit && opts && Number(opts.seedTargetPrice) > 0) ? Number(opts.seedTargetPrice) : 0;
             const currentVal = isDynEdit
                 ? (data.pendingDynSlPrice > 0 ? data.pendingDynSlPrice : (prevPrice > 0 ? prevPrice : seededTrig))
                 : (isTpEdit
-                    ? (data.pendingTpPrice > 0 ? data.pendingTpPrice : prevPrice)
-                    : (data.pendingSlPrice > 0 ? data.pendingSlPrice : prevPrice));
+                    ? (data.pendingTpPrice > 0 ? data.pendingTpPrice : (prevPrice > 0 ? prevPrice : seededTgt))
+                    : (data.pendingSlPrice > 0 ? data.pendingSlPrice : (prevPrice > 0 ? prevPrice : seededTgt)));
             const key = `${curPos.ticket}:${targetType}`;
 
             if (this._confirmAutoHideTimer) {
@@ -8764,7 +8770,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this._syncDynSlConfirmChartLines(this._pendingTargetConfirm);
                 this._renderTargetConfirmBar();
                 if (!(prevPrice > 0) && startPrice > 0 && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.sync === 'function') {
-                    window.TVHoverPriceScale.sync(this, curPos.ticket, this._hoveredOrderOrigRect || null);
+                    window.TVHoverPriceScale.sync(this, curOrd.ticket, this._hoveredOrderOrigRect || null);
                 }
                 return;
             }
@@ -8802,6 +8808,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : (existingHardSl > 0 ? existingHardSl : 0),
                 _hardSlUserEdited: !isTpEdit && hardLocked
             };
+            if (!(prevPrice > 0) && startPrice > 0) {
+                if (isTpEdit) data.pendingTpPrice = startPrice;
+                else data.pendingSlPrice = startPrice;
+                this.syncNativeChartLines();
+            }
 
             this._renderTargetConfirmBar();
         }
@@ -11415,6 +11426,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             this._pendingTargetConfirm = null;
             if (unshiftLine) {
                 unshiftLine._tvAppliedShiftPx = 0;
+                unshiftLine._tvAppliedSlotPx = 0;
                 this._forceLineRedraw(unshiftLine);
             }
             if (pending && pending.lineObj && pending.lineObj !== unshiftLine) {

@@ -4798,11 +4798,22 @@
         if (r._tvPatchedRoundedCard) return false;
         r._tvPatchedRoundedCard = true;
         r._tvSs2Layout = true;
+        const isPendingDestructiveTarget = (pend) => Boolean(
+            pend && (
+                pend.actionType === 'close_position' ||
+                pend.actionType === 'cancel_order' ||
+                (pend.actionType !== 'edit_both' && pend.actionType !== 'edit_pending_order' && pend.nextPrice === 0)
+            )
+        );
         const isCloseConfirmTarget = (rndr) => {
             const mgr = (rndr && rndr._tvGroupMgr) || window.TradeUI;
             const la = rndr && rndr._tvLineAdapter;
             const pend = mgr && mgr._pendingTargetConfirm;
-            return Boolean(pend && la && (pend.actionType === 'close_position' || pend.actionType === 'cancel_order') && String(pend.ticket) === String(la._tvGroupTicket));
+            if (!pend || !la || !isPendingDestructiveTarget(pend)) return false;
+            if (pend.actionType === 'close_position' || pend.actionType === 'cancel_order') {
+                return String(pend.ticket) === String(la._tvGroupTicket);
+            }
+            return pend.lineObj ? (pend.lineObj === la) : (String(pend.ticket) === String(la._tvGroupTicket));
         };
         if (typeof r._cancelButtonWidth === 'function' && !r._tvOrigCancelWidth) {
             r._tvOrigCancelWidth = r._cancelButtonWidth;
@@ -4855,8 +4866,10 @@
                 const isCloseConfirmCard = Boolean(
                     pendDraw &&
                     laDraw &&
-                    (pendDraw.actionType === 'close_position' || pendDraw.actionType === 'cancel_order') &&
-                    String(pendDraw.ticket) === String(laDraw._tvGroupTicket)
+                    isPendingDestructiveTarget(pendDraw) &&
+                    ((pendDraw.actionType === 'close_position' || pendDraw.actionType === 'cancel_order')
+                        ? String(pendDraw.ticket) === String(laDraw._tvGroupTicket)
+                        : (pendDraw.lineObj ? (pendDraw.lineObj === laDraw) : (String(pendDraw.ticket) === String(laDraw._tvGroupTicket))))
                 );
                 const hoverActiveNow = isHoverExpanded(this);
                 const hoverT = isEditExpanded(this) ? 1 : _stepCardHoverAnim(mgrDraw, laDraw, hoverActiveNow);
@@ -5622,7 +5635,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v7';
+            const cardCssVer = 'v8';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -5668,8 +5681,23 @@
                         box-sizing: border-box !important;
                         margin: 0 !important;
                         vertical-align: middle !important;
-                        flex-shrink: 1 !important;
+                        flex-shrink: 0 !important;
+                        min-width: calc(36px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-target-price-input {
+                        width: calc(56px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(44px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-hardsl-input {
+                        width: calc(48px * var(--tv-slot-scale, 1)) !important;
+                        min-width: calc(38px * var(--tv-slot-scale, 1)) !important;
+                    }
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-tf-select,
+                    #tv-target-confirm-bar.tv-confirm-in-card #tv-dyn-exit-select {
+                        width: auto !important;
+                        max-width: calc(52px * var(--tv-slot-scale, 1)) !important;
                         min-width: 0 !important;
+                        padding: 0 calc(2px * var(--tv-slot-scale, 1)) !important;
                     }
                     #tv-target-confirm-bar.tv-confirm-in-card[data-theme="dark"] input,
                     #tv-target-confirm-bar.tv-confirm-in-card[data-theme="dark"] select {
@@ -7424,8 +7452,20 @@
 
     function _resolveShiftLineForPending(pending, opts = {}) {
         if (!pending) return null;
-        if ((pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') && pending.data && pending.data.dynSlLine) {
-            return pending.data.dynSlLine;
+        if (pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn') {
+            if (pending.data && pending.data.dynSlLine) return pending.data.dynSlLine;
+            const cand = pending.lineObj;
+            if (cand && (!pending.data || (cand !== pending.data.posLine && cand !== pending.data.line))) return cand;
+            return null;
+        }
+        if (pending.actionType === 'modify_target' || pending.actionType === 'modify_pending_target') {
+            if (pending.data) {
+                const roleLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
+                if (roleLine) return roleLine;
+            }
+            const cand = pending.lineObj;
+            if (cand && (!pending.data || (cand !== pending.data.posLine && cand !== pending.data.line))) return cand;
+            return null;
         }
         let shiftLine = pending.lineObj;
         if (shiftLine && shiftLine._line && shiftLine._line._removed) shiftLine = null;
@@ -7433,11 +7473,8 @@
             const isClosePos = pending.actionType === 'close_position';
             const isCancelOrder = pending.actionType === 'cancel_order';
             const isEditBoth = pending.actionType === 'edit_both' || pending.actionType === 'edit_pending_order';
-            const isDynLineEdit = pending.actionType === 'modify_dyn_sl' || pending.slMode === 'dyn';
             if (isClosePos || isEditBoth) shiftLine = pending.data.posLine || pending.data.line;
-            else if (isCancelOrder || pending.actionType === 'edit_pending_order') shiftLine = pending.data.line;
-            else if (isDynLineEdit) shiftLine = pending.data.dynSlLine || pending.data.slLine || pending.data.posLine;
-            else shiftLine = pending.isTpEdit ? pending.data.tpLine : pending.data.slLine;
+            else if (isCancelOrder) shiftLine = pending.data.line;
         }
         return shiftLine;
     }
@@ -7511,7 +7548,13 @@
                 pending._shiftRightPx = 0;
             }
         };
-        const isDestructive = Boolean(opts.isDestructive);
+        const isEditBothType = pending.actionType === 'edit_both' || pending.actionType === 'edit_pending_order';
+        const isDestructive = Boolean(
+            opts.isDestructive ||
+            pending.actionType === 'close_position' ||
+            pending.actionType === 'cancel_order' ||
+            (!isEditBothType && pending.nextPrice === 0)
+        );
         const isErr = Boolean(opts.isErr || pending.status === 'error');
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
         const isWide = (window.innerWidth || 1200) > 680;
@@ -7531,7 +7574,7 @@
         }
         const pCtx = ui._getLinePaneContext ? ui._getLinePaneContext(shiftLine) : null;
         const paneW = (pCtx && Number.isFinite(pCtx.paneWidth) && pCtx.paneWidth > 0) ? pCtx.paneWidth : (window.innerWidth || 1200);
-        const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
+        const isEditNormalSize = Boolean(!isDestructive && pending.nextPrice !== 0);
         const editMinH = isEditNormalSize ? 24 : 0;
         const sm = _getSlotMetricsFromCard(ui, shiftLine, null, editMinH);
         const hasBar = Boolean(bar && bar.style.display !== 'none');
@@ -7566,12 +7609,16 @@
             return { bW, aW, rawTotal: Math.ceil(bW + aW) };
         };
 
-        let baseCardW = 190;
+        let baseCardW = 140;
         try {
             const hm = ui._getLineCanvasHitMetrics ? ui._getLineCanvasHitMetrics(shiftLine) : null;
             if (hm && hm.cache && Number.isFinite(hm.cache.left) && Number.isFinite(hm.cache.right)) {
-                const curSlot = Number(shiftLine._tvAppliedSlotPx || 0);
-                baseCardW = Math.max(120, Math.round((hm.cache.right - hm.cache.left) - curSlot) + 26);
+                const chipSpan = (Number.isFinite(hm.cache._uiSlotLeft) && Number.isFinite(hm.cache._uiSlotRight))
+                    ? Math.max(0, hm.cache._uiSlotRight - hm.cache._uiSlotLeft)
+                    : 0;
+                const curSlot = Math.max(Number(shiftLine._tvAppliedSlotPx || 0), chipSpan);
+                const curTrashW = isDestructive ? Number(hm.cache._uiCloseW || 0) : 0;
+                baseCardW = Math.max(96, Math.round((hm.cache.right - hm.cache.left) - curSlot - curTrashW) + 20);
             }
         } catch (_) {}
         const availSlotW = Math.max(0, paneW - baseCardW);
@@ -7620,15 +7667,25 @@
         const isDarkPos = Boolean(ui.getTheme && ui.getTheme().isDark);
         const hairC = isDarkPos ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.10)';
         const isLeftCard = Boolean(pending.data && ui._isLeftSideOrderData && ui._isLeftSideOrderData(pending.data));
+        const isEditBothSlot = pending.actionType === 'edit_both' || pending.actionType === 'edit_pending_order';
+        const isDestructiveSlot = Boolean(pending.actionType === 'close_position' || pending.actionType === 'cancel_order' || (!isEditBothSlot && pending.nextPrice === 0));
+        if (!pending._shiftLineObj && !pending._tryingAutoExpandSlot && pending.status !== 'error') {
+            const resolvedNow = _resolveShiftLineForPending(pending);
+            if (resolvedNow) {
+                pending._tryingAutoExpandSlot = true;
+                try { applyConfirmCardExpandSlot(ui, pending, bar, actionsEl, { isDestructive: isDestructiveSlot }); } catch (_) {}
+                pending._tryingAutoExpandSlot = false;
+            }
+        }
         const rawSlotW = (Number.isFinite(coords.slotLeft) && Number.isFinite(coords.slotRight)) ? (coords.slotRight - coords.slotLeft) : 0;
         const wantSlotPx = Number(pending._shiftRightPx || 0);
         const curAppliedSlotPx = pending._shiftLineObj ? Number(pending._shiftLineObj._tvAppliedSlotPx || 0) : 0;
         const editTargetAd = pending._shiftLineObj || pending.lineObj;
         const editTargetVisible = !(editTargetAd && Number.isFinite(editTargetAd._tvGroupOpacity) && editTargetAd._tvGroupOpacity <= 0.01);
-        const needMinSlotW = (pending.actionType === 'close_position' || pending.actionType === 'cancel_order')
+        const needMinSlotW = isDestructiveSlot
             ? 16
             : Math.max(40, Math.min(Number(pending._inCardBarW || 0) + Number(pending._inCardActW || 0) - 10, wantSlotPx > 0 ? wantSlotPx - 12 : 40));
-        const appliedSlotReady = !(pending._shiftLineObj && wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12);
+        const appliedSlotReady = isDestructiveSlot || !(pending._shiftLineObj && wantSlotPx > 0 && curAppliedSlotPx < wantSlotPx - 12);
         const hasSlot = Boolean(
             editTargetVisible &&
             appliedSlotReady &&
@@ -7637,7 +7694,7 @@
             rawSlotW >= needMinSlotW
         );
 
-        const isEditNormalSize = Boolean(pending.actionType !== 'close_position' && pending.actionType !== 'cancel_order' && pending.nextPrice !== 0);
+        const isEditNormalSize = Boolean(!isDestructiveSlot && pending.nextPrice !== 0);
         const editMinH = isEditNormalSize ? 24 : 0;
         const sm = _getSlotMetricsFromCard(ui, pending.lineObj, coords, editMinH);
         const bTop = Number.isFinite(sm.boxTop) ? sm.boxTop : coords.boxTop;
@@ -9881,45 +9938,47 @@
         const curPos = !curOrd ? data.pos : null;
         const subj = curOrd || curPos;
         if (!subj) return false;
-        const lineObj = data.line || data.posLine || null;
+        const entryLine = data.line || data.posLine || null;
         const entryPx = Number((curOrd && curOrd.price) || (curPos && curPos.open_price) || 0);
+        const effSl = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'sl') || 0) : Number(subj.sl || 0);
+        const effTp = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'tp') || 0) : Number(subj.tp || 0);
+
+        ui._touchHoverPinned = false;
+        hideMobileOrderHud(ui);
+        if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+
         if (field === 'dyn_sl') {
-            const effSl = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'sl') || 0) : Number(subj.sl || 0);
-            const oppTp = curPos && typeof ui._getEffectiveTargetPrice === 'function' ? Number(ui._getEffectiveTargetPrice(curPos, 'tp') || 0) : Number(subj.tp || 0);
             const seedTrig = (effSl > 0)
                 ? effSl
-                : (typeof ui._computeQuickSeedPendingTargetPrice === 'function' ? ui._computeQuickSeedPendingTargetPrice(subj, 'sl', entryPx, oppTp, lineObj) : 0);
-            ui._touchHoverPinned = false;
-            hideMobileOrderHud(ui);
-            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+                : (typeof ui._computeQuickSeedPendingTargetPrice === 'function' ? ui._computeQuickSeedPendingTargetPrice(subj, 'sl', entryPx, effTp, entryLine) : 0);
             const opts = seedTrig > 0 ? { seedTriggerPrice: seedTrig } : {};
             if (curOrd && typeof ui._openPendingTargetPriceEditor === 'function') {
-                ui._openPendingTargetPriceEditor(data, curOrd, 'dyn_sl', data.dynSlLine || lineObj, opts);
+                ui._openPendingTargetPriceEditor(data, curOrd, 'dyn_sl', data.dynSlLine || null, opts);
                 return true;
             }
             if (curPos && typeof ui._openTargetPriceEditor === 'function') {
-                ui._openTargetPriceEditor(data, curPos, 'dyn_sl', data.dynSlLine || lineObj, opts);
+                ui._openTargetPriceEditor(data, curPos, 'dyn_sl', data.dynSlLine || null, opts);
                 return true;
             }
             return false;
         }
-        const oppVal = field === 'tp' ? Number(subj.sl || 0) : Number(subj.tp || 0);
+
+        const oppVal = field === 'tp' ? effSl : effTp;
         const seededPx = typeof ui._computeQuickSeedPendingTargetPrice === 'function'
-            ? ui._computeQuickSeedPendingTargetPrice(subj, field, entryPx, oppVal, lineObj)
+            ? ui._computeQuickSeedPendingTargetPrice(subj, field, entryPx, oppVal, entryLine)
             : 0;
         if (!(seededPx > 0)) return false;
-        ui._touchHoverPinned = false;
-        hideMobileOrderHud(ui);
-        if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
-        const optPatch = { force: true };
-        if (field === 'tp') optPatch.nextTp = seededPx;
-        else optPatch.nextSl = seededPx;
-        if (curOrd) {
-            ui.openPendingOrderInlineEditor(curOrd, data, data.line || lineObj, optPatch);
-        } else if (curPos) {
-            ui._openInlineProtectionEditor(data, curPos, data.posLine || lineObj, optPatch);
+        const tgtAd = field === 'tp' ? (data.tpLine || null) : (data.slLine || null);
+        const opts = { seedTargetPrice: seededPx };
+        if (curOrd && typeof ui._openPendingTargetPriceEditor === 'function') {
+            ui._openPendingTargetPriceEditor(data, curOrd, field, tgtAd, opts);
+            return true;
         }
-        return true;
+        if (curPos && typeof ui._openTargetPriceEditor === 'function') {
+            ui._openTargetPriceEditor(data, curPos, field, tgtAd, opts);
+            return true;
+        }
+        return false;
     }
 
     function enhanceHoverProjection(ui, el, hoverTarget) {
