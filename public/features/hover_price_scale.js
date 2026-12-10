@@ -9615,6 +9615,149 @@
         return best;
     }
 
+    function resolveHoverPreviewValues(ui, spec = {}) {
+        if (!ui) return null;
+        const side = String(spec.side || ui.selectedSide || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+        const isBuy = side === 'BUY';
+        const mode = String(spec.orderType || 'market').toLowerCase();
+        const isMarket = mode === 'market';
+        const isExactLimit = mode === 'exact_limit';
+        const quoteSource = spec.quoteSource === 'ask' ? 'ask' : (spec.quoteSource === 'bid' ? 'bid' : (isBuy ? 'ask' : 'bid'));
+        let rawPx = 0;
+        if (isExactLimit) {
+            const frozen = Number(spec.frozenPrice || 0);
+            rawPx = frozen > 0 ? frozen : (quoteSource === 'ask' ? Number(ui.currentAsk) : Number(ui.currentBid));
+        } else if (isMarket) {
+            rawPx = isBuy ? Number(ui.currentAsk) : Number(ui.currentBid);
+        } else {
+            rawPx = Number(spec.price || ui.limitPrice) || (isBuy ? Number(ui.currentAsk) : Number(ui.currentBid));
+        }
+        if (!(rawPx > 0)) return null;
+        const lots = Number(ui.lots) || ui._getSymbolVolumeSpec(ui.currentSymbol).min_lot || 0.01;
+        const formattedPx = ui.formatPrice(rawPx);
+        const tag = isExactLimit
+            ? (Number(spec.frozenPrice || 0) > 0 ? `LOCKED @ ${quoteSource.toUpperCase()}` : `EXACT LMT @ ${quoteSource.toUpperCase()}`)
+            : (isMarket ? (ui.settings?.oneClickTrading ? 'MKT · 1-Click' : 'MKT Preview') : `${mode.toUpperCase()} Preview`);
+        return { side, isBuy, mode, price: rawPx, lots, text: `${side} ${tag} @ ${formattedPx}` };
+    }
+
+    function updateOrderHoverPreview(ui) {
+        const st = ui && ui._hoverPreview;
+        if (!st || !st.line || st.creating) return;
+        const vals = resolveHoverPreviewValues(ui, st.spec || {});
+        if (!vals) return;
+        try {
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const dirStyleKey = `${vals.side}:${isDark ? 'D' : 'L'}`;
+            if (st.lastDir !== dirStyleKey) {
+                st.lastDir = dirStyleKey;
+                const accentHex = vals.isBuy ? '#2962ff' : '#f23645';
+                st.line._tvIsEntryLine = true;
+                st.line.setDirection(vals.isBuy ? 'buy' : 'sell');
+                if (typeof ui._styleOrderTargetLine === 'function') ui._styleOrderTargetLine(st.line, accentHex, 0.94);
+                const prevBg = isDark
+                    ? (vals.isBuy ? 'rgba(30, 58, 138, 0.42)' : 'rgba(127, 29, 29, 0.42)')
+                    : (vals.isBuy ? 'rgba(239, 246, 255, 0.96)' : 'rgba(254, 242, 242, 0.96)');
+                if (typeof st.line.setBodyBackgroundColor === 'function') st.line.setBodyBackgroundColor(prevBg);
+                ui._patchLineOrderIdCanvasRenderer?.(st.line, '__HOVER_PREVIEW__', 1, 'main');
+                ui._forceLineRedraw?.(st.line);
+            }
+            if (st.lastPrice !== vals.price) {
+                st.lastPrice = vals.price;
+                st.line.setPrice(vals.price);
+            }
+            if (st.lastLots !== vals.lots) {
+                st.lastLots = vals.lots;
+                st.line.setQuantity(String(vals.lots));
+            }
+            if (st.lastText !== vals.text) {
+                st.lastText = vals.text;
+                st.line.setText(vals.text);
+            }
+        } catch (_) {}
+    }
+
+    function hideOrderHoverPreview(ui) {
+        if (!ui) return;
+        ui._hoverPreviewEpoch = Number(ui._hoverPreviewEpoch || 0) + 1;
+        if (ui._hoverPreviewGuardTmr) {
+            clearInterval(ui._hoverPreviewGuardTmr);
+            ui._hoverPreviewGuardTmr = null;
+        }
+        if (ui._hoverPreview && ui._hoverPreview.line) {
+            try { ui._hoverPreview.line.remove(); } catch (_) {}
+        }
+        ui._hoverPreview = null;
+    }
+
+    function showOrderHoverPreview(ui, spec = {}) {
+        try {
+            if (!ui || !window.tvWidget) return;
+            const chart = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
+            if (!chart || typeof chart.createOrderLine !== 'function' || !ui.isChartReadyForTradingPrimitives(chart)) return;
+
+            try { ui.syncPricesWithChart(); } catch (_) {}
+            const vals = resolveHoverPreviewValues(ui, spec);
+            if (!vals) return;
+
+            if (ui._hoverPreview) {
+                ui._hoverPreview.spec = { ...spec, side: vals.side, orderType: vals.mode };
+                if (ui._hoverPreview.line && !ui._hoverPreview.creating) {
+                    updateOrderHoverPreview(ui);
+                }
+                return;
+            }
+
+            const epoch = ++ui._hoverPreviewEpoch;
+            const state = {
+                spec: { ...spec, side: vals.side, orderType: vals.mode },
+                epoch,
+                creating: true,
+                line: null,
+                lastPrice: null,
+                lastText: null,
+                lastLots: null,
+                lastDir: null
+            };
+            ui._hoverPreview = state;
+            if (!ui._hoverPreviewGuardTmr) {
+                ui._hoverPreviewGuardTmr = setInterval(() => {
+                    if (!ui._hoverPreview) { clearInterval(ui._hoverPreviewGuardTmr); ui._hoverPreviewGuardTmr = null; return; }
+                    try {
+                        const doc = (document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe'))?.contentDocument || document;
+                        const hoverSel = '#tv-native-onchart-trade-widget .tv-dom-action-btn:hover, #tv-custom-trade-widget .tv-dom-action-btn:hover, #tv-custom-trade-widget .tv-dom-btn:hover, #btn-execute:hover, .tv-split-buy:hover, .tv-split-sell:hover';
+                        const isHoveringBtn = Boolean(document.querySelector(hoverSel) || (doc && doc !== document && doc.querySelector(hoverSel)));
+                        if (!isHoveringBtn) hideOrderHoverPreview(ui);
+                    } catch (_) {}
+                }, 250);
+            }
+
+            chart.createOrderLine().then(line => {
+                if (!line) return;
+                if (epoch !== ui._hoverPreviewEpoch || ui._hoverPreview !== state) {
+                    try { line.remove(); } catch (_) {}
+                    return;
+                }
+                state.creating = false;
+                state.line = line;
+                line._tvIsEntryLine = true;
+                line._tvHideAxisLabel = false;
+                ui._markLineNonPersistent(line);
+                line
+                    .setLineStyle(2)
+                    .setLineWidth(1)
+                    .setExtendLeft(true)
+                    .setCancellable(false)
+                    .setEditable(false);
+                try { if (typeof line.setLineLength === 'function') line.setLineLength(16, 'pixel'); } catch (_) {}
+                try { ui._patchLineOrderIdCanvasRenderer(line, '__HOVER_PREVIEW__', 1, 'main'); } catch (_) {}
+                updateOrderHoverPreview(ui);
+            }).catch(() => {
+                if (ui._hoverPreview === state) ui._hoverPreview = null;
+            });
+        } catch (_) {}
+    }
+
     window.TVHoverPriceScale = {
         watchLinePaneViews,
         sync,
@@ -9688,6 +9831,10 @@
         syncUniversalOrdersPill,
         redrawVisibleOrderLines: () => _redrawVisibleOrderLines(window.TradeUIInstance),
         resolveTargetGlowMode: _resolveTargetGlowMode,
+        resolveHoverPreviewValues,
+        showOrderHoverPreview,
+        updateOrderHoverPreview,
+        hideOrderHoverPreview,
     };
     function installPaneViewWatcher(ui) {
         if (!ui || ui._tvPaneViewWatcherInstalled) return;

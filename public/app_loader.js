@@ -38,7 +38,7 @@
     { src: 'paper_trading.js?v=20261209p1' },
     { src: 'trade_manager.js?v=20261210fyers2' },
     { src: 'fleet_mirror.js?v=20261205dock32' },
-    { src: 'trade_ui.js?v=20261210fyers4' },
+    { src: 'trade_ui.js?v=20261210fyers5' },
     { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {

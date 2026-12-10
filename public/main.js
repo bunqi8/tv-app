@@ -1046,7 +1046,7 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261210exec9'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261210exec10'))
             .then(() => {
                 const ui = window.TradeUIInstance;
                 if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
@@ -1055,6 +1055,10 @@ const _tvAppBootOnLoad = function() {
                         for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
                             if (a) { ui._patchLineOrderIdCanvasRenderer(a, ticket, null, role); ui._forceLineRedraw?.(a); }
                         }
+                    }
+                    if (ui._hoverPreview && ui._hoverPreview.line) {
+                        ui._patchLineOrderIdCanvasRenderer(ui._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
+                        ui._forceLineRedraw?.(ui._hoverPreview.line);
                     }
                 }
             })

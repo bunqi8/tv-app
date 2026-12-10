@@ -1736,7 +1736,8 @@ const Datafeed = {
         const _rByp = Boolean(periodParams._tvReplayBypass);
         const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
         if (_isReplaying) {
-            const cutSec = Number(_rb.getCutoffSec() || 0), cutMs = cutSec * 1000, _orig = onHistoryCallback;
+            const cutSec = Number(_rb.getCutoffSec() || 0), cutMs = cutSec * 1000, _rawOrig = onHistoryCallback;
+            const _orig = (b, m) => { try { return _rawOrig(b, m); } catch (_) {} };
             const origFrom = Number(from || 0);
             if (cutSec > 0) {
                 to = Math.min(Number(to || cutSec), cutSec);

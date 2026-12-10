@@ -12908,139 +12908,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _resolveHoverPreviewValues(spec = {}) {
-            const side = String(spec.side || this.selectedSide || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
-            const isBuy = side === 'BUY';
-            const mode = String(spec.orderType || 'market').toLowerCase();
-            const isMarket = mode === 'market';
-            const isExactLimit = mode === 'exact_limit';
-            const quoteSource = spec.quoteSource === 'ask' ? 'ask' : (spec.quoteSource === 'bid' ? 'bid' : (isBuy ? 'ask' : 'bid'));
-            let rawPx = 0;
-            if (isExactLimit) {
-                const frozen = Number(spec.frozenPrice || 0);
-                rawPx = frozen > 0 ? frozen : (quoteSource === 'ask' ? Number(this.currentAsk) : Number(this.currentBid));
-            } else if (isMarket) {
-                rawPx = isBuy ? Number(this.currentAsk) : Number(this.currentBid);
-            } else {
-                rawPx = Number(spec.price || this.limitPrice) || (isBuy ? Number(this.currentAsk) : Number(this.currentBid));
-            }
-            if (!(rawPx > 0)) return null;
-            const lots = Number(this.lots) || this._getSymbolVolumeSpec(this.currentSymbol).min_lot || 0.01;
-            const formattedPx = this.formatPrice(rawPx);
-            const tag = isExactLimit
-                ? (Number(spec.frozenPrice || 0) > 0
-                    ? `LOCKED @ ${quoteSource.toUpperCase()}`
-                    : `EXACT LMT @ ${quoteSource.toUpperCase()}`)
-                : (isMarket
-                    ? (this.settings.oneClickTrading ? 'MKT · 1-Click' : 'MKT Preview')
-                    : `${mode.toUpperCase()} Preview`);
-            return {
-                side,
-                isBuy,
-                mode,
-                price: rawPx,
-                lots,
-                text: `${side} ${tag} @ ${formattedPx}`
-            };
+            return window.TVHoverPriceScale?.resolveHoverPreviewValues?.(this, spec) || null;
         }
 
         _showOrderHoverPreview(spec = {}) {
-            try {
-                if (!window.tvWidget) return;
-                const chart = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
-                if (!chart || typeof chart.createOrderLine !== 'function' || !this.isChartReadyForTradingPrimitives(chart)) return;
-
-                try { this.syncPricesWithChart(); } catch (_) {}
-                const vals = this._resolveHoverPreviewValues(spec);
-                if (!vals) return;
-
-                if (this._hoverPreview) {
-                    this._hoverPreview.spec = { ...spec, side: vals.side, orderType: vals.mode };
-                    if (this._hoverPreview.line && !this._hoverPreview.creating) {
-                        this._updateOrderHoverPreview();
-                    }
-                    return;
-                }
-
-                const epoch = ++this._hoverPreviewEpoch;
-                const state = {
-                    spec: { ...spec, side: vals.side, orderType: vals.mode },
-                    epoch,
-                    creating: true,
-                    line: null,
-                    lastPrice: null,
-                    lastText: null,
-                    lastLots: null,
-                    lastDir: null
-                };
-                this._hoverPreview = state;
-                if (!this._hoverPreviewGuardTmr) {
-                    this._hoverPreviewGuardTmr = setInterval(() => {
-                        if (!this._hoverPreview) { clearInterval(this._hoverPreviewGuardTmr); this._hoverPreviewGuardTmr = null; return; }
-                        try {
-                            const doc = (document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe'))?.contentDocument || document;
-                            if (!doc.querySelector('#tv-custom-trade-widget .tv-dom-btn:hover')) this._hideOrderHoverPreview();
-                        } catch (_) {}
-                    }, 250);
-                }
-
-                chart.createOrderLine().then(line => {
-                    if (!line) return;
-                    if (epoch !== this._hoverPreviewEpoch || this._hoverPreview !== state) {
-                        try { line.remove(); } catch (_) {}
-                        return;
-                    }
-                    state.creating = false;
-                    state.line = line;
-                    this._markLineNonPersistent(line);
-                    line
-                        .setLineStyle(2)
-                        .setLineWidth(1)
-                        .setExtendLeft(true)
-                        .setCancellable(false)
-                        .setEditable(false);
-                    this._updateOrderHoverPreview();
-                }).catch(() => {
-                    if (this._hoverPreview === state) this._hoverPreview = null;
-                });
-            } catch (_) {}
+            window.TVHoverPriceScale?.showOrderHoverPreview?.(this, spec);
         }
 
         _updateOrderHoverPreview() {
-            const st = this._hoverPreview;
-            if (!st || !st.line || st.creating) return;
-            const vals = this._resolveHoverPreviewValues(st.spec || {});
-            if (!vals) return;
-            try {
-                if (st.lastDir !== vals.side) {
-                    st.lastDir = vals.side;
-                    st.line.setDirection(vals.isBuy ? 'buy' : 'sell');
-                    st.line.setLineColor(vals.isBuy ? '#2962ff' : '#f23645');
-                }
-                if (st.lastPrice !== vals.price) {
-                    st.lastPrice = vals.price;
-                    st.line.setPrice(vals.price);
-                }
-                if (st.lastLots !== vals.lots) {
-                    st.lastLots = vals.lots;
-                    st.line.setQuantity(String(vals.lots));
-                }
-                if (st.lastText !== vals.text) {
-                    st.lastText = vals.text;
-                    st.line.setText(vals.text);
-                }
-            } catch (_) {}
+            window.TVHoverPriceScale?.updateOrderHoverPreview?.(this);
         }
 
         _hideOrderHoverPreview() {
-            this._hoverPreviewEpoch++;
-            if (this._hoverPreviewGuardTmr) {
-                clearInterval(this._hoverPreviewGuardTmr);
-                this._hoverPreviewGuardTmr = null;
-            }
-            if (this._hoverPreview && this._hoverPreview.line) {
-                try { this._hoverPreview.line.remove(); } catch (_) {}
-            }
-            this._hoverPreview = null;
+            window.TVHoverPriceScale?.hideOrderHoverPreview?.(this);
         }
 
         _resolveDraftOrderKind(side, price, lineObj = null, opts = {}) {
