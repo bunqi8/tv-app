@@ -4714,23 +4714,79 @@
         return null;
     }
 
-    function _positionHybridPopover(pop, anchorRect) {
+    function _collectHybridAvoidRects(ui, skipMtId = null) {
+        const rects = [];
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return rects;
+        const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+        const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
+            ? ui._getMainChartPaneCanvas(docRef)
+            : (docRef ? docRef.querySelector('canvas') : null);
+        const cvR = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+        const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+        const ifR = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+        if (!cvR) return rects;
+        const ox = ifR.left + cvR.left;
+        const oy = ifR.top + cvR.top;
+        for (const [t, d] of ui._getAllChartGroupEntries()) {
+            if (!d || d.destroyed) continue;
+            if (skipMtId != null && String(t) === `mt_${skipMtId}`) continue;
+            for (const ad of [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine]) {
+                if (!ad || ad._tvClusterHiddenPeer || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                const hm = ui._getLineCanvasHitMetrics(ad);
+                const c = hm && hm.cache;
+                if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right) || c.right <= c.left) continue;
+                rects.push({ left: ox + c.left, right: ox + c.right, top: oy + c.top, bottom: oy + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22)) });
+            }
+        }
+        return rects;
+    }
+
+    function _positionHybridPopover(pop, anchorRect, avoidRects = null) {
         if (!pop) return;
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
         const pr = pop.getBoundingClientRect();
-        const pw = (pr && pr.width > 0) ? Math.round(pr.width) : (pop.offsetWidth || 280);
-        const ph = (pr && pr.height > 0) ? Math.round(pr.height) : (pop.offsetHeight || 160);
-        if (anchorRect && Number.isFinite(anchorRect.left)) {
-            const prefLeft = anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw);
-            const left = Math.max(8, Math.min(vw - pw - 8, Math.round(prefLeft)));
-            const belowTop = Math.round(anchorRect.bottom + 6);
-            const aboveTop = Math.round(anchorRect.top - ph - 6);
-            let top = belowTop;
-            if (belowTop + ph > vh - 12 && aboveTop >= 8) top = aboveTop;
-            else top = Math.max(8, Math.min(vh - ph - 12, belowTop));
+        const pw = (pr && pr.width > 0) ? Math.round(pr.width) : (pop.offsetWidth || 260);
+        const ph = (pr && pr.height > 0) ? Math.round(pr.height) : (pop.offsetHeight || 150);
+        if (vw <= 680) {
+            const left = Math.max(8, Math.round((vw - pw) / 2));
+            const top = Math.max(48, Math.round(vh - ph - 62));
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
+            return;
+        }
+        if (anchorRect && Number.isFinite(anchorRect.left)) {
+            const clampL = (l) => Math.max(8, Math.min(vw - pw - 8, Math.round(l)));
+            const clampT = (t) => Math.max(8, Math.min(vh - ph - 12, Math.round(t)));
+            const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
+            const belowTop = Math.round(anchorRect.bottom + 6);
+            const aboveTop = Math.round(anchorRect.top - ph - 6);
+            const sideLeft = Math.round(anchorRect.left - pw - 10);
+            const sideRight = Math.round(anchorRect.right + 10);
+            const cands = [];
+            if (belowTop + ph <= vh - 12) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
+            if (aboveTop >= 8) cands.push({ left: prefLeft, top: aboveTop, prio: 1 });
+            if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4), prio: 2 });
+            if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4), prio: 3 });
+            if (!cands.length) cands.push({ left: prefLeft, top: clampT(belowTop), prio: 4 });
+            const obs = Array.isArray(avoidRects) ? avoidRects : [];
+            const overlapArea = (cand) => {
+                let area = 0;
+                for (const r of obs) {
+                    const ix = Math.max(0, Math.min(cand.left + pw + 4, r.right + 4) - Math.max(cand.left - 4, r.left - 4));
+                    const iy = Math.max(0, Math.min(cand.top + ph + 4, r.bottom + 4) - Math.max(cand.top - 4, r.top - 4));
+                    area += ix * iy;
+                }
+                return area;
+            };
+            cands.sort((a, b) => {
+                const oa = overlapArea(a);
+                const ob = overlapArea(b);
+                if (oa !== ob) return oa - ob;
+                return a.prio - b.prio;
+            });
+            pop.style.left = `${cands[0].left}px`;
+            pop.style.top = `${cands[0].top}px`;
         } else {
             const left = Math.max(8, Math.round((vw - pw) / 2));
             const top = Math.max(8, vh - ph - 64);
@@ -4798,167 +4854,19 @@
         pop.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
     }
 
-    function openPoolAddQtyPopover(ui, rawMt, anchorRect = null) {
+    function openPoolAddQtyPopover(ui, rawMt) {
         if (!ui || !rawMt) return false;
         const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
         const latestMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
             ? (window.TradingEngine.getMergedTargets(cSym) || [])
             : [];
         const mt = latestMts.find(m => m && String(m.id) === String(rawMt.id)) || rawMt;
-        const role = mt && mt.role === 'sl' ? 'sl' : 'tp';
-        const roleCol = role === 'tp' ? '#089981' : '#f97316';
-        const roleTag = role.toUpperCase();
-        const poolSummary = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
-            ? window.TradingEngine.getExitPoolSummary(cSym)
-            : null;
-        const freeLots = poolSummary && poolSummary[role] ? Math.max(0, Math.round(Number(poolSummary[role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
-        if (!(freeLots > 1e-6)) {
-            hideHybridMergePopover(ui);
-            window.FyersAPI?.showToast?.(`No extra ${roleTag} qty left to add`, 'info');
-            return false;
+        const mtEntry = (ui._mergedTargetLines && ui._mergedTargetLines.get(`mt_${mt.id}`)) || null;
+        const ad = (mtEntry && (mt.role === 'tp' ? mtEntry.tpLine : mtEntry.slLine)) || null;
+        if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.openInlinePoolAddConfirm === 'function') {
+            return window.TVHoverPriceScale.openInlinePoolAddConfirm(ui, mt, ad, mtEntry);
         }
-        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-        const cardBg = isDark ? '#1e222d' : '#ffffff';
-        const wrapBg = isDark ? 'rgba(22,26,35,0.98)' : 'rgba(255,255,255,0.98)';
-        const text = isDark ? '#d1d4dc' : '#131722';
-        const muted = isDark ? '#787b86' : '#64748b';
-        const hair = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
-        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(mt.symbol) : 2;
-        const fmtQ = (q) => {
-            const n = Math.round(Number(q || 0) * 1e6) / 1e6;
-            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
-        };
-        const snapQty = (v) => {
-            const snapped = (typeof ui._snapLotsToSpec === 'function')
-                ? Number(ui._snapLotsToSpec(v, mt.symbol) || 0)
-                : Math.round(Number(v || 0) * 1e6) / 1e6;
-            return Math.min(freeLots, Math.max(0, Math.round(snapped * 1e6) / 1e6));
-        };
-        const minStep = snapQty(Math.min(freeLots, Number.isInteger(freeLots) ? 1 : freeLots));
-
-        let pop = document.getElementById('tv-hybrid-merge-popover');
-        const oldModal = document.getElementById('tv-hybrid-merge-modal');
-        if (oldModal) oldModal.remove();
-        if (!pop) {
-            pop = document.createElement('div');
-            pop.id = 'tv-hybrid-merge-popover';
-            pop.setAttribute('role', 'dialog');
-            pop.setAttribute('aria-label', 'Add extra quantity to exit pool');
-            document.body.appendChild(pop);
-        }
-        pop._tvManageMode = false;
-        pop._tvPoolAddMode = true;
-        pop._tvPoolAddMtId = String(mt.id);
-        pop._tvStructSig = `PA:${mt.id}:${freeLots}:${mt.lots}`;
-        ui._activeHybridMergeMtId = String(mt.id);
-        const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
-
-        const presets = [];
-        const addPreset = (label, val, isAll = false) => {
-            const q = isAll ? freeLots : snapQty(val);
-            if (!(q > 1e-6) || q > freeLots + 1e-6) return;
-            if (presets.some(p => Math.abs(p.val - q) < 1e-6)) return;
-            presets.push({ label, val: q, isAll });
-        };
-        if (freeLots > minStep + 1e-6) {
-            addPreset(`+${fmtQ(minStep)}`, minStep, false);
-            const half = snapQty(freeLots / 2);
-            if (half > minStep + 1e-6 && half < freeLots - 1e-6) addPreset(`+${fmtQ(half)}`, half, false);
-        }
-        addPreset(`All (+${fmtQ(freeLots)})`, freeLots, true);
-
-        const initAdd = freeLots;
-        const initNextTotal = Math.round((Number(mt.lots || 0) + initAdd) * 1e6) / 1e6;
-        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10049;width:max-content;min-width:228px;max-width:min(320px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:5px;padding:6px 8px;background:${wrapBg};border:1px solid #7c3aed;border-radius:6px;box-shadow:${isDark ? '0 6px 20px rgba(0,0,0,0.52)' : '0 4px 16px rgba(19,23,34,0.16)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
-        pop.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;">
-                <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:9.5px;font-weight:800;">POOL ${roleTag} · ${fmtQ(mt.lots)}</span>
-                    <span style="color:#7c3aed;font-weight:800;font-size:10px;">+${fmtQ(freeLots)} free</span>
-                </span>
-                <button id="tv-pa-x" type="button" title="Cancel" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                ${presets.map(p => `<button type="button" class="tv-pa-preset" data-qty="${p.val}" style="height:20px;padding:0 7px;border:1px solid ${Math.abs(p.val - initAdd) < 1e-6 ? '#7c3aed' : hair};border-radius:4px;background:${Math.abs(p.val - initAdd) < 1e-6 ? 'rgba(124,58,237,0.16)' : cardBg};color:${Math.abs(p.val - initAdd) < 1e-6 ? '#7c3aed' : text};font-size:10px;font-weight:800;cursor:pointer;">${p.label}</button>`).join('')}
-            </div>
-            <div style="display:flex;align-items:center;gap:4px;">
-                <input id="tv-pa-qty" type="number" step="${minStep > 0 ? minStep : 'any'}" min="${minStep > 0 ? minStep : 0}" max="${freeLots}" value="${initAdd}" title="Quantity to add (max ${fmtQ(freeLots)})" style="width:62px;height:23px;padding:0 6px;border:1px solid #7c3aed66;border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:800;outline:none;font-variant-numeric:tabular-nums;" />
-                <button id="tv-pa-cancel" type="button" style="height:23px;padding:0 7px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${muted};font-size:10.5px;font-weight:700;cursor:pointer;">Cancel</button>
-                <button id="tv-pa-confirm" type="button" style="height:23px;padding:0 9px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer;white-space:nowrap;">Confirm (${fmtQ(initNextTotal)})</button>
-            </div>
-        `;
-        _positionHybridPopover(pop, effAnchor);
-        _installHybridPopoverGlobalGuards(ui, pop);
-
-        const qtyIn = pop.querySelector('#tv-pa-qty');
-        const confirmBtn = pop.querySelector('#tv-pa-confirm');
-        const presetBtns = Array.from(pop.querySelectorAll('.tv-pa-preset'));
-        const refreshUiState = (valRaw) => {
-            const q = Number(valRaw || 0);
-            const valid = q > 1e-6 && q <= freeLots + 1e-6;
-            const nextTot = valid ? Math.round((Number(mt.lots || 0) + q) * 1e6) / 1e6 : Number(mt.lots || 0);
-            if (confirmBtn) {
-                confirmBtn.disabled = !valid;
-                confirmBtn.style.opacity = valid ? '1' : '0.45';
-                confirmBtn.textContent = valid ? `Confirm (${fmtQ(nextTot)})` : 'Invalid qty';
-            }
-            presetBtns.forEach((b) => {
-                const match = valid && Math.abs(Number(b.getAttribute('data-qty')) - q) < 1e-6;
-                b.style.borderColor = match ? '#7c3aed' : hair;
-                b.style.background = match ? 'rgba(124,58,237,0.16)' : cardBg;
-                b.style.color = match ? '#7c3aed' : text;
-            });
-        };
-        presetBtns.forEach((b) => {
-            b.onclick = () => {
-                const q = Number(b.getAttribute('data-qty') || 0);
-                if (qtyIn) qtyIn.value = String(q);
-                refreshUiState(q);
-            };
-        });
-        if (qtyIn) {
-            qtyIn.oninput = () => refreshUiState(qtyIn.value);
-            qtyIn.onkeydown = (ev) => {
-                if (!ev) return;
-                ev.stopPropagation();
-                if (ev.key === 'Enter') {
-                    ev.preventDefault();
-                    confirmBtn?.click?.();
-                } else if (ev.key === 'Escape') {
-                    ev.preventDefault();
-                    hideHybridMergePopover(ui);
-                }
-            };
-            try { qtyIn.focus(); qtyIn.select(); } catch (_) {}
-        }
-        const cancelAction = () => hideHybridMergePopover(ui);
-        pop.querySelector('#tv-pa-x').onclick = cancelAction;
-        pop.querySelector('#tv-pa-cancel').onclick = cancelAction;
-        confirmBtn.onclick = async () => {
-            const addQty = Math.min(freeLots, Math.max(0, Math.round(Number(qtyIn?.value || 0) * 1e6) / 1e6));
-            if (!(addQty > 1e-6)) return;
-            const nextTotalLots = Math.round((Number(mt.lots || 0) + addQty) * 1e6) / 1e6;
-            confirmBtn.disabled = true;
-            confirmBtn.textContent = 'Adding…';
-            const res = await window.TradingEngine?.modifyMergedTarget?.({
-                id: mt.id,
-                price: mt.price,
-                lots: nextTotalLots,
-                symbol: mt.symbol
-            });
-            if (res && res.success === false) {
-                confirmBtn.disabled = false;
-                refreshUiState(addQty);
-                window.FyersAPI?.showToast?.(String(res.error || 'Add qty failed'), 'error');
-                return;
-            }
-            hideHybridMergePopover(ui);
-            ui.syncNativeChartLines?.();
-            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
-            ui.logActivity?.(`Added to ${roleTag} Pool`, `+${fmtQ(addQty)} → ${fmtQ(nextTotalLots)} @ ${Number(mt.price).toFixed(dec)}`);
-            window.FyersAPI?.showToast?.(`Added +${fmtQ(addQty)} to POOL ${roleTag} (${fmtQ(nextTotalLots)} total @ ${Number(mt.price).toFixed(dec)})`, 'success');
-        };
-        return true;
+        return false;
     }
 
     function openHybridManageMergedTarget(ui, rawMt, anchorRect = null, opts = {}) {
@@ -5118,7 +5026,7 @@
                 }).join('')}
             </div>
         `;
-        _positionHybridPopover(pop, effAnchor);
+        _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id));
         _installHybridPopoverGlobalGuards(ui, pop);
 
         const priceIn = pop.querySelector('#tv-hm-price');
@@ -5139,7 +5047,7 @@
         if (splitToggleBtn && splitBox) {
             splitToggleBtn.onclick = () => {
                 splitBox.style.display = splitBox.style.display === 'none' ? 'flex' : 'none';
-                _positionHybridPopover(pop, effAnchor);
+                _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id));
             };
         }
         const splitGoBtn = pop.querySelector('#tv-hm-split-go');
