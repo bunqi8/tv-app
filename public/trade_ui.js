@@ -3352,6 +3352,21 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 return;
             }
 
+            if (!this._tvHoverWaitSettled && !window.TVHoverPriceScale && window.__tvHoverScalePromise) {
+                if (!this._tvHoverWaitingSync) {
+                    this._tvHoverWaitingSync = true;
+                    Promise.race([window.__tvHoverScalePromise, new Promise((r) => setTimeout(r, 400))])
+                        .catch(() => {})
+                        .finally(() => {
+                            this._tvHoverWaitSettled = true;
+                            this._tvHoverWaitingSync = false;
+                            this.syncNativeChartLines();
+                        });
+                }
+                return;
+            }
+            this._tvHoverWaitSettled = true;
+
             // Remove legacy HTML overlays
             try {
                 const iframe = document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe');
@@ -5907,6 +5922,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             r._tvPatchedDraw = true;
                             r.draw = function () {
                                 try {
+                                    if (!this._tvPatchedRoundedCard && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.patchRoundedCardRenderer === 'function') {
+                                        window.TVHoverPriceScale.patchRoundedCardRenderer(this);
+                                    }
                                     const la = this._tvLineAdapter;
                                     if (la && Number.isFinite(la._tvGroupOpacity) && la._tvGroupOpacity <= 0.01) return;
                                 } catch (_) {}

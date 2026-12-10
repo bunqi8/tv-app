@@ -1017,6 +1017,29 @@ const _tvAppBootOnLoad = function() {
     });
 
     window.TVOnChartReady(() => {
+        const orderUiKitPromise = window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true })
+            .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
+        window.__tvHoverScalePromise = orderUiKitPromise
+            .then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261210exec12', { immediate: true }))
+            .then(() => {
+                const ui = window.TradeUIInstance;
+                if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
+                    for (const [ticket, d] of ui._getAllChartGroupEntries()) {
+                        if (!d || d.destroyed) continue;
+                        for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
+                            if (a) { ui._patchLineOrderIdCanvasRenderer(a, ticket, null, role); ui._forceLineRedraw?.(a); }
+                        }
+                    }
+                    if (ui._hoverPreview && ui._hoverPreview.line) {
+                        ui._patchLineOrderIdCanvasRenderer(ui._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
+                        ui._forceLineRedraw?.(ui._hoverPreview.line);
+                    }
+                }
+            })
+            .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
+        orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm12', { immediate: true }))
+            .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
+
         waitForChartToolbars(2400).then(() => {
         if (!window.__tvOciGuardStarted) {
             window.__tvOciGuardStarted = true;
@@ -1052,33 +1075,10 @@ const _tvAppBootOnLoad = function() {
             }
         }).catch(() => {});
 
-        const orderUiKitPromise = wave2Promise
-            .then(() => window.TVLazyLoadFeature('features/order_ui_kit.js?v=20261210oui1', { immediate: true }))
-            .catch((err) => console.error('[OrderUIKit] Lazy load failed:', err));
-
-        orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261210exec12'))
-            .then(() => {
-                const ui = window.TradeUIInstance;
-                if (ui && typeof ui._getAllChartGroupEntries === 'function' && typeof ui._patchLineOrderIdCanvasRenderer === 'function') {
-                    for (const [ticket, d] of ui._getAllChartGroupEntries()) {
-                        if (!d || d.destroyed) continue;
-                        for (const [a, role] of [[d.posLine, 'main'], [d.line, 'main'], [d.tpLine, 'tp'], [d.slLine, 'sl'], [d.dynSlLine, 'sl'], [d.projTpLine, 'tp'], [d.tpArmLine, 'tp'], [d.slArmLine, 'sl']]) {
-                            if (a) { ui._patchLineOrderIdCanvasRenderer(a, ticket, null, role); ui._forceLineRedraw?.(a); }
-                        }
-                    }
-                    if (ui._hoverPreview && ui._hoverPreview.line) {
-                        ui._patchLineOrderIdCanvasRenderer(ui._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
-                        ui._forceLineRedraw?.(ui._hoverPreview.line);
-                    }
-                }
-            })
-            .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm12'))
-            .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261210fyers12', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
 
-        orderUiKitPromise.then(() => Promise.all([
+        Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm17', { immediate: true }),
             window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp11', { immediate: true }),
