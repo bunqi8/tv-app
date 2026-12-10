@@ -1889,7 +1889,20 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         this._onPosLineDragEnd(null, iframeDoc);
                     }
                 }, true);
-                const cancelStaleDrag = () => {
+                const cancelStaleDrag = (ev) => {
+                    // Moving focus from parent window into the chart iframe (first click/drag) fires window.blur; never kill the freshly started drag!
+                    const isParentBlur = !ev || ev.currentTarget === window;
+                    const focusedIntoChart = Boolean(
+                        (document.activeElement && document.activeElement.tagName === 'IFRAME')
+                        || (iframeDoc && typeof iframeDoc.hasFocus === 'function' && iframeDoc.hasFocus())
+                    );
+                    if (isParentBlur && focusedIntoChart) {
+                        window.TVDiag?.log?.('drag', 'window_blur_into_iframe_ignored', { hasPosDrag: Boolean(this._posDragSession) });
+                        return;
+                    }
+                    if (this._posDragSession || (this._activeEntryDragRef && this._activeEntryDragRef.data)) {
+                        window.TVDiag?.log?.('drag', 'drag_cancel_blur', { target: isParentBlur ? 'window' : 'iframe', activated: Boolean(this._posDragSession && this._posDragSession.activated) });
+                    }
                     this._mouseIsDownInChart = false;
                     if (this._posDragSession) {
                         this._onPosLineDragEnd(null, iframeDoc);
@@ -4488,7 +4501,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _getActiveClusterBundle(ticket, role = 'pos') {
             const reqRole = role || 'pos';
             const rk = `${ticket}:${reqRole}`;
-            const b = ticket != null && ((this._tvClusterByTicketRole && this._tvClusterByTicketRole.get(rk)) || (reqRole === 'pos' && this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket))));
+            const rawB = ticket != null && ((this._tvClusterByTicketRole && this._tvClusterByTicketRole.get(rk)) || (reqRole === 'pos' && this._tvClusterActiveByTicket && this._tvClusterActiveByTicket.get(String(ticket))));
+            const edMatch = window.TVHoverPriceScale?.resolveClusterBundleForEdit?.(this, ticket, reqRole, rawB);
+            if (edMatch) return edMatch;
+            const b = rawB;
             if (!b || String(b.leaderTicket) !== String(ticket)) return null;
             const leadRole = String(b.leaderRole || b.role || 'pos');
             if (leadRole !== String(reqRole)) return null;

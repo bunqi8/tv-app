@@ -2416,6 +2416,7 @@
     async function executeClusterConfirm(ui, pending) {
         const bundle = pending && pending.clusterBundle;
         if (!ui || !bundle || !Array.isArray(bundle.members) || !window.TradingEngine) return;
+        const bundleRole = String(bundle.role || pending.field || 'pos');
         const nextPrice = Number(pending.nextPrice || 0);
         pending.status = 'sending';
         pending.statusText = `Updating ×${bundle.count}…`;
@@ -2469,7 +2470,23 @@
                 }
                 return null;
             });
-            await Promise.allSettled(tasks);
+            const settled = await Promise.allSettled(tasks);
+            let okCount = 0;
+            const failMsgs = [];
+            settled.forEach((r, idx) => {
+                const mem = bundle.members[idx];
+                const tStr = mem && mem.ticket ? `#${String(mem.ticket).slice(-4)}` : 'order';
+                if (r.status === 'fulfilled') {
+                    const v = r.value;
+                    if (v && v.success === false) {
+                        failMsgs.push(`${tStr}: ${v.error || v.message || 'rejected'}`);
+                    } else {
+                        okCount++;
+                    }
+                } else {
+                    failMsgs.push(`${tStr}: ${(r.reason && r.reason.message) || r.reason || 'failed'}`);
+                }
+            });
             for (const m of bundle.members) {
                 if (m && m.data) {
                     m.data.pendingTpPrice = null;
@@ -2485,10 +2502,15 @@
                 pending.data.pendingSlPrice = null;
                 pending.data.pendingDynSlPrice = null;
             }
-            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Update', `×${bundle.count} ${role.toUpperCase()}`);
-            _traceOrder('cluster', `cluster_confirm_done ×${bundle.count} ${role}=${nextPrice}`, {
+            if (failMsgs.length > 0 && okCount === 0) {
+                throw new Error(failMsgs[0]);
+            }
+            if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Update', `×${okCount}${failMsgs.length ? ` (${failMsgs.length} failed)` : ''} ${bundleRole.toUpperCase()}`);
+            _traceOrder('cluster', `cluster_confirm_done ×${okCount}/${bundle.count} ${bundleRole}=${nextPrice}`, {
                 clusterCount: bundle.count,
-                role,
+                okCount,
+                failMsgs,
+                role: bundleRole,
                 nextPrice,
                 tickets: bundle.members.map(m => m && m.ticket).filter(Boolean)
             });
@@ -2498,12 +2520,18 @@
             }
             if (ui.isBottomPanelOpen && typeof ui.renderBottomTradingPanel === 'function') ui.renderBottomTradingPanel();
             if (ui._pendingTargetConfirm === pending) {
-                pending.status = 'done';
-                pending.statusText = `Updated ×${bundle.count}`;
-                ui._renderTargetConfirmBar();
-                ui._confirmAutoHideTimer = setTimeout(() => {
-                    if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar({ revert: false });
-                }, 1800);
+                if (failMsgs.length > 0) {
+                    pending.status = 'error';
+                    pending.statusText = `${okCount}/${bundle.count} ok · ${failMsgs[0]}`;
+                    ui._renderTargetConfirmBar();
+                } else {
+                    pending.status = 'done';
+                    pending.statusText = `Updated ×${okCount}`;
+                    ui._renderTargetConfirmBar();
+                    ui._confirmAutoHideTimer = setTimeout(() => {
+                        if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar({ revert: false });
+                    }, 1800);
+                }
             }
         } catch (err) {
             if (ui._pendingTargetConfirm === pending) {
@@ -5496,6 +5524,12 @@
                 if (!this._adapter?.isOnCancelCallbackPresent?.()) return 0;
                 if (isCloseConfirmTarget(this)) return 0;
                 const la = this._tvLineAdapter;
+                const mgr = (this && this._tvGroupMgr) || window.TradeUI;
+                const pend = mgr && mgr._pendingTargetConfirm;
+                if (la && (la._tvCardRole === 'tp' || la._tvCardRole === 'sl' || la._tvCardRole === 'dyn')
+                    && pend && pend.status === 'idle' && pend.lineObj === la && pend._shiftRightPx > 0) {
+                    return 0;
+                }
                 const isDraft = Boolean(la && String(la._tvGroupTicket) === '__DRAFT__');
                 if (isDraft) return 22;
                 const prog = getHoverProg(this);
@@ -9682,8 +9716,12 @@
         }
         const expKey = (!isolateExists && ui._tvExpandedClusterKey) ? String(ui._tvExpandedClusterKey) : '';
         const expCluster = (expKey && ui._tvAllEntryClustersByKey) ? ui._tvAllEntryClustersByKey.get(expKey) : null;
-        const hiddenAds = (!isolateExists && ui._tvClusterHiddenAdapters) ? ui._tvClusterHiddenAdapters : null;
-        const adClusters = (!isolateExists && ui._tvClusterByAdapter) ? ui._tvClusterByAdapter : null;
+        const activeClusterEdit = (ui._posDragSession && ui._posDragSession.activated && ui._posDragSession.clusterBundle)
+            || (ui._pendingTargetConfirm && ui._pendingTargetConfirm.clusterBundle)
+            || null;
+        const keepEditClusterLead = Boolean(activeClusterEdit && isolateExists && String(isolateTarget) === String(activeClusterEdit.leaderTicket));
+        const hiddenAds = ((!isolateExists || keepEditClusterLead) && ui._tvClusterHiddenAdapters) ? ui._tvClusterHiddenAdapters : null;
+        const adClusters = ((!isolateExists || keepEditClusterLead) && ui._tvClusterByAdapter) ? ui._tvClusterByAdapter : null;
         const actClusterSel = (ui._activeClusterSelection && ui._activeClusterSelection.bundle) ? ui._activeClusterSelection : null;
         const actClusterB = actClusterSel ? actClusterSel.bundle : null;
         const rawHiddenAds = ui._tvClusterHiddenAdapters || null;
@@ -9708,9 +9746,12 @@
             const entryAd = data.posLine || data.line;
             const isEditingThis = Boolean(ui._pendingTargetConfirm && String(ui._pendingTargetConfirm.ticket) === String(ticket));
             const editLineObj = isEditingThis ? _resolveShiftLineForPending(ui._pendingTargetConfirm) : null;
-            const clusterBundle = (adClusters && entryAd) ? adClusters.get(entryAd) : null;
+            const rawEntryCluster = (adClusters && entryAd) ? adClusters.get(entryAd) : null;
+            const clusterBundle = keepEditClusterLead
+                ? (String(ticket) === String(activeClusterEdit.leaderTicket) ? (rawEntryCluster || activeClusterEdit) : null)
+                : rawEntryCluster;
             const isClusterLeader = Boolean(clusterBundle && String(clusterBundle.leaderTicket) === String(ticket));
-            const isClusterPeer = Boolean((hiddenAds && entryAd && hiddenAds.has(entryAd)) || (!isolateExists && ui._tvClusterHiddenPeers && ui._tvClusterHiddenPeers.has(String(ticket))));
+            const isClusterPeer = Boolean((hiddenAds && entryAd && hiddenAds.has(entryAd)) || ((!isolateExists || keepEditClusterLead) && ui._tvClusterHiddenPeers && ui._tvClusterHiddenPeers.has(String(ticket))));
             const isSameOrdRoleHidden = (ad, adRole) => {
                 if (!ad) return false;
                 if (isEditingThis && editLineObj && ad === editLineObj) return false;
@@ -10272,6 +10313,27 @@
             }
             session.clusterAvgPrice = cntPx > 0 ? (sumPx / cntPx) : Number(session.pos.open_price || 0);
         }
+    }
+
+    function resolveClusterBundleForEdit(ui, ticket, reqRole, rawBundle) {
+        if (!ui || ticket == null) return null;
+        const tStr = String(ticket);
+        const dragSess = ui._posDragSession;
+        const pend = ui._pendingTargetConfirm;
+        const activeCl = (dragSess && dragSess.clusterBundle && String(dragSess.pos?.ticket) === tStr && dragSess.clusterBundle)
+            || (pend && pend.clusterBundle && String(pend.ticket) === tStr && pend.clusterBundle)
+            || null;
+        if (!activeCl || String(activeCl.leaderTicket) !== tStr) return null;
+        const matchesRole = Boolean(
+            reqRole === 'pos'
+            || (dragSess && dragSess.clusterBundle === activeCl && dragSess.activeTargetType === reqRole)
+            || (pend && pend.clusterBundle === activeCl && (pend.field === reqRole || (reqRole === 'tp' && pend.isTpEdit) || (reqRole === 'dyn' && pend.field === 'dyn_sl')))
+        );
+        if (!matchesRole) return null;
+        if (rawBundle && String(rawBundle.leaderTicket) === tStr && String(rawBundle.leaderRole || rawBundle.role || 'pos') === String(reqRole)) {
+            return rawBundle;
+        }
+        return activeCl;
     }
 
     function formatActiveClusterTargetText(ui, pos, data, targetType, targetPrice) {
@@ -11955,6 +12017,7 @@
         triggerSeedClusterTarget,
         formatActiveClusterTargetText,
         resolvePosLineDragHit,
+        resolveClusterBundleForEdit,
         installOrderActionTracer,
     };
     function ensurePaneDrawOrderPatched(ui) {
