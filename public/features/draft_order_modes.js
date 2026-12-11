@@ -6518,6 +6518,121 @@
             try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
             return { success: true, mergedTarget: mt };
         },
+        async convertAllOpenTargetsToPools(engine, key, extPositions = null) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const list = Array.isArray(extPositions) ? extPositions : ((ui && ui.positions) || []);
+            if (!list.length) return { success: true, converted: 0 };
+            const bySym = new Map();
+            for (const p of list) {
+                if (!p || !(Number(p.lots || 0) > 1e-6)) continue;
+                const s = this._cleanSym(p.symbol);
+                if (!bySym.has(s)) bySym.set(s, []);
+                bySym.get(s).push(p);
+            }
+            const map = this._load(key);
+            const now = Date.now();
+            let converted = 0;
+            let seq = 0;
+            for (const [cSym, symPos] of bySym.entries()) {
+                const totalOpen = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+                const adapter = engine.getActiveAdapter(cSym);
+                const symSide = String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+                for (const role of ['tp', 'sl']) {
+                    let usedPoolLots = 0;
+                    for (const m of Object.values(map)) {
+                        if (m && m.isPoolExit && this._cleanSym(m.symbol) === cSym && (m.role === 'sl' ? 'sl' : 'tp') === role) {
+                            usedPoolLots = this._roundLots(usedPoolLots + Number(m.lots || 0));
+                        }
+                    }
+                    let freeLots = Math.max(0, this._roundLots(totalOpen - usedPoolLots));
+                    const buckets = new Map();
+                    for (const p of symPos) {
+                        const px = Number(role === 'sl' ? (p.sl || 0) : (p.tp || 0));
+                        if (!(px > 0)) continue;
+                        const bKey = String(px);
+                        if (!buckets.has(bKey)) buckets.set(bKey, { price: px, lots: 0, tickets: [], posList: [] });
+                        const b = buckets.get(bKey);
+                        b.lots = this._roundLots(b.lots + Number(p.lots || 0));
+                        b.tickets.push(Number(p.ticket));
+                        b.posList.push(p);
+                    }
+                    if (!buckets.size) continue;
+                    const bucketArr = Array.from(buckets.values());
+                    const isUniformFull = bucketArr.length === 1 && bucketArr[0].lots >= totalOpen - 1e-6;
+                    for (const b of bucketArr) {
+                        const allocLots = Math.min(b.lots, freeLots);
+                        if (!(allocLots > 1e-6)) continue;
+                        freeLots = Math.max(0, this._roundLots(freeLots - allocLots));
+                        for (const p of b.posList) {
+                            if (adapter && typeof adapter.modifyPosition === 'function') {
+                                await adapter.modifyPosition({ ticket: p.ticket, sl: role === 'sl' ? 0 : (p.sl || 0), tp: role === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                            }
+                            if (role === 'sl') p.sl = 0;
+                            else p.tp = 0;
+                        }
+                        seq++;
+                        const newId = `POOL_${role.toUpperCase()}_HEDGE_${now}_${seq}`;
+                        const mt = {
+                            id: newId,
+                            symbol: cSym,
+                            role,
+                            side: symSide,
+                            price: b.price,
+                            lots: allocLots,
+                            isPoolExit: true,
+                            pinnedTickets: isUniformFull ? [] : b.tickets.slice(),
+                            tickets: b.tickets.slice(),
+                            dynSl: null,
+                            avgSuggestedPrice: b.price,
+                            hideTarget: false,
+                            created_at: now,
+                            updated_at: now
+                        };
+                        mt.allocations = this._resolveAllocations(mt, symPos);
+                        mt.tickets = mt.allocations.map(a => a.ticket);
+                        map[newId] = mt;
+                        converted++;
+                    }
+                }
+            }
+            if (converted > 0) {
+                this._save(key, map);
+                try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            }
+            return { success: true, converted };
+        },
+        async unwrapAllToPositions(engine, key, extPositions = null) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const list = Array.isArray(extPositions) ? extPositions : ((ui && ui.positions) || []);
+            const map = this._load(key);
+            const entries = Object.entries(map);
+            if (!entries.length) return { success: true, unwrapped: 0 };
+            let unwrapped = 0;
+            for (const [id, mt] of entries) {
+                if (!mt) continue;
+                const cSym = this._cleanSym(mt.symbol);
+                const symPos = list.filter(p => p && this._cleanSym(p.symbol) === cSym && Number(p.lots || 0) > 1e-6);
+                const allocs = mt.isPoolExit ? this._resolveAllocations(mt, symPos) : (mt.tickets || []).map(t => ({ ticket: Number(t) }));
+                const adapter = engine.getActiveAdapter(cSym);
+                const px = Number(mt.price || 0);
+                if (px > 0) {
+                    for (const a of allocs) {
+                        const pos = symPos.find(p => Number(p.ticket) === Number(a.ticket));
+                        if (!pos) continue;
+                        if (mt.role === 'sl') pos.sl = px;
+                        else pos.tp = px;
+                        if (adapter && typeof adapter.modifyPosition === 'function') {
+                            await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? px : (pos.sl || 0), tp: mt.role === 'tp' ? px : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
+                        }
+                    }
+                }
+                delete map[id];
+                unwrapped++;
+            }
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, unwrapped };
+        },
         async setMergedTarget(engine, key, params = {}) {
             const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
             const px = Number(params.price || 0);
@@ -6714,6 +6829,29 @@
                     return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
                 }
                 return origDynExec.apply(this, arguments);
+            };
+        }
+        const teInst = window.TradingEngine;
+        if (teInst && typeof teInst.setBrokerExecutionMode === 'function' && !teInst._tvLivePoolModeWrapped) {
+            const origSetExecMode = teInst.setBrokerExecutionMode.bind(teInst);
+            teInst._tvLivePoolModeWrapped = true;
+            teInst.setBrokerExecutionMode = async function (mode, brokerKey = null, accountId = null, opts = {}) {
+                const key = brokerKey || this.getActiveBrokerKey();
+                const res = await origSetExecMode(mode, brokerKey, accountId, opts);
+                if (res && res.success && key === 'mt5') {
+                    const next = this.normalizeExecutionMode(mode, 'mt5');
+                    const ad = this.adapters?.[key] || this.getActiveAdapter();
+                    const positions = (ad && typeof ad.getPositions === 'function')
+                        ? await ad.getPositions().catch(() => (window.TradeUIInstance?.positions || []))
+                        : (window.TradeUIInstance?.positions || []);
+                    if (next === 'hybrid') {
+                        await liveMergedTargets.convertAllOpenTargetsToPools(this, 'mt5', positions).catch(() => {});
+                    } else if (next === 'mt5') {
+                        await liveMergedTargets.unwrapAllToPositions(this, 'mt5', positions).catch(() => {});
+                    }
+                    try { window.TradeUI?.renderOnChartWidget?.(); window.TradeUI?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+                }
+                return res;
             };
         }
     })();

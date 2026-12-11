@@ -3580,6 +3580,109 @@
                     if (keepOrders.length !== hot.orders.length) hot.orders = keepOrders;
                 }
                 delete hot._pendingUnpackDynBySym;
+                // Convert any per-ticket position targets (e.g. from Hedge / MT5 mode) into Hybrid Exit Pools
+                const symBuckets = new Map();
+                for (const p of (hot.positions || [])) {
+                    if (!p || !(Number(p.lots || 0) > 1e-6)) continue;
+                    const pSym = cleanSym(p.symbol);
+                    if (!symBuckets.has(pSym)) symBuckets.set(pSym, []);
+                    symBuckets.get(pSym).push(p);
+                }
+                let hedgePoolSeq = 0;
+                for (const [hSym, symPosList] of symBuckets.entries()) {
+                    const totalOpenLots = Number(openLotsBySym.get(hSym) || 0);
+                    if (!(totalOpenLots > 1e-6)) continue;
+                    const symSide = sideBySym.get(hSym) || 'BUY';
+                    for (const role of ['tp', 'sl']) {
+                        let usedPoolLots = 0;
+                        for (const m of Object.values(hot.mergedTargets)) {
+                            if (m && m.isPoolExit && cleanSym(m.symbol) === hSym && (m.role === 'sl' ? 'sl' : 'tp') === role) {
+                                usedPoolLots = _roundPoolLots(usedPoolLots + Number(m.lots || 0));
+                            }
+                        }
+                        let freeLots = Math.max(0, _roundPoolLots(totalOpenLots - usedPoolLots));
+                        const groups = new Map();
+                        for (const p of symPosList) {
+                            const tStr = String(p.ticket);
+                            const st = hot.stealthTargets ? hot.stealthTargets[tStr] : null;
+                            const dr = role === 'sl' && hot.dynRules ? hot.dynRules[tStr] : null;
+                            const isHidden = Boolean(st && (role === 'sl' ? (st.hide_sl && Number(st.sl) > 0) : (st.hide_tp && Number(st.tp) > 0)));
+                            const rawPx = role === 'sl'
+                                ? (isHidden ? Number(st.sl) : Number(p.sl || (dr && (dr.hard_sl || dr.trigger_price)) || 0))
+                                : (isHidden ? Number(st.tp) : Number(p.tp || 0));
+                            const px = Number(rawPx || 0);
+                            if (!(px > 0) && !(role === 'sl' && dr && (Number(dr.trigger_price) > 0 || Number(dr.hard_sl) > 0))) continue;
+                            const effPx = px > 0 ? px : Number(dr.hard_sl || dr.trigger_price || 0);
+                            if (!(effPx > 0)) continue;
+                            const dynSig = dr ? `${Number(dr.trigger_price || 0)}:${String(dr.timeframe || '')}:${Number(dr.hard_sl || 0)}:${String(dr.exit_mode || '')}` : '';
+                            const bKey = `${effPx}:${isHidden ? 1 : 0}:${dynSig}`;
+                            if (!groups.has(bKey)) {
+                                groups.set(bKey, {
+                                    price: effPx,
+                                    hideTarget: isHidden,
+                                    dynSl: dr ? { ...dr, ticket: null, hard_sl: effPx } : null,
+                                    lots: 0,
+                                    tickets: []
+                                });
+                            }
+                            const grp = groups.get(bKey);
+                            grp.lots = _roundPoolLots(grp.lots + Number(p.lots || 0));
+                            grp.tickets.push(Number(p.ticket));
+                            if (role === 'sl') p.sl = 0;
+                            else p.tp = 0;
+                            p.update_ts = ts;
+                            if (st) {
+                                if (role === 'sl') { st.sl = 0; st.hide_sl = false; }
+                                else { st.tp = 0; st.hide_tp = false; }
+                                if (!st.hide_sl && !st.hide_tp) delete hot.stealthTargets[tStr];
+                            }
+                            if (role === 'sl' && hot.dynRules && hot.dynRules[tStr]) {
+                                delete hot.dynRules[tStr];
+                            }
+                            scopeChanged = true;
+                        }
+                        if (groups.size === 0) continue;
+                        // Remove any stale legacy non-pool mergedTargets on covered tickets
+                        const coveredSet = new Set();
+                        for (const g of groups.values()) {
+                            for (const tNum of g.tickets) coveredSet.add(Number(tNum));
+                        }
+                        for (const [mId, m] of Object.entries(hot.mergedTargets)) {
+                            if (m && !m.isPoolExit && cleanSym(m.symbol) === hSym && (m.role === 'sl' ? 'sl' : 'tp') === role) {
+                                const mTix = Array.isArray(m.tickets) ? m.tickets.map(Number) : [];
+                                if (mTix.some(t => coveredSet.has(t))) delete hot.mergedTargets[mId];
+                            }
+                        }
+                        const bucketList = Array.from(groups.values());
+                        const isUniformFull = bucketList.length === 1 && bucketList[0].lots >= totalOpenLots - 1e-6;
+                        for (const grp of bucketList) {
+                            const allocLots = Math.min(grp.lots, freeLots);
+                            if (!(allocLots > 1e-6)) continue;
+                            freeLots = Math.max(0, _roundPoolLots(freeLots - allocLots));
+                            hedgePoolSeq++;
+                            const poolId = `POOL_${role.toUpperCase()}_HEDGE_${ts}_${hedgePoolSeq}`;
+                            hot.mergedTargets[poolId] = {
+                                id: poolId,
+                                account_id: acc.id,
+                                scope: sc,
+                                symbol: hSym,
+                                role,
+                                side: symSide,
+                                price: grp.price,
+                                lots: allocLots,
+                                isPoolExit: true,
+                                pinnedTickets: isUniformFull ? [] : grp.tickets.slice(),
+                                tickets: grp.tickets.slice(),
+                                dynSl: grp.dynSl,
+                                avgSuggestedPrice: grp.price,
+                                hideTarget: grp.hideTarget,
+                                created_at: ts,
+                                updated_at: ts
+                            };
+                            scopeChanged = true;
+                        }
+                    }
+                }
                 for (const mt of Object.values(hot.mergedTargets)) {
                     if (mt && mt.isPoolExit) this._syncPoolEntryCoverage(hot, mt);
                 }

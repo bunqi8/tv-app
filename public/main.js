@@ -1026,7 +1026,7 @@ const _tvAppBootOnLoad = function() {
         window.__tvHoverScalePromise = orderUiKitPromise
             .then(() => window.TVLazyLoadFeature('features/hover_price_scale.js?v=20261211pool13', { immediate: true }))
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261211pool13', { immediate: true }))
+        const draftModesPromise = orderUiKitPromise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261211pool14', { immediate: true }))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         window.TVBootProgress?.markStage?.('ui_kit', 'loading');
         Promise.all([orderUiKitPromise, window.__tvHoverScalePromise, draftModesPromise])
@@ -1075,7 +1075,7 @@ const _tvAppBootOnLoad = function() {
         window.TVBootProgress?.markStage?.('dock_modules', 'loading');
         Promise.all([wave2Promise, orderUiKitPromise]).then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
-            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261211pool5', { immediate: true }),
+            window.TVLazyLoadFeature('features/paper_accounts.js?v=20261211pool6', { immediate: true }),
             window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp21', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),

@@ -643,6 +643,14 @@
                 const chk = this.canSwitchExecutionMode(next, key, accountId, { positions, orders });
                 if (!chk.ok) return { success: false, blocked: true, code: chk.code, mixedSymbols: chk.mixedSymbols, error: chk.error };
                 try { localStorage.setItem(`tv_exec_mode_${key}`, next); } catch (_) {}
+                if (key === 'mt5') {
+                    const lm = window.TVDraftOrderModes?.liveMergedTargets;
+                    if (next === 'hybrid' && lm?.convertAllOpenTargetsToPools) {
+                        await lm.convertAllOpenTargetsToPools(this, key, positions).catch(() => {});
+                    } else if (next === 'mt5' && lm?.unwrapAllToPositions) {
+                        await lm.unwrapAllToPositions(this, key, positions).catch(() => {});
+                    }
+                }
             }
             this.notifyPositionListeners();
             try { window.TradeUI?.renderOnChartWidget?.(); window.TradeUI?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
