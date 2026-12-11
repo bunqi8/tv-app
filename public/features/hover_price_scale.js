@@ -3262,15 +3262,18 @@
             ? (r === 'tp' ? actD.tpLine : (r === 'sl' ? actD.slLine : (r === 'dyn' ? actD.dynSlLine : (actD.posLine || actD.line)))) || actD.posLine || actD.line
             : liveBundle.leaderAdapter;
         sel.bundle = liveBundle;
-        let univRect = null;
+        const pkExistingRail = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
+        let anchorOverride = (liveBundle.isCandleGroup && pkExistingRail && pkExistingRail.style.display !== 'none')
+            ? (pkExistingRail._tvAnchorRect || _getClusterViewportAnchorRect(ui, pkExistingRail))
+            : null;
         if (liveBundle.isUniversal) {
             const up = document.getElementById('tv-universal-orders-pill');
             if (up) {
                 const ur = up.getBoundingClientRect();
-                if (ur && ur.width > 0) univRect = { left: ur.left, right: ur.right, top: ur.top, bottom: ur.bottom };
+                if (ur && ur.width > 0) anchorOverride = { left: ur.left, right: ur.right, top: ur.top, bottom: ur.bottom };
             }
         }
-        renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT, univRect);
+        renderDesktopClusterPicker(ui, liveBundle, anchorAd, iframeDocOverride, activeT, anchorOverride);
     }
 
     function collapseExpandedCluster(ui) {
@@ -3491,14 +3494,13 @@
         picker._tvLastDocRef = docRef;
         picker._tvLastCurPill = curPillRect;
 
-        picker.onmouseenter = () => {
+        picker.onmousemove = () => {
             ui._isPointerInClusterPicker = true;
             if (ui._clusterHoverExitTimer) {
                 clearTimeout(ui._clusterHoverExitTimer);
                 ui._clusterHoverExitTimer = null;
             }
             if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
-            clearCloseAutoCancel(ui);
         };
         picker.onmouseleave = (ev) => {
             ui._isPointerInClusterPicker = false;
@@ -4001,9 +4003,10 @@
             if (!ui._activeClusterSelection && ui._hoveredOrderTicket == null) return;
             ui._activeClusterSelection = null;
             picker._tvActiveRowT = null;
+            const preservedAnchor = picker._tvAnchorRect || anchorRectOverride || (bundle.isCandleGroup ? _getClusterViewportAnchorRect(ui, picker) : null);
             if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, docRef, null);
             syncClusterSideRail(ui, docRef);
-            renderDesktopClusterPicker(ui, bundle, adapter, docRef, null, picker._tvAnchorRect || anchorRectOverride);
+            renderDesktopClusterPicker(ui, bundle, adapter, docRef, null, preservedAnchor);
         };
 
         ['#tv-cp-hdr', '#tv-cp-subbar'].forEach((sel) => {
@@ -4065,7 +4068,7 @@
                     if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(mem.data, mem.data.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
                     else ui.openPendingOrderInlineEditor(mem.data.ord, mem.data, mem.data.line, { force: true });
                 }
-            } else if (!bundle.isUniversal) {
+            } else if (!bundle.isUniversal && !bundle.isCandleGroup && !ui._isPointerInClusterPicker) {
                 ui._clusterPickerLockPos = null;
                 _scheduleActivePopoverFollow(ui);
             }
@@ -9978,7 +9981,7 @@
                             };
                         }
                     }
-                } else if (foundTicket == null && !foundCluster && (activeHoverTicket == null || String(execHit.leaderTicket) === String(activeHoverTicket))) {
+                } else if (foundTicket == null && !foundCluster) {
                     foundTicket = execHit.leaderTicket;
                     hoverSource = 'pill';
                     foundAdapter = execHit.adapter || null;
@@ -12742,7 +12745,7 @@
             const pxKey = `${barTimeSec}:${leg.dir}:${leg.entryPx.toFixed(leg.dec)}`;
             let sa = sideArrowMap.get(pxKey);
             if (!sa) {
-                const tipOffset = Math.max(2, Math.min(6.5, barSpacing * 0.34));
+                const tipOffset = Math.max(1.5, Math.min(5, barSpacing * 0.28));
                 sa = {
                     key: pxKey,
                     dir: leg.dir,
@@ -12769,7 +12772,6 @@
             }
         }
 
-        const anchorBoundsByGrp = new Map();
         const sigParts = [];
         for (const grp of activeGroups.values()) {
             const count = grp.tipLines.length || grp.tickets.length;
@@ -12784,7 +12786,6 @@
                     localBottom: Math.round(grp.y + 14)
                 };
                 grp.anchorBounds = ab;
-                anchorBoundsByGrp.set(grp.key, ab);
                 if (grp.x >= -16 && grp.x <= paneW + 16 && grp.y >= -18 && grp.y <= paneH + 18) {
                     res.markers.push({
                         key: grp.key,
@@ -12808,48 +12809,91 @@
                 }
             }
         }
+
+        // Side arrows keep their OWN ticket(s) when separated (>= 10px gap), and ONLY merge orders that vertically overlap (< 10px)
+        const sideByBarDir = new Map();
         for (const sa of sideArrowMap.values()) {
             res.sideArrows.push(sa);
             sigParts.push(`S:${sa.key}:${sa.tickets.join(',')}`);
+            if (!Number.isFinite(sa.xTip) || !Number.isFinite(sa.yExecRaw)) continue;
             const grpKey = `${sa.barTimeSec}:${sa.dir}`;
-            const parentGrp = activeGroups.get(grpKey);
-            const ab = anchorBoundsByGrp.get(grpKey) || {
-                localLeft: Math.round(sa.xTip - 8),
-                localRight: Math.round(sa.xTip + 16),
-                localTop: Math.round(sa.yExecRaw - 10),
-                localBottom: Math.round(sa.yExecRaw + 10)
-            };
-            if (Number.isFinite(sa.xTip) && Number.isFinite(sa.yExecRaw)) {
-                ab.localLeft = Math.min(ab.localLeft, Math.round(sa.xTip - 6));
-                ab.localRight = Math.max(ab.localRight, Math.round(sa.xTip + 14));
-                ab.localTop = Math.min(ab.localTop, Math.round(sa.yExecRaw - 9));
-                ab.localBottom = Math.max(ab.localBottom, Math.round(sa.yExecRaw + 9));
-                anchorBoundsByGrp.set(grpKey, ab);
+            let arr = sideByBarDir.get(grpKey);
+            if (!arr) { arr = []; sideByBarDir.set(grpKey, arr); }
+            arr.push(sa);
+        }
+        const SIDE_OVERLAP_PX = 10;
+        for (const [grpKey, list] of sideByBarDir.entries()) {
+            list.sort((a, b) => a.yExecRaw - b.yExecRaw);
+            const yClusters = [];
+            for (let i = 0; i < list.length; i++) {
+                const sa = list[i];
+                const lastC = yClusters.length ? yClusters[yClusters.length - 1] : null;
+                if (lastC && Math.abs(sa.yExecRaw - lastC.prevY) < SIDE_OVERLAP_PX) {
+                    lastC.items.push(sa);
+                    lastC.prevY = sa.yExecRaw;
+                } else {
+                    yClusters.push({ items: [sa], prevY: sa.yExecRaw });
+                }
             }
-            const mergedTickets = parentGrp && parentGrp.tickets.length ? parentGrp.tickets : sa.tickets;
-            const mergedAdapter = (parentGrp && parentGrp.adapters[0]) || sa.adapters[0] || null;
-            const mergedCount = (parentGrp && parentGrp.count) || sa.tickets.length;
-            if (Number.isFinite(sa.xTip) && Number.isFinite(sa.yExecRaw) && sa.xTip >= -16 && sa.xTip <= paneW + 16 && sa.yExecRaw >= -16 && sa.yExecRaw <= paneH + 16) {
-                res.markers.push({
-                    key: `side:${sa.key}`,
-                    clusterKey: grpKey,
-                    anchorBounds: ab,
-                    isSideArrow: true,
-                    barIdx: sa.barIdx,
-                    barTimeSec: sa.barTimeSec,
-                    ticket: mergedTickets[0],
-                    leaderTicket: mergedTickets[0],
-                    tickets: mergedTickets,
-                    adapter: mergedAdapter,
-                    x: Math.round(sa.xTip + 5),
-                    y: Math.round(sa.yExecRaw),
-                    count: mergedCount,
-                    buyCount: sa.isBuy ? mergedCount : 0,
-                    sellCount: sa.isBuy ? 0 : mergedCount,
-                    isBuy: sa.isBuy,
-                    isMixed: false,
-                    color: sa.color
-                });
+            for (let cIdx = 0; cIdx < yClusters.length; cIdx++) {
+                const itemsInC = yClusters[cIdx].items;
+                const cTickets = [];
+                const cTicketSet = new Set();
+                const cAdapters = [];
+                let minY = Infinity, maxY = -Infinity, sumY = 0, maxTipX = -Infinity, minTipX = Infinity;
+                for (let k = 0; k < itemsInC.length; k++) {
+                    const sa = itemsInC[k];
+                    minY = Math.min(minY, sa.yExecRaw);
+                    maxY = Math.max(maxY, sa.yExecRaw);
+                    sumY += sa.yExecRaw;
+                    minTipX = Math.min(minTipX, sa.xTip);
+                    maxTipX = Math.max(maxTipX, sa.xTip);
+                    for (let tI = 0; tI < sa.tickets.length; tI++) {
+                        const tk = sa.tickets[tI];
+                        const tkS = String(tk);
+                        if (!cTicketSet.has(tkS)) {
+                            cTicketSet.add(tkS);
+                            cTickets.push(tk);
+                        }
+                    }
+                    for (let aI = 0; aI < sa.adapters.length; aI++) {
+                        if (sa.adapters[aI]) cAdapters.push(sa.adapters[aI]);
+                    }
+                }
+                const firstSa = itemsInC[0];
+                const avgY = sumY / itemsInC.length;
+                const ab = {
+                    localLeft: Math.round(minTipX - 4),
+                    localRight: Math.round(maxTipX + 10),
+                    localTop: Math.round(minY - 7),
+                    localBottom: Math.round(maxY + 7)
+                };
+                const sKey = itemsInC.length === 1 && cTickets.length <= 1
+                    ? `side:${firstSa.key}`
+                    : `sidegrp:${grpKey}:${cIdx}:${Math.round(avgY)}`;
+                if (maxTipX >= -16 && minTipX <= paneW + 16 && maxY >= -16 && minY <= paneH + 16) {
+                    res.markers.push({
+                        key: sKey,
+                        clusterKey: sKey,
+                        anchorBounds: ab,
+                        isSideArrow: true,
+                        barIdx: firstSa.barIdx,
+                        barTimeSec: firstSa.barTimeSec,
+                        ticket: cTickets[0],
+                        leaderTicket: cTickets[0],
+                        tickets: cTickets,
+                        adapter: cAdapters[0] || null,
+                        x: Math.round((minTipX + maxTipX) / 2 + 3),
+                        y: Math.round(avgY),
+                        ry: Math.max(5, Math.round((maxY - minY) / 2 + 5)),
+                        count: cTickets.length,
+                        buyCount: firstSa.isBuy ? cTickets.length : 0,
+                        sellCount: firstSa.isBuy ? 0 : cTickets.length,
+                        isBuy: firstSa.isBuy,
+                        isMixed: false,
+                        color: firstSa.color
+                    });
+                }
             }
         }
         res.sig = `${items.length}|${sigParts.join(';')}`;
@@ -12930,7 +12974,7 @@
                 }
             }
 
-            // 2. Exact execution-price side arrow (◀ arrow_left pointing into the candle at exact entry price)
+            // 2. Exact execution-price side arrow (◀) matching TradingView Strategy arrow_left size & silhouette
             for (let i = 0; i < data.sideArrows.length; i++) {
                 const sa = data.sideArrows[i];
                 if (!Number.isFinite(sa.xTip) || !Number.isFinite(sa.yExecRaw)) continue;
@@ -12940,19 +12984,15 @@
 
                 ctx.beginPath();
                 ctx.moveTo(tx, ty);
-                ctx.lineTo(tx + 6.5, ty - 4.6);
-                ctx.lineTo(tx + 6.5, ty - 1.6);
-                ctx.lineTo(tx + 10.5, ty - 1.6);
-                ctx.lineTo(tx + 10.5, ty + 1.6);
-                ctx.lineTo(tx + 6.5, ty + 1.6);
-                ctx.lineTo(tx + 6.5, ty + 4.6);
+                ctx.lineTo(tx + 6.5, ty - 4.0);
+                ctx.lineTo(tx + 6.5, ty + 4.0);
                 ctx.closePath();
-                ctx.lineJoin = 'round';
-                ctx.lineWidth = 2.0;
-                ctx.strokeStyle = outlineCol;
-                ctx.stroke();
                 ctx.fillStyle = sa.color;
                 ctx.fill();
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 1.0;
+                ctx.strokeStyle = outlineCol;
+                ctx.stroke();
             }
 
             ctx.restore();
@@ -13013,8 +13053,8 @@
         let best = null, bestDist = 24;
         for (let i = 0; i < list.length; i++) {
             const m = list[i];
-            const rx = m.isSideArrow ? 9 : (m.count >= 2 ? 22 : 14);
-            const ry = m.isSideArrow ? 8 : 13;
+            const rx = m.isSideArrow ? 7 : (m.count >= 2 ? 20 : 14);
+            const ry = m.isSideArrow ? (Number(m.ry) || 5) : 13;
             const dx = Math.abs(localX - m.x);
             const dy = Math.abs(localY - m.y);
             if (dx <= rx && dy <= ry) {
