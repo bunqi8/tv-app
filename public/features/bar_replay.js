@@ -240,6 +240,13 @@
             this._barPointerInside = false;
             this._barAnchorOffsetPx = 0;
             this._playPosLockUntil = 0;
+            this._stepHoldGen = 0;
+            this._stepHoldDir = '';
+            this._stepHoldSource = '';
+            this._stepHoldTimer = null;
+            this._stepHoldSkipClickDir = '';
+            this._stepHoldSkipClickUntil = 0;
+            this._stepHoldInFlight = false;
             this._intervalSubBound = false;
             this._headerBtn = null;
             this._outsideMenuClick = null;
@@ -732,11 +739,16 @@
                     } else if (e.shiftKey && e.key === 'ArrowRight') {
                         e.preventDefault();
                         e.stopPropagation();
-                        this.stepOneChartBar();
+                        if (!e.repeat || this._stepHoldDir !== 'fwd') this._startStepHold('fwd', 'kbd');
                     } else if (e.shiftKey && e.key === 'ArrowLeft') {
                         e.preventDefault();
                         e.stopPropagation();
-                        this.stepBackOneChartBar();
+                        if (!e.repeat || this._stepHoldDir !== 'back') this._startStepHold('back', 'kbd');
+                    }
+                };
+                this._onKeyUp = (e) => {
+                    if (this._stepHoldSource === 'kbd' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Shift')) {
+                        this._stopStepHold();
                     }
                 };
             }
@@ -744,6 +756,7 @@
             if (this._kbdBoundDocs.has(targetDoc)) return;
             this._kbdBoundDocs.add(targetDoc);
             try { targetDoc.addEventListener('keydown', this._onKeyDown, true); } catch (_) {}
+            try { targetDoc.addEventListener('keyup', this._onKeyUp, true); } catch (_) {}
         }
 
         get speedIdx() { return this._speedIdx; }
@@ -1024,6 +1037,7 @@
                 this.requestExitReplay();
                 return;
             }
+            this._stopStepHold();
             this.stopSelectBar();
             this._closeMenus();
             this._hideBarTooltip();
@@ -1802,6 +1816,7 @@
             if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
                 const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
+                    this._stopStepHold();
                     const action = await this._promptRewindChoice(cutSec, conf);
                     if (!action) return false;
                     await window.PaperTrading.rewindReplayAfter(cutSec, action, null, symNow);
@@ -1874,8 +1889,8 @@
             this._persistTabReplaySession();
             window.PaperTrading?.publishTabPresence?.(false);
 
-            // Kick off prefetch immediately (awaitable by Play / Step so no race occurs!)
-            this._prefetchQueue();
+            // Kick off prefetch immediately unless deferred during rapid backward hold
+            if (!opts?.deferPrefetch) this._prefetchQueue();
             this._updateHeaderBtnState();
             this._renderBar();
             return true;
@@ -2235,7 +2250,9 @@
         }
 
         exitReplay(opts = {}) {
+            this._stopStepHold();
             this.pause();
+            this._stopStepHold();
             this.stopSelectBar();
             this._closeMenus();
             this._clearCutViewportTimers();
@@ -3015,7 +3032,7 @@
             }
         }
 
-        async stepBackOneChartBar() {
+        async stepBackOneChartBar(opts = {}) {
             if (!this.active) { this.startSelectBar(); return false; }
             this.pause();
             const { chart } = this._getChartAndIframe();
@@ -3098,13 +3115,14 @@
 
             const ok = await this.jumpToTimestamp(prevSec, !this.keepViewport, undefined, {
                 preserveViewport: Boolean(this.keepViewport && preservedVr),
-                preservedViewportRange: preservedVr
+                preservedViewportRange: preservedVr,
+                deferPrefetch: Boolean(opts && opts.fromHold)
             });
             return Boolean(ok);
         }
 
         async stepOneChartBar() {
-            if (!this.active) { this.startSelectBar(); return; }
+            if (!this.active) { this.startSelectBar(); return false; }
             this.pause();
             if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
             if (this._queue.length === 0) await this._prefetchQueue();
@@ -3113,7 +3131,7 @@
                     this._lastFetchHadError ? `Server error fetching Replay bars (${this._lastFetchErrMsg || 'retry'})` : 'Reached latest available historical bar',
                     this._lastFetchHadError ? 'warning' : 'info'
                 );
-                return;
+                return false;
             }
             const beforeState = this._getLiveSeriesBarState();
             const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
@@ -3137,6 +3155,114 @@
                 if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
                 if (this._queue.length === 0) await this._prefetchQueue();
             }
+            return true;
+        }
+
+        _getStepHoldIntervalMs(dir, repeatElapsedMs = 0) {
+            const rampMs = 1400;
+            const t = Math.min(1, Math.max(0, Number(repeatElapsedMs || 0)) / rampMs);
+            const eased = 1 - Math.pow(1 - t, 2); // gentle start, smooth ease-out into natural cruise speed
+            const startMs = dir === 'back' ? 240 : 220;
+            const minCruiseMs = dir === 'back' ? 95 : 75; // maintainable speed: ~10.5-13.3 bars/s
+            return Math.round(startMs - eased * (startMs - minCruiseMs));
+        }
+
+        _stopStepHold() {
+            const wasDir = this._stepHoldDir;
+            this._stepHoldGen = (this._stepHoldGen || 0) + 1;
+            this._stepHoldDir = '';
+            this._stepHoldSource = '';
+            if (this._stepHoldTimer) {
+                clearTimeout(this._stepHoldTimer);
+                this._stepHoldTimer = null;
+            }
+            if (this._stepHoldSkipClickDir) {
+                this._stepHoldSkipClickUntil = Date.now() + 260;
+            }
+            if (this._barEl) {
+                this._barEl.querySelector('#tv-rp-step-back')?.classList.remove('tv-rp-hold');
+                this._barEl.querySelector('#tv-rp-step')?.classList.remove('tv-rp-hold');
+            }
+            if (wasDir === 'back' && this.active && this._queue.length === 0) {
+                this._prefetchQueue();
+            }
+        }
+
+        _bindGlobalHoldRelease() {
+            if (this._globalHoldReleaseBound) return;
+            this._globalHoldReleaseBound = true;
+            const stop = () => { if (this._stepHoldDir) this._stopStepHold(); };
+            window.addEventListener('pointerup', stop, true);
+            window.addEventListener('pointercancel', stop, true);
+            window.addEventListener('blur', stop, true);
+            document.addEventListener('visibilitychange', stop, true);
+        }
+
+        _startStepHold(dir, source = 'btn', btnEl = null) {
+            if (!this.active) {
+                if (dir === 'fwd' || dir === 'back') this.startSelectBar();
+                return;
+            }
+            this._bindGlobalHoldRelease();
+            this._stopStepHold();
+            const gen = ++this._stepHoldGen;
+            this._stepHoldDir = dir;
+            this._stepHoldSource = source;
+            if (btnEl && btnEl.classList) btnEl.classList.add('tv-rp-hold');
+
+            const runOne = async (fromHold) => {
+                if (this._stepHoldInFlight) return null;
+                this._stepHoldInFlight = true;
+                try {
+                    if (!this.active) return false;
+                    if (dir === 'fwd') {
+                        return await this.stepOneChartBar();
+                    }
+                    const ok = await this.stepBackOneChartBar({ fromHold });
+                    if (!ok) return false;
+                    if (fromHold) {
+                        const settleEnd = Date.now() + 140;
+                        while (Date.now() < settleEnd && this._stepHoldGen === gen && this.active) {
+                            const st = this._getLiveSeriesBarState();
+                            if (st.lastSec > 0 && st.lastSec <= Number(this.cutoffSec || 0)) break;
+                            await new Promise(r => setTimeout(r, 16));
+                        }
+                    }
+                    return true;
+                } finally {
+                    this._stepHoldInFlight = false;
+                }
+            };
+
+            runOne(false);
+
+            let repeatOriginMs = 0;
+            const tickRepeat = async () => {
+                if (this._stepHoldGen !== gen || !this.active) { this._stopStepHold(); return; }
+                if (document.getElementById('tv-replay-rewind-modal') || document.getElementById('tv-replay-date-modal')) {
+                    this._stopStepHold();
+                    return;
+                }
+                if (!repeatOriginMs) repeatOriginMs = Date.now();
+                const iterStart = Date.now();
+                while (this._stepHoldInFlight && this._stepHoldGen === gen) {
+                    await new Promise(r => setTimeout(r, 12));
+                }
+                if (this._stepHoldGen !== gen || !this.active) return;
+                const ok = await runOne(true);
+                if (this._stepHoldGen !== gen || ok === false) {
+                    this._stopStepHold();
+                    return;
+                }
+                const elapsed = Date.now() - repeatOriginMs;
+                const targetGap = this._getStepHoldIntervalMs(dir, elapsed);
+                const spent = Date.now() - iterStart;
+                const nextDelay = Math.max(12, targetGap - spent);
+                this._stepHoldTimer = setTimeout(tickRepeat, nextDelay);
+            };
+
+            // Initial press pause (~320ms) ensures short single-clicks move exact 1 bar cleanly before accelerating
+            this._stepHoldTimer = setTimeout(tickRepeat, 320);
         }
 
         async advanceSteps(n = 1) {
@@ -4440,7 +4566,8 @@
                     #tv-bar-replay-toolbar .tv-rp-b:hover:not(:disabled):before { background-color:${hoverBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act { color:${activeCol}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act:before { background-color:${activeBg}; }
-                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-open:before { background-color:${openBg}; }
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-open:before,
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-hold:before { background-color:${openBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b:disabled { opacity:0.38;cursor:default; }
                     #tv-bar-replay-toolbar .tv-rp-b svg { display:block;pointer-events:none; }
                 </style>
@@ -4456,13 +4583,13 @@
                         </button>
                     </div>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-step-back" class="tv-rp-b apply-common-tooltip" data-tooltip="Back one candle (Shift+Left)" style="width:34px;min-width:34px;padding:0;">
+                    <button type="button" id="tv-rp-step-back" class="tv-rp-b apply-common-tooltip" data-tooltip="Back one candle · Hold to rewind faster (Shift+Left)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.backward}
                     </button>
                     <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip" data-tooltip="Play" data-icon="play" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.play}
                     </button>
-                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward (Shift+Right)" style="width:34px;min-width:34px;padding:0;">
+                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward · Hold to step faster (Shift+Right)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.forward}
                     </button>
                     <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="width:68px;min-width:68px;padding:0 4px;text-align:center;font-variant-numeric:tabular-nums;"></button>
@@ -4490,9 +4617,33 @@
             };
             const caretBtn = this._barEl.querySelector('#tv-rp-caret');
             if (caretBtn) caretBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('start_point', caretBtn); };
-            this._barEl.querySelector('#tv-rp-step-back').onclick = () => this.stepBackOneChartBar();
+            const bindHoldStepBtn = (btn, dir, singleFn) => {
+                if (!btn) return;
+                btn.addEventListener('pointerdown', (e) => {
+                    if (e.pointerType === 'mouse' && e.button !== 0) return;
+                    if (!this.active) return;
+                    this._stepHoldSkipClickDir = dir;
+                    this._stepHoldSkipClickUntil = Date.now() + 8000;
+                    this._startStepHold(dir, 'btn', btn);
+                });
+                const stopHold = () => {
+                    if (this._stepHoldDir === dir) this._stopStepHold();
+                };
+                btn.addEventListener('pointerup', stopHold);
+                btn.addEventListener('pointercancel', stopHold);
+                btn.addEventListener('pointerleave', stopHold);
+                btn.onclick = () => {
+                    if (this._stepHoldSkipClickDir === dir && Date.now() < this._stepHoldSkipClickUntil) {
+                        this._stepHoldSkipClickDir = '';
+                        this._stepHoldSkipClickUntil = 0;
+                        return;
+                    }
+                    singleFn();
+                };
+            };
+            bindHoldStepBtn(this._barEl.querySelector('#tv-rp-step-back'), 'back', () => this.stepBackOneChartBar());
             this._barEl.querySelector('#tv-rp-play').onclick = () => this.togglePlay();
-            this._barEl.querySelector('#tv-rp-step').onclick = () => this.stepOneChartBar();
+            bindHoldStepBtn(this._barEl.querySelector('#tv-rp-step'), 'fwd', () => this.stepOneChartBar());
             const spdBtn = this._barEl.querySelector('#tv-rp-speed');
             if (spdBtn) spdBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('speed', spdBtn); };
             const ctfBtn = this._barEl.querySelector('#tv-rp-charttf');
