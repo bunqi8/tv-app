@@ -151,7 +151,9 @@
                 const pkVisible = Boolean(pkEl && pkEl.style.display !== 'none' && pkEl.isConnected);
                 if (!popDomOpen && this._activeHybridMergeMtId) this._activeHybridMergeMtId = null;
                 if (popDomOpen && !activePopEl._tvExplicitOpen && !activePopEl._tvPoolAddMode && foundTicket == null && !this._isPointerInHybridMergePopover && !this._isPointerInClusterPicker && this._activeHybridMergeMtId) {
-                    if (!this._hybridHoverExitTimer) {
+                    const pmHover = this._lastParentMouse;
+                    const inHybridTransit = Boolean((pmHover && (Date.now() - pmHover.at) < 420 && isPointInHybridHoverZone(this, pmHover.clientX, pmHover.clientY)) || shouldKeepHoverAlive(this));
+                    if (!inHybridTransit && !this._hybridHoverExitTimer) {
                         this._hybridHoverExitTimer = setTimeout(() => {
                             this._hybridHoverExitTimer = null;
                             const curPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
@@ -159,7 +161,7 @@
                             if (this._isPointerInHybridMergePopover || this._isPointerInClusterPicker || shouldKeepHoverAlive(this)) return;
                             if (this._hoveredOrderTicket != null && String(this._hoveredOrderTicket).startsWith('mt_')) return;
                             window.TVDraftOrderModes?.hideHybridMergePopover?.(this, { preserveClusterReturn: Boolean(this._hoveredClusterKey) });
-                        }, 200);
+                        }, 260);
                     }
                 } else {
                     if (foundTicket != null && String(foundTicket).startsWith('mt_') && this._hybridHoverExitTimer) {
@@ -2772,6 +2774,31 @@
             const hr = hm.getBoundingClientRect ? hm.getBoundingClientRect() : null;
             if (!hr || !(hr.width > 0 && hr.height > 0)) return false;
             if (vpX >= hr.left - 14 && vpX <= hr.right + 14 && vpY >= hr.top - 14 && vpY <= hr.bottom + 14) return true;
+            const pk = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
+            if (pk && pk.style.display !== 'none' && (hm._tvKeepClusterPicker || hm._tvFromClusterKey)) {
+                const pr = pk.getBoundingClientRect ? pk.getBoundingClientRect() : null;
+                if (pr && pr.width > 0 && pr.height > 0) {
+                    if (vpX >= pr.left - 12 && vpX <= pr.right + 12 && vpY >= pr.top - 12 && vpY <= pr.bottom + 12) return true;
+                    const hGapPk = Math.max(0, Math.max(hr.left - pr.right, pr.left - hr.right));
+                    const vGapPk = Math.max(0, Math.max(hr.top - pr.bottom, pr.top - hr.bottom));
+                    if (hGapPk <= 48 && vGapPk <= 18) {
+                        const bx1 = Math.min(pr.right, hr.right) - 10;
+                        const bx2 = Math.max(pr.left, hr.left) + 10;
+                        const by1 = Math.max(Math.min(pr.top, hr.top), Math.min(pr.bottom, hr.bottom) - Math.max(hr.height, 40)) - 14;
+                        const by2 = Math.max(pr.bottom, hr.bottom) + 14;
+                        if (vpX >= Math.min(bx1, hr.left - 12) && vpX <= Math.max(bx2, hr.right + 12) && vpY >= Math.min(hr.top, pr.top) - 12 && vpY <= by2) {
+                            return true;
+                        }
+                    }
+                    if (vGapPk <= 48 && hGapPk <= 18) {
+                        const x1 = Math.min(pr.left, hr.left) - 14;
+                        const x2 = Math.max(pr.right, hr.right) + 14;
+                        const y1 = Math.min(pr.top, hr.top) - 14;
+                        const y2 = Math.max(pr.bottom, hr.bottom) + 14;
+                        if (vpX >= x1 && vpX <= x2 && vpY >= y1 && vpY <= y2) return true;
+                    }
+                }
+            }
             let ancR = (hm._tvLastAnchorRect && Number.isFinite(hm._tvLastAnchorRect.left)) ? hm._tvLastAnchorRect : null;
             if (!ancR && ui._hoveredLineAdapter && typeof ui._getLineCanvasHitMetrics === 'function') {
                 const am = ui._getLineCanvasHitMetrics(ui._hoveredLineAdapter);
@@ -2794,14 +2821,14 @@
             }
             if (ancR && Number.isFinite(ancR.left)) {
                 if (vpX >= ancR.left - 14 && vpX <= ancR.right + 14 && vpY >= ancR.top - 14 && vpY <= ancR.bottom + 14) return true;
-                const fx1 = Math.min(ancR.left, hr.left) - 10;
-                const fx2 = Math.max(ancR.right, hr.right) + 10;
-                const fy1 = Math.min(ancR.top, hr.top) - 10;
-                const fy2 = Math.max(ancR.bottom, hr.bottom) + 10;
+                const fx1 = Math.min(ancR.left, hr.left) - 14;
+                const fx2 = Math.max(ancR.right, hr.right) + 14;
+                const fy1 = Math.min(ancR.top, hr.top) - 14;
+                const fy2 = Math.max(ancR.bottom, hr.bottom) + 14;
                 if (vpX >= fx1 && vpX <= fx2 && vpY >= fy1 && vpY <= fy2) {
                     const hGap = Math.max(0, Math.max(hr.left - ancR.right, ancR.left - hr.right));
                     const vGap = Math.max(0, Math.max(hr.top - ancR.bottom, ancR.top - hr.bottom));
-                    if (hGap <= 32 && vGap <= 32) return true;
+                    if (hGap <= 48 && vGap <= 48) return true;
                 }
             }
         } catch (_) {}
@@ -3849,11 +3876,15 @@
             const rel = ev && ev.relatedTarget;
             if (rel && rel.closest && rel.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
             const activeSelT = picker._tvActiveRowT ?? activeTicketOverride ?? ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
-            if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY) && isPointInClusterHoverZone(ui, ev.clientX, ev.clientY)) {
+            if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
+                ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
+            }
+            if (ev && Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY) && (isPointInClusterHoverZone(ui, ev.clientX, ev.clientY) || isPointInHybridHoverZone(ui, ev.clientX, ev.clientY))) {
                 ui.isMouseOverChart = true;
-                ui._latchedGraceUntil = Date.now() + 400;
+                ui._latchedGraceUntil = Date.now() + 450;
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
                 return;
             }
             if (ui._activeClusterSelection && activeSelT != null) {
@@ -4375,7 +4406,7 @@
         picker.style.top = `${Math.round(top)}px`;
         if (docRef) _syncSafeZoneDockOverlap(docRef, null, null);
 
-        const clearRowHoverPreview = () => {
+        const clearRowHoverPreview = ({ keepHybridPopover = false } = {}) => {
             if (picker._tvClearPreviewTimer) {
                 clearTimeout(picker._tvClearPreviewTimer);
                 picker._tvClearPreviewTimer = null;
@@ -4388,9 +4419,11 @@
                 clearTimeout(ui._poolCloseHoverTimer);
                 ui._poolCloseHoverTimer = null;
             }
-            const hmOpen = document.getElementById('tv-hybrid-merge-popover');
-            if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
-                window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+            if (!keepHybridPopover) {
+                const hmOpen = document.getElementById('tv-hybrid-merge-popover');
+                if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
+                    window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                }
             }
             if (!ui._activeClusterSelection && ui._hoveredOrderTicket == null) return;
             ui._activeClusterSelection = null;
@@ -4414,7 +4447,7 @@
                 const rel = ev && ev.relatedTarget;
                 if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover')) return;
                 if (rel && picker.contains(rel) && !(rel.closest && rel.closest('.tv-cp-row'))) {
-                    clearRowHoverPreview();
+                    clearRowHoverPreview({ keepHybridPopover: true });
                 }
             };
         }
@@ -4508,8 +4541,11 @@
                         ui._poolCloseHoverTimer = setTimeout(() => {
                             ui._poolCloseHoverTimer = null;
                             const hmLater = document.getElementById('tv-hybrid-merge-popover');
-                            if (hmLater && hmLater.style.display !== 'none' && !hmLater._tvExplicitOpen && hmLater._tvFromClusterKey && !ui._isPointerInHybridMergePopover && !isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) {
-                                window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                            const nonPoolHovered = Boolean(ui._isPointerInClusterPicker && picker && picker.querySelector && picker.querySelector('.tv-cp-row:hover'));
+                            if (hmLater && hmLater.style.display !== 'none' && !hmLater._tvExplicitOpen && hmLater._tvFromClusterKey && !ui._isPointerInHybridMergePopover && !(hmLater.matches && hmLater.matches(':hover'))) {
+                                if (nonPoolHovered || !isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) {
+                                    window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                                }
                             }
                         }, 340);
                     }
@@ -4533,9 +4569,13 @@
                 picker._tvClearPreviewTimer = setTimeout(() => {
                     picker._tvClearPreviewTimer = null;
                     if (ui._isPointerInHybridMergePopover) return;
-                    if (hmOpenNow && hmOpenNow.style.display !== 'none' && isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) return;
+                    const hmNowChk = document.getElementById('tv-hybrid-merge-popover');
+                    if (hmNowChk && hmNowChk.style.display !== 'none' && isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) {
+                        clearRowHoverPreview({ keepHybridPopover: true });
+                        return;
+                    }
                     if (picker.style.display !== 'none' && picker.matches(':hover') && !picker.querySelector('.tv-cp-row:hover')) {
-                        clearRowHoverPreview();
+                        clearRowHoverPreview({ keepHybridPopover: Boolean(hmNowChk && hmNowChk.style.display !== 'none') });
                     }
                 }, hmDelay);
             };
@@ -7014,6 +7054,20 @@
             const localY = e.clientY - rect.top;
             ui._lastChartLocalX = localX;
             ui._lastChartLocalY = localY;
+            const _ifElMv0 = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (iframeDoc && iframeDoc.defaultView && iframeDoc.defaultView.frameElement);
+            const _ifRMv0 = _ifElMv0 && _ifElMv0.getBoundingClientRect ? _ifElMv0.getBoundingClientRect() : { left: 0, top: 0 };
+            const _vpMvX0 = Number.isFinite(e.clientX) ? (_ifRMv0.left + e.clientX) : NaN;
+            const _vpMvY0 = Number.isFinite(e.clientY) ? (_ifRMv0.top + e.clientY) : NaN;
+            if (Number.isFinite(_vpMvX0) && Number.isFinite(_vpMvY0)) {
+                ui._lastParentMouse = { clientX: _vpMvX0, clientY: _vpMvY0, at: Date.now() };
+                if (isPointInHybridHoverZone(ui, _vpMvX0, _vpMvY0)) {
+                    if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                    if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                    if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                    if (ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+                    return;
+                }
+            }
             if (!Number.isFinite(localX) || !Number.isFinite(localY)) return null;
 
             const activeHoverTicket = ui._hoveredOrderTicket != null ? String(ui._hoveredOrderTicket) : null;
@@ -10003,6 +10057,20 @@
             const localY = e.clientY - rect.top;
             ui._lastChartLocalX = localX;
             ui._lastChartLocalY = localY;
+            const _ifElMv0 = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (iframeDoc && iframeDoc.defaultView && iframeDoc.defaultView.frameElement);
+            const _ifRMv0 = _ifElMv0 && _ifElMv0.getBoundingClientRect ? _ifElMv0.getBoundingClientRect() : { left: 0, top: 0 };
+            const _vpMvX0 = Number.isFinite(e.clientX) ? (_ifRMv0.left + e.clientX) : NaN;
+            const _vpMvY0 = Number.isFinite(e.clientY) ? (_ifRMv0.top + e.clientY) : NaN;
+            if (Number.isFinite(_vpMvX0) && Number.isFinite(_vpMvY0)) {
+                ui._lastParentMouse = { clientX: _vpMvX0, clientY: _vpMvY0, at: Date.now() };
+                if (isPointInHybridHoverZone(ui, _vpMvX0, _vpMvY0)) {
+                    if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                    if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                    if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                    if (ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+                    return;
+                }
+            }
             if (!Number.isFinite(localX) || !Number.isFinite(localY)) return false;
 
             const hit = _findTouchDragCandidate(ui, e.target, localX, localY);
@@ -10352,6 +10420,20 @@
             const localY = e.clientY - rect.top;
             ui._lastChartLocalX = localX;
             ui._lastChartLocalY = localY;
+            const _ifElMv0 = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (iframeDoc && iframeDoc.defaultView && iframeDoc.defaultView.frameElement);
+            const _ifRMv0 = _ifElMv0 && _ifElMv0.getBoundingClientRect ? _ifElMv0.getBoundingClientRect() : { left: 0, top: 0 };
+            const _vpMvX0 = Number.isFinite(e.clientX) ? (_ifRMv0.left + e.clientX) : NaN;
+            const _vpMvY0 = Number.isFinite(e.clientY) ? (_ifRMv0.top + e.clientY) : NaN;
+            if (Number.isFinite(_vpMvX0) && Number.isFinite(_vpMvY0)) {
+                ui._lastParentMouse = { clientX: _vpMvX0, clientY: _vpMvY0, at: Date.now() };
+                if (isPointInHybridHoverZone(ui, _vpMvX0, _vpMvY0)) {
+                    if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                    if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                    if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                    if (ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+                    return;
+                }
+            }
             let foundTicket = null;
             let foundAdapter = null;
             let hoverSource = null;
