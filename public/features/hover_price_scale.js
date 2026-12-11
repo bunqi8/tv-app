@@ -2607,7 +2607,7 @@
         }
     }
 
-    function dismissClusterAndHover(ui, iframeDocOverride = null) {
+    function dismissClusterAndHover(ui, iframeDocOverride = null, opts = {}) {
         if (!ui) return;
         const docRef = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
         if (typeof ui._clearOrderHoverDwell === 'function') ui._clearOrderHoverDwell();
@@ -2619,7 +2619,11 @@
         ui._hoveredClusterKey = null;
         ui._hoveredClusterAnchorRect = null;
         ui._clusterPickerLockPos = null;
-        window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
+        const hmElDismiss = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+        const keepExplicitPop = Boolean(hmElDismiss && hmElDismiss.style.display !== 'none' && (hmElDismiss._tvExplicitOpen || hmElDismiss._tvPoolAddMode));
+        if (!keepExplicitPop || (opts && opts.force)) {
+            window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
+        }
         ui._latchedHoverZone = null;
         ui._latchedGraceUntil = 0;
         ui._hoveredOrderOrigRect = null;
@@ -3552,6 +3556,9 @@
                 const poolAddHtml = (isPoolRow && freePoolLots > 1e-6)
                     ? `<button type="button" class="tv-cp-pooladd" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Add extra open lots to this pool (+${freePoolLots} free)" style="height:16px;padding:0 5px;border:1px solid rgba(124,58,237,0.48);border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">+${Number.isInteger(freePoolLots) ? freePoolLots : Number(freePoolLots.toFixed(4))}</button>`
                     : '';
+                const poolManageHtml = isPoolRow
+                    ? `<button type="button" class="tv-cp-poolmanage" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Open Pool Manager (Split / Pin / Stealth)" style="height:16px;padding:0 5px;border:1px solid ${memColor}66;border-radius:3px;background:${memColor}14;color:${memColor};font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">Manage</button>`
+                    : '';
                 const inlineTagHtml = protHtml
                     ? `<span class="tv-cp-prot-inline" style="display:inline-flex;align-items:center;gap:3px;flex-wrap:nowrap;flex-shrink:0;">${protHtml}</span>`
                     : '';
@@ -3577,6 +3584,7 @@
                                 <span class="tv-cp-sub" style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;">${meta.sub}</span>
                                 ${inlineTagHtml}
                                 ${poolAddHtml}
+                                ${poolManageHtml}
                                 <span class="tv-cp-val" style="margin-left:auto;padding-left:6px;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;">${meta.val}</span>
                             </span>
                         </button>
@@ -3922,14 +3930,16 @@
                 refreshOrderGroupHighlight(ui, docRef);
             }
             if (openEditor) {
+                const pkAnchorNow = curPillRect ? { ...curPillRect, isLeft: Boolean(bundle && bundle.isLeftSide) } : null;
                 ui._reopenClusterAfterEdit = { key: bundle.key, role: r, ticket: String(mem.ticket) };
                 ui._isPointerInClusterPicker = false;
                 ui._activeClusterSelection = null;
                 ui._clusterPickerLockPos = null;
+                if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 hideDesktopClusterPicker(ui);
                 if (mem.data.isMergedTargetEntry && mem.data.mergedTarget) {
                     if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, null, { explicit: true });
+                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, pkAnchorNow, { explicit: true });
                     } else if (typeof ui._openTargetPriceEditor === 'function') {
                         ui._openTargetPriceEditor(mem.data, mem.data.pos, r === 'sl' ? 'sl' : 'tp', r === 'tp' ? mem.data.tpLine : mem.data.slLine);
                     }
@@ -3973,6 +3983,15 @@
                 if (!mt) return;
                 hideDesktopClusterPicker(ui);
                 openInlinePoolAddConfirm(ui, mt, mem.adapter || (mt.role === 'sl' ? mem.data.slLine : mem.data.tpLine), mem.data);
+            };
+        });
+        picker.querySelectorAll('.tv-cp-poolmanage').forEach((mgBtn) => {
+            mgBtn.onclick = (ev) => {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                const mem = _findBundleMember(bundle, mgBtn.getAttribute('data-mkey'), mgBtn.getAttribute('data-ticket'), mgBtn.getAttribute('data-role'));
+                if (!mem) return;
+                ui._isPointerInClusterPicker = false;
+                activateMember(mem, { openEditor: true });
             };
         });
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
@@ -12153,7 +12172,7 @@
             if (!pt || !e || e.button !== 0 || ui._pendingTargetConfirm || ui._isDraggingTargetLine) return;
             if (Math.abs((e.clientX || 0) - pt.x) < 6 && Math.abs((e.clientY || 0) - pt.y) < 6) {
                 if (ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection || ui._touchHoverPinned) {
-                    dismissClusterAndHover(ui, iframeDoc);
+                    dismissClusterAndHover(ui, iframeDoc, { force: true });
                 }
             }
         }, true);
@@ -12164,7 +12183,7 @@
             const hasPicker = Boolean(picker && picker.style.display !== 'none');
             const hasMobHud = Boolean(document.getElementById('tv-mobile-order-hud') && document.getElementById('tv-mobile-order-hud').style.display !== 'none');
             if (hasPicker || hasMobHud || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection || ui._touchHoverPinned) {
-                dismissClusterAndHover(ui, iframeDoc);
+                dismissClusterAndHover(ui, iframeDoc, { force: true });
             }
         }, true);
         try {
