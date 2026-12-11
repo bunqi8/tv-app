@@ -2950,6 +2950,18 @@
             if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return;
             ui._lastParentMouse = { clientX: ev.clientX, clientY: ev.clientY, at: Date.now() };
             const tgt = ev.target;
+            const overRail = Boolean(tgt && tgt.closest && tgt.closest('#tv-crosshair-quick-rail'));
+            if (overRail) {
+                ui._isPointerInCrosshairRail = true;
+                if (!ev._tvRailHandled) {
+                    ev._tvRailHandled = true;
+                    syncCrosshairQuickRail(ui, ev, null, null, { fromParentDoc: true });
+                }
+                return;
+            } else if (ui._isPointerInCrosshairRail) {
+                ui._isPointerInCrosshairRail = false;
+                if (!(tgt && tgt.tagName === 'IFRAME')) hideCrosshairQuickRail(ui);
+            }
             const overFloat = Boolean(tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-target-confirm-bar, #tv-target-confirm-actions'));
             if (overFloat && tgt && tgt.closest && tgt.closest('#tv-cluster-picker')) {
                 ui._isPointerInClusterPicker = true;
@@ -2994,7 +3006,7 @@
         }, true);
         document.addEventListener('mousedown', (ev) => {
             const tgt = ev && ev.target;
-            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, iframe')) return;
+            if (tgt && tgt.closest && tgt.closest('#tv-cluster-picker, #tv-hybrid-merge-popover, #tv-universal-orders-pill, #tv-cp-close-menu, #tv-mobile-order-hud, #tv-target-confirm-bar, #tv-target-confirm-actions, #tv-crosshair-quick-rail, iframe')) return;
             if (ui._pendingTargetConfirm) return;
             const picker = document.getElementById('tv-cluster-picker');
             const hasPicker = Boolean(picker && picker.style.display !== 'none');
@@ -7309,7 +7321,7 @@
     function ensureConfirmCardCss() {
         try {
             const prevCardCss = document.getElementById('tv-confirm-card-css');
-            const cardCssVer = 'v10';
+            const cardCssVer = 'v11';
             if ((!prevCardCss || prevCardCss.dataset.v !== cardCssVer) && document.head) {
                 const cardCss = prevCardCss || document.createElement('style');
                 cardCss.id = 'tv-confirm-card-css';
@@ -7745,6 +7757,34 @@
                     #tv-cluster-picker #tv-cp-fanout:hover {
                         background: rgba(41,98,255,0.14) !important;
                     }
+                    #tv-crosshair-quick-rail button,
+                    #tv-mobile-order-hud button {
+                        transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, opacity 0.12s ease, transform 0.08s ease;
+                        user-select: none;
+                        -webkit-user-select: none;
+                        touch-action: manipulation;
+                    }
+                    #tv-crosshair-quick-rail button:active,
+                    #tv-mobile-order-hud button:active {
+                        transform: scale(0.95) !important;
+                        filter: brightness(0.93);
+                    }
+                    #tv-crosshair-quick-rail .tv-cqr-btn,
+                    #tv-mobile-order-hud .tv-mob-tap-act {
+                        border: 1px solid var(--tv-cqr-brd);
+                        background: var(--tv-cqr-bg);
+                        color: var(--tv-cqr-fg);
+                    }
+                    #tv-crosshair-quick-rail .tv-cqr-btn:hover,
+                    #tv-mobile-order-hud .tv-mob-tap-act:hover {
+                        background: var(--tv-cqr-fg) !important;
+                        border-color: var(--tv-cqr-fg) !important;
+                        color: #ffffff !important;
+                        box-shadow: 0 1px 4px rgba(15,23,42,0.22);
+                    }
+                    #tv-mobile-order-hud #tv-mob-tap-x:hover {
+                        background: rgba(128,134,148,0.22) !important;
+                    }
                 `;
                 if (!prevCardCss) document.head.appendChild(cardCss);
             }
@@ -7897,8 +7937,9 @@
                 }
                 if (isSlZone) {
                     if (freeSl > 1e-6) {
+                        const boltSvg = (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '';
                         actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+ SL · ${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
-                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, label: '⚡', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, iconHtml: boltSvg, label: '+Dyn', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
                     } else if (slEntries.length > 0 && Number(slEntries[0].lots || 0) > 1e-6) {
                         actions.push({ id: 'pool_split_sl', kind: 'pool_split', role: 'sl', poolEntry: slEntries[0], label: 'Split SL', title: `Split SL Pool to @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
                     }
@@ -7931,7 +7972,7 @@
                     } else if (Number(netPos.lots || 0) >= 2) {
                         actions.push({ id: 'net_split_sl', kind: 'split', role: 'sl', label: 'Split SL', title: `Add Split SL leg @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
                     }
-                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, label: '⚡', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
+                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: '+Dyn', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
                 }
             }
             if (price <= mid) {
@@ -7952,7 +7993,7 @@
                 if (isTpZone && missTp) actions.push({ id: 'hedge_tp', kind: 'target', role: 'tp', label: '+ TP', title: `Set TP for #${missTp.ticket} @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: missTp });
                 if (isSlZone && missSl) {
                     actions.push({ id: 'hedge_sl', kind: 'target', role: 'sl', label: '+ SL', title: `Set SL for #${missSl.ticket} @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: missSl });
-                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, label: '⚡', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
+                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: '+Dyn', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
                 }
             }
             if (price <= mid) {
@@ -8020,14 +8061,17 @@
 
     function hideCrosshairQuickRail(ui) {
         const rail = typeof document !== 'undefined' ? document.getElementById('tv-crosshair-quick-rail') : null;
-        if (rail) rail.style.display = 'none';
+        if (rail) {
+            rail.style.display = 'none';
+            rail._tvActSig = null;
+        }
         if (ui) {
             ui._crosshairQuickCtx = null;
             ui._isPointerInCrosshairRail = false;
         }
     }
 
-    function syncCrosshairQuickRail(ui, e, iframeDoc, targetCanvas) {
+    function syncCrosshairQuickRail(ui, e, iframeDoc, targetCanvas, opts) {
         try {
             if (!ui || !e || typeof document === 'undefined') return false;
             const m = _getMobileViewportMetrics(ui);
@@ -8036,7 +8080,9 @@
                 return false;
             }
             const railExisting = document.getElementById('tv-crosshair-quick-rail');
-            if (railExisting && railExisting.style.display !== 'none' && (ui._isPointerInCrosshairRail || (railExisting.matches && railExisting.matches(':hover')))) {
+            const fromParent = Boolean(opts && opts.fromParentDoc);
+            const inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
+            if (!fromParent && inRail && ui._isPointerInCrosshairRail) {
                 return true;
             }
             if (ui._mouseIsDownInChart || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null) {
@@ -8054,33 +8100,62 @@
                 hideCrosshairQuickRail(ui);
                 return false;
             }
-            const cv = targetCanvas && targetCanvas.getBoundingClientRect ? targetCanvas : null;
-            const cvRect = cv ? cv.getBoundingClientRect() : null;
+            const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+            const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+            const docRef = iframeDoc || ui._crosshairQuickIframeDoc || (iframeEl && iframeEl.contentDocument) || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            const cv = (targetCanvas && targetCanvas.getBoundingClientRect ? targetCanvas : null)
+                || ui._crosshairQuickCanvas
+                || (docRef && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : null);
+            const cvRect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
             if (!cvRect || cvRect.width < 120 || cvRect.height < 80) {
                 hideCrosshairQuickRail(ui);
                 return false;
             }
-            const localX = e.clientX - cvRect.left;
-            const localY = e.clientY - cvRect.top;
-            if (localX < 0 || localX > cvRect.width || localY < 28 || localY > cvRect.height - 28) {
+            ui._crosshairQuickIframeDoc = docRef || null;
+            ui._crosshairQuickCanvas = cv;
+
+            const iframeClientX = fromParent ? (e.clientX - ifRect.left) : e.clientX;
+            const iframeClientY = fromParent ? (e.clientY - ifRect.top) : e.clientY;
+            const localX = iframeClientX - cvRect.left;
+            const localY = iframeClientY - cvRect.top;
+            const maxRightSlack = inRail ? 12 : 0;
+            if (localX < 0 || localX > cvRect.width + maxRightSlack || localY < 24 || localY > cvRect.height - 24) {
                 hideCrosshairQuickRail(ui);
                 return false;
             }
-            if (!_isYBandClearOfOrders(ui, iframeDoc, localY)) {
+            if (!inRail && !_isYBandClearOfOrders(ui, docRef, localY)) {
                 hideCrosshairQuickRail(ui);
                 return false;
             }
-            const px = typeof ui._getMainChartPriceAtClientY === 'function' ? ui._getMainChartPriceAtClientY(cv, e.clientY) : null;
+
+            if (fromParent && cv && typeof cv.dispatchEvent === 'function' && !(e.buttons)) {
+                const docWin = (docRef && docRef.defaultView) || (cv.ownerDocument && cv.ownerDocument.defaultView);
+                if (docWin && typeof docWin.MouseEvent === 'function') {
+                    ui._tvRailForwardingMove = true;
+                    try {
+                        cv.dispatchEvent(new docWin.MouseEvent('mousemove', {
+                            clientX: iframeClientX,
+                            clientY: iframeClientY,
+                            bubbles: true,
+                            cancelable: false,
+                            view: docWin
+                        }));
+                    } catch (_) {} finally {
+                        ui._tvRailForwardingMove = false;
+                    }
+                }
+            }
+
+            const px = typeof ui._getMainChartPriceAtClientY === 'function' ? ui._getMainChartPriceAtClientY(cv, iframeClientY) : null;
             const ctx = px > 0 ? _computeQuickAxisActionsAtPrice(ui, px) : null;
             if (!ctx || !ctx.actions || ctx.actions.length === 0) {
                 hideCrosshairQuickRail(ui);
                 return false;
             }
-            const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-            const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+            ensureConfirmCardCss();
             const vw = window.innerWidth || 1280;
             const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + 6));
-            const topPx = Math.round(ifRect.top + cvRect.top + localY - 12);
+            const topPx = Math.round(ifRect.top + cvRect.top + localY - 13);
 
             let rail = railExisting;
             if (!rail) {
@@ -8091,25 +8166,78 @@
                 document.body.appendChild(rail);
             }
             const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-            const bgCol = isDark ? 'rgba(26,30,40,0.94)' : 'rgba(255,255,255,0.96)';
+            const bgCol = isDark ? 'rgba(26,30,40,0.95)' : 'rgba(255,255,255,0.97)';
             const textCol = isDark ? '#d1d4dc' : '#131722';
-            const mutedCol = isDark ? '#8b92a5' : '#64748b';
-            const hairCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)';
-            rail.style.cssText = `position:fixed;right:${rightPx}px;top:${topPx}px;z-index:23;height:24px;padding:0 4px;display:inline-flex;align-items:center;gap:4px;border:1px solid ${hairCol};border-radius:5px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;font-size:10.5px;font-weight:700;box-shadow:${isDark ? '0 2px 10px rgba(0,0,0,0.45)' : '0 2px 8px rgba(15,23,42,0.12)'};backdrop-filter:blur(6px);user-select:none;`;
-            rail.innerHTML = `<span style="color:${mutedCol};font-variant-numeric:tabular-nums;padding:0 2px;">${ctx.formattedPx}</span>` + ctx.actions.map((a, idx) =>
-                `<button type="button" class="tv-cqr-btn" data-idx="${idx}" title="${a.title || a.label}" style="height:18px;padding:0 6px;border:1px solid ${a.color}66;border-radius:3px;background:${a.color}1a;color:${a.color};font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap;">${a.label}</button>`
-            ).join('');
+            const mutedCol = isDark ? '#94a3b8' : '#64748b';
+            const hairCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
+            const fontStack = (window.TVOrderUI && window.TVOrderUI.FONT_STACK) || "-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Trebuchet MS',Roboto,sans-serif";
+            const themeKey = isDark ? 'dark' : 'light';
+            const actSig = `${themeKey}::${ctx.actions.map(a => `${a.id}:${a.label}:${a.color}`).join('|')}`;
+            rail.setAttribute('data-theme', themeKey);
+            rail.style.cssText = `position:fixed;right:${rightPx}px;top:${topPx}px;z-index:23;height:26px;padding:0 5px;display:inline-flex;align-items:center;gap:4px;border:1px solid ${hairCol};border-radius:5px;background:${bgCol};color:${textCol};font-family:${fontStack};font-size:10.5px;font-weight:700;box-shadow:${isDark ? '0 4px 14px rgba(0,0,0,0.45)' : '0 3px 12px rgba(15,23,42,0.14)'};backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);user-select:none;box-sizing:border-box;`;
             ui._crosshairQuickCtx = ctx;
-            rail.onmouseenter = () => { ui._isPointerInCrosshairRail = true; };
-            rail.onmouseleave = () => { ui._isPointerInCrosshairRail = false; };
-            rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
-                btn.onclick = (ev) => {
-                    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+
+            if (rail._tvActSig !== actSig || !rail.querySelector('.tv-cqr-btns')) {
+                rail._tvActSig = actSig;
+                rail.innerHTML = `<span class="tv-cqr-px" style="color:${mutedCol};font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;padding:0 4px 0 2px;border-right:1px solid ${hairCol};margin-right:1px;line-height:14px;">${ctx.formattedPx}</span><span class="tv-cqr-btns" style="display:inline-flex;align-items:center;gap:4px;">${ctx.actions.map((a, idx) =>
+                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" title="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}18;--tv-cqr-brd:${a.color}55;height:19px;padding:0 6px;border-radius:3px;font-size:10px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;white-space:nowrap;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`
+                ).join('')}</span>`;
+                rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
+                    btn.onmousedown = (ev) => {
+                        if (ev) ev.stopPropagation();
+                    };
+                    btn.onclick = (ev) => {
+                        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                        const idx = Number(btn.getAttribute('data-idx'));
+                        const actId = btn.getAttribute('data-id');
+                        let liveCtx = ui._crosshairQuickCtx;
+                        try {
+                            if (ev && Number.isFinite(ev.clientY) && ev.clientY > 0) {
+                                const curIfEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                                const curDoc = ui._crosshairQuickIframeDoc || (curIfEl && curIfEl.contentDocument);
+                                const curCv = ui._crosshairQuickCanvas || (curDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(curDoc) : null);
+                                if (curCv && typeof ui._getMainChartPriceAtClientY === 'function') {
+                                    const curIfR = curIfEl && typeof curIfEl.getBoundingClientRect === 'function' ? curIfEl.getBoundingClientRect() : { left: 0, top: 0 };
+                                    const livePx = ui._getMainChartPriceAtClientY(curCv, ev.clientY - curIfR.top);
+                                    const freshCtx = livePx > 0 ? _computeQuickAxisActionsAtPrice(ui, livePx) : null;
+                                    if (freshCtx && Array.isArray(freshCtx.actions) && freshCtx.actions.some(a => a.id === actId)) {
+                                        liveCtx = freshCtx;
+                                    }
+                                }
+                            }
+                        } catch (_) {}
+                        const act = (liveCtx && Array.isArray(liveCtx.actions))
+                            ? (liveCtx.actions.find(a => a.id === actId) || liveCtx.actions[idx])
+                            : null;
+                        if (act) executeQuickAxisAction(ui, liveCtx, act);
+                    };
+                });
+            } else {
+                const pxSpan = rail.querySelector('.tv-cqr-px');
+                if (pxSpan) pxSpan.textContent = ctx.formattedPx;
+                rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
                     const idx = Number(btn.getAttribute('data-idx'));
                     const act = ctx.actions[idx];
-                    if (act) executeQuickAxisAction(ui, ctx, act);
+                    if (act) btn.title = act.title || act.label;
+                });
+            }
+            if (!rail._tvRailBound) {
+                rail._tvRailBound = true;
+                rail.onmouseenter = () => { ui._isPointerInCrosshairRail = true; };
+                rail.onmousemove = (ev) => {
+                    ui._isPointerInCrosshairRail = true;
+                    if (ev && !ev._tvRailHandled) {
+                        ev._tvRailHandled = true;
+                        syncCrosshairQuickRail(ui, ev, ui._crosshairQuickIframeDoc, ui._crosshairQuickCanvas, { fromParentDoc: true });
+                    }
                 };
-            });
+                rail.onmouseleave = (ev) => {
+                    ui._isPointerInCrosshairRail = false;
+                    const rel = ev && ev.relatedTarget;
+                    const intoIframe = Boolean(rel && (rel.tagName === 'IFRAME' || (ui._crosshairQuickIframeDoc && rel.ownerDocument === ui._crosshairQuickIframeDoc)));
+                    if (!intoIframe) hideCrosshairQuickRail(ui);
+                };
+            }
             return true;
         } catch (_) {
             return false;
@@ -8154,7 +8282,7 @@
                     <button id="tv-mob-tap-x" type="button" aria-label="Dismiss" style="width:36px;height:36px;border:none;border-radius:8px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:15px;font-weight:700;cursor:pointer;">&#10005;</button>
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px 10px;">
-                    ${ctx.actions.map((a, idx) => `<button type="button" class="tv-mob-tap-act" data-idx="${idx}" style="flex:1 1 auto;min-height:40px;padding:0 12px;border:1px solid ${a.color}66;border-radius:10px;background:${a.color}1c;color:${a.color};font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;touch-action:manipulation;">${a.label}</button>`).join('')}
+                    ${ctx.actions.map((a, idx) => `<button type="button" class="tv-mob-tap-act" data-idx="${idx}" data-id="${a.id}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}1a;--tv-cqr-brd:${a.color}55;flex:1 1 auto;min-height:40px;padding:0 12px;border-radius:10px;font-size:13px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;touch-action:manipulation;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`).join('')}
                 </div>
             `;
             const closeBtn = hud.querySelector('#tv-mob-tap-x');
@@ -10823,7 +10951,7 @@
     }
 
     function onChartHoverForGroup(ui, e, iframeDoc) {
-        if (!ui || !e) return;
+        if (!ui || !e || ui._tvRailForwardingMove) return;
         if ((ui._posDragSession && ui._posDragSession.activated) || ui._isDraggingTargetLine) {
             if (ui._hoverMoveRaf && typeof cancelAnimationFrame === 'function') {
                 cancelAnimationFrame(ui._hoverMoveRaf);
