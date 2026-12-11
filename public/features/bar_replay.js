@@ -859,10 +859,18 @@
         _formatBarDuration(sec) {
             const s = Number(sec || 0);
             if (!Number.isFinite(s) || s <= 0) return '—';
-            if (s < 1) return `${s.toFixed(2)}s`;
-            if (s < 10) return `${s.toFixed(1)}s`;
-            if (s < 60) return `${Math.round(s)}s`;
-            return `${(s / 60).toFixed(1)}m`;
+            if (s < 0.5) {
+                const barsPerSec = 1 / s;
+                const bpsStr = barsPerSec >= 10
+                    ? String(Math.round(barsPerSec))
+                    : String(Number(barsPerSec.toFixed(1)));
+                return `~${bpsStr} bars/s`;
+            }
+            if (s < 1) return `~${s.toFixed(2)}s/bar`;
+            if (s < 10) return `~${s.toFixed(1)}s/bar`;
+            if (s < 60) return `~${Math.round(s)}s/bar`;
+            if (s < 3600) return `~${(s / 60).toFixed(1)}m/bar`;
+            return `~${(s / 3600).toFixed(1)}h/bar`;
         }
 
         setSpeed(val, reschedulePlaying = true, preserveBarPaceAnchor = false) {
@@ -874,7 +882,7 @@
             } else {
                 this.customSpeed = clamped;
             }
-            if (!preserveBarPaceAnchor && this._paceMode === 'bar_pace' && reschedulePlaying) {
+            if (!preserveBarPaceAnchor && this._paceMode === 'bar_pace') {
                 this._reanchorBarPace();
             }
             this._saveReplayPrefsForContext();
@@ -958,7 +966,7 @@
             const stepDesc = this.updateInterval === 'auto' ? '1 bar/step' : `${resolutionLabel(this.updateInterval)} sub-bars`;
             window.FyersAPI?.showToast?.(
                 this._paceMode === 'bar_pace'
-                    ? `Lock Bar Pace ON (~${this._formatBarDuration(plan.secPerBar)}/bar · ${stepDesc} from ${resolutionLabel(this.chartRes)})`
+                    ? `Lock Bar Pace ON (${this._formatBarDuration(plan.secPerBar)} · ${stepDesc} from ${resolutionLabel(this.chartRes)})`
                     : 'Lock Bar Pace disabled',
                 'info'
             );
@@ -4034,7 +4042,7 @@
                     </style>
                     <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;min-width:0;">
                         <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};white-space:nowrap;flex-shrink:0;">REPLAY SPEED</span>
-                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${isBarPace ? `~${escHtml(barDurTxt)}/bar` : escHtml(spNow.desc)}</span>
+                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${isBarPace ? escHtml(barDurTxt) : escHtml(spNow.desc)}</span>
                     </div>
                     <div class="tv-rp-slider-wrap">
                         <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
@@ -4042,7 +4050,7 @@
                     </div>
                     <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
-                        <span class="tv-rm-sub">${isBarPace ? `ON · ~${escHtml(barDurTxt)}/bar` : 'Keep bar pace'}</span>
+                        <span class="tv-rm-sub">${isBarPace ? `ON · ${escHtml(barDurTxt)}` : 'Keep bar pace'}</span>
                     </button>
                     <button type="button" id="tv-rm-live-preset" class="tv-rm-preset${isLivePace ? ' tv-rm-pon-purp' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isLivePace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
@@ -4165,7 +4173,7 @@
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
                     <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
-                        <span class="tv-rm-sub">${isBarPace ? `ON · ~${escHtml(barDurTxt)}/bar` : 'Auto adapt'}</span>
+                        <span class="tv-rm-sub">${isBarPace ? `ON · ${escHtml(barDurTxt)}` : 'Auto adapt'}</span>
                     </button>
                     <button type="button" id="tv-rm-live-preset" class="tv-rm-preset${isLivePace ? ' tv-rm-pon-purp' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isLivePace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
@@ -4210,12 +4218,12 @@
                     const curEl = menu.querySelector('#tv-rp-spd-cur');
                     if (curEl) {
                         curEl.textContent = (this._paceMode === 'bar_pace')
-                            ? `${meta.label} · ~${this._formatBarDuration(planNow.secPerBar)}/bar`
+                            ? `${meta.label} · ${this._formatBarDuration(planNow.secPerBar)}`
                             : `${meta.label} · ${meta.desc}`;
                     }
                     const bpSub = menu.querySelector('#tv-rm-bar-pace-preset .tv-rm-sub');
                     if (bpSub && this._paceMode === 'bar_pace') {
-                        bpSub.textContent = `ON · ~${this._formatBarDuration(planNow.secPerBar)}/bar`;
+                        bpSub.textContent = `ON · ${this._formatBarDuration(planNow.secPerBar)}`;
                     }
                     const pctNow = Math.max(0, Math.min(100, (Number(spdSlider.value) / 1000) * 100)).toFixed(2);
                     spdSlider.style.setProperty('--rp-pct', `${pctNow}%`);
@@ -4229,10 +4237,6 @@
                     e.stopPropagation();
                     const nextVal = sliderPosToSpeedVal(spdSlider.value);
                     const meta = this.setSpeed(nextVal, false);
-                    if (this._paceMode === 'bar_pace') {
-                        this._reanchorBarPace();
-                        this._syncBarState();
-                    }
                     syncSliderUi(meta);
                 };
                 spdSlider.onchange = (e) => {
@@ -4706,7 +4710,7 @@
                 if (this._paceMode === 'bar_pace') {
                     const barDurTxt = this._formatBarDuration(plan.secPerBar);
                     const effStepLbl = this.updateInterval === 'auto' ? '1 bar/step' : `${resolutionLabel(this.updateInterval)} step`;
-                    spdBtn.setAttribute('data-tooltip', `Lock Bar Pace ON (~${barDurTxt}/bar · ${effStepLbl} · ${plan.effectiveRate} upd/s)`);
+                    spdBtn.setAttribute('data-tooltip', `Lock Bar Pace ON (${barDurTxt} · ${effStepLbl} · ${plan.effectiveRate} upd/s)`);
                 } else if (this._paceMode === 'live_tick') {
                     spdBtn.setAttribute('data-tooltip', `Live Tick Pace ON (${plan.baseRate}x × ${plan.tfMult.toFixed(2)} = ${plan.effectiveRate} ticks/s)`);
                 } else {
