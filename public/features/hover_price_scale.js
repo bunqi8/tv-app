@@ -7191,9 +7191,10 @@
                 if (ui._pendingTargetConfirm && ui._pendingTargetConfirm.status === 'idle') {
                     const pType = ui._pendingTargetConfirm.actionType;
                     const isDestructMob = pType === 'close_position' || pType === 'cancel_order' || ui._pendingTargetConfirm.nextPrice === 0;
-                    if (isDestructMob && typeof ui._dismissTargetConfirmBar === 'function') {
+                    const isDraftMob = Boolean(String(ui._pendingTargetConfirm.ticket) === '__DRAFT__' || (ui._pendingTargetConfirm.ord && ui._pendingTargetConfirm.ord.isDraft));
+                    if ((isDestructMob || isDraftMob) && typeof ui._dismissTargetConfirmBar === 'function') {
                         ui._dismissTargetConfirmBar({ revert: false });
-                        return { action: 'dismiss_destructive' };
+                        return { action: isDraftMob ? 'collapse_draft_bar' : 'dismiss_destructive' };
                     }
                 }
                 if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._mobTapQuickCtx != null || ui._hoveredOrderTicket != null || ui._touchPinnedTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null || ui._mobileClusterKey != null)) {
@@ -7934,25 +7935,25 @@
                 const boltSvg = (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '';
                 if (isTpZone) {
                     if (freeTp > 1e-6) {
-                        actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `+TP·${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `TP·${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
                     } else if (tpEntries.length > 0 && Number(tpEntries[0].lots || 0) > 1e-6) {
-                        actions.push({ id: 'pool_split_tp', kind: 'pool_split', role: 'tp', poolEntry: tpEntries[0], label: 'Split TP', title: `Split TP Pool to @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_split_tp', kind: 'pool_split', role: 'tp', poolEntry: tpEntries[0], label: '÷TP', title: `Split TP Pool to @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
                     }
                 }
                 if (isSlZone) {
                     if (freeSl > 1e-6) {
-                        actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+SL·${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
-                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, iconHtml: boltSvg, label: 'Dyn', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `SL·${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, iconHtml: boltSvg, label: '', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
                     } else if (slEntries.length > 0 && Number(slEntries[0].lots || 0) > 1e-6) {
-                        actions.push({ id: 'pool_split_sl', kind: 'pool_split', role: 'sl', poolEntry: slEntries[0], label: 'Split SL', title: `Split SL Pool to @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_split_sl', kind: 'pool_split', role: 'sl', poolEntry: slEntries[0], label: '÷SL', title: `Split SL Pool to @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
                     }
                 }
             }
             if (!dirLock || dirLock === 'BUY') {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+BUY', title: `Draft BUY ${price < mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY ${price < mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#2962ff' });
             }
             if (!dirLock || dirLock === 'SELL') {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+SELL', title: `Draft SELL ${price > mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL ${price > mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#f23645' });
             }
         } else if (isNet) {
             if (symPos.length > 0) {
@@ -7964,26 +7965,26 @@
                 const hasSl = Number(netPos.sl || 0) > 0;
                 if (isTpZone) {
                     if (!hasTp) {
-                        actions.push({ id: 'net_tp', kind: 'target', role: 'tp', label: '+TP', title: `Set TP @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
+                        actions.push({ id: 'net_tp', kind: 'target', role: 'tp', label: 'TP', title: `Set TP @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
                     } else if (Number(netPos.lots || 0) >= 2) {
-                        actions.push({ id: 'net_split_tp', kind: 'split', role: 'tp', label: 'Split TP', title: `Add Split TP leg @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
+                        actions.push({ id: 'net_split_tp', kind: 'split', role: 'tp', label: '÷TP', title: `Add Split TP leg @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
                     }
                 }
                 if (isSlZone) {
                     if (!hasSl) {
-                        actions.push({ id: 'net_sl', kind: 'target', role: 'sl', label: '+SL', title: `Set SL @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
+                        actions.push({ id: 'net_sl', kind: 'target', role: 'sl', label: 'SL', title: `Set SL @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
                     } else if (Number(netPos.lots || 0) >= 2) {
-                        actions.push({ id: 'net_split_sl', kind: 'split', role: 'sl', label: 'Split SL', title: `Add Split SL leg @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
+                        actions.push({ id: 'net_split_sl', kind: 'split', role: 'sl', label: '÷SL', title: `Add Split SL leg @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
                     }
-                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: 'Dyn', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
+                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: '', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
                 }
             }
             if (price <= mid) {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+BUY', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+SELL', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
             } else {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+SELL', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+BUY', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
             }
         } else {
             // Hedge mode: both sides open freely + offer +TP/+SL if open positions share one side and one lacks a target
@@ -7993,21 +7994,64 @@
                 const isSlZone = oneSide === 'BUY' ? (price < mid) : (price > mid);
                 const missTp = symPos.find(p => !(Number(p.tp || 0) > 0));
                 const missSl = symPos.find(p => !(Number(p.sl || 0) > 0));
-                if (isTpZone && missTp) actions.push({ id: 'hedge_tp', kind: 'target', role: 'tp', label: '+TP', title: `Set TP for #${missTp.ticket} @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: missTp });
+                if (isTpZone && missTp) actions.push({ id: 'hedge_tp', kind: 'target', role: 'tp', label: 'TP', title: `Set TP for #${missTp.ticket} @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: missTp });
                 if (isSlZone && missSl) {
-                    actions.push({ id: 'hedge_sl', kind: 'target', role: 'sl', label: '+SL', title: `Set SL for #${missSl.ticket} @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: missSl });
-                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: 'Dyn', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
+                    actions.push({ id: 'hedge_sl', kind: 'target', role: 'sl', label: 'SL', title: `Set SL for #${missSl.ticket} @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: missSl });
+                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '', label: '', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
                 }
             }
             if (price <= mid) {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+BUY', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+SELL', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
             } else {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+SELL', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+BUY', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
             }
         }
         return { price, formattedPx: price.toFixed(dec), dec, mode, sym, cleanSym, ask, bid, mid, actions };
+    }
+
+    function isOpenDraftConfirmPending(ui) {
+        const p = ui && ui._pendingTargetConfirm;
+        return Boolean(p && p.status === 'idle' && (String(p.ticket) === '__DRAFT__' || (p.ord && p.ord.isDraft)));
+    }
+
+    function maybeHandleDraftChartClickStart(ui, e) {
+        if (!ui) return;
+        ui._pendingDraftEmptyClick = null;
+        if (!e || e.button !== 0 || e.altKey || (typeof ui._isMainChartCanvasTarget === 'function' && !ui._isMainChartCanvasTarget(e.target))) return;
+        if (!isOpenDraftConfirmPending(ui)) return;
+        const rect = typeof e.target.getBoundingClientRect === 'function' ? e.target.getBoundingClientRect() : null;
+        const lx = rect ? (e.clientX - rect.left) : NaN;
+        const ly = rect ? (e.clientY - rect.top) : NaN;
+        const draftData = ui.nativeOrderLines ? ui.nativeOrderLines.get('__DRAFT__') : null;
+        if (draftData && rect && Number.isFinite(lx) && Number.isFinite(ly) && typeof ui._getLineCanvasHitMetrics === 'function') {
+            for (const ad of [draftData.line, draftData.tpLine, draftData.slLine, draftData.dynSlLine]) {
+                if (!ad) continue;
+                const m = ui._getLineCanvasHitMetrics(ad);
+                if (!m) continue;
+                if (Number.isFinite(m.y) && Math.abs(ly - m.y) <= 10) return;
+                const c = m.cache;
+                if (c && Number.isFinite(c.top) && Number.isFinite(c.bottom) && ly >= c.top - 6 && ly <= c.bottom + 6 && lx >= c.left - 4 && lx <= c.right + 4) {
+                    return;
+                }
+            }
+        }
+        ui._pendingDraftEmptyClick = { x: e.clientX, y: e.clientY };
+    }
+
+    function maybeHandleDraftChartClickEnd(ui, e) {
+        if (!ui) return false;
+        const start = ui._pendingDraftEmptyClick;
+        ui._pendingDraftEmptyClick = null;
+        if (!start || !e || e.button !== 0) return false;
+        if (ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return false;
+        if (!isOpenDraftConfirmPending(ui)) return false;
+        if (Math.hypot((e.clientX || 0) - start.x, (e.clientY || 0) - start.y) >= 6) return false;
+        if (typeof ui._dismissTargetConfirmBar === 'function') {
+            ui._dismissTargetConfirmBar({ revert: false });
+        }
+        return true;
     }
 
     function executeQuickAxisAction(ui, ctx, act) {
@@ -8183,7 +8227,7 @@
             if (rail._tvActSig !== actSig || !rail.querySelector('.tv-cqr-btns')) {
                 rail._tvActSig = actSig;
                 rail.innerHTML = `<span class="tv-cqr-px" style="color:${mutedCol};font-variant-numeric:tabular-nums;font-size:9.5px;font-weight:700;padding:0 3px 0 1px;border-right:1px solid ${hairCol};line-height:11px;">${ctx.formattedPx}</span><span class="tv-cqr-btns" style="display:inline-flex;align-items:center;gap:2.5px;">${ctx.actions.map((a, idx) =>
-                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" aria-label="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}16;--tv-cqr-brd:${a.color}55;height:15px;padding:0 4.5px;border-radius:3px;font-size:9.5px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:2px;cursor:pointer;white-space:nowrap;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`
+                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" aria-label="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}16;--tv-cqr-brd:${a.color}55;height:15px;min-width:17px;padding:0 ${a.label ? '4.5px' : '3.5px'};border-radius:3px;font-size:9.5px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:2px;cursor:pointer;white-space:nowrap;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}${a.label ? `<span>${a.label}</span>` : ''}</button>`
                 ).join('')}</span>`;
                 rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
                     btn.onmousedown = (ev) => {
@@ -8275,8 +8319,8 @@
                 hud.setAttribute('aria-label', 'Chart price quick actions');
                 document.body.appendChild(hud);
             }
-            hud.style.cssText = `position:fixed;left:50%;transform:translateX(-50%);bottom:calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px));width:auto;max-width:calc(100vw - 12px);z-index:10045;display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 7px;background:${bgCol};backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid ${hairCol};border-radius:8px;box-shadow:${isDark ? '0 6px 18px rgba(0,0,0,0.48)' : '0 4px 14px rgba(15,23,42,0.14)'};color:${textCol};font-family:${fontStack};overflow-x:auto;overflow-y:hidden;scrollbar-width:none;box-sizing:border-box;touch-action:manipulation;white-space:nowrap;`;
-            hud.innerHTML = `<span style="font-size:10.5px;font-weight:800;font-variant-numeric:tabular-nums;color:${mutedCol};padding-right:5px;border-right:1px solid ${hairCol};white-space:nowrap;flex-shrink:0;">${ctx.formattedPx}</span>${ctx.actions.map((a, idx) => `<button type="button" class="tv-mob-tap-act" data-idx="${idx}" data-id="${a.id}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}18;--tv-cqr-brd:${a.color}55;height:24px;min-height:24px;padding:0 7px;border-radius:5px;font-size:10.5px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:2.5px;white-space:nowrap;flex-shrink:0;touch-action:manipulation;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`).join('')}<button id="tv-mob-tap-x" type="button" aria-label="Dismiss" style="width:24px;height:24px;min-height:24px;padding:0;border:none;border-radius:5px;background:${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:11px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;">&#10005;</button>`;
+            hud.style.cssText = `position:fixed;left:50%;transform:translateX(-50%);bottom:calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px));width:auto;max-width:calc(100vw - 12px);z-index:10045;display:inline-flex;align-items:center;gap:3px;padding:2.5px 3px 2.5px 6px;background:${bgCol};backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid ${hairCol};border-radius:6px;box-shadow:${isDark ? '0 4px 14px rgba(0,0,0,0.45)' : '0 3px 10px rgba(15,23,42,0.13)'};color:${textCol};font-family:${fontStack};overflow-x:auto;overflow-y:hidden;scrollbar-width:none;box-sizing:border-box;touch-action:manipulation;white-space:nowrap;`;
+            hud.innerHTML = `<span style="font-size:10px;font-weight:800;font-variant-numeric:tabular-nums;color:${mutedCol};padding-right:4px;border-right:1px solid ${hairCol};white-space:nowrap;flex-shrink:0;">${ctx.formattedPx}</span>${ctx.actions.map((a, idx) => `<button type="button" class="tv-mob-tap-act" data-idx="${idx}" data-id="${a.id}" aria-label="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}16;--tv-cqr-brd:${a.color}55;height:20px;min-height:20px;min-width:22px;padding:0 ${a.label ? '6px' : '5px'};border-radius:4px;font-size:10px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:2px;white-space:nowrap;flex-shrink:0;touch-action:manipulation;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}${a.label ? `<span>${a.label}</span>` : ''}</button>`).join('')}<button id="tv-mob-tap-x" type="button" aria-label="Dismiss" style="width:20px;height:20px;min-height:20px;padding:0;border:none;border-radius:4px;background:${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;">&#10005;</button>`;
             const closeBtn = hud.querySelector('#tv-mob-tap-x');
             if (closeBtn) closeBtn.onclick = () => hideMobileOrderHud(ui);
             hud.querySelectorAll('.tv-mob-tap-act').forEach((btn) => {
@@ -13604,6 +13648,8 @@
             }
             const hasActive = Boolean(ui._pendingLineClick || ui._pendingQtyClick || ui._posDragSession || ui._isDraggingTargetLine || downExecHit);
             downEmptyPt = (onMain && !hasActive) ? { x: e.clientX, y: e.clientY } : null;
+            if (onMain && !hasActive) maybeHandleDraftChartClickStart(ui, e);
+            else ui._pendingDraftEmptyClick = null;
         }, true);
         iframeDoc.addEventListener('mousemove', () => {
             if (ui._mouseIsDownInChart && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
@@ -13673,6 +13719,7 @@
             }
             const pt = downEmptyPt;
             downEmptyPt = null;
+            if (maybeHandleDraftChartClickEnd(ui, e)) return;
             if (!pt || !e || e.button !== 0 || ui._pendingTargetConfirm || ui._isDraggingTargetLine) return;
             if (Math.abs((e.clientX || 0) - pt.x) < 6 && Math.abs((e.clientY || 0) - pt.y) < 6) {
                 if (ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null || ui._activeClusterSelection || ui._touchHoverPinned) {
@@ -14612,6 +14659,8 @@
         ensureConfirmCardCss,
         _computeQuickAxisActionsAtPrice,
         _isYBandClearOfOrders,
+        maybeHandleDraftChartClickStart,
+        maybeHandleDraftChartClickEnd,
         executeQuickAxisAction,
         hideCrosshairQuickRail,
         syncCrosshairQuickRail,
