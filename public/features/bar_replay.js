@@ -33,7 +33,7 @@
     const MIN_REPLAY_SPEED = 0.1;
     const MIN_SLIDER_BARS_PER_SEC = 0.1;  // 10s/bar
     const MAX_SLIDER_BARS_PER_SEC = 250;  // 250 bars/s
-    const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
+    const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 10);
     function speedValToSliderPos(val, bounds = null) {
         const minR = Math.max(MIN_REPLAY_SPEED, Number(bounds?.minRateX || MIN_REPLAY_SPEED));
         const maxR = Math.min(MAX_REPLAY_SPEED, Math.max(minR * 1.05, Number(bounds?.maxRateX || MAX_SLIDER_BARS_PER_SEC)));
@@ -183,7 +183,7 @@
             this.selectingBar = false;
             this.playing = false;
             this.cutoffSec = 0;
-            this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12; // default 1x (1 upd per 1 sec)
+            this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 8; // default 10x (10 bars/s when Bar Pace not locked)
             this.customSpeed = null;
             this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
             this._paceMode = 'off';       // 'off' | 'live_tick' | 'bar_pace'
@@ -390,7 +390,7 @@
                 this.keepViewport = entry.keepViewport !== undefined ? Boolean(entry.keepViewport) : true;
             } else if (!this.active && !this._restoringTabSession) {
                 this.updateInterval = 'auto';
-                this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12;
+                this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 8;
                 this.customSpeed = null;
                 this._paceMode = 'off';
                 this.keepViewport = true;
@@ -2000,10 +2000,14 @@
             if (isRewind && !tradeCtx && !this._restoringTabSession && window.PaperTrading && typeof window.PaperTrading.getReplayConflictStats === 'function' && window.PaperTrading.isTabPaperMode()) {
                 const conf = await window.PaperTrading.getReplayConflictStats(cutSec, null, symNow);
                 if (conf && conf.hasConflict) {
-                    this._stopStepHold();
-                    const action = await this._promptRewindChoice(cutSec, conf);
-                    if (!action) return false;
-                    await window.PaperTrading.rewindReplayAfter(cutSec, action, null, symNow);
+                    if (opts?.autoKeepFuture) {
+                        await window.PaperTrading.rewindReplayAfter(cutSec, 'time_travel', null, symNow);
+                    } else {
+                        this._stopStepHold();
+                        const action = await this._promptRewindChoice(cutSec, conf);
+                        if (!action) return false;
+                        await window.PaperTrading.rewindReplayAfter(cutSec, action, null, symNow);
+                    }
                 }
             }
 
@@ -2070,11 +2074,15 @@
             this._resetChartForReplay(chart, preservedVr ? false : scrollRange, '', preservedVr);
             this._notifyTradingStateChanged();
 
-            if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
-                window.PaperTrading.saveReplayCursor(cutSec, this.symbol, this.chartRes);
+            const nowMs = Date.now();
+            if (!opts?.deferPersist || (nowMs - (this._lastBackPersistAt || 0)) >= 400) {
+                this._lastBackPersistAt = nowMs;
+                if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
+                    window.PaperTrading.saveReplayCursor(cutSec, this.symbol, this.chartRes);
+                }
+                this._persistTabReplaySession();
+                window.PaperTrading?.publishTabPresence?.(false);
             }
-            this._persistTabReplaySession();
-            window.PaperTrading?.publishTabPresence?.(false);
 
             // Kick off prefetch immediately unless deferred during rapid backward hold
             if (!opts?.deferPrefetch) this._prefetchQueue();
@@ -3358,19 +3366,24 @@
                 .map(b => Math.floor(b.time / 1000))
                 .filter(s => s > 0 && s <= Number(this.cutoffSec || 0));
 
-            // Pick the latest bar in an earlier candle bucket than curBucket so Forward always steps back symmetrically
+            // Pick the latest bar in N earlier candle buckets (default 1) so Forward/Backward stay symmetric
+            const barsCount = Math.max(1, Math.min(8, Math.floor(Number(opts?.barsCount || 1))));
             let prevSec = 0;
+            let lastBucket = curBucket;
+            let bucketsMoved = 0;
             for (let i = pastSecs.length - 1; i >= 0; i--) {
                 const s = pastSecs[i];
                 if (s >= Number(this.cutoffSec || 0)) continue;
                 const sb = bucketStartMs(s * 1000, this.chartRes, off);
-                if (sb < curBucket) {
+                if (sb < lastBucket) {
+                    lastBucket = sb;
                     prevSec = s;
-                    break;
+                    bucketsMoved++;
+                    if (bucketsMoved >= barsCount) break;
                 }
             }
             if (!(prevSec > 0) && pastSecs.length >= 2) {
-                const candidate = pastSecs[pastSecs.length - 2];
+                const candidate = pastSecs[Math.max(0, pastSecs.length - 1 - barsCount)];
                 if (candidate > 0 && candidate < Number(this.cutoffSec || 0)) prevSec = candidate;
             }
             if (!(prevSec > 0) || prevSec >= Number(this.cutoffSec)) {
@@ -3395,12 +3408,14 @@
             const ok = await this.jumpToTimestamp(prevSec, !this.keepViewport, undefined, {
                 preserveViewport: Boolean(this.keepViewport && preservedVr),
                 preservedViewportRange: preservedVr,
-                deferPrefetch: Boolean(opts && opts.fromHold)
+                autoKeepFuture: true,
+                deferPrefetch: Boolean(opts && opts.fromHold),
+                deferPersist: Boolean(opts && opts.fromHold)
             });
             return Boolean(ok);
         }
 
-        async stepOneChartBar() {
+        async stepOneChartBar(barsCount = 1) {
             if (!this.active) { this.startSelectBar(); return false; }
             this.pause();
             if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
@@ -3412,24 +3427,31 @@
                 );
                 return false;
             }
+            const targetMoves = Math.max(1, Math.min(12, Math.floor(Number(barsCount || 1))));
             const beforeState = this._getLiveSeriesBarState();
             const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
-            // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least 1 visible bar renders
+            // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least N visible bars render
             for (let attempt = 0; attempt < 96 && this._queue.length > 0; attempt++) {
                 const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
-                let targetBucket = null;
+                let lastTargetBkt = null;
+                let distinctBkts = 0;
                 let count = 0;
                 while (count < this._queue.length) {
                     const bkt = bucketStartMs(this._queue[count].time, this.chartRes, off);
-                    if (targetBucket === null) {
-                        if (bkt > curBucket) targetBucket = bkt;
-                    } else if (bkt > targetBucket) {
-                        break;
+                    if (lastTargetBkt === null) {
+                        if (bkt > curBucket) {
+                            lastTargetBkt = bkt;
+                            distinctBkts = 1;
+                        }
+                    } else if (bkt > lastTargetBkt) {
+                        if (distinctBkts >= targetMoves) break;
+                        lastTargetBkt = bkt;
+                        distinctBkts++;
                     }
                     count++;
                 }
                 await this.advanceSteps(Math.max(1, count));
-                await new Promise(r => setTimeout(r, 8));
+                if (targetMoves === 1) await new Promise(r => setTimeout(r, 8));
                 const afterState = this._getLiveSeriesBarState();
                 if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
                 if (this._queue.length === 0) await this._prefetchQueue();
@@ -3437,13 +3459,18 @@
             return true;
         }
 
-        _getStepHoldIntervalMs(dir, repeatElapsedMs = 0) {
-            const rampMs = 1400;
+        _getStepHoldPaceRate(dir, repeatElapsedMs = 0) {
+            const rampMs = 5500; // gradual multi-second acceleration (not instant)
             const t = Math.min(1, Math.max(0, Number(repeatElapsedMs || 0)) / rampMs);
-            const eased = 1 - Math.pow(1 - t, 2); // gentle start, smooth ease-out into natural cruise speed
-            const startMs = dir === 'back' ? 240 : 220;
-            const minCruiseMs = dir === 'back' ? 95 : 75; // maintainable speed: ~10.5-13.3 bars/s
-            return Math.round(startMs - eased * (startMs - minCruiseMs));
+            const eased = Math.pow(t, 1.35);
+            const minBps = 1;
+            const maxBps = dir === 'back' ? 25 : 100;
+            return Number((minBps * Math.pow(maxBps / minBps, eased)).toFixed(2));
+        }
+
+        _getStepHoldIntervalMs(dir, repeatElapsedMs = 0) {
+            const rate = Math.max(1, this._getStepHoldPaceRate(dir, repeatElapsedMs));
+            return Math.max(10, Math.round(1000 / rate));
         }
 
         _stopStepHold() {
@@ -3462,8 +3489,12 @@
                 this._barEl.querySelector('#tv-rp-step-back')?.classList.remove('tv-rp-hold');
                 this._barEl.querySelector('#tv-rp-step')?.classList.remove('tv-rp-hold');
             }
-            if (wasDir === 'back' && this.active && this._queue.length === 0) {
-                this._prefetchQueue();
+            if (wasDir === 'back' && this.active && this.cutoffSec > 0) {
+                if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
+                    window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
+                }
+                this._persistTabReplaySession();
+                if (this._queue.length === 0) this._prefetchQueue();
             }
         }
 
@@ -3489,22 +3520,22 @@
             this._stepHoldSource = source;
             if (btnEl && btnEl.classList) btnEl.classList.add('tv-rp-hold');
 
-            const runOne = async (fromHold) => {
+            const runOne = async (fromHold, barsCount = 1) => {
                 if (this._stepHoldInFlight) return null;
                 this._stepHoldInFlight = true;
                 try {
                     if (!this.active) return false;
                     if (dir === 'fwd') {
-                        return await this.stepOneChartBar();
+                        return await this.stepOneChartBar(barsCount);
                     }
-                    const ok = await this.stepBackOneChartBar({ fromHold });
+                    const ok = await this.stepBackOneChartBar({ fromHold, barsCount });
                     if (!ok) return false;
-                    if (fromHold) {
-                        const settleEnd = Date.now() + 140;
+                    if (fromHold && barsCount === 1) {
+                        const settleEnd = Date.now() + 45;
                         while (Date.now() < settleEnd && this._stepHoldGen === gen && this.active) {
                             const st = this._getLiveSeriesBarState();
                             if (st.lastSec > 0 && st.lastSec <= Number(this.cutoffSec || 0)) break;
-                            await new Promise(r => setTimeout(r, 16));
+                            await new Promise(r => setTimeout(r, 14));
                         }
                     }
                     return true;
@@ -3513,34 +3544,53 @@
                 }
             };
 
-            runOne(false);
+            runOne(false, 1);
 
             let repeatOriginMs = 0;
+            let lastFrameMs = 0;
+            let holdAccum = 0;
             const tickRepeat = async () => {
                 if (this._stepHoldGen !== gen || !this.active) { this._stopStepHold(); return; }
                 if (document.getElementById('tv-replay-rewind-modal') || document.getElementById('tv-replay-date-modal')) {
                     this._stopStepHold();
                     return;
                 }
-                if (!repeatOriginMs) repeatOriginMs = Date.now();
                 const iterStart = Date.now();
+                if (!repeatOriginMs) {
+                    repeatOriginMs = iterStart;
+                    lastFrameMs = iterStart;
+                }
                 while (this._stepHoldInFlight && this._stepHoldGen === gen) {
                     await new Promise(r => setTimeout(r, 12));
                 }
                 if (this._stepHoldGen !== gen || !this.active) return;
-                const ok = await runOne(true);
+
+                const elapsed = iterStart - repeatOriginMs;
+                const targetRate = this._getStepHoldPaceRate(dir, elapsed);
+                const rawTargetGap = Math.round(1000 / Math.max(1, targetRate));
+                let barsCount = 1;
+                if (rawTargetGap < 45) {
+                    const dtMs = Math.min(120, Math.max(16, iterStart - lastFrameMs));
+                    holdAccum += (dtMs * targetRate) / 1000;
+                    barsCount = Math.max(1, Math.min(dir === 'back' ? 3 : 6, Math.floor(holdAccum)));
+                    holdAccum = Math.max(0, holdAccum - barsCount);
+                } else {
+                    holdAccum = 0;
+                }
+                lastFrameMs = iterStart;
+
+                const ok = await runOne(true, barsCount);
                 if (this._stepHoldGen !== gen || ok === false) {
                     this._stopStepHold();
                     return;
                 }
-                const elapsed = Date.now() - repeatOriginMs;
-                const targetGap = this._getStepHoldIntervalMs(dir, elapsed);
+                const targetGap = rawTargetGap < 45 ? 33 : rawTargetGap;
                 const spent = Date.now() - iterStart;
                 const nextDelay = Math.max(12, targetGap - spent);
                 this._stepHoldTimer = setTimeout(tickRepeat, nextDelay);
             };
 
-            // Initial press pause (~320ms) ensures short single-clicks move exact 1 bar cleanly before accelerating
+            // Initial press pause (~320ms) ensures short single-clicks move exact 1 bar cleanly before accelerating at 1 b/s
             this._stepHoldTimer = setTimeout(tickRepeat, 320);
         }
 
