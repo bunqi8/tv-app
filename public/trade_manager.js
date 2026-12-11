@@ -694,7 +694,7 @@
             return (lv && lv[fn]) ? (lv[fn].length >= 3 ? lv[fn].call(lv, this, k, p) : lv[fn].call(lv, k, p)) : { success: false, error: 'Loading' };
         }
     }
-    for (const [m, r] of [['createPoolExit',1],['splitPoolExit',0],['mergePoolExits',1],['setMergedTarget',1],['modifyMergedTarget',0],['deleteMergedTarget',0],['closeMergedTarget',0]]) {
+    for (const [m, r] of [['createPoolExit',1],['splitPoolExit',0],['mergePoolExits',1],['convertToPoolExit',1],['setMergedTarget',1],['modifyMergedTarget',0],['deleteMergedTarget',0],['closeMergedTarget',0]]) {
         TradingEngine.prototype[m] = function (p = {}) { return this._poolAsync(m, p, Boolean(r)); };
     }
 

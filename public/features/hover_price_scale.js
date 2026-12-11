@@ -4015,9 +4015,15 @@
         const mergeRole = mergeTpMembers.length >= 2 ? 'tp' : (mergeSlMembers.length >= 2 ? 'sl' : null);
         const mergeMembers = mergeRole === 'tp' ? mergeTpMembers : (mergeRole === 'sl' ? mergeSlMembers : []);
         const showMergeBtn = Boolean(isHybridNow && mergeRole && mergeMembers.length >= 2);
+        const singleToPoolMember = (!showMergeBtn && isHybridNow)
+            ? (mergeTpMembers.length === 1 && !mergeTpMembers[0].data.isMergedTargetEntry ? { member: mergeTpMembers[0], role: 'tp' }
+                : (mergeSlMembers.length === 1 && !mergeSlMembers[0].data.isMergedTargetEntry ? { member: mergeSlMembers[0], role: 'sl' } : null))
+            : null;
         const mergeBtnHtml = showMergeBtn
             ? `<button id="tv-cp-merge" type="button" title="Merge clustered ${mergeRole.toUpperCase()} targets into one fee-saving exit order" style="height:18px;padding:0 5px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;">Merge ${mergeRole.toUpperCase()}</button>`
-            : '';
+            : (singleToPoolMember
+                ? `<button id="tv-cp-pool-one" type="button" title="Convert ${singleToPoolMember.role.toUpperCase()} target into Hybrid Exit Pool" style="height:18px;padding:0 5px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;">To Pool</button>`
+                : '');
         const canBatchSeedTargets = Boolean(!bundle.isMixed && !bundle.isUniversal && (bundle.role === 'pos' || bundle.role === 'ord') && !bundle.hasMixedTypes && bundle.count >= 2);
         const batchSeedHtml = canBatchSeedTargets
             ? `<div id="tv-cp-seedbar" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:2px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10px;">
@@ -4175,6 +4181,25 @@
                             symbol: ui.currentSymbol,
                             anchorRect: { ...curPillRect, isLeft: Boolean(bundle && bundle.isLeftSide) }
                         });
+                    }
+                };
+            }
+            const bPoolOne = picker.querySelector('#tv-cp-pool-one');
+            if (bPoolOne && singleToPoolMember) {
+                bPoolOne.onclick = async () => {
+                    const p0 = singleToPoolMember.member.data.pos;
+                    hideDesktopClusterPicker(ui);
+                    const res = await window.TradingEngine?.convertToPoolExit?.({
+                        symbol: p0.symbol || ui?.currentSymbol,
+                        role: singleToPoolMember.role,
+                        ticket: p0.ticket,
+                        accountId: p0.account_id || null
+                    });
+                    if (res && res.success === false) {
+                        window.FyersAPI?.showToast?.(res.error || 'Could not convert to Pool Exit', 'error');
+                    } else {
+                        ui?.syncNativeChartLines?.();
+                        requestAnimationFrame?.(() => redrawVisibleOrderLines());
                     }
                 };
             }
@@ -5969,6 +5994,10 @@
             chips.push({ kind: role, ticket: String(ticket), label: lbl, col: colR, isSet: true, stealth: modeR === 'hidden', w: measureChip(lbl, modeR === 'hidden') });
             if (data.isMergedTargetEntry && data.mergedTarget) {
                 chips.push({ kind: 'pool_manage', mtId: String(data.mergedTarget.id), role, ticket: String(ticket), label: 'Manage', col: '#7c3aed', isSet: false, w: measureChip('Manage', false) });
+            } else if (!isPend && pos && window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym)) {
+                chips.push({ kind: 'to_pool', role, ticket: String(ticket), symbol: sym, accountId: pos.account_id || null, label: 'Pool', col: '#7c3aed', isSet: false, w: measureChip('Pool', false) });
+            } else if (isPend && ord && ord.reduceOnly && (ord.netExitRole === 'tp' || ord.netExitRole === 'sl') && window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym)) {
+                chips.push({ kind: 'to_pool', role: ord.netExitRole, ticket: String(ticket), orderTicket: String(ord.ticket || ticket), symbol: sym, accountId: ord.account_id || null, label: 'Pool', col: '#7c3aed', isSet: false, w: measureChip('Pool', false) });
             }
         } else if (role === 'dyn') {
             const dynSubj = (isPend && typeof mgr._asPositionLikeForOrd === 'function') ? mgr._asPositionLikeForOrd(ord) : subj;
@@ -6072,7 +6101,7 @@
             }
             ctx.restore();
             if (Array.isArray(chipHitsOut)) {
-                chipHitsOut.push({ field: ch.kind, kind: ch.kind, isSet: Boolean(ch.isSet), ticket: ch.ticket, mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), x1: cx, x2: cx + ch.w, y1: top, y2: top + h });
+                chipHitsOut.push({ field: ch.kind, kind: ch.kind, isSet: Boolean(ch.isSet), ticket: ch.ticket, orderTicket: ch.orderTicket || null, symbol: ch.symbol || null, accountId: ch.accountId || null, mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), x1: cx, x2: cx + ch.w, y1: top, y2: top + h });
             }
             cx += ch.w + (spec.gap || 4);
         }
@@ -8299,6 +8328,9 @@
                 if (slPx > 0) targetChips.push(`<button type="button" data-mob-jump="sl" style="${chipBtnStyle('#f97316')}">SL ${slPx.toFixed(dec)}</button>`);
                 else targetChips.push(`<button type="button" data-mob-seed="sl" style="${chipBtnStyle('#f97316')}">+ SL</button>`);
                 if (dynPx > 0) targetChips.push(`<button type="button" data-mob-jump="dyn_sl" style="${chipBtnStyle('#8b5cf6')}">⚡ ${dynPx.toFixed(dec)}</button>`);
+                if (window.TradingEngine?.isHybridMode?.(sym) && (curKind === 'tp' || curKind === 'sl') && (!isOrd || (data.ord && data.ord.reduceOnly && (data.ord.netExitRole === 'tp' || data.ord.netExitRole === 'sl')))) {
+                    targetChips.push(`<button type="button" data-mob-topool="${curKind}" style="${chipBtnStyle('#7c3aed')}">To Pool</button>`);
+                }
             }
             const chipsRowHtml = targetChips.length
                 ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 12px 8px;">${targetChips.join('')}</div>`
@@ -8433,6 +8465,26 @@
                 chip.onclick = () => {
                     hideMobileOrderHud(ui);
                     if (poolMt) window.TVDraftOrderModes?.openHybridManageMergedTarget?.(ui, poolMt, null);
+                };
+            });
+            hud.querySelectorAll('[data-mob-topool]').forEach((chip) => {
+                chip.onclick = async () => {
+                    const roleToPool = chip.getAttribute('data-mob-topool') || 'sl';
+                    hideMobileOrderHud(ui);
+                    const isSplitOrd = Boolean(isOrd && data.ord && data.ord.reduceOnly);
+                    const res = await window.TradingEngine?.convertToPoolExit?.({
+                        symbol: sym,
+                        role: isSplitOrd ? (data.ord.netExitRole || roleToPool) : roleToPool,
+                        ticket: isSplitOrd ? null : posLike.ticket,
+                        orderTicket: isSplitOrd ? data.ord.ticket : null,
+                        accountId: posLike.account_id || null
+                    });
+                    if (res && res.success === false) {
+                        window.FyersAPI?.showToast?.(res.error || 'Could not convert to Pool Exit', 'error');
+                    } else {
+                        ui?.syncNativeChartLines?.();
+                        requestAnimationFrame?.(() => redrawVisibleOrderLines());
+                    }
                 };
             });
             ui._mobHudTicket = activeT;
@@ -11054,7 +11106,7 @@
                 if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - 4 || localY > c.bottom + 4) continue;
                 for (const ch of c._uiChipHits) {
                     if (ch && Number.isFinite(ch.x1) && Number.isFinite(ch.x2) && localX >= ch.x1 - 1 && localX <= ch.x2 + 1) {
-                        return { ticket: String(ticket), field: ch.field, isSet: Boolean(ch.isSet), mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), data, adapter: ad };
+                        return { ticket: String(ticket), field: ch.field, isSet: Boolean(ch.isSet), orderTicket: ch.orderTicket || null, symbol: ch.symbol || null, accountId: ch.accountId || null, mtId: ch.mtId || null, role: ch.role || null, freeLots: Number(ch.freeLots || 0), data, adapter: ad };
                     }
                 }
             }
@@ -11175,6 +11227,30 @@
             }
             _traceOrder('edit', `pool_add_click #${hit.ticket}`, { mtId: mt.id, freeLots: hit.freeLots || 0, role: mt.role });
             return openInlinePoolAddConfirm(ui, mt, hit.adapter, hit.data);
+        }
+        if (field === 'to_pool') {
+            const subj = (hit.data && (hit.data.ord || hit.data.pos)) || null;
+            const sym = hit.symbol || (subj && subj.symbol) || ui.currentSymbol;
+            const roleToPool = hit.role === 'tp' ? 'tp' : 'sl';
+            hideDesktopClusterPicker(ui);
+            hideMobileOrderHud(ui);
+            if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
+            _traceOrder('edit', `to_pool_click #${hit.ticket} (${roleToPool})`, { ticket: hit.ticket, orderTicket: hit.orderTicket || null, role: roleToPool });
+            Promise.resolve(window.TradingEngine?.convertToPoolExit?.({
+                symbol: sym,
+                role: roleToPool,
+                ticket: hit.orderTicket ? null : hit.ticket,
+                orderTicket: hit.orderTicket || null,
+                accountId: hit.accountId || (subj && subj.account_id) || null
+            })).then((res) => {
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(res.error || 'Could not convert to Pool Exit', 'error');
+                } else {
+                    ui?.syncNativeChartLines?.();
+                    requestAnimationFrame?.(() => redrawVisibleOrderLines());
+                }
+            }).catch(() => {});
+            return true;
         }
         if (field !== 'tp' && field !== 'sl' && field !== 'dyn_sl') return false;
         _traceOrder('edit', `card_chip_click #${hit.ticket} ${hit.isSet ? field.toUpperCase() : `+${field.toUpperCase()}`}`, {

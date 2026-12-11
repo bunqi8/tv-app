@@ -6470,6 +6470,54 @@
             try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
             return { success: true, mergedTarget: mt };
         },
+        async convertToPoolExit(engine, key, { symbol = null, role = 'sl', ticket = null, orderTicket = null, price = null, hideTarget = false, accountId = null } = {}) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const cSym = this._cleanSym(symbol || ui?.currentSymbol || '');
+            const cleanRole = String(role || 'sl').toLowerCase() === 'tp' ? 'tp' : 'sl';
+            const symPos = this._symPositions(cSym);
+            const adapter = engine.getActiveAdapter(cSym);
+            const pos = ticket != null ? symPos.find(p => String(p.ticket) === String(ticket)) : null;
+            const ord = (!pos && orderTicket != null && ui && Array.isArray(ui.orders)) ? ui.orders.find(o => o && String(o.ticket) === String(orderTicket)) : null;
+            const px = Number(price || (ord ? ord.price : (pos ? (cleanRole === 'sl' ? pos.sl : pos.tp) : 0)) || 0);
+            if (!(px > 0)) return { success: false, error: `Valid ${cleanRole.toUpperCase()} price required` };
+            const lots = Number((ord ? ord.lots : (pos ? pos.lots : 0)) || 0);
+            const summary = this.getExitPoolSummary(key, cSym);
+            const maxPoolAdd = Math.max(0, this._roundLots(Number(summary.totalOpenLots || 0) - Number(summary[cleanRole]?.poolLots || 0)));
+            const allocLots = this._roundLots(Math.min(lots > 1e-6 ? lots : maxPoolAdd, maxPoolAdd));
+            if (!(allocLots > 1e-6)) {
+                return { success: false, code: 'POOL_QTY_EXCEEDED', error: `No unallocated ${cleanRole.toUpperCase()} qty free to pool.` };
+            }
+            if (pos && adapter && typeof adapter.modifyPosition === 'function') {
+                await adapter.modifyPosition({ ticket: pos.ticket, sl: cleanRole === 'sl' ? 0 : (pos.sl || 0), tp: cleanRole === 'tp' ? 0 : (pos.tp || 0), accountId: pos.account_id || accountId }).catch(() => {});
+            } else if (ord && adapter && typeof adapter.cancelOrder === 'function') {
+                await adapter.cancelOrder({ ticket: ord.ticket, symbol: ord.symbol, accountId: ord.account_id || accountId }).catch(() => {});
+            }
+            const map = this._load(key);
+            const now = Date.now();
+            const newId = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const mt = {
+                id: newId,
+                symbol: cSym,
+                role: cleanRole,
+                side: String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px,
+                lots: allocLots,
+                isPoolExit: true,
+                pinnedTickets: [],
+                tickets: [],
+                dynSl: null,
+                avgSuggestedPrice: px,
+                hideTarget: Boolean(hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            map[newId] = mt;
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
         async setMergedTarget(engine, key, params = {}) {
             const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
             const px = Number(params.price || 0);
