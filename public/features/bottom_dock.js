@@ -1977,7 +1977,17 @@
             const rawOpenH = Math.round(this.height || 310);
             const cappedOpenH = winH <= 540 ? Math.min(rawOpenH, Math.max(STRIP_HEIGHT + 60, Math.round(winH * 0.44))) : rawOpenH;
             const dockHeight = (!this._bootRevealed || hideForLandscape) ? 0 : (this.isFullscreen ? winH : (this.isOpen ? cappedOpenH : STRIP_HEIGHT));
-            const hubBottom = (this.isFullscreen || hideForLandscape) ? 8 : (dockHeight + 6);
+            if (window.TVBarReplay && typeof window.TVBarReplay._syncBarPosition === 'function') {
+                window.TVBarReplay._syncBarPosition(true);
+            }
+            let hubBottom = (this.isFullscreen || hideForLandscape) ? 8 : (dockHeight + 6);
+            const rpBar = document.getElementById('tv-bar-replay-toolbar');
+            if (rpBar && !this.isFullscreen && !hideForLandscape && rpBar.style.display !== 'none') {
+                const rpRect = rpBar.getBoundingClientRect();
+                if (rpRect && rpRect.height > 0 && rpRect.top > 0) {
+                    hubBottom = Math.max(hubBottom, Math.round(winH - rpRect.top) + 6);
+                }
+            }
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);
                 if (!hub) return;
@@ -2035,9 +2045,6 @@
             }
             if (window.TVCommitStatus && window.TVCommitStatus.isPopoverOpen && typeof window.TVCommitStatus.syncPosition === 'function') {
                 requestAnimationFrame(() => window.TVCommitStatus.syncPosition());
-            }
-            if (window.TVBarReplay && typeof window.TVBarReplay._syncBarPosition === 'function') {
-                window.TVBarReplay._syncBarPosition();
             }
         }
 

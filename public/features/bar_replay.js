@@ -1043,6 +1043,8 @@
             this._hideBarTooltip();
             this.panelOpen = false;
             if (this._barEl) this._barEl.style.display = 'none';
+            this._lastBarGeomSig = '';
+            this._syncNoticeHubClearance();
             this._updateHeaderBtnState();
         }
 
@@ -4336,13 +4338,41 @@
             if (!this._dockElObserved) setTimeout(attachToDock, 400);
         }
 
-        _syncBarPosition() {
+        _syncNoticeHubClearance() {
+            try {
+                if (window.TVBottomDock && typeof window.TVBottomDock.syncLayout === 'function') {
+                    window.TVBottomDock.syncLayout();
+                    return;
+                }
+                const winH = window.innerHeight || 800;
+                let minBot = 40;
+                if (this._barEl && this.panelOpen && this._barEl.style.display !== 'none') {
+                    const rpRect = this._barEl.getBoundingClientRect();
+                    if (rpRect && rpRect.height > 0 && rpRect.top > 0) {
+                        minBot = Math.max(minBot, Math.round(winH - rpRect.top) + 6);
+                    }
+                }
+                ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
+                    const hub = document.getElementById(hid);
+                    if (hub) hub.style.bottom = `${minBot}px`;
+                });
+            } catch (_) {}
+        }
+
+        _syncBarPosition(skipNoticeSync = false) {
             if (!this._barEl || !this.panelOpen) return;
             const { hiddenByFullscreen, bottomPx, isMobile } = this._computeBarDockMetrics();
             if (hiddenByFullscreen) {
                 this._hideBarTooltip();
                 this._closeMenus();
                 this._barEl.style.display = 'none';
+                const nextSig = 'hidden';
+                if (!skipNoticeSync && this._lastBarGeomSig !== nextSig) {
+                    this._lastBarGeomSig = nextSig;
+                    this._syncNoticeHubClearance();
+                } else {
+                    this._lastBarGeomSig = nextSig;
+                }
                 return;
             }
             if (this._barEl.style.display === 'none') {
@@ -4366,6 +4396,13 @@
                 } else {
                     this._barEl.style.left = '50%';
                 }
+            }
+            const nextSig = `vis_${bottomPx}`;
+            if (!skipNoticeSync && this._lastBarGeomSig !== nextSig) {
+                this._lastBarGeomSig = nextSig;
+                this._syncNoticeHubClearance();
+            } else {
+                this._lastBarGeomSig = nextSig;
             }
         }
 
@@ -4517,6 +4554,10 @@
             if (!this.panelOpen) {
                 this._hideBarTooltip();
                 if (this._barEl) this._barEl.style.display = 'none';
+                if (this._lastBarGeomSig) {
+                    this._lastBarGeomSig = '';
+                    this._syncNoticeHubClearance();
+                }
                 return;
             }
             if (!this._barEl) {
