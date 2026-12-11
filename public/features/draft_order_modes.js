@@ -5036,7 +5036,13 @@
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
         pop._tvLastAnchorRect = effAnchor || null;
         if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
-            _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+            const posCached = _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+            if (pop._tvKeepClusterPicker && posCached && posCached.crOverlap > 0 && cpEl) {
+                pop._tvKeepClusterPicker = false;
+                pop._tvExplicitOpen = true;
+                cpEl.style.display = 'none';
+                if (ui) ui._isPointerInClusterPicker = false;
+            }
             return;
         }
         pop._tvStructSig = structSig;
@@ -5049,7 +5055,7 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
                     ${showBackToCluster ? `<button id="tv-hm-back" type="button" title="Back to earlier cluster popup (${backLbl})" style="height:18px;padding:0 6px;border:1px solid #2962ff55;border-radius:3px;background:rgba(41,98,255,0.10);color:#2962ff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">&#8592; ${backLbl}</button>` : ''}
-                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `Pool ${roleTag} ×${mergedSet.size}`}</span>
                     <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:4px;">
