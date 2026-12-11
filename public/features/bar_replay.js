@@ -177,8 +177,11 @@
             this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12; // default 1x (1 upd per 1 sec)
             this.customSpeed = null;
             this.updateInterval = 'auto'; // 'auto' (follows open chart TF) or <= chartRes TF
-            this.autoTfPace = false;      // when true, scales speed proportionally to chartRes & preserves smallest ticks
-            this.paceAnchorSec = 60;      // base timeframe (sec) at which autoTfPace multiplier == 1x
+            this._paceMode = 'off';       // 'off' | 'live_tick' | 'bar_pace'
+            this.paceAnchorSec = 60;      // base timeframe (sec) at which pace anchor was captured
+            this.paceAnchorStepRaw = 'auto';
+            this.paceAnchorStepSec = 60;
+            this.paceAnchorRate = 1;
             this.startMode = 'bar';       // 'bar' | 'date' | 'first' | 'random'
             this.intrabarTicks = true;
             this.keepViewport = true;     // default ON: preserve chart visible range when cutting/stepping with Select Bar
@@ -325,8 +328,12 @@
                 updateInterval: String(this.updateInterval || 'auto'),
                 speedIdx: Number(this._speedIdx),
                 customSpeed: (this.customSpeed != null && Number(this.customSpeed) > 0) ? Number(this.customSpeed) : null,
+                paceMode: String(this._paceMode || 'off'),
                 autoTfPace: Boolean(this.autoTfPace),
                 paceAnchorSec: Number(this.paceAnchorSec || 60),
+                paceAnchorStepRaw: String(this.paceAnchorStepRaw || 'auto'),
+                paceAnchorStepSec: Number(this.paceAnchorStepSec || 60),
+                paceAnchorRate: Number(this.paceAnchorRate || 1),
                 keepViewport: Boolean(this.keepViewport),
                 updatedAt: Date.now()
             };
@@ -352,14 +359,24 @@
                 } else {
                     this.customSpeed = null;
                 }
-                this.autoTfPace = Boolean(entry.autoTfPace);
+                if (entry.paceMode === 'bar_pace' || entry.paceMode === 'live_tick' || entry.paceMode === 'off') {
+                    this._paceMode = entry.paceMode;
+                } else {
+                    this.autoTfPace = Boolean(entry.autoTfPace);
+                }
                 if (Number(entry.paceAnchorSec) > 0) this.paceAnchorSec = Number(entry.paceAnchorSec);
+                if (entry.paceAnchorStepRaw) this.paceAnchorStepRaw = String(entry.paceAnchorStepRaw);
+                if (Number(entry.paceAnchorStepSec) > 0) this.paceAnchorStepSec = Number(entry.paceAnchorStepSec);
+                if (Number(entry.paceAnchorRate) > 0) this.paceAnchorRate = Number(entry.paceAnchorRate);
+                if (this._paceMode === 'bar_pace') {
+                    this.updateInterval = this._resolveAdaptedStepForChartRes(this.chartRes || '60');
+                }
                 this.keepViewport = entry.keepViewport !== undefined ? Boolean(entry.keepViewport) : true;
             } else if (!this.active && !this._restoringTabSession) {
                 this.updateInterval = 'auto';
                 this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12;
                 this.customSpeed = null;
-                this.autoTfPace = false;
+                this._paceMode = 'off';
                 this.keepViewport = true;
             }
             if (this.playing) {
@@ -443,8 +460,12 @@
                     chartRes: String(this.chartRes || '60'),
                     cutoffSec: Number(this.cutoffSec || 0),
                     updateInterval: String(this.updateInterval || 'auto'),
+                    paceMode: String(this._paceMode || 'off'),
                     autoTfPace: Boolean(this.autoTfPace),
                     paceAnchorSec: Number(this.paceAnchorSec || 60),
+                    paceAnchorStepRaw: String(this.paceAnchorStepRaw || 'auto'),
+                    paceAnchorStepSec: Number(this.paceAnchorStepSec || 60),
+                    paceAnchorRate: Number(this.paceAnchorRate || 1),
                     keepViewport: Boolean(this.keepViewport),
                     viewFrom: curVr ? Number(curVr.from) : 0,
                     viewTo: curVr ? Number(curVr.to) : 0,
@@ -512,8 +533,15 @@
                 }
                 this.symbol = curSym;
                 if (saved.updateInterval) this.updateInterval = String(saved.updateInterval);
-                this.autoTfPace = Boolean(saved.autoTfPace);
+                if (saved.paceMode === 'bar_pace' || saved.paceMode === 'live_tick' || saved.paceMode === 'off') {
+                    this._paceMode = saved.paceMode;
+                } else {
+                    this.autoTfPace = Boolean(saved.autoTfPace);
+                }
                 if (Number(saved.paceAnchorSec) > 0) this.paceAnchorSec = Number(saved.paceAnchorSec);
+                if (saved.paceAnchorStepRaw) this.paceAnchorStepRaw = String(saved.paceAnchorStepRaw);
+                if (Number(saved.paceAnchorStepSec) > 0) this.paceAnchorStepSec = Number(saved.paceAnchorStepSec);
+                if (Number(saved.paceAnchorRate) > 0) this.paceAnchorRate = Number(saved.paceAnchorRate);
                 this.keepViewport = saved.keepViewport !== undefined ? Boolean(saved.keepViewport) : true;
                 if (Number.isFinite(Number(saved.speedIdx)) && SPEED_STEPS[Number(saved.speedIdx)]) {
                     this._speedIdx = Number(saved.speedIdx);
@@ -759,6 +787,15 @@
             try { targetDoc.addEventListener('keyup', this._onKeyUp, true); } catch (_) {}
         }
 
+        get autoTfPace() { return this._paceMode === 'live_tick' || this._paceMode === 'bar_pace'; }
+        set autoTfPace(v) {
+            this._paceMode = v ? (this._paceMode === 'bar_pace' ? 'bar_pace' : 'live_tick') : 'off';
+        }
+        get paceMode() { return this._paceMode || 'off'; }
+        set paceMode(v) {
+            this._paceMode = (v === 'live_tick' || v === 'bar_pace') ? v : 'off';
+        }
+
         get speedIdx() { return this._speedIdx; }
         set speedIdx(v) {
             const n = Number(v);
@@ -775,7 +812,60 @@
             return SPEED_STEPS[this._speedIdx] || SPEED_STEPS[DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 12];
         }
 
-        setSpeed(val, reschedulePlaying = true) {
+        _reanchorBarPace() {
+            if (this._paceMode !== 'bar_pace') return;
+            const curSec = Math.max(0.05, resolutionToSec(this.chartRes || '60'));
+            const stepRaw = String(this.updateInterval || 'auto');
+            this.paceAnchorSec = curSec;
+            this.paceAnchorStepRaw = stepRaw;
+            this.paceAnchorStepSec = (stepRaw === 'auto') ? curSec : Math.max(0.05, resolutionToSec(stepRaw));
+            this.paceAnchorRate = this._getCurrentSpeedMeta().val;
+        }
+
+        _resolveAdaptedStepForChartRes(targetRes = this.chartRes) {
+            if (this._paceMode !== 'bar_pace') return String(this.updateInterval || 'auto');
+            if (this.paceAnchorStepRaw === 'auto') return 'auto';
+            const curSec = Math.max(0.05, resolutionToSec(targetRes || '60'));
+            const anchorSec = Math.max(0.05, Number(this.paceAnchorSec || curSec));
+            const anchorStepSec = Math.max(0.05, Number(this.paceAnchorStepSec || anchorSec));
+            if (anchorStepSec >= anchorSec * 0.99) return 'auto';
+
+            const idealStepSec = anchorStepSec * (curSec / anchorSec);
+            const anchorWasTick = String(this.paceAnchorStepRaw || '').toUpperCase().endsWith('T');
+            const subOpts = this.getUpdateIntervalOptionsForRes(targetRes).filter(o => o && o.val !== 'auto');
+            if (!subOpts.length) return 'auto';
+
+            // Avoid hopping from non-tick charts into ultra-dense tick synthesis unless chart itself is <= 1s
+            const nonTickPool = (!anchorWasTick && curSec > 1.5)
+                ? subOpts.filter(o => !String(o.val).toUpperCase().endsWith('T'))
+                : subOpts;
+            const basePool = nonTickPool.length ? nonTickPool : subOpts;
+            const strictSub = basePool.filter(o => o.sec < curSec * 0.999);
+            const pool = strictSub.length ? strictSub : basePool;
+
+            let best = pool[0];
+            let bestDist = Infinity;
+            for (const o of pool) {
+                const dist = Math.abs(Math.log(Math.max(0.0005, o.sec) / Math.max(0.0005, idealStepSec)));
+                if (dist < bestDist - 1e-9 || (Math.abs(dist - bestDist) <= 1e-9 && o.sec < best.sec)) {
+                    best = o;
+                    bestDist = dist;
+                }
+            }
+            if (!best || best.sec >= curSec * 0.999) return 'auto';
+            return best.val;
+        }
+
+        _formatBarDuration(sec) {
+            const s = Number(sec || 0);
+            if (!Number.isFinite(s) || s <= 0) return '—';
+            if (s < 1) return `${s.toFixed(2)}s`;
+            if (s < 10) return `${s.toFixed(1)}s`;
+            if (s < 60) return `${Math.round(s)}s`;
+            return `${(s / 60).toFixed(1)}m`;
+        }
+
+        setSpeed(val, reschedulePlaying = true, preserveBarPaceAnchor = false) {
             const clamped = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
             const exactIdx = SPEED_STEPS.findIndex(s => Math.abs(s.val - clamped) < 1e-6);
             if (exactIdx >= 0) {
@@ -783,6 +873,9 @@
                 this.customSpeed = null;
             } else {
                 this.customSpeed = clamped;
+            }
+            if (!preserveBarPaceAnchor && this._paceMode === 'bar_pace' && reschedulePlaying) {
+                this._reanchorBarPace();
             }
             this._saveReplayPrefsForContext();
             this._persistTabReplaySession();
@@ -797,10 +890,31 @@
 
         _getEffectivePlaybackPlan() {
             const sp = this._getCurrentSpeedMeta();
-            const curSec = Math.max(1, resolutionToSec(this.chartRes || '60'));
-            const anchorSec = Math.max(1, Number(this.paceAnchorSec || curSec));
-            const tfMult = this.autoTfPace ? Math.max(0.25, curSec / anchorSec) : 1;
-            const effectiveRate = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number((sp.val * tfMult).toFixed(2))));
+            const curSec = Math.max(0.05, resolutionToSec(this.chartRes || '60'));
+            const anchorSec = Math.max(0.05, Number(this.paceAnchorSec || curSec));
+            let baseRate = sp.val;
+            let tfMult = 1;
+            let adaptedStepTf = String(this.updateInterval || 'auto');
+
+            if (this._paceMode === 'live_tick') {
+                tfMult = curSec / anchorSec;
+            } else if (this._paceMode === 'bar_pace') {
+                adaptedStepTf = this._resolveAdaptedStepForChartRes(this.chartRes);
+                baseRate = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(this.paceAnchorRate || sp.val)));
+                const anchorStepSec = (this.paceAnchorStepRaw === 'auto')
+                    ? anchorSec
+                    : Math.max(0.05, Number(this.paceAnchorStepSec || anchorSec));
+                const anchorTicksPerBar = (this.paceAnchorStepRaw === 'auto') ? 1 : Math.max(1, anchorSec / anchorStepSec);
+                const effStepSec = (adaptedStepTf === 'auto') ? curSec : Math.max(0.05, resolutionToSec(adaptedStepTf));
+                const curTicksPerBar = (adaptedStepTf === 'auto') ? 1 : Math.max(1, curSec / effStepSec);
+                tfMult = curTicksPerBar / anchorTicksPerBar;
+            }
+
+            const effTfForBar = this._paceMode === 'bar_pace' ? adaptedStepTf : this._getEffectiveStepTf();
+            const effStepSecNow = (effTfForBar === 'auto') ? curSec : Math.max(0.05, resolutionToSec(effTfForBar));
+            const curTicksForBar = (effTfForBar === 'auto') ? 1 : Math.max(1, curSec / effStepSecNow);
+
+            const effectiveRate = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number((baseRate * tfMult).toFixed(2))));
             let intervalMs;
             let batch;
             if (effectiveRate <= 20) {
@@ -814,19 +928,47 @@
                 batch = Math.max(1, Math.round(effectiveRate / 40));
             }
             return {
-                baseRate: sp.val,
+                mode: this._paceMode || 'off',
+                baseRate,
                 tfMult,
                 effectiveRate,
                 intervalMs,
                 batch,
+                adaptedStepTf,
+                secPerBar: curTicksForBar / Math.max(MIN_REPLAY_SPEED, effectiveRate),
                 scaled: Boolean(this.autoTfPace && Math.abs(tfMult - 1) > 0.01)
             };
         }
 
+        applyBarPacePreset(enable = true) {
+            this._paceMode = enable ? 'bar_pace' : 'off';
+            if (this._paceMode === 'bar_pace') {
+                this.intrabarTicks = true;
+                this._reanchorBarPace();
+            }
+            this._saveReplayPrefsForContext();
+            this._persistTabReplaySession();
+            if (this.playing) {
+                this.pause();
+                this.play();
+            } else {
+                this._renderBar();
+            }
+            const plan = this._getEffectivePlaybackPlan();
+            const stepDesc = this.updateInterval === 'auto' ? '1 bar/step' : `${resolutionLabel(this.updateInterval)} sub-bars`;
+            window.FyersAPI?.showToast?.(
+                this._paceMode === 'bar_pace'
+                    ? `Lock Bar Pace ON (~${this._formatBarDuration(plan.secPerBar)}/bar · ${stepDesc} from ${resolutionLabel(this.chartRes)})`
+                    : 'Lock Bar Pace disabled',
+                'info'
+            );
+            return this._paceMode === 'bar_pace';
+        }
+
         applyLiveTickPreset(enable = true) {
-            this.autoTfPace = Boolean(enable);
-            if (this.autoTfPace) {
-                this.paceAnchorSec = Math.max(1, resolutionToSec(this.chartRes || '1'));
+            this._paceMode = enable ? 'live_tick' : 'off';
+            if (this._paceMode === 'live_tick') {
+                this.paceAnchorSec = Math.max(0.05, resolutionToSec(this.chartRes || '1'));
                 this.intrabarTicks = true;
                 this.updateInterval = '1S';
                 if (this.active) {
@@ -850,12 +992,23 @@
                 this._renderBar();
             }
             window.FyersAPI?.showToast?.(
-                this.autoTfPace
+                this._paceMode === 'live_tick'
                     ? `Live Tick Pace active (1s ticks + Auto TF speed scaling from ${resolutionLabel(this.chartRes)})`
                     : 'Live Tick Pace disabled',
                 'info'
             );
-            return this.autoTfPace;
+            return this._paceMode === 'live_tick';
+        }
+
+        _syncPaceForChartResChange(nextRes) {
+            if (this._paceMode === 'bar_pace') {
+                this.updateInterval = this._resolveAdaptedStepForChartRes(nextRes);
+                this._saveReplayPrefsForContext();
+                this._persistTabReplaySession();
+            } else if (this._paceMode === 'off' && this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
+                this.updateInterval = 'auto';
+                this._saveReplayPrefsForContext();
+            }
         }
 
         _ensureIntervalSync() {
@@ -870,9 +1023,7 @@
                     const changed = nextRes !== this.chartRes;
                     const wasPlaying = this.playing;
                     this.chartRes = nextRes;
-                    if (!this.autoTfPace && this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(nextRes)) {
-                        this.updateInterval = 'auto';
-                    }
+                    if (changed) this._syncPaceForChartResChange(nextRes);
                     if (changed && this.active) {
                         this._preloadedPastChartBars = [];
                         this._preloadedFutureChartBars = [];
@@ -930,10 +1081,7 @@
             this.pause();
             this._closeMenus();
             this.chartRes = target;
-            if (!this.autoTfPace && this.updateInterval !== 'auto' && resolutionToSec(this.updateInterval) > resolutionToSec(target)) {
-                this.updateInterval = 'auto';
-                this._saveReplayPrefsForContext();
-            }
+            this._syncPaceForChartResChange(target);
             if (this.active) {
                 this._preloadedPastChartBars = [];
                 this._preloadedFutureChartBars = [];
@@ -980,8 +1128,8 @@
             return true;
         }
 
-        getUpdateIntervalOptions() {
-            const chartSec = resolutionToSec(this.chartRes);
+        getUpdateIntervalOptionsForRes(res) {
+            const chartSec = resolutionToSec(res || this.chartRes);
             const sub = Array.from(this.subscribers.values())[0];
             const rawSymRes = (sub && sub.symbolInfo && Array.isArray(sub.symbolInfo.supported_resolutions))
                 ? sub.symbolInfo.supported_resolutions
@@ -1003,12 +1151,16 @@
                 }
             };
             for (const r of rawSymRes) addRes(r);
-            addRes(this.chartRes);
+            addRes(res || this.chartRes);
             const items = Array.from(bySec.values()).sort((a, b) => a.sec - b.sec);
             return [
-                { val: 'auto', label: 'Auto', desc: resolutionLabel(this.chartRes) },
-                ...items.map(it => ({ val: it.val, label: it.label, desc: '' }))
+                { val: 'auto', label: 'Auto', desc: resolutionLabel(res || this.chartRes), sec: chartSec },
+                ...items.map(it => ({ val: it.val, label: it.label, desc: '', sec: it.sec }))
             ];
+        }
+
+        getUpdateIntervalOptions() {
+            return this.getUpdateIntervalOptionsForRes(this.chartRes);
         }
 
         openPanel() {
@@ -3823,12 +3975,17 @@
                 const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
                 const thumbBorder = '#2962ff';
                 const thumbFill = isDark ? '#1e222d' : '#ffffff';
+                const isBarPace = this._paceMode === 'bar_pace';
+                const isLivePace = this._paceMode === 'live_tick';
+                const barDurTxt = this._formatBarDuration(plan.secPerBar);
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; flex-shrink:0; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover:not(.tv-rm-act) { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
-                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
+                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${border}; margin:0 2px 5px; width:calc(100% - 4px); }
+                        #tv-replay-popup-menu .tv-rm-preset.tv-rm-pon-blue { border-color:#2962ff; background:rgba(41,98,255,0.14); }
+                        #tv-replay-popup-menu .tv-rm-preset.tv-rm-pon-purp { border-color:#7c3aed; background:rgba(124,58,237,0.14); }
                         #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; white-space:nowrap; font-variant-numeric:tabular-nums; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.86); }
                         #tv-replay-popup-menu .tv-rp-slider-wrap { padding:6px 10px 8px;margin-bottom:6px;border-bottom:1px solid ${border};flex-shrink:0; }
@@ -3864,7 +4021,7 @@
                         }
                         #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;user-select:none; }
                         #tv-replay-popup-menu .tv-rp-spd-list {
-                            flex:1 1 auto;min-height:0;max-height:212px;overflow-y:auto;overflow-x:hidden;
+                            flex:1 1 auto;min-height:0;max-height:192px;overflow-y:auto;overflow-x:hidden;
                             overscroll-behavior:contain;padding-right:2px;
                             scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                         }
@@ -3877,15 +4034,19 @@
                     </style>
                     <div style="padding:4px 10px 4px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;min-width:0;">
                         <span style="font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};white-space:nowrap;flex-shrink:0;">REPLAY SPEED</span>
-                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${escHtml(spNow.desc)}</span>
+                        <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${isBarPace ? `~${escHtml(barDurTxt)}/bar` : escHtml(spNow.desc)}</span>
                     </div>
                     <div class="tv-rp-slider-wrap">
                         <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
                         <div class="tv-rp-ticks"><span>0.1x</span><span>1x</span><span>25x</span><span>500x</span><span>5000x</span></div>
                     </div>
-                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
-                        <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
-                        <span class="tv-rm-sub">${this.autoTfPace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
+                    <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
+                        <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
+                        <span class="tv-rm-sub">${isBarPace ? `ON · ~${escHtml(barDurTxt)}/bar` : 'Keep bar pace'}</span>
+                    </button>
+                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset${isLivePace ? ' tv-rm-pon-purp' : ''}" style="${rowCss}">
+                        <span style="font-weight:700;color:${isLivePace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
+                        <span class="tv-rm-sub">${isLivePace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
                     </button>
                     <div class="tv-rp-spd-list">
                         ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
@@ -3986,19 +4147,29 @@
                 `;
             } else if (kind === 'interval') {
                 const ivOpts = this.getUpdateIntervalOptions();
+                const plan = this._getEffectivePlaybackPlan();
+                const isBarPace = this._paceMode === 'bar_pace';
+                const isLivePace = this._paceMode === 'live_tick';
+                const barDurTxt = this._formatBarDuration(plan.secPerBar);
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:14px; }
                         #tv-replay-popup-menu .tv-rm-item:hover:not(.tv-rm-act), #tv-replay-popup-menu .tv-rm-preset:hover { background:${hoverBg}; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act { background:${activeBg}; color:#ffffff; }
-                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${this.autoTfPace ? '#7c3aed' : border}; background:${this.autoTfPace ? 'rgba(124,58,237,0.14)' : 'transparent'}; margin:0 2px 6px; width:calc(100% - 4px); }
+                        #tv-replay-popup-menu .tv-rm-preset { border:1px solid ${border}; margin:0 2px 5px; width:calc(100% - 4px); }
+                        #tv-replay-popup-menu .tv-rm-preset.tv-rm-pon-blue { border-color:#2962ff; background:rgba(41,98,255,0.14); }
+                        #tv-replay-popup-menu .tv-rm-preset.tv-rm-pon-purp { border-color:#7c3aed; background:rgba(124,58,237,0.14); }
                         #tv-replay-popup-menu .tv-rm-sub { color:${muted}; font-size:11.5px; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
                     </style>
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">UPDATE INTERVAL</div>
-                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset" style="${rowCss}">
-                        <span style="font-weight:700;color:${this.autoTfPace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
-                        <span class="tv-rm-sub">${this.autoTfPace ? 'ON · Auto TF' : '1s + Auto'}</span>
+                    <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
+                        <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
+                        <span class="tv-rm-sub">${isBarPace ? `ON · ~${escHtml(barDurTxt)}/bar` : 'Auto adapt'}</span>
+                    </button>
+                    <button type="button" id="tv-rm-live-preset" class="tv-rm-preset${isLivePace ? ' tv-rm-pon-purp' : ''}" style="${rowCss}">
+                        <span style="font-weight:700;color:${isLivePace ? (isDark ? '#c4b5fd' : '#6d28d9') : fg};">⚡ Live Tick Pace</span>
+                        <span class="tv-rm-sub">${isLivePace ? 'ON · Auto TF' : '1s + Auto'}</span>
                     </button>
                     ${ivOpts.map((o) => {
                         const isCur = o.val === this.updateInterval;
@@ -4010,11 +4181,18 @@
             document.body.appendChild(menu);
             this._menuEl = menu;
 
+            const barPaceBtn = menu.querySelector('#tv-rm-bar-pace-preset');
+            if (barPaceBtn) {
+                barPaceBtn.onclick = () => {
+                    this._closeMenus();
+                    this.applyBarPacePreset(this._paceMode !== 'bar_pace');
+                };
+            }
             const presetBtn = menu.querySelector('#tv-rm-live-preset');
             if (presetBtn) {
                 presetBtn.onclick = () => {
                     this._closeMenus();
-                    this.applyLiveTickPreset(!this.autoTfPace);
+                    this.applyLiveTickPreset(this._paceMode !== 'live_tick');
                 };
             }
             const keepViewSwitch = menu.querySelector('#tv-rm-keepview');
@@ -4028,8 +4206,17 @@
             const spdSlider = menu.querySelector('#tv-rp-speed-slider');
             if (spdSlider) {
                 const syncSliderUi = (meta) => {
+                    const planNow = this._getEffectivePlaybackPlan();
                     const curEl = menu.querySelector('#tv-rp-spd-cur');
-                    if (curEl) curEl.textContent = `${meta.label} · ${meta.desc}`;
+                    if (curEl) {
+                        curEl.textContent = (this._paceMode === 'bar_pace')
+                            ? `${meta.label} · ~${this._formatBarDuration(planNow.secPerBar)}/bar`
+                            : `${meta.label} · ${meta.desc}`;
+                    }
+                    const bpSub = menu.querySelector('#tv-rm-bar-pace-preset .tv-rm-sub');
+                    if (bpSub && this._paceMode === 'bar_pace') {
+                        bpSub.textContent = `ON · ~${this._formatBarDuration(planNow.secPerBar)}/bar`;
+                    }
                     const pctNow = Math.max(0, Math.min(100, (Number(spdSlider.value) / 1000) * 100)).toFixed(2);
                     spdSlider.style.setProperty('--rp-pct', `${pctNow}%`);
                     menu.querySelectorAll('.tv-rm-item[data-spd]').forEach((b) => {
@@ -4042,6 +4229,10 @@
                     e.stopPropagation();
                     const nextVal = sliderPosToSpeedVal(spdSlider.value);
                     const meta = this.setSpeed(nextVal, false);
+                    if (this._paceMode === 'bar_pace') {
+                        this._reanchorBarPace();
+                        this._syncBarState();
+                    }
                     syncSliderUi(meta);
                 };
                 spdSlider.onchange = (e) => {
@@ -4098,6 +4289,8 @@
                         }
                     } else if (iv != null) {
                         this.updateInterval = iv;
+                        if (this._paceMode === 'bar_pace') this._reanchorBarPace();
+                        else if (this._paceMode === 'live_tick' && iv !== '1S') this._paceMode = 'off';
                         this._saveReplayPrefsForContext();
                         this._persistTabReplaySession();
                         if (this.active) {
@@ -4507,11 +4700,18 @@
                 const plan = this._getEffectivePlaybackPlan();
                 spdBtn.classList.toggle('tv-rp-open', this.openMenu === 'speed');
                 spdBtn.classList.toggle('tv-rp-act', Boolean(this.autoTfPace));
-                const lbl = this.autoTfPace ? `⚡${plan.effectiveRate}x` : sp.label;
+                const iconPfx = this._paceMode === 'bar_pace' ? '🎯' : (this._paceMode === 'live_tick' ? '⚡' : '');
+                const lbl = iconPfx ? `${iconPfx}${plan.effectiveRate}x` : sp.label;
                 if (spdBtn.textContent !== lbl) spdBtn.textContent = lbl;
-                spdBtn.setAttribute('data-tooltip', this.autoTfPace
-                    ? `Live Tick Pace ON (${plan.baseRate}x × ${plan.tfMult.toFixed(2)} = ${plan.effectiveRate} ticks/s)`
-                    : `Replay speed (${sp.desc})`);
+                if (this._paceMode === 'bar_pace') {
+                    const barDurTxt = this._formatBarDuration(plan.secPerBar);
+                    const effStepLbl = this.updateInterval === 'auto' ? '1 bar/step' : `${resolutionLabel(this.updateInterval)} step`;
+                    spdBtn.setAttribute('data-tooltip', `Lock Bar Pace ON (~${barDurTxt}/bar · ${effStepLbl} · ${plan.effectiveRate} upd/s)`);
+                } else if (this._paceMode === 'live_tick') {
+                    spdBtn.setAttribute('data-tooltip', `Live Tick Pace ON (${plan.baseRate}x × ${plan.tfMult.toFixed(2)} = ${plan.effectiveRate} ticks/s)`);
+                } else {
+                    spdBtn.setAttribute('data-tooltip', `Replay speed (${sp.desc})`);
+                }
             }
             const ctfBtn = this._barEl.querySelector('#tv-rp-charttf');
             if (ctfBtn) {
