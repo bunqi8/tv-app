@@ -1735,6 +1735,12 @@ const Datafeed = {
         const _rb = window.TVBarReplayBridge;
         const _rByp = Boolean(periodParams._tvReplayBypass);
         const _isReplaying = Boolean(!_rByp && _rb?.isCuttingHistory?.(symbolInfo));
+        const _rpErr = (e, got = 0) => {
+            const msg = String((e && e.message) || e || 'History fetch error');
+            if (_rByp && typeof onErrorCallback === 'function') { onErrorCallback(msg); return true; }
+            if (!_rByp && _isReplaying) _rb?.onPastError?.(msg, got, from, to);
+            return false;
+        };
         if (_isReplaying) {
             const cutSec = Number(_rb.getCutoffSec() || 0), cutMs = cutSec * 1000, _rawOrig = onHistoryCallback;
             const _orig = (b, m) => { try { return _rawOrig(b, m); } catch (_) {} };
@@ -1742,8 +1748,7 @@ const Datafeed = {
             if (cutSec > 0) {
                 to = Math.min(Number(to || cutSec), cutSec);
                 if (!firstDataRequest && origFrom > cutSec) { setTimeout(() => _orig([], { noData: true }), 0); return; }
-                const resU = String(resolution || '60').toUpperCase().trim();
-                const stepS = (resU === 'D' || resU === '1D') ? 86400 : ((resU === 'W' || resU === '1W') ? 604800 : ((resU === 'M' || resU === '1M') ? 2592000 : (resU.endsWith('S') ? Math.max(1, parseInt(resU, 10) || 15) : (parseInt(resU, 10) || 60) * 60)));
+                const stepS = _rb.getStepSec ? _rb.getStepSec(resolution) : 3600;
                 if (firstDataRequest && (!origFrom || origFrom >= to)) {
                     from = Math.max(0, to - Math.max(stepS * Math.max(countBack || 350, 350), 86400 * 7));
                 }
@@ -1985,11 +1990,9 @@ const Datafeed = {
                     return;
                 }
 
-                let mt5Bars = [];
+                let mt5Bars = [], mt5TailErrMsg = '';
 
                 if (parquetBars.length > 0) {
-                    // Parquet 0ms Hit!
-                    // Determine where the actual parquet bars end (NOT static manifest metadata)
                     const actualLatestPqSec = Math.floor(parquetBars[parquetBars.length - 1].time / 1000);
                     const nowSec = Math.floor(Date.now() / 1000);
                     const isTailNeeded = firstDataRequest || (rawTo > actualLatestPqSec);
@@ -1998,16 +2001,7 @@ const Datafeed = {
 
                     if (isTailNeeded && window.MT5API && targetAcc) {
                         try {
-                            const intervalSec = (function(r) {
-                                const s = String(r).toUpperCase().trim();
-                                if (s === 'D' || s === '1D') return 86400;
-                                if (s === 'W' || s === '1W') return 86400 * 7;
-                                if (s === 'M' || s === '1M') return 86400 * 30;
-                                if (s.endsWith('T')) return 1;
-                                if (s.endsWith('S')) return Math.max(1, parseInt(s, 10) || 1);
-                                const n = parseInt(s, 10);
-                                return isNaN(n) || n <= 0 ? 60 : n * 60;
-                            })(resolution);
+                            const intervalSec = _rb?.getStepSec ? _rb.getStepSec(resolution) : 60;
 
                             // Start stitching directly from the end of Parquet (minus 2 candles overlap) to guarantee zero gap
                             // NEVER clamp to rawFrom, which skips un-archived trading days between Parquet and the viewport
@@ -2067,7 +2061,8 @@ const Datafeed = {
                                     }
                                 }
                             }
-                        } catch (_) {
+                        } catch (tailErr) {
+                            mt5TailErrMsg = String(tailErr?.message || 'MT5 tail error');
                             mt5Bars = parquetBars;
                             window._tvPendingTailStitch[cacheKey] = actualLatestPqSec;
                             window._tvPendingTailStitch[stitchUnifiedKey] = actualLatestPqSec;
@@ -2245,10 +2240,16 @@ const Datafeed = {
                             return;
                         }
 
+                        if (mt5TailErrMsg) {
+                            const hasTail = rawTo <= actualLatestPqSec || returnBars.some(b => b && (b.time / 1000) > actualLatestPqSec);
+                            if (_rByp && !hasTail && _rpErr(mt5TailErrMsg)) return;
+                            if (!_rByp) _rpErr(mt5TailErrMsg, returnBars.length);
+                        }
                         onHistoryCallback(returnBars, { noData: false });
                         return;
                     }
                 }
+                if (_rByp && mt5TailErrMsg && _rpErr(mt5TailErrMsg)) return;
 
                 // If no bars returned for requested range:
                 // Only bridge via nextTime when scrolling backward into history (never on firstDataRequest)
@@ -2274,6 +2275,7 @@ const Datafeed = {
                 return;
             } catch (err) {
                 console.warn('[datafeed] MT5 fetchBars error:', err);
+                if (_rpErr(err)) return;
                 if (firstDataRequest && typeof onErrorCallback === 'function') {
                     onErrorCallback(err.message || 'MT5 server reconnecting');
                 } else if (rawTo > earliestTimeSec) {
@@ -2286,17 +2288,15 @@ const Datafeed = {
             }
         }
 
-        // 2. Live Options (No Parquet) for Indian Fyers
-        if (symbolInfo.isLive && window.FyersAPI && (symbolInfo.exchange === 'NSE' || symbolInfo.exchange === 'BSE' || symbolInfo.exchange === 'MCX')) {
-            let fyersBars = await window.FyersAPI.getHistory(symbolInfo.name, resolution, rawFrom, rawTo);
-            fyersBars = alignFyersDwmTime(fyersBars, resolution);
-            if (fyersBars && fyersBars.length > 0) {
-                const last = fyersBars[fyersBars.length - 1];
-                if (window.WatchlistUI && typeof window.WatchlistUI.onLivePrice === 'function') {
-                    window.WatchlistUI.onLivePrice(symbolInfo.name, last.close, last.open);
-                }
-            }
-            return safeHistoryCallback(fyersBars, onHistoryCallback, resolution, symbolInfo);
+        if (symbolInfo.isLive && window.FyersAPI && /^(NSE|BSE|MCX)$/.test(symbolInfo.exchange)) {
+            try {
+                const fApi = window.FyersAPI;
+                let fb = (_rByp && fApi.getDeepHistory) ? await fApi.getDeepHistory(symbolInfo.name, resolution, rawFrom, rawTo) : await fApi.getHistory(symbolInfo.name, resolution, rawFrom, rawTo);
+                if (fb?.hadError && !(fb.data?.length) && _rpErr(fb.errorMsg)) return;
+                const barsOut = alignFyersDwmTime(Array.isArray(fb) ? fb : (fb?.data || []), resolution);
+                if (!_rByp && !_isReplaying && barsOut.length > 0) window.WatchlistUI?.onLivePrice?.(symbolInfo.name, barsOut[barsOut.length - 1].close, barsOut[barsOut.length - 1].open);
+                return safeHistoryCallback(barsOut, onHistoryCallback, resolution, symbolInfo);
+            } catch (e) { if (_rpErr(e)) return; return onHistoryCallback([], { noData: true }); }
         }
 
         let conn = null;
@@ -2428,23 +2428,21 @@ const Datafeed = {
                             }
                         }
                         
-                        let hadGapErr = false, gapErrMsg = '';
+                        let hadGapErr = false, leftGapErr = false, gapErrMsg = '';
                         if (chosenBars.length > 0) {
                             finalBars = chosenBars;
                             const ep = finalBars[0].time / 1000, lp = finalBars[finalBars.length - 1].time / 1000;
-                            const fetchGap = async (gFrom, gTo) => {
+                            const fetchGap = async (gF, gT, isL) => {
                                 try {
-                                    const r = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, gFrom, gTo);
-                                    if (r?.hadError) { hadGapErr = true; gapErrMsg = r.errorMsg || gapErrMsg; }
+                                    const r = await window.FyersAPI.getDeepHistory(fyersSymbol, resolution, gF, gT);
+                                    if (r?.hadError) { hadGapErr = true; if (isL) leftGapErr = true; gapErrMsg = r.errorMsg || gapErrMsg; }
                                     return alignFyersDwmTime(Array.isArray(r) ? r : (r.data || []), resolution);
-                                } catch (e) { hadGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
+                                } catch (e) { hadGapErr = true; if (isL) leftGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
                             };
-                            if (rawFrom < ep && window.FyersAPI?.token) finalBars = (await fetchGap(rawFrom, ep)).concat(finalBars);
-                            if (rawTo > lp && window.FyersAPI?.token) finalBars = finalBars.concat(await fetchGap(lp, rawTo));
+                            if (rawFrom < ep && window.FyersAPI?.token) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
+                            if (rawTo > lp && window.FyersAPI?.token) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
                         }
-                        if (_rByp && hadGapErr && !finalBars.some(b => b && b.time >= rawFrom * 1000)) {
-                            return onErrorCallback(gapErrMsg || 'History fetch error');
-                        }
+                        if (hadGapErr && ((_rByp && (leftGapErr || !finalBars.some(b => b && b.time >= rawFrom * 1000))) || !_rByp) && _rpErr(gapErrMsg, finalBars.length)) return;
                     }
                 }
             }
@@ -2459,7 +2457,7 @@ const Datafeed = {
                 finalBars = alignFyersDwmTime(Array.isArray(res) ? res : (res.data || []), fetchRes);
                 if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
             }
-            if (_rByp && deepHadError && finalBars.length === 0) return onErrorCallback(deepErrMsg || 'History fetch error');
+            if (deepHadError && (finalBars.length === 0 || !_rByp) && _rpErr(deepErrMsg, finalBars.length)) return;
 
             // 5. Final Deduplication and Time Filtering
             if (finalBars.length > 0) {
@@ -2536,6 +2534,7 @@ const Datafeed = {
         } catch (error) {
             if (conn) { try { await conn.close(); } catch (_) {} }
             DFLog.error('getBars', `Error for ${symbolInfo.name}`, error);
+            if (_rpErr(error)) return;
             onHistoryCallback([], { noData: true });
         }
     },

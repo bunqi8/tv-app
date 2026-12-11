@@ -31,18 +31,27 @@
     ];
     const MAX_REPLAY_SPEED = 5000;
     const MIN_REPLAY_SPEED = 0.1;
+    const MIN_SLIDER_BARS_PER_SEC = 0.1;  // 10s/bar
+    const MAX_SLIDER_BARS_PER_SEC = 250;  // 250 bars/s
     const DEFAULT_SPEED_IDX = SPEED_STEPS.findIndex(s => s.val === 1);
-    function speedValToSliderPos(val) {
-        const v = Math.min(MAX_REPLAY_SPEED, Math.max(MIN_REPLAY_SPEED, Number(val || 1)));
-        return Math.round((Math.log(v / MIN_REPLAY_SPEED) / Math.log(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED)) * 1000);
+    function speedValToSliderPos(val, bounds = null) {
+        const minR = Math.max(MIN_REPLAY_SPEED, Number(bounds?.minRateX || MIN_REPLAY_SPEED));
+        const maxR = Math.min(MAX_REPLAY_SPEED, Math.max(minR * 1.05, Number(bounds?.maxRateX || MAX_SLIDER_BARS_PER_SEC)));
+        const v = Math.min(maxR, Math.max(minR, Number(val || 1)));
+        const ratio = maxR / minR;
+        if (!(ratio > 1.0001)) return 0;
+        return Math.round((Math.log(v / minR) / Math.log(ratio)) * 1000);
     }
-    function sliderPosToSpeedVal(pos) {
+    function sliderPosToSpeedVal(pos, bounds = null) {
         const p = Math.min(1000, Math.max(0, Number(pos || 0))) / 1000;
-        const raw = MIN_REPLAY_SPEED * Math.pow(MAX_REPLAY_SPEED / MIN_REPLAY_SPEED, p);
+        const minR = Math.max(MIN_REPLAY_SPEED, Number(bounds?.minRateX || MIN_REPLAY_SPEED));
+        const maxR = Math.min(MAX_REPLAY_SPEED, Math.max(minR * 1.05, Number(bounds?.maxRateX || MAX_SLIDER_BARS_PER_SEC)));
+        const raw = minR * Math.pow(maxR / minR, p);
         if (raw < 1) return Math.round(raw * 10) / 10;
         if (raw < 10) return raw < 3 ? Math.round(raw * 2) / 2 : Math.round(raw);
         if (raw < 100) return Math.round(raw);
-        if (raw < 1000) return Math.round(raw / 25) * 25;
+        if (raw < 500) return Math.round(raw / 5) * 5;
+        if (raw < 1500) return Math.round(raw / 25) * 25;
         return Math.min(MAX_REPLAY_SPEED, Math.round(raw / 50) * 50);
     }
     function formatSpeedMeta(val) {
@@ -227,6 +236,13 @@
             this._rawForwardLastSec = 0;
             this._prefetchPromise = null;
             this._prefetchGen = 0;
+            this._lastFetchHadError = false;
+            this._lastFetchErrMsg = '';
+            this._pausedOnDataGap = null;
+            this._pastWarnCache = new Map();
+            this._lastPlayPersistAt = 0;
+            this._lastPlayUiTickAt = 0;
+            this._lastPlayTtUiAt = 0;
             this._internalBypass = false;
             this._playTimer = null;
             this._hoverSec = 0;
@@ -603,6 +619,12 @@
                 },
                 getCutoffSec() {
                     return self.cutoffSec || 0;
+                },
+                getStepSec(res) {
+                    return resolutionToSec(res);
+                },
+                onPastError(errMsg, gotCount, fromSec, toSec) {
+                    self.onPastHistoryStatus({ hadError: true, errMsg, gotCount, requestedFrom: fromSec, requestedTo: toSec });
                 },
                 convertBarsForChartTf(bars, targetRes, cutSec) {
                     return self.convertBarsForChartTf(bars, targetRes, cutSec);
@@ -2038,6 +2060,9 @@
             this._queueFetchedToSec = cutSec;
             this._prefetchPromise = null;
             this._prefetchGen = (this._prefetchGen || 0) + 1;
+            this._lastFetchHadError = false;
+            this._lastFetchErrMsg = '';
+            this._pausedOnDataGap = null;
             this._lastDeliveredBarByRes.clear();
             this._anchorOffsetByRes.clear();
 
@@ -2859,12 +2884,40 @@
             return out.slice(-500);
         }
 
+        onPastHistoryStatus(info = {}) {
+            if (!this.active || !info || !info.hadError) return;
+            const symKey = cleanSymName(this.symbol || '');
+            const errMsg = String(info.errMsg || 'History API error').trim();
+            const key = `${symKey}:${errMsg}`;
+            const now = Date.now();
+            const prev = Number(this._pastWarnCache?.get(key) || 0);
+            if (now - prev < 6000) return;
+            if (!this._pastWarnCache) this._pastWarnCache = new Map();
+            this._pastWarnCache.set(key, now);
+            const got = Number(info.gotCount || 0);
+            const msg = got > 0
+                ? `Past history incomplete (${errMsg}) — using ${got} available bars; playback allowed.`
+                : `Past history unavailable further back (${errMsg}) — staying on available bars.`;
+            window.FyersAPI?.showToast?.(msg, 'warning');
+        }
+
+        _getQueueTargets(plan = null) {
+            const p = plan || this._getEffectivePlaybackPlan();
+            const eff = Math.max(1, Number(p?.effectiveRate || 1));
+            if (eff <= 250) return { minBuf: 240, maxBuf: 600 };
+            const minBuf = Math.min(4000, Math.max(600, Math.ceil(eff * 1.5)));
+            const maxBuf = Math.min(6000, Math.max(900, Math.ceil(eff * 2.5)));
+            return { minBuf, maxBuf };
+        }
+
         _prefetchQueue() {
             if (!this.active) return Promise.resolve();
             if (this._prefetchPromise) return this._prefetchPromise;
-            if (this._queue.length >= 600) return Promise.resolve();
+            const { minBuf, maxBuf } = this._getQueueTargets();
+            if (this._queue.length >= maxBuf) return Promise.resolve();
 
-            if (this._drainRawSourceToQueue(420) > 0 && this._queue.length >= 240) {
+            const drainCap = maxBuf <= 600 ? 420 : Math.min(1800, Math.max(420, maxBuf - this._queue.length));
+            if (this._drainRawSourceToQueue(drainCap) > 0 && this._queue.length >= minBuf) {
                 return Promise.resolve();
             }
 
@@ -2879,9 +2932,9 @@
                     const chartStep = resolutionToSec(this.chartRes);
                     // Skip cleanly across multi-day market-closed / weekend / holiday windows without overshooting the next trading open
                     for (let hop = 0; hop < 10 && startSec < nowSec; hop++) {
-                        if (!this.active || myGen !== (this._prefetchGen || 0) || this._queue.length >= 600) break;
+                        if (!this.active || myGen !== (this._prefetchGen || 0) || this._queue.length >= maxBuf) break;
                         const rawBars = await this._fetchFinestForwardBars(clean, startSec, nowSec);
-                        if (!this.active || myGen !== (this._prefetchGen || 0) || this._queue.length >= 600) break;
+                        if (!this.active || myGen !== (this._prefetchGen || 0) || this._queue.length >= maxBuf) break;
                         const srcRes = this.sourceRes || this.chartRes;
                         const srcSpanMs = Math.max(1000, resolutionToSec(srcRes) * 1000);
                         const overlapStartMs = startSec * 1000;
@@ -2890,6 +2943,8 @@
                             : [];
                         if (relevant.length > 0) {
                             this._lastFetchHadError = false;
+                            this._lastFetchErrMsg = '';
+                            this._pausedOnDataGap = null;
                             this._rawForwardBars = relevant;
                             this._rawForwardSourceRes = srcRes;
                             this._rawForwardTargetRes = this._getEffectiveStepTf();
@@ -2898,11 +2953,11 @@
                             const lastRawMs = Number(relevant[relevant.length - 1].time);
                             this._rawForwardLastSec = Math.floor((lastRawMs + srcSpanMs) / 1000);
                             this._queueFetchedToSec = Math.max(startSec + 1, this._rawForwardLastSec);
-                            this._drainRawSourceToQueue(420);
+                            this._drainRawSourceToQueue(drainCap);
                             if (this._queue.length > 0) break;
                             startSec = Math.max(startSec + 60, this._queueFetchedToSec);
                         } else if (this._lastFetchHadError) {
-                            // Server/rate-limit error: do NOT skip forward over real candles as "no data"
+                            // Server/rate-limit error: NEVER skip forward over potential missing candles
                             break;
                         } else {
                             startSec = Math.min(nowSec, startSec + Math.max(86400, chartStep * 60));
@@ -2911,6 +2966,8 @@
                     }
                 } catch (err) {
                     console.warn('[TVBarReplay] prefetch error:', err);
+                    this._lastFetchHadError = true;
+                    if (!this._lastFetchErrMsg) this._lastFetchErrMsg = String((err && err.message) || err || 'Prefetch error');
                 } finally {
                     if (this._prefetchTok === tok) {
                         this._prefetchTok = null;
@@ -3005,6 +3062,8 @@
                 }
             }
 
+            let firstErrMsg = '';
+
             // 1. Archival Parquet chunks via MT5ParquetIndex
             if (window.MT5_HF_SYNC_ENABLED === true && window.MT5ParquetIndex && typeof window.MT5ParquetIndex.queryBars === 'function') {
                 const acc = window.MT5API?.getActiveAccount?.();
@@ -3023,7 +3082,9 @@
                                 return filtered;
                             }
                         }
-                    } catch (_) {}
+                    } catch (e) {
+                        if (!firstErrMsg) firstErrMsg = String(e?.message || 'Parquet read error');
+                    }
                 }
             }
 
@@ -3043,13 +3104,18 @@
                                 const spanMs = Math.max(1000, effFetchSec * 1000);
                                 const filtered = rawBars.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                                 if (filtered.length > 0) {
+                                    this._lastFetchHadError = false;
+                                    this._lastFetchErrMsg = '';
                                     this.sourceRes = tf;
                                     return filtered;
                                 }
                             }
                         } catch (e) {
+                            const msg = String(e?.message || 'Bridge fetch error');
+                            if (!firstErrMsg) firstErrMsg = msg;
                             this._lastFetchHadError = true;
-                            this._lastFetchErrMsg = String(e?.message || 'Bridge fetch error');
+                            this._lastFetchErrMsg = firstErrMsg;
+                            return [];
                         }
                     }
                 }
@@ -3070,20 +3136,21 @@
                         const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                         if (filtered.length > 0) {
                             this._lastFetchHadError = false;
+                            this._lastFetchErrMsg = '';
                             this.sourceRes = tf;
                             return filtered;
                         }
                     }
                     if (hadError) {
                         this._lastFetchHadError = true;
-                        this._lastFetchErrMsg = errMsg || 'History fetch error';
+                        this._lastFetchErrMsg = errMsg || firstErrMsg || 'History fetch error';
                         return [];
                     }
                 }
             }
 
             // 4. Fallback to captured future chart bars ONLY when API didn't error out (prevents masking server errors)
-            if (!this._lastFetchHadError && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
+            if (!this._lastFetchHadError && !firstErrMsg && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const spanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
@@ -3102,14 +3169,18 @@
                     const filtered = fetched.filter(b => b && (Number(b.time) + spanMs) > fromSec * 1000).sort((a, b) => a.time - b.time);
                     if (filtered.length > 0) {
                         this._lastFetchHadError = false;
+                        this._lastFetchErrMsg = '';
                         this.sourceRes = tf;
                         return filtered;
                     }
                 }
-                if (hadError) {
+                if (hadError || firstErrMsg) {
                     this._lastFetchHadError = true;
-                    this._lastFetchErrMsg = errMsg || 'History fetch error';
+                    this._lastFetchErrMsg = errMsg || firstErrMsg || 'History fetch error';
                 }
+            } else if (firstErrMsg) {
+                this._lastFetchHadError = true;
+                this._lastFetchErrMsg = firstErrMsg;
             }
             return [];
         }
@@ -3117,29 +3188,75 @@
         play() {
             if (!this.active) { this.startSelectBar(); return; }
             if (this.playing) return;
+            this._pausedOnDataGap = null;
+            this._lastFetchHadError = false;
+            this._lastFetchErrMsg = '';
             this._playPosLockUntil = Date.now() + 2500;
             const { doc } = this._getChartAndIframe();
             if (doc) this._bindKeyboardShortcuts(doc);
             this.playing = true;
             this._renderBar();
-            const scheduleNext = () => {
+            let lastStepMs = performance.now();
+            let accumSteps = 0;
+            const scheduleNext = (delayOverride = null) => {
                 if (!this.playing || !this.active) return;
                 const plan = this._getEffectivePlaybackPlan();
+                const effRate = Math.max(MIN_REPLAY_SPEED, Number(plan.effectiveRate || 1));
+                const isHighSpeed = effRate > 25;
+                const targetDelay = delayOverride != null ? delayOverride : (isHighSpeed ? 33 : plan.intervalMs);
                 this._playTimer = setTimeout(async () => {
                     if (!this.playing || !this.active) return;
                     if (this.subscribers.size === 0) await this._waitForSubscriber(1500);
-                    await this.advanceSteps(plan.batch || 1);
-                    if (this._queue.length < Math.max(600, (plan.batch || 1) * 20)) this._prefetchQueue();
-                    scheduleNext();
-                }, plan.intervalMs);
+                    const frameStart = performance.now();
+                    const planNow = this._getEffectivePlaybackPlan();
+                    const rateNow = Math.max(MIN_REPLAY_SPEED, Number(planNow.effectiveRate || 1));
+                    let batch = 1;
+                    if (rateNow > 25) {
+                        const dtSec = Math.min(0.10, Math.max(0.012, (frameStart - lastStepMs) / 1000));
+                        lastStepMs = frameStart;
+                        accumSteps += dtSec * rateNow;
+                        batch = Math.max(1, Math.min(350, Math.floor(accumSteps)));
+                        accumSteps = Math.max(0, accumSteps - batch);
+                        if (this._queue.length > 0 && batch > this._queue.length) batch = this._queue.length;
+                    } else {
+                        lastStepMs = frameStart;
+                        accumSteps = 0;
+                    }
+                    const { minBuf } = this._getQueueTargets(planNow);
+                    if (this._queue.length > 0 && this._queue.length < minBuf && !this._lastFetchHadError && !this._prefetchPromise) {
+                        this._prefetchQueue();
+                    }
+                    await this.advanceSteps(batch);
+                    if (!this.playing || !this.active) return;
+                    const { minBuf: minBufAfter } = this._getQueueTargets(planNow);
+                    if (this._queue.length < minBufAfter && !this._lastFetchHadError && !this._prefetchPromise) {
+                        this._prefetchQueue();
+                    }
+                    const spentMs = performance.now() - frameStart;
+                    const restMs = rateNow > 25 ? Math.max(14, 33 - spentMs) : Math.max(10, planNow.intervalMs - spentMs);
+                    scheduleNext(restMs);
+                }, targetDelay);
             };
             scheduleNext();
         }
 
         pause() {
             this._playPosLockUntil = Date.now() + 2500;
+            const wasPlaying = this.playing;
             this.playing = false;
             if (this._playTimer) { clearTimeout(this._playTimer); this._playTimer = null; }
+            if (wasPlaying && this.active && this.cutoffSec > 0) {
+                if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
+                    window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
+                }
+                this._persistTabReplaySession();
+                if (window.PaperTrading?.isTimeTravelling?.(this.symbol)) {
+                    window.TradeUIInstance?.renderOnChartWidget?.();
+                    if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                        window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                    }
+                }
+            }
             this._renderBar();
         }
 
@@ -3431,10 +3548,18 @@
             if (!this.active) return;
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
+                const hadErr = Boolean(this._lastFetchHadError);
+                const errMsg = String(this._lastFetchErrMsg || 'API fetch error').trim();
+                const atTime = this.cutoffSec > 0 ? fmtIstClock(this.cutoffSec * 1000) : '';
+                if (hadErr) {
+                    this._pausedOnDataGap = { cutoffSec: this.cutoffSec, errMsg, timeIst: atTime };
+                }
                 this.pause();
                 window.FyersAPI?.showToast?.(
-                    this._lastFetchHadError ? `Replay paused on server error (${this._lastFetchErrMsg || 'rate limit'}) — click Play to retry` : 'Reached end of historical replay data',
-                    this._lastFetchHadError ? 'warning' : 'info'
+                    hadErr
+                        ? `⚠️ Replay paused${atTime ? ` at ${atTime}` : ''} — mid-range data fetch failed (${errMsg}). Click Play to retry.`
+                        : 'Reached end of historical replay data',
+                    hadErr ? 'warning' : 'info'
                 );
                 return;
             }
@@ -3449,14 +3574,34 @@
                     }
                 }
             }
+            const pt = window.PaperTrading;
+            const ui = window.TradeUIInstance;
+            const hasQueued = Boolean(pt && typeof pt.processQueuedActionsUpTo === 'function' && pt.getQueuedFutureOrders?.(this.symbol)?.length > 0);
+            const hasActivePaper = Boolean(pt && typeof pt.onPriceTick === 'function' && (
+                (typeof pt.getPositionsForChart === 'function' ? pt.getPositionsForChart(this.symbol)?.length : pt.getPositions?.()?.length)
+                || (typeof pt.getOrdersForChart === 'function' ? pt.getOrdersForChart(this.symbol)?.length : pt.getOrders?.()?.length)
+            ));
+            const spreadSamplePx = Number(this._queue[count - 1]?.close || 0);
+            const sharedSpread = (ui && typeof ui._computeSyntheticSpread === 'function' && spreadSamplePx > 0)
+                ? ui._computeSyntheticSpread(spreadSamplePx, this.symbol)
+                : 0.0;
+            const isInd = Boolean(ui && typeof ui._isIndianSymbol === 'function' && ui._isIndianSymbol(this.symbol));
+            const batchMeta = { ui, pt, hasQueued, hasActivePaper, spread: sharedSpread, isInd };
+
             const slice = this._queue.splice(0, count);
             for (let i = 0; i < slice.length; i++) {
-                this._applyReplayBar(slice[i], i === slice.length - 1);
+                this._applyReplayBar(slice[i], i === slice.length - 1, batchMeta);
             }
-            if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
-                window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
+
+            const nowMs = Date.now();
+            const isPlaying = Boolean(this.playing);
+            if (!isPlaying || (nowMs - (this._lastPlayPersistAt || 0)) >= 400) {
+                this._lastPlayPersistAt = nowMs;
+                if (pt && typeof pt.saveReplayCursor === 'function') {
+                    pt.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
+                }
+                this._persistTabReplaySession();
             }
-            this._persistTabReplaySession();
             if (tCtx) {
                 const hitEndNow = !tCtx.completed && tCtx.endSec > 0 && this.cutoffSec >= tCtx.endSec;
                 if (hitEndNow) tCtx.completed = true;
@@ -3467,17 +3612,54 @@
                     return;
                 }
             }
-            if (window.PaperTrading?.isTimeTravelling?.(this.symbol)) {
-                window.TradeUIInstance?.renderOnChartWidget?.();
-                if (window.TVBrokerPanel?.activeBroker === 'paper') {
-                    window.TVBrokerPanel.renderOrPatch?.('paper', false);
+            if (isPlaying) {
+                this._syncPlayingTickUi();
+            } else {
+                if (pt?.isTimeTravelling?.(this.symbol)) {
+                    ui?.renderOnChartWidget?.();
+                    if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                        window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                    }
+                    if (this.openMenu === 'time_travel') {
+                        const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
+                        if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                    }
                 }
-                if (this.openMenu === 'time_travel') {
-                    const ttAnchor = this._barEl?.querySelector('#tv-rp-tt-btn');
-                    if (ttAnchor) this._openPopoverMenu('time_travel', ttAnchor);
+                this._renderBar();
+            }
+        }
+
+        _syncPlayingTickUi() {
+            if (!this._barEl || !this.panelOpen) return;
+            const nowMs = Date.now();
+            if ((nowMs - (this._lastPlayUiTickAt || 0)) < 70) return;
+            this._lastPlayUiTickAt = nowMs;
+            const isMobile = (window.innerWidth || 1200) <= 680;
+            const clkEl = this._barEl.querySelector('#tv-rp-clock');
+            if (clkEl && this.active && !isMobile) {
+                const effSec = resolutionToSec(this._getEffectiveStepTf());
+                const nextTxt = fmtIstClock(this.cutoffSec * 1000, effSec < 60);
+                if (clkEl.textContent !== nextTxt) clkEl.textContent = nextTxt;
+            }
+            if ((nowMs - (this._lastPlayTtUiAt || 0)) >= 400) {
+                this._lastPlayTtUiAt = nowMs;
+                const pt = window.PaperTrading;
+                if (pt?.isTimeTravelling?.(this.symbol)) {
+                    window.TradeUIInstance?.renderOnChartWidget?.();
+                    if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                        window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                    }
+                    const ttBtn = this._barEl.querySelector('#tv-rp-tt-btn');
+                    const ttQueue = pt.getQueuedFutureOrders?.(this.symbol) || [];
+                    if (ttBtn && ttQueue.length > 0) {
+                        const nextEta = this.getQueuedActionEta(ttQueue[0].ts, this.symbol);
+                        const nextTtTxt = isMobile
+                            ? `⏳${ttQueue.length}·${nextEta.barsShort}`
+                            : `⏳ ${ttQueue.length} Queued · ${nextEta.barsShort} (${nextEta.dhmText})`;
+                        if (ttBtn.textContent !== nextTtTxt) ttBtn.textContent = nextTtTxt;
+                    }
                 }
             }
-            this._renderBar();
         }
 
         getQueuedActionEta(targetTsMs, symbol = null) {
@@ -3716,41 +3898,42 @@
             }
         }
 
-        _applyReplayBar(srcBar, isBatchTail = true) {
+        _applyReplayBar(srcBar, isBatchTail = true, batchMeta = null) {
             const barMs = Number(srcBar.time);
             this.cutoffSec = Math.floor(barMs / 1000);
-            const isUp = Number(srcBar.close) >= Number(srcBar.open);
-            const pts = this.intrabarTicks
-                ? (isUp ? [srcBar.open, srcBar.low, srcBar.high, srcBar.close] : [srcBar.open, srcBar.high, srcBar.low, srcBar.close])
-                : [srcBar.close];
-
-            const ui = window.TradeUIInstance;
-            const spread = (ui && typeof ui._computeSyntheticSpread === 'function')
+            const ui = batchMeta ? batchMeta.ui : window.TradeUIInstance;
+            const pt = batchMeta ? batchMeta.pt : window.PaperTrading;
+            const hasQueued = batchMeta ? batchMeta.hasQueued : Boolean(pt && typeof pt.processQueuedActionsUpTo === 'function');
+            const hasActivePaper = batchMeta ? batchMeta.hasActivePaper : Boolean(pt && typeof pt.onPriceTick === 'function');
+            const isInd = batchMeta ? batchMeta.isInd : Boolean(ui && typeof ui._isIndianSymbol === 'function' && ui._isIndianSymbol(this.symbol));
+            const dec = isInd ? 2 : 5;
+            const spread = batchMeta ? batchMeta.spread : ((ui && typeof ui._computeSyntheticSpread === 'function')
                 ? ui._computeSyntheticSpread(Number(srcBar.close), this.symbol)
-                : 0.0;
+                : 0.0);
 
-            if (window.PaperTrading && typeof window.PaperTrading.processQueuedActionsUpTo === 'function') {
+            if (hasQueued && pt && typeof pt.processQueuedActionsUpTo === 'function') {
                 const openPx = Number(srcBar.open ?? srcBar.close ?? 0);
                 if (openPx > 0 && ui && typeof ui.onLivePriceUpdate === 'function' && cleanSymName(ui.currentSymbol) === cleanSymName(this.symbol)) {
-                    const isInd = typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
-                    ui.onLivePriceUpdate(openPx, this.symbol, openPx, Number((openPx + spread).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                    ui.onLivePriceUpdate(openPx, this.symbol, openPx, Number((openPx + spread).toFixed(dec)), { _fromReplay: true });
                 }
-                window.PaperTrading.processQueuedActionsUpTo(this.symbol, barMs, openPx);
+                pt.processQueuedActionsUpTo(this.symbol, barMs, openPx);
             }
 
-            for (const px of pts) {
-                const numPx = Number(px);
-                if (window.PaperTrading && typeof window.PaperTrading.onPriceTick === 'function') {
-                    const isInd = ui && typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
-                    const askPx = Number((numPx + spread).toFixed(isInd ? 2 : 5));
-                    window.PaperTrading.onPriceTick(this.symbol, numPx, askPx, barMs);
+            if (pt && typeof pt.onPriceTick === 'function' && (isBatchTail || hasActivePaper)) {
+                const isUp = Number(srcBar.close) >= Number(srcBar.open);
+                const pts = (this.intrabarTicks && (isBatchTail || hasActivePaper))
+                    ? (isUp ? [srcBar.open, srcBar.low, srcBar.high, srcBar.close] : [srcBar.open, srcBar.high, srcBar.low, srcBar.close])
+                    : [srcBar.close];
+                for (let j = 0; j < pts.length; j++) {
+                    const numPx = Number(pts[j]);
+                    const askPx = Number((numPx + spread).toFixed(dec));
+                    pt.onPriceTick(this.symbol, numPx, askPx, barMs);
                 }
             }
 
             if (isBatchTail && ui && typeof ui.onLivePriceUpdate === 'function') {
                 const c = Number(srcBar.close);
-                const isInd = typeof ui._isIndianSymbol === 'function' ? ui._isIndianSymbol(this.symbol) : false;
-                ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(isInd ? 2 : 5)), { _fromReplay: true });
+                ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(dec)), { _fromReplay: true });
             }
 
             for (const sub of this.subscribers.values()) {
@@ -3895,6 +4078,45 @@
             return { eligible, hiddenCount: Math.max(0, all.length - eligible.length), symbol: sym, allCount: all.length };
         }
 
+        _getSliderPaceConfig(plan = null) {
+            const p = plan || this._getEffectivePlaybackPlan();
+            const tfMult = (p && Number.isFinite(p.tfMult) && p.tfMult > 0) ? p.tfMult : 1;
+            const effNow = (p && Number.isFinite(p.effectiveRate) && p.effectiveRate > 0) ? p.effectiveRate : 1;
+            const curSecPerBar = (p && Number.isFinite(p.secPerBar) && p.secPerBar > 0) ? p.secPerBar : (1 / effNow);
+            const ticksPerBar = Math.max(0.01, curSecPerBar * effNow);
+            const minRateX = Math.max(MIN_REPLAY_SPEED, Math.min(MAX_REPLAY_SPEED, (ticksPerBar * MIN_SLIDER_BARS_PER_SEC) / tfMult));
+            const maxRateX = Math.max(minRateX * 1.05, Math.min(MAX_REPLAY_SPEED, (ticksPerBar * MAX_SLIDER_BARS_PER_SEC) / tfMult));
+            const bounds = { minRateX, maxRateX };
+            const minBps = (minRateX * tfMult) / ticksPerBar;
+            const maxBps = (maxRateX * tfMult) / ticksPerBar;
+            const logSpanRatio = Math.max(1.05, maxBps / minBps);
+            const loCut = minBps * Math.pow(logSpanRatio, 0.12);
+            const hiCut = maxBps * Math.pow(logSpanRatio, -0.16);
+            const interiorBps = [0.3, 1, 3, 10, 50].filter(b => b >= loCut && b <= hiCut);
+            const bpsStops = [minBps, ...interiorBps, maxBps];
+            const stops = bpsStops.map(b => {
+                const rx = Math.max(MIN_REPLAY_SPEED, Math.min(MAX_REPLAY_SPEED, (b * ticksPerBar) / tfMult));
+                const roundRx = rx < 1 ? Number(rx.toFixed(1)) : (rx < 20 ? Number(rx.toFixed(1).replace(/\.0$/, '')) : Math.round(rx));
+                return { bps: b, rateX: roundRx };
+            });
+            return { tfMult, ticksPerBar, bounds, minBps, maxBps, stops };
+        }
+
+        _formatCompactBarPace(sec, verbose = false) {
+            if (!Number.isFinite(sec) || sec <= 0) return '—';
+            if (sec < 0.5) {
+                const bps = 1 / sec;
+                const str = bps >= 10 ? String(Math.round(bps)) : String(Number(bps.toFixed(1)));
+                return verbose ? `${str} bars/s` : `${str}b/s`;
+            }
+            let dur;
+            if (sec < 1) dur = `${Number(sec.toFixed(1))}s`;
+            else if (sec < 60) dur = `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}s`;
+            else if (sec < 3600) dur = `${Number((sec / 60).toFixed(1))}m`;
+            else dur = `${Number((sec / 3600).toFixed(1))}h`;
+            return verbose ? `${dur}/bar` : dur;
+        }
+
         _openPopoverMenu(kind, anchorEl) {
             if (this.openMenu === kind) { this._closeMenus(); return; }
             this._closeMenus();
@@ -3979,7 +4201,9 @@
             } else if (kind === 'speed') {
                 const plan = this._getEffectivePlaybackPlan();
                 const spNow = this._getCurrentSpeedMeta();
-                const sliderPos = speedValToSliderPos(spNow.val);
+                const sliderCfg = this._getSliderPaceConfig(plan);
+                this._activeSliderBounds = sliderCfg.bounds;
+                const sliderPos = speedValToSliderPos(spNow.val, sliderCfg.bounds);
                 const pct = Math.max(0, Math.min(100, (Number(sliderPos) / 1000) * 100)).toFixed(2);
                 const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
                 const thumbBorder = '#2962ff';
@@ -3987,37 +4211,19 @@
                 const isBarPace = this._paceMode === 'bar_pace';
                 const isLivePace = this._paceMode === 'live_tick';
                 const barDurTxt = this._formatBarDuration(plan.secPerBar);
-                const tfMult = (plan && Number.isFinite(plan.tfMult) && plan.tfMult > 0) ? plan.tfMult : 1;
-                const effNow = (plan && Number.isFinite(plan.effectiveRate) && plan.effectiveRate > 0) ? plan.effectiveRate : 1;
-                const curSecPerBar = (plan && Number.isFinite(plan.secPerBar) && plan.secPerBar > 0) ? plan.secPerBar : (1 / effNow);
-                const ticksPerBar = Math.max(0.01, curSecPerBar * effNow);
-                const fmtBarScale = (sec, verbose = false) => {
-                    if (!Number.isFinite(sec) || sec <= 0) return '—';
-                    if (sec < 0.5) {
-                        const bps = 1 / sec;
-                        const str = bps >= 10 ? String(Math.round(bps)) : String(Number(bps.toFixed(1)));
-                        return verbose ? `${str} bars/s` : `${str}b/s`;
-                    }
-                    let dur;
-                    if (sec < 1) dur = `${Number(sec.toFixed(1))}s`;
-                    else if (sec < 60) dur = `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}s`;
-                    else if (sec < 3600) dur = `${Number((sec / 60).toFixed(1))}m`;
-                    else dur = `${Number((sec / 3600).toFixed(1))}h`;
-                    return verbose ? `${dur}/bar` : dur;
-                };
-                const scaleStops = [0.1, 0.3, 1, 5, 25, 100, 500, 5000];
-                const stopStyle = (v) => {
-                    if (v <= MIN_REPLAY_SPEED) return 'left:0;text-align:left;';
-                    if (v >= MAX_REPLAY_SPEED) return 'right:0;text-align:right;';
-                    const f = speedValToSliderPos(v) / 1000;
+                const { tfMult, ticksPerBar, stops } = sliderCfg;
+                const stopStyle = (idx, rateX) => {
+                    if (idx === 0) return 'left:0;text-align:left;';
+                    if (idx === stops.length - 1) return 'right:0;text-align:right;';
+                    const f = speedValToSliderPos(rateX, sliderCfg.bounds) / 1000;
                     return `left:calc(7px + (100% - 14px) * ${f.toFixed(4)});transform:translateX(-50%);text-align:center;`;
                 };
                 const barPaceForVal = (v, verbose = false) => {
                     const rate = Math.max(MIN_REPLAY_SPEED, Math.min(MAX_REPLAY_SPEED, v * tfMult));
-                    return fmtBarScale(ticksPerBar / rate, verbose);
+                    return this._formatCompactBarPace(ticksPerBar / rate, verbose);
                 };
-                const multTicksHtml = scaleStops.map(v => `<span data-stop="${v}" style="${stopStyle(v)}">${v}x</span>`).join('');
-                const barTicksHtml = scaleStops.map(v => `<span data-stop="${v}" style="${stopStyle(v)}">${barPaceForVal(v, false)}</span>`).join('');
+                const multTicksHtml = stops.map((st, idx) => `<span data-stop="${st.rateX}" style="${stopStyle(idx, st.rateX)}">${st.rateX}x</span>`).join('');
+                const barTicksHtml = stops.map((st, idx) => `<span data-stop="${st.rateX}" style="${stopStyle(idx, st.rateX)}">${this._formatCompactBarPace(1 / st.bps, false)}</span>`).join('');
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; flex-shrink:0; }
@@ -4086,7 +4292,7 @@
                         <span id="tv-rp-spd-cur" style="font-size:11.5px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;">${escHtml(spNow.label)} · ${isBarPace ? escHtml(barDurTxt) : escHtml(spNow.desc)}</span>
                     </div>
                     <div class="tv-rp-slider-wrap">
-                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
+                        <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (10s to 250 bars/s)">
                         <div class="tv-rp-ticks">${multTicksHtml}</div>
                         <div id="tv-rp-bar-ticks" class="tv-rp-ticks tv-rp-bar-ticks" data-tooltip="Candle/bar completion pace at each slider stop">${barTicksHtml}</div>
                     </div>
@@ -4275,15 +4481,16 @@
                         b.classList.toggle('tv-rm-act', match);
                     });
                 };
+                const sBounds = this._activeSliderBounds || this._getSliderPaceConfig().bounds;
                 spdSlider.oninput = (e) => {
                     e.stopPropagation();
-                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value, sBounds);
                     const meta = this.setSpeed(nextVal, false);
                     syncSliderUi(meta);
                 };
                 spdSlider.onchange = (e) => {
                     e.stopPropagation();
-                    const nextVal = sliderPosToSpeedVal(spdSlider.value);
+                    const nextVal = sliderPosToSpeedVal(spdSlider.value, sBounds);
                     const meta = this.setSpeed(nextVal, true);
                     syncSliderUi(meta);
                 };
@@ -4292,7 +4499,7 @@
                         e.stopPropagation();
                         const stopVal = Number(tickEl.getAttribute('data-stop'));
                         if (!(stopVal > 0)) return;
-                        spdSlider.value = String(speedValToSliderPos(stopVal));
+                        spdSlider.value = String(speedValToSliderPos(stopVal, sBounds));
                         const meta = this.setSpeed(stopVal, true);
                         syncSliderUi(meta);
                     };
@@ -4790,10 +4997,13 @@
                 const showClk = Boolean(this.active && !isMobile);
                 clkEl.style.display = showClk ? 'inline-flex' : 'none';
                 if (showClk) {
-                    clkEl.style.color = muted;
+                    const hasGapPause = Boolean(this._pausedOnDataGap);
+                    clkEl.style.color = hasGapPause ? '#f59e0b' : muted;
                     const effSec = resolutionToSec(this._getEffectiveStepTf());
                     clkEl.textContent = fmtIstClock(this.cutoffSec * 1000, effSec < 60);
-                    clkEl.setAttribute('data-tooltip', 'Jump to Date (IST)');
+                    clkEl.setAttribute('data-tooltip', hasGapPause
+                        ? `Paused on mid-range API gap (${this._pausedOnDataGap.errMsg}) — click Play to retry`
+                        : 'Jump to Date (IST)');
                 }
             }
             this._bindDockPositionObservers();
