@@ -3917,14 +3917,15 @@
             const menu = document.createElement('div');
             menu.id = 'tv-replay-popup-menu';
             const rect = liveAnchor.getBoundingClientRect();
-            const estW = kind === 'time_travel' ? 364 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 264 : (kind === 'start_point' ? 216 : 168)));
+            const estW = kind === 'time_travel' ? 364 : (kind === 'paper_acc' ? 276 : (kind === 'speed' ? 376 : (kind === 'start_point' ? 216 : 168)));
+            const clampedW = Math.min(estW, Math.max(240, window.innerWidth - 16));
             const isFixedCard = kind === 'speed';
             const scrollThumb = isDark ? 'rgba(178,181,190,0.32)' : 'rgba(120,123,134,0.32)';
             menu.style.cssText = `
-                position:fixed;left:${Math.max(8, Math.min(window.innerWidth - estW - 8, Math.round(rect.left)))}px;
+                position:fixed;left:${Math.max(8, Math.min(window.innerWidth - clampedW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
-                ${isFixedCard ? `width:${estW}px;min-width:${estW}px;max-width:calc(100vw - 16px);overflow:hidden;display:flex;flex-direction:column;` : `min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));overflow-y:auto;overflow-x:hidden;`}
-                max-height:min(410px,68vh);box-sizing:border-box;
+                ${isFixedCard ? `width:${estW}px;min-width:${Math.min(estW, 300)}px;max-width:calc(100vw - 16px);overflow:hidden;display:flex;flex-direction:column;` : `min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));overflow-y:auto;overflow-x:hidden;`}
+                max-height:${isFixedCard ? 'min(460px,72vh)' : 'min(410px,68vh)'};box-sizing:border-box;
                 scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                 background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
@@ -3986,6 +3987,37 @@
                 const isBarPace = this._paceMode === 'bar_pace';
                 const isLivePace = this._paceMode === 'live_tick';
                 const barDurTxt = this._formatBarDuration(plan.secPerBar);
+                const tfMult = (plan && Number.isFinite(plan.tfMult) && plan.tfMult > 0) ? plan.tfMult : 1;
+                const effNow = (plan && Number.isFinite(plan.effectiveRate) && plan.effectiveRate > 0) ? plan.effectiveRate : 1;
+                const curSecPerBar = (plan && Number.isFinite(plan.secPerBar) && plan.secPerBar > 0) ? plan.secPerBar : (1 / effNow);
+                const ticksPerBar = Math.max(0.01, curSecPerBar * effNow);
+                const fmtBarScale = (sec, verbose = false) => {
+                    if (!Number.isFinite(sec) || sec <= 0) return '—';
+                    if (sec < 0.5) {
+                        const bps = 1 / sec;
+                        const str = bps >= 10 ? String(Math.round(bps)) : String(Number(bps.toFixed(1)));
+                        return verbose ? `${str} bars/s` : `${str}b/s`;
+                    }
+                    let dur;
+                    if (sec < 1) dur = `${Number(sec.toFixed(1))}s`;
+                    else if (sec < 60) dur = `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}s`;
+                    else if (sec < 3600) dur = `${Number((sec / 60).toFixed(1))}m`;
+                    else dur = `${Number((sec / 3600).toFixed(1))}h`;
+                    return verbose ? `${dur}/bar` : dur;
+                };
+                const scaleStops = [0.1, 0.3, 1, 5, 25, 100, 500, 5000];
+                const stopStyle = (v) => {
+                    if (v <= MIN_REPLAY_SPEED) return 'left:0;text-align:left;';
+                    if (v >= MAX_REPLAY_SPEED) return 'right:0;text-align:right;';
+                    const f = speedValToSliderPos(v) / 1000;
+                    return `left:calc(7px + (100% - 14px) * ${f.toFixed(4)});transform:translateX(-50%);text-align:center;`;
+                };
+                const barPaceForVal = (v, verbose = false) => {
+                    const rate = Math.max(MIN_REPLAY_SPEED, Math.min(MAX_REPLAY_SPEED, v * tfMult));
+                    return fmtBarScale(ticksPerBar / rate, verbose);
+                };
+                const multTicksHtml = scaleStops.map(v => `<span data-stop="${v}" style="${stopStyle(v)}">${v}x</span>`).join('');
+                const barTicksHtml = scaleStops.map(v => `<span data-stop="${v}" style="${stopStyle(v)}">${barPaceForVal(v, false)}</span>`).join('');
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item, #tv-replay-popup-menu .tv-rm-preset { background:transparent; color:${fg}; padding:6px 10px; justify-content:space-between; gap:10px; flex-shrink:0; }
@@ -4027,17 +4059,21 @@
                             width:14px;height:14px;border-radius:50%;background:${thumbFill};
                             border:2px solid ${thumbBorder};box-shadow:0 1px 4px rgba(0,0,0,0.28);
                         }
-                        #tv-replay-popup-menu .tv-rp-ticks { position:relative;height:14px;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;user-select:none; }
+                        #tv-replay-popup-menu .tv-rp-ticks { position:relative;height:14px;font-size:10px;color:${muted};margin-top:4px;font-variant-numeric:tabular-nums;user-select:none; }
                         #tv-replay-popup-menu .tv-rp-ticks span { position:absolute;top:0;white-space:nowrap;line-height:14px; }
                         #tv-replay-popup-menu .tv-rp-ticks [data-stop] { cursor:pointer; }
                         #tv-replay-popup-menu .tv-rp-ticks [data-stop]:hover { text-decoration:underline; }
-                        #tv-replay-popup-menu .tv-rp-bar-ticks { margin-top:1px;height:13px;font-size:9.5px;font-weight:600;color:#2962ff;opacity:.88; }
-                        #tv-replay-popup-menu .tv-rp-bar-ticks span { line-height:13px; }
+                        #tv-replay-popup-menu .tv-rp-bar-ticks { margin-top:2px;height:14px;font-size:9.5px;font-weight:600;color:#2962ff;opacity:.9; }
+                        #tv-replay-popup-menu .tv-rp-bar-ticks span { line-height:14px; }
                         #tv-replay-popup-menu .tv-rp-spd-list {
-                            flex:1 1 auto;min-height:0;max-height:192px;overflow-y:auto;overflow-x:hidden;
+                            flex:1 1 auto;min-height:0;max-height:224px;overflow-y:auto;overflow-x:hidden;
                             overscroll-behavior:contain;padding-right:2px;
                             scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                         }
+                        #tv-replay-popup-menu .tv-rp-spd-lbl { font-weight:600;font-variant-numeric:tabular-nums;min-width:46px;flex-shrink:0; }
+                        #tv-replay-popup-menu .tv-rp-spd-right { display:inline-flex;align-items:center;justify-content:flex-end;gap:10px;min-width:0;margin-left:auto; }
+                        #tv-replay-popup-menu .tv-rp-spd-bar { font-size:11px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:68px;text-align:right;white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rp-spd-bar { color:#ffffff;opacity:0.95; }
                         #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar,
                         #tv-replay-popup-menu::-webkit-scrollbar { width:4px;height:4px; }
                         #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar-track,
@@ -4051,38 +4087,8 @@
                     </div>
                     <div class="tv-rp-slider-wrap">
                         <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
-                        ${(() => {
-                            const stops = [0.1, 1, 25, 250, 5000];
-                            const stopStyle = (v) => {
-                                if (v <= MIN_REPLAY_SPEED) return 'left:0;text-align:left;';
-                                if (v >= MAX_REPLAY_SPEED) return 'right:0;text-align:right;';
-                                const f = speedValToSliderPos(v) / 1000;
-                                return `left:calc(7px + (100% - 14px) * ${f.toFixed(4)});transform:translateX(-50%);text-align:center;`;
-                            };
-                            const p = (typeof this._getEffectivePlaybackPlan === 'function') ? this._getEffectivePlaybackPlan() : null;
-                            const tfMult = (p && Number.isFinite(p.tfMult) && p.tfMult > 0) ? p.tfMult : 1;
-                            const effNow = (p && Number.isFinite(p.effectiveRate) && p.effectiveRate > 0) ? p.effectiveRate : 1;
-                            const curSecPerBar = (p && Number.isFinite(p.secPerBar) && p.secPerBar > 0) ? p.secPerBar : (1 / effNow);
-                            const ticksPerBar = Math.max(0.01, curSecPerBar * effNow);
-                            const fmtScale = (sec) => {
-                                if (!Number.isFinite(sec) || sec <= 0) return '—';
-                                if (sec < 0.5) {
-                                    const bps = 1 / sec;
-                                    const str = bps >= 10 ? String(Math.round(bps)) : String(Number(bps.toFixed(1)));
-                                    return `${str}b/s`;
-                                }
-                                if (sec < 1) return `${Number(sec.toFixed(1))}s`;
-                                if (sec < 60) return `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}s`;
-                                if (sec < 3600) return `${Number((sec / 60).toFixed(1))}m`;
-                                return `${Number((sec / 3600).toFixed(1))}h`;
-                            };
-                            const multHtml = stops.map(v => `<span data-stop="${v}" style="${stopStyle(v)}">${v}x</span>`).join('');
-                            const barHtml = stops.map(v => {
-                                const rate = Math.max(MIN_REPLAY_SPEED, Math.min(MAX_REPLAY_SPEED, v * tfMult));
-                                return `<span data-stop="${v}" style="${stopStyle(v)}">${fmtScale(ticksPerBar / rate)}</span>`;
-                            }).join('');
-                            return `<div class="tv-rp-ticks">${multHtml}</div><div id="tv-rp-bar-ticks" class="tv-rp-ticks tv-rp-bar-ticks" data-tooltip="Candle/bar completion pace at each slider stop">${barHtml}</div>`;
-                        })()}
+                        <div class="tv-rp-ticks">${multTicksHtml}</div>
+                        <div id="tv-rp-bar-ticks" class="tv-rp-ticks tv-rp-bar-ticks" data-tooltip="Candle/bar completion pace at each slider stop">${barTicksHtml}</div>
                     </div>
                     <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
@@ -4093,7 +4099,7 @@
                         <span class="tv-rm-sub">${isLivePace ? `ON · 1s · ${plan.effectiveRate}x` : '1s + Auto TF'}</span>
                     </button>
                     <div class="tv-rp-spd-list">
-                        ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span style="font-variant-numeric:tabular-nums;">${s.label}</span><span class="tv-rm-sub">${s.desc}</span></button>`).join('')}
+                        ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span class="tv-rp-spd-lbl">${s.label}</span><span class="tv-rp-spd-right"><span class="tv-rm-sub">${s.desc}</span><span class="tv-rp-spd-bar">${barPaceForVal(s.val, true)}</span></span></button>`).join('')}
                     </div>
                 `;
             } else if (kind === 'chart_tf') {
