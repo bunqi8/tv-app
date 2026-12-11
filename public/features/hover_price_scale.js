@@ -150,29 +150,44 @@
                 const pkEl = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
                 const pkVisible = Boolean(pkEl && pkEl.style.display !== 'none' && pkEl.isConnected);
                 if (!popDomOpen && this._activeHybridMergeMtId) this._activeHybridMergeMtId = null;
-                if (popDomOpen && !activePopEl._tvExplicitOpen && !activePopEl._tvPoolAddMode && foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
-                    window.TVDraftOrderModes?.hideHybridMergePopover?.(this);
-                } else if (!pkVisible && !this._hoveredClusterKey && !this._activeClusterSelection && foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
-                    const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
-                    if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                        const ad = foundAdapter || mtData.tpLine || mtData.slLine;
-                        const hm = ad && typeof this._getLineCanvasHitMetrics === 'function' ? this._getLineCanvasHitMetrics(ad) : null;
-                        const hc = hm && hm.cache;
-                        let anchorR = null;
-                        if (hc && hc.right > hc.left) {
-                            const docRef = iframeDoc || (typeof this._resolveIframeDoc === 'function' ? this._resolveIframeDoc() : null);
-                            const cv0 = (docRef && typeof this._getMainChartPaneCanvas === 'function') ? this._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
-                            const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
-                            const ifEl = (this.widget && this.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-                            const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
-                            if (cvR) {
-                                const ox = ifR.left + cvR.left;
-                                const oy = ifR.top + cvR.top;
-                                anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                if (popDomOpen && !activePopEl._tvExplicitOpen && !activePopEl._tvPoolAddMode && foundTicket == null && !this._isPointerInHybridMergePopover && !this._isPointerInClusterPicker && this._activeHybridMergeMtId) {
+                    if (!this._hybridHoverExitTimer) {
+                        this._hybridHoverExitTimer = setTimeout(() => {
+                            this._hybridHoverExitTimer = null;
+                            const curPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+                            if (!curPop || curPop.style.display === 'none' || curPop._tvExplicitOpen || curPop._tvPoolAddMode) return;
+                            if (this._isPointerInHybridMergePopover || this._isPointerInClusterPicker || shouldKeepHoverAlive(this)) return;
+                            if (this._hoveredOrderTicket != null && String(this._hoveredOrderTicket).startsWith('mt_')) return;
+                            window.TVDraftOrderModes?.hideHybridMergePopover?.(this, { preserveClusterReturn: Boolean(this._hoveredClusterKey) });
+                        }, 200);
+                    }
+                } else {
+                    if (foundTicket != null && String(foundTicket).startsWith('mt_') && this._hybridHoverExitTimer) {
+                        clearTimeout(this._hybridHoverExitTimer);
+                        this._hybridHoverExitTimer = null;
+                    }
+                    if (!pkVisible && !this._hoveredClusterKey && !this._activeClusterSelection && foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
+                        const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
+                        if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
+                            const ad = foundAdapter || mtData.tpLine || mtData.slLine;
+                            const hm = ad && typeof this._getLineCanvasHitMetrics === 'function' ? this._getLineCanvasHitMetrics(ad) : null;
+                            const hc = hm && hm.cache;
+                            let anchorR = null;
+                            if (hc && hc.right > hc.left) {
+                                const docRef = iframeDoc || (typeof this._resolveIframeDoc === 'function' ? this._resolveIframeDoc() : null);
+                                const cv0 = (docRef && typeof this._getMainChartPaneCanvas === 'function') ? this._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
+                                const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                                const ifEl = (this.widget && this.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                                const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                                if (cvR) {
+                                    const ox = ifR.left + cvR.left;
+                                    const oy = ifR.top + cvR.top;
+                                    anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                                }
                             }
-                        }
-                        if (!popDomOpen || String(this._activeHybridMergeMtId || '') !== String(mtData.mergedTarget.id)) {
-                            window.TVDraftOrderModes.openHybridManageMergedTarget(this, mtData.mergedTarget, anchorR, { explicit: false });
+                            if (!popDomOpen || String(this._activeHybridMergeMtId || '') !== String(mtData.mergedTarget.id)) {
+                                window.TVDraftOrderModes.openHybridManageMergedTarget(this, mtData.mergedTarget, anchorR, { explicit: false });
+                            }
                         }
                     }
                 }
@@ -2740,6 +2755,57 @@
                     return true;
                 }
             }
+
+            const hmPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            if (hmPop && hmPop.style.display !== 'none') {
+                const hr = hmPop.getBoundingClientRect ? hmPop.getBoundingClientRect() : null;
+                if (hr && hr.width > 0) {
+                    if (vpX >= hr.left - 12 && vpX <= hr.right + 12 && vpY >= hr.top - 12 && vpY <= hr.bottom + 12) return true;
+                    if (pkVisible) {
+                        const pr2 = pk.getBoundingClientRect();
+                        if (pr2 && pr2.width > 0) {
+                            const bx1 = Math.min(pr2.left, hr.left) - 10;
+                            const bx2 = Math.max(pr2.right, hr.right) + 10;
+                            const by1 = Math.min(pr2.top, hr.top) - 10;
+                            const by2 = Math.max(pr2.bottom, hr.bottom) + 10;
+                            if (vpX >= bx1 && vpX <= bx2 && vpY >= by1 && vpY <= by2) {
+                                const hGap = Math.max(0, Math.max(hr.left - pr2.right, pr2.left - hr.right));
+                                const vGap = Math.max(0, Math.max(hr.top - pr2.bottom, pr2.top - hr.bottom));
+                                if (hGap <= 28 && vGap <= 28) return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (pkVisible && ui._activeClusterSelection && ui._hoveredLineAdapter && typeof ui._getLineCanvasHitMetrics === 'function') {
+                const hmIso = ui._getLineCanvasHitMetrics(ui._hoveredLineAdapter);
+                const cIso = hmIso && hmIso.cache;
+                if (cIso && cIso.right > cIso.left) {
+                    const docIso = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                    const cvIso = (docIso && typeof ui._getMainChartPaneCanvas === 'function') ? ui._getMainChartPaneCanvas(docIso) : (docIso ? docIso.querySelector('canvas') : null);
+                    const cvRIso = cvIso && cvIso.getBoundingClientRect ? cvIso.getBoundingClientRect() : null;
+                    const ifElIso = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (docIso && docIso.defaultView && docIso.defaultView.frameElement);
+                    const ifRIso = ifElIso && ifElIso.getBoundingClientRect ? ifElIso.getBoundingClientRect() : { left: 0, top: 0 };
+                    if (cvRIso) {
+                        const oxI = ifRIso.left + cvRIso.left;
+                        const oyI = ifRIso.top + cvRIso.top;
+                        const il = oxI + cIso.left - 12;
+                        const ir = oxI + cIso.right + 12;
+                        const it = oyI + cIso.top - 12;
+                        const ib = oyI + (Number.isFinite(cIso.bottom) ? cIso.bottom : (cIso.top + 22)) + 12;
+                        if (vpX >= il && vpX <= ir && vpY >= it && vpY <= ib) return true;
+                        const prIso = pk.getBoundingClientRect();
+                        if (prIso && prIso.width > 0) {
+                            const fLeft = Math.min(prIso.left, il) - 8;
+                            const fRight = Math.max(prIso.right, ir) + 8;
+                            const fTop = Math.min(prIso.bottom, ib);
+                            const fBot = Math.max(prIso.top, it);
+                            if (vpX >= fLeft && vpX <= fRight && vpY >= fTop - 16 && vpY <= fBot + 16) return true;
+                        }
+                    }
+                }
+            }
         } catch (_) {}
         return false;
     }
@@ -2894,6 +2960,10 @@
                 clearTimeout(ui._clusterHoverExitTimer);
                 ui._clusterHoverExitTimer = null;
             }
+            if (ui._poolRowHoverDwellTimer) {
+                clearTimeout(ui._poolRowHoverDwellTimer);
+                ui._poolRowHoverDwellTimer = null;
+            }
         }
     }
 
@@ -2958,9 +3028,12 @@
 
     function _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, fallbackPillRect) {
         const rects = [];
+        const seenAd = new Set();
+        const seenCoord = new Set();
         if (fallbackPillRect) rects.push(fallbackPillRect);
         const pushCacheRect = (ad) => {
-            if (!ad) return;
+            if (!ad || seenAd.has(ad)) return;
+            seenAd.add(ad);
             if (ad._tvClusterHiddenPeer || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) return;
             const hm = typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(ad) : null;
             const c = hm && hm.cache;
@@ -2969,6 +3042,9 @@
             const r = Number.isFinite(c._tvTargetRight) ? Math.max(c.right, c._tvTargetRight) : c.right;
             const t = Number.isFinite(c._tvTargetTop) ? Math.min(c.top, c._tvTargetTop) : c.top;
             const b = Number.isFinite(c._tvTargetBottom) ? Math.max(c.bottom, c._tvTargetBottom) : c.bottom;
+            const cKey = `${Math.round(l)}:${Math.round(r)}:${Math.round(t)}:${Math.round(b)}`;
+            if (seenCoord.has(cKey)) return;
+            seenCoord.add(cKey);
             rects.push({
                 left: originLeft + l,
                 right: originLeft + r,
@@ -3024,16 +3100,33 @@
         const rowBot = Math.max(pillBottom, midY + 12, rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom);
         const rowTop = Math.min(pillTop, midY - 12, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
 
-        // Anchor directly beneath the merged order block so the popup never jumps to the opposite side
-        // and follows cleanly as the merged block expands, shrinks, or moves.
+        // Anchor directly above or below the hovered block where empty space is available (preferring zero overlap with other order pills).
         const preferLeftAnchor = Boolean(bundle && bundle.isLeftSide);
         const anchorLeft = clampLeft(preferLeftAnchor ? pillLeft : (pillRight - pw), pw);
         const belowTop = Math.round(rowBot + 6);
         const aboveTop = Math.round(rowTop - ph - 6);
-        if (belowTop + ph <= vh - 12) return { left: anchorLeft, top: belowTop };
-        if (aboveTop >= 8) return { left: anchorLeft, top: aboveTop };
-        const spaceBelow = vh - 12 - rowBot;
-        const spaceAbove = rowTop - 8;
+        const rowObsSet = new Set(rowObs);
+        const otherObs = obstacles.filter(o => !rowObsSet.has(o));
+        const otherOverlapArea = (l, t, w, h) => {
+            let area = 0;
+            for (const o of otherObs) {
+                const ix = Math.max(0, Math.min(l + w + 4, o.right + 4) - Math.max(l - 4, o.left - 4));
+                const iy = Math.max(0, Math.min(t + h + 2, o.bottom + 2) - Math.max(t - 2, o.top - 2));
+                area += ix * iy;
+            }
+            return area;
+        };
+        const belowFits = (belowTop + ph <= vh - 12);
+        const aboveFits = (aboveTop >= 8);
+        if (belowFits && aboveFits) {
+            const belowArea = otherOverlapArea(anchorLeft, belowTop, pw, ph);
+            const aboveArea = otherOverlapArea(anchorLeft, aboveTop, pw, ph);
+            return { left: anchorLeft, top: aboveArea < belowArea ? aboveTop : belowTop };
+        }
+        if (belowFits) return { left: anchorLeft, top: belowTop };
+        if (aboveFits) return { left: anchorLeft, top: aboveTop };
+        const spaceBelow = Math.max(0, (vh - 12) - rowBot);
+        const spaceAbove = Math.max(0, rowTop - 8);
         const fallbackTop = spaceBelow >= spaceAbove ? clampTop(belowTop, ph) : clampTop(aboveTop, ph);
         return { left: anchorLeft, top: fallbackTop };
     }
@@ -3395,6 +3488,50 @@
         if (btn) btn.onclick = () => collapseExpandedCluster(ui);
     }
 
+    function saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, activeRowKey = null) {
+        if (!ui || !bundle) return null;
+        const snap = {
+            key: String(bundle.key || ''),
+            label: `×${bundle.count || (bundle.members ? bundle.members.length : '')}`,
+            bundle,
+            adapter,
+            docRef,
+            launchRect: (picker && (picker._tvLaunchRect || picker._tvAnchorRect || picker._tvLastCurPill)) || null,
+            lockPos: ui._clusterPickerLockPos ? { left: ui._clusterPickerLockPos.left, top: ui._clusterPickerLockPos.top } : null,
+            sideFilter: ui._clusterSideFilter || 'all',
+            pnlFilter: ui._clusterPnlFilter || 'all',
+            sortMode: ui._clusterSortMode || 'default',
+            searchText: ui._clusterSearchText || '',
+            activeRowKey: activeRowKey || null
+        };
+        ui._returnClusterSnapshot = snap;
+        return snap;
+    }
+
+    function restoreLastClusterPicker(ui) {
+        if (!ui || !ui._returnClusterSnapshot) return false;
+        const snap = ui._returnClusterSnapshot;
+        ui._returnClusterSnapshot = null;
+        let liveBundle = _refreshClusterBundleFromEntries(ui, snap.bundle);
+        if (!liveBundle && snap.bundle && Array.isArray(snap.bundle.tickets) && snap.bundle.tickets.length > 0) {
+            liveBundle = _findLiveClusterForTicket(ui, snap.bundle.tickets[0], snap.key, snap.bundle.role || 'pos');
+        }
+        if (!liveBundle && ui._tvAllEntryClustersByKey && snap.key) {
+            const cand = ui._tvAllEntryClustersByKey.get(String(snap.key));
+            if (cand) liveBundle = _refreshClusterBundleFromEntries(ui, cand);
+        }
+        if (!liveBundle) return false;
+        ui._hoveredClusterKey = liveBundle.key;
+        ui._clusterSideFilter = snap.sideFilter || 'all';
+        ui._clusterPnlFilter = snap.pnlFilter || 'all';
+        ui._clusterSortMode = snap.sortMode || 'default';
+        ui._clusterSearchText = snap.searchText || '';
+        ui._clusterPickerLockPos = snap.lockPos ? { ...snap.lockPos } : null;
+        ui._isPointerInClusterPicker = true;
+        renderDesktopClusterPicker(ui, liveBundle, liveBundle.leaderAdapter || snap.adapter, snap.docRef || null, null, snap.launchRect || null);
+        return true;
+    }
+
     function renderDesktopClusterPicker(ui, bundle, adapter, iframeDoc = null, activeTicketOverride = null, anchorRectOverride = null) {
         const existingPicker = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
         const isSameOpenPicker = Boolean(
@@ -3411,7 +3548,13 @@
             hideDesktopClusterPicker(ui);
             return;
         }
-        window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
+        const hmCurPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+        if (hmCurPop && hmCurPop.style.display !== 'none') {
+            const sameClusterHoverPop = Boolean(hmCurPop._tvFromClusterKey && String(hmCurPop._tvFromClusterKey) === String(bundle.key));
+            if (!hmCurPop._tvExplicitOpen && !ui._isPointerInHybridMergePopover && !sameClusterHoverPop) {
+                window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
+            }
+        }
         if (typeof ui._clearOrderHoverDwell === 'function') ui._clearOrderHoverDwell();
         ensureParentCorridorBridge(ui);
         const docRef = iframeDoc || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
@@ -3755,7 +3898,7 @@
                     : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} ${shortT}" style="width:22px;height:100%;border:none;border-left:1px solid ${hairCol};border-radius:0;background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
                     <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="position:relative;height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
-                        <button type="button" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
+                        <div role="button" tabindex="0" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;outline:none;">
                             <span style="padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                             <span style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding-left:6px;white-space:nowrap;overflow:hidden;">
                                 <span style="font-size:9px;color:${memColor};line-height:1;flex-shrink:0;">${symDot}</span>
@@ -3766,7 +3909,7 @@
                                 ${poolManageHtml}
                                 <span class="tv-cp-val" style="margin-left:auto;padding-left:6px;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;">${meta.val}</span>
                             </span>
-                        </button>
+                        </div>
                         ${rightActionHtml}
                     </div>
                 `;
@@ -4062,6 +4205,14 @@
                 clearTimeout(picker._tvClearPreviewTimer);
                 picker._tvClearPreviewTimer = null;
             }
+            if (ui._poolRowHoverDwellTimer) {
+                clearTimeout(ui._poolRowHoverDwellTimer);
+                ui._poolRowHoverDwellTimer = null;
+            }
+            const hmOpen = document.getElementById('tv-hybrid-merge-popover');
+            if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
+                window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+            }
             if (!ui._activeClusterSelection && ui._hoveredOrderTicket == null) return;
             ui._activeClusterSelection = null;
             picker._tvActiveRowT = null;
@@ -4082,20 +4233,44 @@
         if (cpList) {
             cpList.onmouseleave = (ev) => {
                 const rel = ev && ev.relatedTarget;
+                if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover')) return;
                 if (rel && picker.contains(rel) && !(rel.closest && rel.closest('.tv-cp-row'))) {
                     clearRowHoverPreview();
                 }
             };
         }
 
-        const activateMember = (mem, { openEditor = false } = {}) => {
+        const openPoolManagerFromClusterRow = (mem, rowEl, { explicit = false, keepClusterPicker = true } = {}) => {
+            if (!mem || !mem.data || !mem.data.mergedTarget) return;
+            if (!(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function')) return;
+            const mKey = _getMemberKey(bundle, mem);
+            saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, mKey);
+            const pkBox = picker.getBoundingClientRect ? picker.getBoundingClientRect() : null;
+            const rowBox = rowEl && rowEl.getBoundingClientRect ? rowEl.getBoundingClientRect() : null;
+            const ancRect = keepClusterPicker ? (rowBox || pkBox) : (pkBox || rowBox);
+            if (ancRect) ancRect.isLeft = Boolean(bundle && bundle.isLeftSide);
+            window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, ancRect, {
+                explicit,
+                keepClusterPicker,
+                fromClusterKey: String(bundle.key),
+                returnLabel: `×${bundle.count}`,
+                clusterRect: pkBox
+            });
+        };
+
+        const activateMember = (mem, { openEditor = false, rowEl = null } = {}) => {
             if (picker._tvClearPreviewTimer) {
                 clearTimeout(picker._tvClearPreviewTimer);
                 picker._tvClearPreviewTimer = null;
             }
+            if (ui._poolRowHoverDwellTimer) {
+                clearTimeout(ui._poolRowHoverDwellTimer);
+                ui._poolRowHoverDwellTimer = null;
+            }
             if (!mem || !mem.data) return;
             const r = _getMemberRole(bundle, mem);
             const mKey = _getMemberKey(bundle, mem);
+            const isPoolMem = Boolean(mem.data.isMergedTargetEntry && mem.data.mergedTarget);
             ui._activeClusterSelection = { bundle, selectedTicket: mem.ticket, selectedRole: r, selectedMemberKey: mKey };
             if (!ui._clusterPickerLockPos) {
                 ui._clusterPickerLockPos = { left: Math.round(left), top: Math.round(top) };
@@ -4110,16 +4285,25 @@
                 refreshOrderGroupHighlight(ui, docRef);
             }
             if (openEditor) {
-                const pkAnchorNow = curPillRect ? { ...curPillRect, isLeft: Boolean(bundle && bundle.isLeftSide) } : null;
+                const pkBoxNow = picker.getBoundingClientRect ? picker.getBoundingClientRect() : null;
+                const rowBoxNow = rowEl && rowEl.getBoundingClientRect ? rowEl.getBoundingClientRect() : null;
+                const pkAnchorNow = (rowBoxNow || pkBoxNow || curPillRect) ? { ...(rowBoxNow || pkBoxNow || curPillRect), isLeft: Boolean(bundle && bundle.isLeftSide) } : null;
+                saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, mKey);
                 ui._reopenClusterAfterEdit = { key: bundle.key, role: r, ticket: String(mem.ticket) };
                 ui._isPointerInClusterPicker = false;
                 ui._activeClusterSelection = null;
                 ui._clusterPickerLockPos = null;
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 hideDesktopClusterPicker(ui);
-                if (mem.data.isMergedTargetEntry && mem.data.mergedTarget) {
+                if (isPoolMem) {
                     if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, pkAnchorNow, { explicit: true });
+                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, pkAnchorNow, {
+                            explicit: true,
+                            keepClusterPicker: false,
+                            fromClusterKey: String(bundle.key),
+                            returnLabel: `×${bundle.count}`,
+                            clusterRect: pkBoxNow
+                        });
                     } else if (typeof ui._openTargetPriceEditor === 'function') {
                         ui._openTargetPriceEditor(mem.data, mem.data.pos, r === 'sl' ? 'sl' : 'tp', r === 'tp' ? mem.data.tpLine : mem.data.slLine);
                     }
@@ -4130,6 +4314,18 @@
                     if (r === 'tp' || r === 'sl' || r === 'dyn') ui._openPendingTargetPriceEditor(mem.data, mem.data.ord, r === 'dyn' ? 'dyn_sl' : r, r === 'tp' ? mem.data.tpLine : (r === 'sl' ? mem.data.slLine : mem.data.dynSlLine));
                     else ui.openPendingOrderInlineEditor(mem.data.ord, mem.data, mem.data.line, { force: true });
                 }
+            } else if (isPoolMem) {
+                ui._poolRowHoverDwellTimer = setTimeout(() => {
+                    ui._poolRowHoverDwellTimer = null;
+                    if (picker.style.display === 'none' || !ui._isPointerInClusterPicker) return;
+                    if (!ui._activeClusterSelection || String(ui._activeClusterSelection.selectedMemberKey) !== String(mKey)) return;
+                    openPoolManagerFromClusterRow(mem, rowEl, { explicit: false, keepClusterPicker: true });
+                }, 110);
+            } else {
+                const hmOpen = document.getElementById('tv-hybrid-merge-popover');
+                if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
+                    window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                }
             }
         };
 
@@ -4137,14 +4333,16 @@
             rowWrap.onmouseenter = () => {
                 ui._isPointerInClusterPicker = true;
                 const mem = _findBundleMember(bundle, rowWrap.getAttribute('data-mkey'), rowWrap.getAttribute('data-ticket'), rowWrap.getAttribute('data-role'));
-                if (mem) activateMember(mem, { openEditor: false });
+                if (mem) activateMember(mem, { openEditor: false, rowEl: rowWrap });
             };
             rowWrap.onmouseleave = (ev) => {
                 const rel = ev && ev.relatedTarget;
+                if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover')) return;
                 if (rel && rel.closest && rel.closest('.tv-cp-row')) return;
                 if (picker._tvClearPreviewTimer) clearTimeout(picker._tvClearPreviewTimer);
                 picker._tvClearPreviewTimer = setTimeout(() => {
                     picker._tvClearPreviewTimer = null;
+                    if (ui._isPointerInHybridMergePopover) return;
                     if (picker.style.display !== 'none' && picker.matches(':hover') && !picker.querySelector('.tv-cp-row:hover')) {
                         clearRowHoverPreview();
                     }
@@ -4163,20 +4361,38 @@
             };
         });
         picker.querySelectorAll('.tv-cp-poolmanage').forEach((mgBtn) => {
+            mgBtn.onmouseenter = () => {
+                ui._isPointerInClusterPicker = true;
+                if (ui._poolRowHoverDwellTimer) {
+                    clearTimeout(ui._poolRowHoverDwellTimer);
+                    ui._poolRowHoverDwellTimer = null;
+                }
+                const mem = _findBundleMember(bundle, mgBtn.getAttribute('data-mkey'), mgBtn.getAttribute('data-ticket'), mgBtn.getAttribute('data-role'));
+                if (!mem) return;
+                const rowEl = mgBtn.closest ? mgBtn.closest('.tv-cp-row') : null;
+                openPoolManagerFromClusterRow(mem, rowEl, { explicit: false, keepClusterPicker: true });
+            };
             mgBtn.onclick = (ev) => {
                 if (ev) { ev.preventDefault(); ev.stopPropagation(); }
                 const mem = _findBundleMember(bundle, mgBtn.getAttribute('data-mkey'), mgBtn.getAttribute('data-ticket'), mgBtn.getAttribute('data-role'));
                 if (!mem) return;
+                const rowEl = mgBtn.closest ? mgBtn.closest('.tv-cp-row') : null;
                 ui._isPointerInClusterPicker = false;
-                activateMember(mem, { openEditor: true });
+                activateMember(mem, { openEditor: true, rowEl });
             };
         });
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
             rowBtn.onclick = () => {
                 const mem = _findBundleMember(bundle, rowBtn.getAttribute('data-mkey'), rowBtn.getAttribute('data-ticket'), rowBtn.getAttribute('data-role'));
                 if (!mem) return;
+                const rowEl = rowBtn.closest ? rowBtn.closest('.tv-cp-row') : rowBtn;
                 ui._isPointerInClusterPicker = false;
-                activateMember(mem, { openEditor: true });
+                activateMember(mem, { openEditor: true, rowEl });
+            };
+            rowBtn.onkeydown = (ev) => {
+                if (!ev || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+                ev.preventDefault();
+                rowBtn.click();
             };
         });
         picker.querySelectorAll('.tv-cp-x').forEach((xBtn) => {
@@ -10049,7 +10265,9 @@
                 }
             }
 
-            if (foundCluster && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
+            const hmBlock = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            const hmPinOpen = Boolean(hmBlock && hmBlock.style.display !== 'none' && (hmBlock._tvExplicitOpen || ui._isPointerInHybridMergePopover));
+            if (foundCluster && !hmPinOpen && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated)) {
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
@@ -10071,6 +10289,8 @@
                     const snapRect = foundCandleAnchorRect;
                     ui._clusterHoverDwellTimer = setTimeout(() => {
                         ui._clusterHoverDwellTimer = null;
+                        const hmNow = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+                        if (hmNow && hmNow.style.display !== 'none' && (hmNow._tvExplicitOpen || ui._isPointerInHybridMergePopover)) return;
                         if (!ui.isMouseOverChart || ui._mouseIsDownInChart || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
                         renderDesktopClusterPicker(ui, snapCluster, snapAd, iframeDoc, null, snapRect);
                     }, 110);
@@ -13323,6 +13543,7 @@
         handleChartTouchTap,
         ensureConfirmCardCss,
         syncClusterSideRail,
+        restoreLastClusterPicker,
         hideClusterSideRail,
         renderDesktopClusterPicker,
         hideDesktopClusterPicker,

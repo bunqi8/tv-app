@@ -4635,18 +4635,29 @@
         };
     }
 
-    function hideHybridMergePopover(ui) {
+    function hideHybridMergePopover(ui, opts = {}) {
         const pop = document.getElementById('tv-hybrid-merge-popover') || document.getElementById('tv-hybrid-merge-modal');
         if (pop) {
             pop._tvManageMode = false;
             pop._tvPoolAddMode = false;
             pop._tvPoolAddMtId = null;
             pop._tvExplicitOpen = false;
+            pop._tvFromClusterKey = null;
+            pop._tvKeepClusterPicker = false;
+            pop._tvReturnLabel = null;
+            pop._tvClusterRect = null;
             pop.remove();
         }
         if (ui) {
             ui._isPointerInHybridMergePopover = false;
             ui._activeHybridMergeMtId = null;
+            if (!opts || !opts.preserveClusterReturn) {
+                ui._returnClusterSnapshot = null;
+            }
+            if (ui._hybridHoverExitTimer) {
+                clearTimeout(ui._hybridHoverExitTimer);
+                ui._hybridHoverExitTimer = null;
+            }
         }
         if (window._tvHybridPopDismissBound) {
             const b = window._tvHybridPopDismissBound;
@@ -4744,7 +4755,7 @@
         return rects;
     }
 
-    function _positionHybridPopover(pop, anchorRect, avoidRects = null) {
+    function _positionHybridPopover(pop, anchorRect, avoidRects = null, opts = {}) {
         if (!pop) return;
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
@@ -4761,18 +4772,40 @@
         if (anchorRect && Number.isFinite(anchorRect.left)) {
             const clampL = (l) => Math.max(8, Math.min(vw - pw - 8, Math.round(l)));
             const clampT = (t) => Math.max(8, Math.min(vh - ph - 12, Math.round(t)));
-            const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
-            const belowTop = Math.round(anchorRect.bottom + 6);
-            const aboveTop = Math.round(anchorRect.top - ph - 6);
-            const sideLeft = Math.round(anchorRect.left - pw - 10);
-            const sideRight = Math.round(anchorRect.right + 10);
+            const cr = (opts && opts.keepClusterPicker && opts.clusterRect && Number.isFinite(opts.clusterRect.left))
+                ? opts.clusterRect
+                : null;
             const cands = [];
-            if (belowTop + ph <= vh - 12) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
-            if (aboveTop >= 8) cands.push({ left: prefLeft, top: aboveTop, prio: 1 });
-            if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4), prio: 2 });
-            if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4), prio: 3 });
-            if (!cands.length) cands.push({ left: prefLeft, top: clampT(belowTop), prio: 4 });
-            const obs = Array.isArray(avoidRects) ? avoidRects : [];
+            if (cr) {
+                const cSideLeft = Math.round(cr.left - pw - 6);
+                const cSideRight = Math.round(cr.right + 6);
+                const cAbove = Math.round(cr.top - ph - 6);
+                const cBelow = Math.round(cr.bottom + 6);
+                const rowAlignTop = clampT(anchorRect.top - 10);
+                const hPrefLeft = clampL(anchorRect.isLeft ? cr.left : (cr.right - pw));
+                if (cSideLeft >= 8) cands.push({ left: cSideLeft, top: rowAlignTop, prio: 0 });
+                if (cSideRight + pw <= vw - 8) cands.push({ left: cSideRight, top: rowAlignTop, prio: 1 });
+                if (cBelow + ph <= vh - 12) cands.push({ left: hPrefLeft, top: cBelow, prio: 2 });
+                if (cAbove >= 8) cands.push({ left: hPrefLeft, top: cAbove, prio: 3 });
+                if (!cands.length) cands.push({ left: cSideLeft >= 8 ? cSideLeft : clampL(cSideRight), top: rowAlignTop, prio: 4 });
+            } else {
+                const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
+                const belowTop = Math.round(anchorRect.bottom + 6);
+                const aboveTop = Math.round(anchorRect.top - ph - 6);
+                const sideLeft = Math.round(anchorRect.left - pw - 10);
+                const sideRight = Math.round(anchorRect.right + 10);
+                if (belowTop + ph <= vh - 12) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
+                if (aboveTop >= 8) cands.push({ left: prefLeft, top: aboveTop, prio: 1 });
+                if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4), prio: 2 });
+                if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4), prio: 3 });
+                if (!cands.length) {
+                    const spaceBelow = (vh - 12) - anchorRect.bottom;
+                    const spaceAbove = anchorRect.top - 8;
+                    cands.push({ left: prefLeft, top: clampT(spaceBelow >= spaceAbove ? belowTop : aboveTop), prio: 4 });
+                }
+            }
+            const obs = Array.isArray(avoidRects) ? [...avoidRects] : [];
+            if (cr) obs.push(cr);
             const overlapArea = (cand) => {
                 let area = 0;
                 for (const r of obs) {
@@ -4813,6 +4846,7 @@
         const onDown = (ev) => {
             const tgt = ev && ev.target;
             if (tgt && tgt.closest && tgt.closest('#tv-hybrid-merge-popover, #tv-cp-merge, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
+            if (pop && pop._tvKeepClusterPicker && tgt && tgt.closest && tgt.closest('#tv-cluster-picker')) return;
             hideHybridMergePopover(ui);
         };
         const ifDown = (ev) => {
@@ -4841,7 +4875,12 @@
                 ui._isPointerInHybridMergePopover = true;
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
             }
+        };
+        pop.onfocusin = () => {
+            pop._tvExplicitOpen = true;
+            if (ui && ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
         };
         pop.onmouseleave = (ev) => {
             if (ui) ui._isPointerInHybridMergePopover = false;
@@ -4853,7 +4892,7 @@
                     ui._hybridHoverExitTimer = null;
                     if (ui._isPointerInHybridMergePopover || ui._isPointerInClusterPicker) return;
                     if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
-                        hideHybridMergePopover(ui);
+                        hideHybridMergePopover(ui, { preserveClusterReturn: Boolean(ui._hoveredClusterKey) });
                     }
                 }, 200);
             }
@@ -4938,13 +4977,19 @@
         pop._tvPoolAddMode = false;
         pop._tvPoolAddMtId = null;
         pop._tvExplicitOpen = Boolean(opts && opts.explicit !== false);
+        pop._tvKeepClusterPicker = Boolean(opts && opts.keepClusterPicker);
+        pop._tvFromClusterKey = (opts && opts.fromClusterKey) ? String(opts.fromClusterKey) : null;
+        pop._tvReturnLabel = (opts && opts.returnLabel) ? String(opts.returnLabel) : (ui._returnClusterSnapshot && ui._returnClusterSnapshot.label ? String(ui._returnClusterSnapshot.label) : null);
+        pop._tvClusterRect = (opts && opts.clusterRect) || null;
         ui._activeHybridMergeMtId = String(mt.id);
         const cpEl = document.getElementById('tv-cluster-picker');
-        if (cpEl && cpEl.style.display !== 'none') cpEl.style.display = 'none';
-        const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${isDark ? 1 : 0}`;
+        if (!pop._tvKeepClusterPicker && cpEl && cpEl.style.display !== 'none') cpEl.style.display = 'none';
+        const showBackToCluster = Boolean(ui._returnClusterSnapshot);
+        const backLbl = pop._tvReturnLabel || (ui._returnClusterSnapshot && ui._returnClusterSnapshot.label) || 'Cluster';
+        const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${showBackToCluster ? backLbl : ''}:${pop._tvKeepClusterPicker ? 1 : 0}:${isDark ? 1 : 0}`;
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
         if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
-            _positionHybridPopover(pop, effAnchor);
+            _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
             return;
         }
         pop._tvStructSig = structSig;
@@ -4956,6 +5001,7 @@
         pop.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                    ${showBackToCluster ? `<button id="tv-hm-back" type="button" title="Back to earlier cluster popup (${backLbl})" style="height:18px;padding:0 6px;border:1px solid #2962ff55;border-radius:3px;background:rgba(41,98,255,0.10);color:#2962ff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">&#8592; ${backLbl}</button>` : ''}
                     <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `MT ${roleTag} ×${mergedSet.size}`}</span>
                     <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
                 </span>
@@ -5036,9 +5082,25 @@
                 }).join('')}
             </div>
         `;
-        _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id));
+        _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
         _installHybridPopoverGlobalGuards(ui, pop);
 
+        const contOpts = {
+            explicit: true,
+            keepClusterPicker: Boolean(pop._tvKeepClusterPicker),
+            fromClusterKey: pop._tvFromClusterKey || null,
+            returnLabel: pop._tvReturnLabel || null,
+            clusterRect: pop._tvClusterRect || null
+        };
+        const backBtn = pop.querySelector('#tv-hm-back');
+        if (backBtn) {
+            backBtn.onclick = () => {
+                hideHybridMergePopover(ui, { preserveClusterReturn: true });
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.restoreLastClusterPicker === 'function') {
+                    window.TVHoverPriceScale.restoreLastClusterPicker(ui);
+                }
+            };
+        }
         const priceIn = pop.querySelector('#tv-hm-price');
         const lotsIn = pop.querySelector('#tv-hm-lots');
         const stealthBtn = pop.querySelector('#tv-hm-stealth');
@@ -5057,7 +5119,7 @@
         if (splitToggleBtn && splitBox) {
             splitToggleBtn.onclick = () => {
                 splitBox.style.display = splitBox.style.display === 'none' ? 'flex' : 'none';
-                _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id));
+                _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
             };
         }
         const splitGoBtn = pop.querySelector('#tv-hm-split-go');
@@ -5074,7 +5136,7 @@
                 ui.syncNativeChartLines?.();
                 if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
                 window.FyersAPI?.showToast?.(`Split ${sQty} lots to ${roleTag} @ ${sPx.toFixed(dec)}`, 'success');
-                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
                 else hideHybridMergePopover(ui);
             };
         }
@@ -5091,7 +5153,7 @@
                 ui.syncNativeChartLines?.();
                 if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
                 window.FyersAPI?.showToast?.(`Added ${roleTag} · ${freeLots} @ ${(offPx || basePx).toFixed(dec)}`, 'success');
-                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
             };
         }
         const dynDropBtn = pop.querySelector('#tv-hm-dyndrop');
@@ -5100,7 +5162,7 @@
                 await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, dynSl: null, symbol: mt.symbol });
                 ui.syncNativeChartLines?.();
                 const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
-                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
             };
         }
         const fifoResetBtn = pop.querySelector('#tv-hm-fifo-reset');
@@ -5109,7 +5171,7 @@
                 await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: [], symbol: mt.symbol });
                 ui.syncNativeChartLines?.();
                 const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
-                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
             };
         }
         const unmergeBtn = pop.querySelector('#tv-hm-split');
@@ -5139,7 +5201,7 @@
             if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
             window.FyersAPI?.showToast?.(`Updated ${roleTag} · ${nextLots ?? mt.lots} @ ${val.toFixed(dec)}`, 'success');
             const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
-            if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+            if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
         };
         pop.querySelectorAll('.tv-hm-pin').forEach((btn) => {
             btn.onclick = async () => {
@@ -5149,7 +5211,7 @@
                 await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: nextPins, symbol: mt.symbol });
                 ui.syncNativeChartLines?.();
                 const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
-                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor);
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
             };
         });
         pop.querySelectorAll('.tv-hm-mergepool').forEach((btn) => {
@@ -5188,7 +5250,7 @@
                 ui.syncNativeChartLines?.();
                 if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
                 window.FyersAPI?.showToast?.(`Detached #${t} to its own ${roleTag} @ ${Number(mt.price).toFixed(dec)}`, 'success');
-                if (res && !res.unmerged && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+                if (res && !res.unmerged && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
                 else hideHybridMergePopover(ui);
             };
         });
@@ -5212,7 +5274,7 @@
                 ui.syncNativeChartLines?.();
                 if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
                 window.FyersAPI?.showToast?.(`Merged #${t} into MT ${roleTag}`, 'success');
-                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, _resolveHybridPopoverAnchorRect(ui, { manageMt: res.mergedTarget }));
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
             };
         });
     }
