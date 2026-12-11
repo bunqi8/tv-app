@@ -147,34 +147,9 @@
                 }
                 const activePopEl = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
                 const popDomOpen = Boolean(activePopEl && activePopEl.style.display !== 'none' && activePopEl.isConnected);
-                const pkEl = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
-                const pkVisible = Boolean(pkEl && pkEl.style.display !== 'none' && pkEl.isConnected);
                 if (!popDomOpen && this._activeHybridMergeMtId) this._activeHybridMergeMtId = null;
-                if (foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
+                if (popDomOpen && !activePopEl._tvExplicitOpen && !activePopEl._tvPoolAddMode && foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
                     window.TVDraftOrderModes?.hideHybridMergePopover?.(this);
-                } else if (!pkVisible && !this._activeClusterSelection && foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
-                    const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
-                    if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                        const ad = foundAdapter || mtData.tpLine || mtData.slLine;
-                        const hm = ad && typeof this._getLineCanvasHitMetrics === 'function' ? this._getLineCanvasHitMetrics(ad) : null;
-                        const hc = hm && hm.cache;
-                        let anchorR = null;
-                        if (hc && hc.right > hc.left) {
-                            const docRef = iframeDoc || (typeof this._resolveIframeDoc === 'function' ? this._resolveIframeDoc() : null);
-                            const cv0 = (docRef && typeof this._getMainChartPaneCanvas === 'function') ? this._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
-                            const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
-                            const ifEl = (this.widget && this.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-                            const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
-                            if (cvR) {
-                                const ox = ifR.left + cvR.left;
-                                const oy = ifR.top + cvR.top;
-                                anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
-                            }
-                        }
-                        if (!popDomOpen || String(this._activeHybridMergeMtId || '') !== String(mtData.mergedTarget.id)) {
-                            window.TVDraftOrderModes.openHybridManageMergedTarget(this, mtData.mergedTarget, anchorR);
-                        }
-                    }
                 }
                 return origHover.apply(this, arguments);
             };
@@ -3279,6 +3254,8 @@
             hideDesktopClusterPicker(ui);
             return;
         }
+        window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
+        if (typeof ui._clearOrderHoverDwell === 'function') ui._clearOrderHoverDwell();
         ensureParentCorridorBridge(ui);
         const docRef = iframeDoc || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
         const m = (!anchorRectOverride && adapter && typeof ui._getLineCanvasHitMetrics === 'function') ? ui._getLineCanvasHitMetrics(adapter) : null;
@@ -3518,46 +3495,63 @@
             })()
             : '';
 
+        const symFreeCache = new Map();
+        const getPoolFreeFor = (mt) => {
+            if (!mt || !mt.symbol) return 0;
+            const sk = `${mt.symbol}:${mt.role}`;
+            if (symFreeCache.has(sk)) return symFreeCache.get(sk);
+            const sum = window.TradingEngine?.getExitPoolSummary?.(mt.symbol);
+            const free = sum && sum[mt.role] ? Math.max(0, Math.round(Number(sum[mt.role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+            symFreeCache.set(sk, free);
+            return free;
+        };
         const rowsHtml = filteredMembers.length
             ? filteredMembers.map((mem) => {
                 const p = mem.pos || {};
                 const mRole = _getMemberRole(bundle, mem);
                 const memKey = _getMemberKey(bundle, mem);
+                const isPoolRow = Boolean(mem.data && mem.data.isMergedTargetEntry && mem.data.mergedTarget);
+                const poolMt = isPoolRow ? mem.data.mergedTarget : null;
                 const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
                 const memColor = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
                 const rawT = String(mem.ticket || '');
-                const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
-                const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+                const shortT = isPoolRow ? `POOL ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`;
+                const mLots = isPoolRow ? String(Number(poolMt.lots || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
                 const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
                 const symDot = (mRole === 'pos' && !mem.isPending) ? '●' : '◇';
                 const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
                 const isActiveRow = activeRowKey ? (memKey === activeRowKey) : (activeRowT != null && rawT === activeRowT);
                 const rowBrd = isActiveRow ? `1.5px solid ${memColor}` : `1px solid ${memColor}88`;
                 const rowBg = isActiveRow ? (isDark ? 'rgba(255,255,255,0.06)' : 'rgba(19,23,34,0.04)') : cardBg;
+                const freePoolLots = isPoolRow ? getPoolFreeFor(poolMt) : 0;
+                const poolAddHtml = (isPoolRow && freePoolLots > 1e-6)
+                    ? `<button type="button" class="tv-cp-pooladd" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Add extra open lots to this pool (+${freePoolLots} free)" style="height:16px;padding:0 5px;border:1px solid rgba(124,58,237,0.48);border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;flex-shrink:0;">+${Number.isInteger(freePoolLots) ? freePoolLots : Number(freePoolLots.toFixed(4))}</button>`
+                    : '';
                 const inlineTagHtml = protHtml
                     ? `<span class="tv-cp-prot-inline" style="display:inline-flex;align-items:center;gap:3px;flex-wrap:nowrap;flex-shrink:0;">${protHtml}</span>`
                     : '';
                 const isConfirmingRow = pendingRowKey && pendingRowKey === memKey;
-                const rowVerb = mRole === 'pos' ? (mem.isPending || (!bundle.hasMixedRoles && bundle.isPending) ? 'Cancel' : 'Close') : 'Clear';
+                const rowVerb = isPoolRow ? 'Delete' : (mRole === 'pos' ? (mem.isPending || (!bundle.hasMixedRoles && bundle.isPending) ? 'Cancel' : 'Close') : 'Clear');
                 const _oui = window.TVOrderUI;
                 const _icoTrash = (_oui && _oui.ICONS && _oui.ICONS.trash) || '&#10005;';
                 const _icoUndo = (_oui && _oui.ICONS && _oui.ICONS.undo) || '&#8617;';
                 const rightActionHtml = isConfirmingRow
                     ? `<button type="button" class="tv-cp-x" style="visibility:hidden;width:22px;height:100%;border:none;flex-shrink:0;" aria-hidden="true" tabindex="-1"></button>
                     <span class="tv-cp-row-confirm" style="position:absolute;right:0;top:0;bottom:0;z-index:2;display:inline-flex;align-items:stretch;gap:0;padding:0;background:${cardBg};box-shadow:-10px 0 12px ${cardBg};">
-                        <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Confirm ${rowVerb} #${shortT}" style="height:100%;padding:0 7px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
+                        <button type="button" class="tv-cp-row-yes" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Confirm ${rowVerb} ${shortT}" style="height:100%;padding:0 7px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${_icoTrash}<span>${rowVerb}</span></button>
                         <button type="button" class="tv-cp-row-no" data-safe-default="1" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="Revert (keep order)" style="height:100%;min-width:24px;padding:0 6px;border:none;border-left:1px solid ${hairCol};border-radius:0;background:${isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.06)'};color:${textCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">${_icoUndo}</button>
                     </span>`
-                    : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} #${shortT}" style="width:22px;height:100%;border:none;border-left:1px solid ${hairCol};border-radius:0;background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
+                    : `<button type="button" class="tv-cp-x" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" title="${rowVerb} ${shortT}" style="width:22px;height:100%;border:none;border-left:1px solid ${hairCol};border-radius:0;background:transparent;color:#f23645;font-size:10.5px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${_icoTrash}</button>`;
                 return `
                     <div class="tv-cp-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="position:relative;height:24px;min-height:24px;flex-shrink:0;display:flex;align-items:stretch;border:${rowBrd};border-radius:4px;background:${rowBg};overflow:hidden;">
                         <button type="button" class="tv-cp-sel" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="flex:1 1 auto;min-width:0;display:flex;align-items:stretch;padding:0;border:none;background:transparent;color:${textCol};font-size:11px;cursor:pointer;text-align:left;white-space:nowrap;">
                             <span style="padding:0 5px;background:${memColor};color:#fff;font-weight:700;font-variant-numeric:tabular-nums;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${mLots}</span>
                             <span style="flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:5px;padding-left:6px;white-space:nowrap;overflow:hidden;">
                                 <span style="font-size:9px;color:${memColor};line-height:1;flex-shrink:0;">${symDot}</span>
-                                <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;flex-shrink:0;">#${shortT}</span>
+                                <span style="font-weight:${isActiveRow ? 800 : 700};font-variant-numeric:tabular-nums;flex-shrink:0;${isPoolRow ? `color:${memColor};` : ''}">${shortT}</span>
                                 <span class="tv-cp-sub" style="color:${mutedCol};font-size:10.5px;font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;">${meta.sub}</span>
                                 ${inlineTagHtml}
+                                ${poolAddHtml}
                                 <span class="tv-cp-val" style="margin-left:auto;padding-left:6px;padding-right:5px;font-weight:700;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;flex-shrink:0;">${meta.val}</span>
                             </span>
                         </button>
@@ -3910,7 +3904,7 @@
                 hideDesktopClusterPicker(ui);
                 if (mem.data.isMergedTargetEntry && mem.data.mergedTarget) {
                     if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, null);
+                        window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mem.data.mergedTarget, null, { explicit: true });
                     } else if (typeof ui._openTargetPriceEditor === 'function') {
                         ui._openTargetPriceEditor(mem.data, mem.data.pos, r === 'sl' ? 'sl' : 'tp', r === 'tp' ? mem.data.tpLine : mem.data.slLine);
                     }
@@ -3946,6 +3940,16 @@
             };
         });
 
+        picker.querySelectorAll('.tv-cp-pooladd').forEach((addBtn) => {
+            addBtn.onclick = (ev) => {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                const mem = _findBundleMember(bundle, addBtn.getAttribute('data-mkey'), addBtn.getAttribute('data-ticket'), addBtn.getAttribute('data-role'));
+                const mt = mem && mem.data && mem.data.mergedTarget;
+                if (!mt) return;
+                hideDesktopClusterPicker(ui);
+                openInlinePoolAddConfirm(ui, mt, mem.adapter || (mt.role === 'sl' ? mem.data.slLine : mem.data.tpLine), mem.data);
+            };
+        });
         picker.querySelectorAll('.tv-cp-sel').forEach((rowBtn) => {
             rowBtn.onclick = () => {
                 const mem = _findBundleMember(bundle, rowBtn.getAttribute('data-mkey'), rowBtn.getAttribute('data-ticket'), rowBtn.getAttribute('data-role'));
@@ -5426,6 +5430,9 @@
             const rrTxt = (rrObj && Number.isFinite(rrObj.liveRatio) && rrObj.liveRatio > 0) ? ` · ${rrObj.liveRatio.toFixed(1)}x` : '';
             const lbl = `${isTpR ? 'TP' : 'SL'}${pxR > 0 ? ` ${pxR.toFixed(dec)}` : ''}${rrTxt}`;
             chips.push({ kind: role, ticket: String(ticket), label: lbl, col: colR, isSet: true, stealth: modeR === 'hidden', w: measureChip(lbl, modeR === 'hidden') });
+            if (data.isMergedTargetEntry && data.mergedTarget) {
+                chips.push({ kind: 'pool_manage', mtId: String(data.mergedTarget.id), role, ticket: String(ticket), label: 'Manage', col: '#7c3aed', isSet: false, w: measureChip('Manage', false) });
+            }
         } else if (role === 'dyn') {
             const dynSubj = (isPend && typeof mgr._asPositionLikeForOrd === 'function') ? mgr._asPositionLikeForOrd(ord) : subj;
             const dynRule = typeof mgr._getDynamicSlRuleForPos === 'function' ? mgr._getDynamicSlRuleForPos(dynSubj) : null;
@@ -7114,9 +7121,11 @@
             const memKey = _getMemberKey(bundle, mem);
             const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
             const memCol = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
+            const isPoolMobRow = Boolean(mem.data && mem.data.isMergedTargetEntry && mem.data.mergedTarget);
+            const poolMtMob = isPoolMobRow ? mem.data.mergedTarget : null;
             const rawT = String(mem.ticket || '');
-            const shortT = rawT.length > 4 ? rawT.slice(-4) : rawT;
-            const mLots = `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+            const shortT = isPoolMobRow ? `POOL ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`;
+            const mLots = isPoolMobRow ? String(Number(poolMtMob.lots || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
             const isTgtRole = mRole === 'tp' || mRole === 'sl' || mRole === 'dyn';
@@ -7129,7 +7138,7 @@
                     <span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto;">
                         <span style="display:flex;align-items:center;gap:7px;min-width:0;">
                             <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
-                            <span style="font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
+                            <span style="font-weight:800;font-variant-numeric:tabular-nums;${isPoolMobRow ? `color:${memCol};` : ''}">${shortT}</span>
                             <span style="color:${memCol};font-weight:700;font-variant-numeric:tabular-nums;">${mLots}</span>
                             <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${meta.sub}</span>
                             ${inlineTagMob}
@@ -9091,7 +9100,7 @@
         if (!m || !m.cache) return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         const c = m.cache;
         const padX = (opts && Number.isFinite(opts.padX)) ? opts.padX : 0;
-        const padY = (opts && Number.isFinite(opts.padY)) ? opts.padY : 2;
+        const padY = (opts && Number.isFinite(opts.padY)) ? opts.padY : 1;
         if (!Number.isFinite(c.top) || !Number.isFinite(c.bottom) || localY < c.top - padY || localY > c.bottom + padY) {
             return { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false };
         }
@@ -9687,7 +9696,7 @@
                 const curActiveAd = ui._hoveredLineAdapter;
                 const hitFor = (ad) => isHiddenAd(ad)
                     ? { inPill: false, inQty: false, inAction: false, inChip: false, inSlot: false }
-                    : detectBadgeHit(ui, ad, localX, localY, ad && ad === curActiveAd ? { padX: 4, padY: 4 } : null);
+                    : detectBadgeHit(ui, ad, localX, localY, ad && ad === curActiveAd ? { padX: 3, padY: 1 } : null);
                 const tpHit = hitFor(data.tpLine);
                 const slHit = hitFor(data.slLine);
                 const dynSlHit = hitFor(data.dynSlLine);
@@ -10513,6 +10522,34 @@
     function triggerCardChipAction(ui, hit) {
         if (!ui || !hit || hit.ticket == null || !hit.field) return false;
         const field = String(hit.field);
+        if (field === 'pool_manage') {
+            const mt = (hit.data && hit.data.mergedTarget) || null;
+            if (!mt || !(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function')) return false;
+            const existingPop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            if (existingPop && existingPop.style.display !== 'none' && existingPop._tvManageMode && String(ui._activeHybridMergeMtId || '') === String(mt.id)) {
+                window.TVDraftOrderModes.hideHybridMergePopover?.(ui);
+                return true;
+            }
+            let anchorR = null;
+            const ad = hit.adapter || (hit.data && (hit.data.tpLine || hit.data.slLine));
+            const hm = ad && typeof ui._getLineCanvasHitMetrics === 'function' ? ui._getLineCanvasHitMetrics(ad) : null;
+            const hc = hm && hm.cache;
+            if (hc && hc.right > hc.left && typeof document !== 'undefined') {
+                const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function') ? ui._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
+                const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                const ifEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                if (cvR) {
+                    const ox = ifR.left + cvR.left;
+                    const oy = ifR.top + cvR.top;
+                    anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                }
+            }
+            hideDesktopClusterPicker(ui);
+            hideMobileOrderHud(ui);
+            return window.TVDraftOrderModes.openHybridManageMergedTarget(ui, mt, anchorR, { explicit: true });
+        }
         if (field === 'pool_add') {
             const mt = (hit.data && hit.data.mergedTarget) || null;
             if (!mt) return false;
@@ -12615,6 +12652,7 @@
         findCardChipHit,
         triggerCardChipAction,
         openInlinePoolAddConfirm,
+        detectBadgeHit,
         _buildCardHoverChips,
         _drawCardHoverChips,
         openReverseFlow,

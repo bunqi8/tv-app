@@ -4641,6 +4641,7 @@
             pop._tvManageMode = false;
             pop._tvPoolAddMode = false;
             pop._tvPoolAddMtId = null;
+            pop._tvExplicitOpen = false;
             pop.remove();
         }
         if (ui) {
@@ -4650,9 +4651,11 @@
         if (window._tvHybridPopDismissBound) {
             const b = window._tvHybridPopDismissBound;
             try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('touchstart', b.down, true); } catch (_) {}
             try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
             if (b.ifDoc) {
                 try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('touchstart', b.ifDown, true); } catch (_) {}
                 try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
             }
             window._tvHybridPopDismissBound = null;
@@ -4799,9 +4802,11 @@
         if (window._tvHybridPopDismissBound) {
             const b = window._tvHybridPopDismissBound;
             try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('touchstart', b.down, true); } catch (_) {}
             try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
             if (b.ifDoc) {
                 try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('touchstart', b.ifDown, true); } catch (_) {}
                 try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
             }
         }
@@ -4811,9 +4816,9 @@
             hideHybridMergePopover(ui);
         };
         const ifDown = (ev) => {
-            if (pop && pop._tvPoolAddMode && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.findCardChipHit === 'function') {
+            if (pop && (pop._tvPoolAddMode || pop._tvExplicitOpen) && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.findCardChipHit === 'function') {
                 const chip = window.TVHoverPriceScale.findCardChipHit(ui, ev);
-                if (chip && chip.field === 'pool_add' && String(chip.mtId || '') === String(ui?._activeHybridMergeMtId || '')) return;
+                if (chip && (chip.field === 'pool_add' || chip.field === 'pool_manage') && String(chip.mtId || '') === String(ui?._activeHybridMergeMtId || '')) return;
             }
             hideHybridMergePopover(ui);
         };
@@ -4822,9 +4827,11 @@
         };
         const ifDoc = (ui && typeof ui._resolveIframeDoc === 'function') ? ui._resolveIframeDoc() : null;
         document.addEventListener('mousedown', onDown, true);
+        document.addEventListener('touchstart', onDown, { passive: true, capture: true });
         document.addEventListener('keydown', onKey, true);
         if (ifDoc && typeof ifDoc.addEventListener === 'function') {
             ifDoc.addEventListener('mousedown', ifDown, true);
+            ifDoc.addEventListener('touchstart', ifDown, { passive: true, capture: true });
             ifDoc.addEventListener('keydown', onKey, true);
         }
         window._tvHybridPopDismissBound = { down: onDown, ifDown, key: onKey, ifDoc };
@@ -4840,12 +4847,12 @@
             if (ui) ui._isPointerInHybridMergePopover = false;
             const rel = ev && ev.relatedTarget;
             if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover, #tv-cluster-picker')) return;
-            if (pop._tvManageMode && !pop._tvPoolAddMode && ui && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine) {
+            if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine) {
                 if (ui._hybridHoverExitTimer) clearTimeout(ui._hybridHoverExitTimer);
                 ui._hybridHoverExitTimer = setTimeout(() => {
                     ui._hybridHoverExitTimer = null;
                     if (ui._isPointerInHybridMergePopover || ui._isPointerInClusterPicker) return;
-                    if (pop._tvManageMode && !pop._tvPoolAddMode && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
+                    if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
                         hideHybridMergePopover(ui);
                     }
                 }, 200);
@@ -4930,7 +4937,10 @@
         pop._tvManageMode = true;
         pop._tvPoolAddMode = false;
         pop._tvPoolAddMtId = null;
+        pop._tvExplicitOpen = Boolean(opts && opts.explicit !== false);
         ui._activeHybridMergeMtId = String(mt.id);
+        const cpEl = document.getElementById('tv-cluster-picker');
+        if (cpEl && cpEl.style.display !== 'none') cpEl.style.display = 'none';
         const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${isDark ? 1 : 0}`;
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
         if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
