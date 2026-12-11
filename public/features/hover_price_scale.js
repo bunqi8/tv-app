@@ -8180,7 +8180,7 @@
             if (rail._tvActSig !== actSig || !rail.querySelector('.tv-cqr-btns')) {
                 rail._tvActSig = actSig;
                 rail.innerHTML = `<span class="tv-cqr-px" style="color:${mutedCol};font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;padding:0 4px 0 2px;border-right:1px solid ${hairCol};margin-right:1px;line-height:14px;">${ctx.formattedPx}</span><span class="tv-cqr-btns" style="display:inline-flex;align-items:center;gap:4px;">${ctx.actions.map((a, idx) =>
-                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" title="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}18;--tv-cqr-brd:${a.color}55;height:19px;padding:0 6px;border-radius:3px;font-size:10px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;white-space:nowrap;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`
+                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" aria-label="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}18;--tv-cqr-brd:${a.color}55;height:19px;padding:0 6px;border-radius:3px;font-size:10px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:3px;cursor:pointer;white-space:nowrap;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}<span>${a.label}</span></button>`
                 ).join('')}</span>`;
                 rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
                     btn.onmousedown = (ev) => {
@@ -8218,7 +8218,8 @@
                 rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
                     const idx = Number(btn.getAttribute('data-idx'));
                     const act = ctx.actions[idx];
-                    if (act) btn.title = act.title || act.label;
+                    if (act) btn.setAttribute('aria-label', act.title || act.label);
+                    if (btn.hasAttribute && btn.hasAttribute('title')) btn.removeAttribute('title');
                 });
             }
             if (!rail._tvRailBound) {

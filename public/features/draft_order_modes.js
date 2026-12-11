@@ -3325,7 +3325,7 @@
 
         const findTipOwner = (node) => {
             if (!node || !node.closest) return null;
-            if (node.closest('#tv-bar-replay-toolbar, #tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
+            if (node.closest('#tv-crosshair-quick-rail, #tv-bar-replay-toolbar, #tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
                 return null;
             }
             if (node.closest('.tv-legend-lot-wrap')) {
