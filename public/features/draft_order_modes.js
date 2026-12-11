@@ -4769,13 +4769,46 @@
         return rects;
     }
 
+    function _getMobileKeyboardInset() {
+        try {
+            const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+            const vh = window.innerHeight || 800;
+            if (!vv) return 0;
+            return Math.max(0, Math.round(vh - (vv.offsetTop + vv.height)));
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    function _buildQuickQtyValues(stepVal, maxVal, includeMax = true) {
+        const step = Number(stepVal) > 1e-6 ? Number(stepVal) : 1;
+        const max = Math.round(Number(maxVal || 0) * 1e6) / 1e6;
+        if (!(max > 1e-6)) return [];
+        const snap = (v) => {
+            const k = Math.max(1, Math.round(v / step));
+            return Math.min(max, Math.round(k * step * 1e6) / 1e6);
+        };
+        const out = [];
+        const pushUnique = (v) => {
+            const r = Math.round(Number(v || 0) * 1e6) / 1e6;
+            if (r > 1e-6 && r <= max + 1e-6 && !out.some(x => Math.abs(x - r) < 1e-6)) out.push(r);
+        };
+        pushUnique(snap(step));
+        if (max >= step * 2 - 1e-6) pushUnique(snap(step * 2));
+        if (max >= step * 3 - 1e-6) pushUnique(snap(max / 2));
+        if (max >= step * 5 - 1e-6 && out.length < 3) pushUnique(snap(max * 0.75));
+        if (includeMax) pushUnique(max);
+        return out.sort((a, b) => a - b).slice(0, 4);
+    }
+
     function _positionHybridPopover(pop, anchorRect, avoidRects = null, opts = {}) {
         if (!pop) return;
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
+        const kbInset = _getMobileKeyboardInset();
         const rbRect = _getReplayToolbarAvoidRect();
         const effMaxBot = (l, w) => {
-            const base = vh - 12;
+            const base = kbInset > 60 ? Math.max(120, vh - kbInset - 8) : (vh - 12);
             if (!rbRect) return base;
             const hOver = (l + w > rbRect.left - 8) && (l < rbRect.right + 8);
             return hOver ? Math.min(base, Math.max(80, Math.round(rbRect.top - 8))) : base;
@@ -4786,11 +4819,13 @@
         const cr = (opts && opts.keepClusterPicker && opts.clusterRect && Number.isFinite(opts.clusterRect.left))
             ? opts.clusterRect
             : null;
-        const isNarrowMob = vw <= 680 && !cr && !(anchorRect && Number.isFinite(anchorRect.left));
+        const isCoarseMob = Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        const isNarrowMob = vw <= 680 && !cr && (isCoarseMob || kbInset > 60 || !(anchorRect && Number.isFinite(anchorRect.left)));
         if (isNarrowMob) {
-            const left = Math.max(8, Math.round((vw - pw) / 2));
+            const left = Math.max(6, Math.round((vw - pw) / 2));
             const maxBotMob = effMaxBot(left, pw);
-            const top = Math.max(48, Math.round(maxBotMob - ph - (rbRect ? 0 : 50)));
+            const botMargin = kbInset > 60 ? 0 : (rbRect ? 0 : 44);
+            const top = Math.max(44, Math.round(maxBotMob - ph - botMargin));
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
             return { crOverlap: 0 };
@@ -4946,6 +4981,16 @@
         };
     }
 
+    function repositionHybridPopover(ui) {
+        const pop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+        if (!pop || pop.style.display === 'none') return;
+        const mtId = ui && ui._activeHybridMergeMtId ? ui._activeHybridMergeMtId : null;
+        _positionHybridPopover(pop, pop._tvLastAnchorRect || null, _collectHybridAvoidRects(ui, mtId), {
+            keepClusterPicker: Boolean(pop._tvKeepClusterPicker),
+            clusterRect: pop._tvClusterRect || null
+        });
+    }
+
     function openPoolAddQtyPopover(ui, rawMt) {
         if (!ui || !rawMt) return false;
         const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
@@ -5046,37 +5091,82 @@
             return;
         }
         pop._tvStructSig = structSig;
-        const canSplitQty = Number(mt.lots || 0) > snapLots(0) + 1e-6;
+        const vwNow = window.innerWidth || 1280;
+        const isMobPop = Boolean(vwNow <= 680 || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+        const lotSpec = typeof ui._getSymbolLotSpec === 'function' ? ui._getSymbolLotSpec(mt.symbol) : null;
+        const lotStep = (lotSpec && Number(lotSpec.step) > 1e-6) ? Number(lotSpec.step) : (Number.isInteger(Number(mt.lots || 0)) ? 1 : snapLots(0));
+        const canSplitQty = Number(mt.lots || 0) > lotStep + 1e-6;
         const defSplitQty = snapLots(Number(mt.lots || 0) / 2);
         const defSplitPx = roundPx(Number(opts.seedSplitPrice || mt.price || 0));
         const dynInfo = (role === 'sl' && mt.dynSl && Number(mt.dynSl.trigger_price || 0) > 0) ? mt.dynSl : null;
-        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;width:max-content;min-width:278px;max-width:min(360px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:6px 7px;background:${wrapBg};border:1px solid ${roleCol};border-radius:5px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
+        const quickMainLots = _buildQuickQtyValues(lotStep, maxEditLots, true);
+        const maxSplitLots = Math.max(lotStep, Math.round((Number(mt.lots || 0) - lotStep) * 1e6) / 1e6);
+        const quickSplitLots = canSplitQty ? _buildQuickQtyValues(lotStep, maxSplitLots, true) : [];
+        const fmtQtyLabel = (v) => {
+            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+        };
+        const ctrlH = isMobPop ? 34 : 22;
+        const chipH = isMobPop ? 26 : 18;
+        const btnSmallH = isMobPop ? 28 : 18;
+        const inFont = isMobPop ? 15 : 11.5;
+        const popWCss = vwNow <= 680 ? 'width:min(430px,calc(100vw - 12px));' : 'width:max-content;min-width:294px;max-width:min(380px,calc(100vw - 16px));';
+        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;${popWCss}box-sizing:border-box;display:flex;flex-direction:column;gap:${isMobPop ? 6 : 4}px;padding:${isMobPop ? '8px 9px' : '6px 7px'};background:${wrapBg};border:1px solid ${roleCol};border-radius:${isMobPop ? 10 : 5}px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);touch-action:manipulation;`;
         pop.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:10.5px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:${isMobPop ? 12 : 10.5}px;">
                 <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
-                    ${showBackToCluster ? `<button id="tv-hm-back" type="button" title="Back to earlier cluster popup (${backLbl})" style="height:18px;padding:0 6px;border:1px solid #2962ff55;border-radius:3px;background:rgba(41,98,255,0.10);color:#2962ff;font-size:9.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">&#8592; ${backLbl}</button>` : ''}
-                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `Pool ${roleTag} ×${mergedSet.size}`}</span>
-                    <span style="color:${muted};font-weight:600;font-size:10px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
+                    ${showBackToCluster ? `<button id="tv-hm-back" type="button" title="Back to earlier cluster popup (${backLbl})" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 6}px;border:1px solid #2962ff55;border-radius:4px;background:rgba(41,98,255,0.10);color:#2962ff;font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">&#8592; ${backLbl}</button>` : ''}
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:${isMobPop ? 11 : 10}px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `Pool ${roleTag} ×${mergedSet.size}`}</span>
+                    <span style="color:${muted};font-weight:600;font-size:${isMobPop ? 11 : 10}px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:4px;">
-                    ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:18px;padding:0 5px;border:1px solid ${roleCol}55;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
-                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this ${roleTag} to a second price level" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">Split</button>` : ''}
-                    ${(!isPoolMode && mergedSet.size >= 2) ? `<button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:18px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Unmerge</button>` : ''}
-                    <button id="tv-hm-x" type="button" title="Close" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
+                    ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 5}px;border:1px solid ${roleCol}55;border-radius:4px;background:${roleCol}14;color:${roleCol};font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
+                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this ${roleTag} to a second price level" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 6}px;border:1px solid #7c3aed66;border-radius:4px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;">Split</button>` : ''}
+                    ${(!isPoolMode && mergedSet.size >= 2) ? `<button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:${btnSmallH}px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:4px;background:rgba(242,54,69,0.08);color:#f23645;font-size:${isMobPop ? 11 : 9.5}px;font-weight:700;cursor:pointer;">Unmerge</button>` : ''}
+                    <button id="tv-hm-x" type="button" title="Close" style="width:${btnSmallH}px;height:${btnSmallH}px;padding:0;border:none;background:transparent;color:${muted};font-size:${isMobPop ? 14 : 11}px;font-weight:700;cursor:pointer;">&#10005;</button>
                 </span>
             </div>
             <div style="display:flex;align-items:center;gap:4px;">
-                <input id="tv-hm-price" type="number" step="any" value="${Number(mt.price).toFixed(dec)}" title="Exit Price" style="flex:1;min-width:86px;height:22px;padding:0 6px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
-                <input id="tv-hm-lots" type="number" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots})" style="width:52px;height:22px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:11px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
-                <button id="tv-hm-stealth" type="button" title="Toggle Stealth Hide" style="height:22px;padding:0 5px;border:1px solid ${mt.hideTarget ? '#0d9488' : hair};border-radius:4px;background:${mt.hideTarget ? 'rgba(13,148,136,0.16)' : cardBg};color:${mt.hideTarget ? '#0d9488' : muted};font-size:10.5px;cursor:pointer;">🥷</button>
-                <button id="tv-hm-setpx" type="button" style="height:22px;padding:0 8px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:10.5px;font-weight:700;cursor:pointer;">Save</button>
+                <input id="tv-hm-price" type="number" inputmode="decimal" step="any" value="${Number(mt.price).toFixed(dec)}" title="Exit Price" style="flex:1;min-width:86px;height:${ctrlH}px;padding:0 6px;border:1px solid ${hair};border-radius:5px;background:${cardBg};color:${text};font-size:${inFont}px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
+                <div style="display:inline-flex;align-items:stretch;height:${ctrlH}px;border:1px solid ${hair};border-radius:5px;background:${cardBg};overflow:hidden;">
+                    <button id="tv-hm-lots-dec" type="button" title="Decrease qty (-${fmtQtyLabel(lotStep)})" style="width:${isMobPop ? 28 : 20}px;height:100%;padding:0;border:none;border-right:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 15 : 12}px;font-weight:800;cursor:pointer;">&#8722;</button>
+                    <input id="tv-hm-lots" type="number" inputmode="decimal" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots} · Scroll or +/-)" style="width:${isMobPop ? 46 : 38}px;height:100%;padding:0 3px;border:none;background:transparent;color:${text};font-size:${inFont}px;font-weight:700;text-align:center;outline:none;font-variant-numeric:tabular-nums;" />
+                    <button id="tv-hm-lots-inc" type="button" title="Increase qty (+${fmtQtyLabel(lotStep)})" style="width:${isMobPop ? 28 : 20}px;height:100%;padding:0;border:none;border-left:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 15 : 12}px;font-weight:800;cursor:pointer;">+</button>
+                </div>
+                <button id="tv-hm-stealth" type="button" title="Toggle Stealth Hide" style="height:${ctrlH}px;padding:0 ${isMobPop ? 8 : 5}px;border:1px solid ${mt.hideTarget ? '#0d9488' : hair};border-radius:5px;background:${mt.hideTarget ? 'rgba(13,148,136,0.16)' : cardBg};color:${mt.hideTarget ? '#0d9488' : muted};font-size:${isMobPop ? 14 : 10.5}px;cursor:pointer;">🥷</button>
+                <button id="tv-hm-setpx" type="button" style="height:${ctrlH}px;padding:0 ${isMobPop ? 12 : 8}px;border:none;border-radius:5px;background:#7c3aed;color:#fff;font-size:${isMobPop ? 12.5 : 10.5}px;font-weight:700;cursor:pointer;">Save</button>
             </div>
-            <div id="tv-hm-split-box" style="display:${opts.openSplit && canSplitQty ? 'flex' : 'none'};align-items:center;gap:4px;padding:4px;border:1px dashed #7c3aed66;border-radius:4px;background:rgba(124,58,237,0.06);">
-                <span style="font-size:10px;font-weight:700;color:#7c3aed;">Split Qty</span>
-                <input id="tv-hm-split-qty" type="number" step="any" min="0" max="${Number(mt.lots)}" value="${defSplitQty}" style="width:52px;height:20px;padding:0 4px;border:1px solid ${hair};border-radius:3px;background:${cardBg};color:${text};font-size:10.5px;font-weight:700;" />
-                <span style="font-size:10px;color:${muted};">@</span>
-                <input id="tv-hm-split-px" type="number" step="any" value="${defSplitPx.toFixed(dec)}" style="flex:1;min-width:74px;height:20px;padding:0 4px;border:1px solid ${hair};border-radius:3px;background:${cardBg};color:${text};font-size:10.5px;font-weight:700;" />
-                <button id="tv-hm-split-go" type="button" style="height:20px;padding:0 7px;border:none;border-radius:3px;background:#7c3aed;color:#fff;font-size:10px;font-weight:800;cursor:pointer;">Split</button>
+            ${quickMainLots.length > 1 ? `
+                <div id="tv-hm-qty-pills" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <span style="font-size:${isMobPop ? 10.5 : 9.5}px;font-weight:700;color:${muted};">Qty:</span>
+                    ${quickMainLots.map((qv) => {
+                        const isMaxQ = Math.abs(qv - maxEditLots) < 1e-6;
+                        const onQ = Math.abs(qv - Number(mt.lots || 0)) < 1e-6;
+                        const lbl = isMaxQ ? `All ${fmtQtyLabel(qv)}` : fmtQtyLabel(qv);
+                        return `<button type="button" class="tv-hm-qty-chip" data-qty="${qv}" style="height:${chipH}px;padding:0 ${isMobPop ? 9 : 6}px;border:1px solid ${onQ ? '#7c3aed' : hair};border-radius:4px;background:${onQ ? 'rgba(124,58,237,0.15)' : cardBg};color:${onQ ? '#7c3aed' : text};font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;font-variant-numeric:tabular-nums;">${lbl}</button>`;
+                    }).join('')}
+                </div>
+            ` : ''}
+            <div id="tv-hm-split-box" style="display:${opts.openSplit && canSplitQty ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:5px;border:1px dashed #7c3aed66;border-radius:5px;background:rgba(124,58,237,0.06);">
+                <div style="display:flex;align-items:center;gap:4px;">
+                    <span style="font-size:${isMobPop ? 11 : 10}px;font-weight:700;color:#7c3aed;white-space:nowrap;">Split</span>
+                    <div style="display:inline-flex;align-items:stretch;height:${isMobPop ? 30 : 20}px;border:1px solid ${hair};border-radius:4px;background:${cardBg};overflow:hidden;">
+                        <button id="tv-hm-sq-dec" type="button" style="width:${isMobPop ? 24 : 18}px;height:100%;padding:0;border:none;border-right:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 13 : 11}px;font-weight:800;cursor:pointer;">&#8722;</button>
+                        <input id="tv-hm-split-qty" type="number" inputmode="decimal" step="any" min="0" max="${Number(mt.lots)}" value="${defSplitQty}" style="width:${isMobPop ? 42 : 36}px;height:100%;padding:0 3px;border:none;background:transparent;color:${text};font-size:${isMobPop ? 14 : 10.5}px;font-weight:700;text-align:center;outline:none;" />
+                        <button id="tv-hm-sq-inc" type="button" style="width:${isMobPop ? 24 : 18}px;height:100%;padding:0;border:none;border-left:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 13 : 11}px;font-weight:800;cursor:pointer;">+</button>
+                    </div>
+                    <span style="font-size:${isMobPop ? 11 : 10}px;color:${muted};">@</span>
+                    <input id="tv-hm-split-px" type="number" inputmode="decimal" step="any" value="${defSplitPx.toFixed(dec)}" style="flex:1;min-width:74px;height:${isMobPop ? 30 : 20}px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:${isMobPop ? 14 : 10.5}px;font-weight:700;" />
+                    <button id="tv-hm-split-go" type="button" style="height:${isMobPop ? 30 : 20}px;padding:0 ${isMobPop ? 10 : 7}px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:${isMobPop ? 11.5 : 10}px;font-weight:800;cursor:pointer;">Split</button>
+                </div>
+                ${quickSplitLots.length > 1 ? `
+                    <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        ${quickSplitLots.map((sq) => {
+                            const onS = Math.abs(sq - defSplitQty) < 1e-6;
+                            return `<button type="button" class="tv-hm-sq-chip" data-qty="${sq}" style="height:${isMobPop ? 24 : 17}px;padding:0 6px;border:1px solid ${onS ? '#7c3aed' : hair};border-radius:3px;background:${onS ? 'rgba(124,58,237,0.16)' : cardBg};color:${onS ? '#7c3aed' : text};font-size:${isMobPop ? 10.5 : 9}px;font-weight:800;cursor:pointer;">${fmtQtyLabel(sq)}</button>`;
+                        }).join('')}
+                    </div>
+                ` : ''}
             </div>
             ${dynInfo ? `
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 5px;border-radius:4px;border:1px solid rgba(139,92,246,0.35);background:rgba(139,92,246,0.08);font-size:10px;">
@@ -5181,6 +5271,58 @@
         const stealthBtn = pop.querySelector('#tv-hm-stealth');
         const splitBox = pop.querySelector('#tv-hm-split-box');
         let stealthState = Boolean(mt.hideTarget);
+        const bindQtyControls = (inputEl, decId, incId, chipSel, maxCap) => {
+            if (!inputEl) return;
+            const refreshChips = () => {
+                const v = Number(inputEl.value || 0);
+                pop.querySelectorAll(chipSel).forEach((ch) => {
+                    const q = Number(ch.getAttribute('data-qty') || 0);
+                    const on = Math.abs(v - q) < 1e-6;
+                    ch.style.borderColor = on ? '#7c3aed' : hair;
+                    ch.style.background = on ? 'rgba(124,58,237,0.16)' : cardBg;
+                    ch.style.color = on ? '#7c3aed' : text;
+                });
+            };
+            const applyStepVal = (nextVal) => {
+                const clamped = Math.min(maxCap, Math.max(lotStep, Math.round(nextVal * 1e6) / 1e6));
+                const snapped = snapLots(clamped);
+                inputEl.value = String(Math.min(maxCap, snapped));
+                refreshChips();
+            };
+            const decEl = decId ? pop.querySelector(decId) : null;
+            const incEl = incId ? pop.querySelector(incId) : null;
+            if (decEl) decEl.onclick = () => applyStepVal(Number(inputEl.value || lotStep) - lotStep);
+            if (incEl) incEl.onclick = () => applyStepVal(Number(inputEl.value || 0) + lotStep);
+            pop.querySelectorAll(chipSel).forEach((ch) => {
+                ch.onclick = () => applyStepVal(Number(ch.getAttribute('data-qty') || lotStep));
+            });
+            inputEl.oninput = refreshChips;
+            inputEl.onwheel = (ev) => {
+                if (!ev) return;
+                ev.preventDefault();
+                applyStepVal(Number(inputEl.value || 0) + (ev.deltaY < 0 ? lotStep : -lotStep));
+            };
+        };
+        bindQtyControls(lotsIn, '#tv-hm-lots-dec', '#tv-hm-lots-inc', '.tv-hm-qty-chip', maxEditLots);
+        bindQtyControls(pop.querySelector('#tv-hm-split-qty'), '#tv-hm-sq-dec', '#tv-hm-sq-inc', '.tv-hm-sq-chip', maxSplitLots);
+        [priceIn, lotsIn].forEach((inp) => {
+            if (!inp) return;
+            inp.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') { ev.preventDefault(); pop.querySelector('#tv-hm-setpx')?.click(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); hideHybridMergePopover(ui); }
+            };
+        });
+        [pop.querySelector('#tv-hm-split-qty'), pop.querySelector('#tv-hm-split-px')].forEach((inp) => {
+            if (!inp) return;
+            inp.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') { ev.preventDefault(); pop.querySelector('#tv-hm-split-go')?.click(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); hideHybridMergePopover(ui); }
+            };
+        });
         pop.querySelector('#tv-hm-x').onclick = () => hideHybridMergePopover(ui);
         if (stealthBtn) {
             stealthBtn.onclick = () => {
@@ -6885,6 +7027,7 @@
     window.TVDraftOrderModes.findHybridProximityMergeCandidates = findHybridProximityMergeCandidates;
     window.TVDraftOrderModes.openHybridMergePrompt = openHybridMergePrompt;
     window.TVDraftOrderModes.openHybridManageMergedTarget = openHybridManageMergedTarget;
+    window.TVDraftOrderModes.repositionHybridPopover = repositionHybridPopover;
     window.TVDraftOrderModes.openPoolAddQtyPopover = openPoolAddQtyPopover;
     window.TVDraftOrderModes.hideHybridMergePopover = hideHybridMergePopover;
     window.TVDraftOrderModes.maybePromptHybridProximityMerge = maybePromptHybridProximityMerge;

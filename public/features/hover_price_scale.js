@@ -3644,11 +3644,12 @@
         if (btn) btn.onclick = () => collapseExpandedCluster(ui);
     }
 
-    function saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, activeRowKey = null) {
+    function saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, activeRowKey = null, isMobile = false) {
         if (!ui || !bundle) return null;
+        const mNow = _getMobileViewportMetrics(ui);
         const snap = {
             key: String(bundle.key || ''),
-            label: `×${bundle.count || (bundle.members ? bundle.members.length : '')}`,
+            label: (bundle.hasMixedRoles && bundle.roleCounts) ? (_formatClusterRoleTag(bundle, 'ORD') || `×${bundle.count || ''}`) : `×${bundle.count || (bundle.members ? bundle.members.length : '')}`,
             bundle,
             adapter,
             docRef,
@@ -3658,7 +3659,8 @@
             pnlFilter: ui._clusterPnlFilter || 'all',
             sortMode: ui._clusterSortMode || 'default',
             searchText: ui._clusterSearchText || '',
-            activeRowKey: activeRowKey || null
+            activeRowKey: activeRowKey || null,
+            isMobile: Boolean(isMobile || (!picker && (mNow.isMobileLayout || mNow.isTouchMode)))
         };
         ui._returnClusterSnapshot = snap;
         return snap;
@@ -3668,7 +3670,9 @@
         if (!ui || !ui._returnClusterSnapshot) return false;
         const snap = ui._returnClusterSnapshot;
         ui._returnClusterSnapshot = null;
-        let liveBundle = _refreshClusterBundleFromEntries(ui, snap.bundle);
+        let liveBundle = (snap.key === 'universal:all' || (snap.bundle && snap.bundle.isUniversal))
+            ? _buildUniversalAllOrdersBundle(ui)
+            : _refreshClusterBundleFromEntries(ui, snap.bundle);
         if (!liveBundle && snap.bundle && Array.isArray(snap.bundle.tickets) && snap.bundle.tickets.length > 0) {
             liveBundle = _findLiveClusterForTicket(ui, snap.bundle.tickets[0], snap.key, snap.bundle.role || 'pos');
         }
@@ -3677,11 +3681,20 @@
             if (cand) liveBundle = _refreshClusterBundleFromEntries(ui, cand);
         }
         if (!liveBundle) return false;
-        ui._hoveredClusterKey = liveBundle.key;
         ui._clusterSideFilter = snap.sideFilter || 'all';
         ui._clusterPnlFilter = snap.pnlFilter || 'all';
         ui._clusterSortMode = snap.sortMode || 'default';
         ui._clusterSearchText = snap.searchText || '';
+        const mNow = _getMobileViewportMetrics(ui);
+        if (snap.isMobile) {
+            ui._mobileClusterKey = liveBundle.isUniversal ? 'universal:all' : String(liveBundle.key);
+            ui._touchHoverPinned = true;
+            ui._touchPinnedKind = null;
+            ui._touchPinnedTicket = null;
+            syncMobileClusterHud(ui, liveBundle, mNow);
+            return true;
+        }
+        ui._hoveredClusterKey = liveBundle.key;
         ui._clusterPickerLockPos = snap.lockPos ? { ...snap.lockPos } : null;
         ui._isPointerInClusterPicker = true;
         renderDesktopClusterPicker(ui, liveBundle, liveBundle.leaderAdapter || snap.adapter, snap.docRef || null, null, snap.launchRect || null);
@@ -7723,6 +7736,7 @@
             if (mgr._touchHoverPinned && !mgr._pendingTargetConfirm) {
                 syncMobileOrderHud(mgr);
             }
+            window.TVDraftOrderModes?.repositionHybridPopover?.(mgr);
         };
         try {
             window.visualViewport.addEventListener('resize', onVv);
@@ -7754,9 +7768,10 @@
         const totPnlVal = (bundle.hasMixedRoles || bundle.role === 'tp' || bundle.role === 'sl' || bundle.role === 'dyn')
             ? (bundle.hasMixedRoles ? sumClusterTargetPnl(ui, bundle, bundle.role) : (ui._sumClusterTargetPnl ? ui._sumClusterTargetPnl(bundle, bundle.role) : 0))
             : Number(bundle.totalPnl || 0);
+        const cSymMob = (ui && typeof ui._getCurrencySymbol === 'function') ? ui._getCurrencySymbol() : '$';
         const totPnlStr = bundle.isPending
             ? `${bundle.count} Pending`
-            : `${totPnlVal >= 0 ? '+' : '-'}$${Math.abs(totPnlVal).toFixed(2)}`;
+            : `${totPnlVal >= 0 ? '+' : '-'}${cSymMob}${Math.abs(totPnlVal).toFixed(2)}`;
         const totPnlCol = bundle.isPending ? mutedCol : (totPnlVal >= 0 ? '#089981' : '#f23645');
         const cardW = Math.max(260, Math.min(m.vw - 12, 440));
 
@@ -7805,6 +7820,16 @@
         const mobFilteredMembers = mobFRes.members;
         const mobActionBundle = mobFRes.bundle;
 
+        const mobFreeCache = new Map();
+        const getMobPoolFree = (mt) => {
+            if (!mt || !mt.symbol) return 0;
+            const sk = `${mt.symbol}:${mt.role}`;
+            if (mobFreeCache.has(sk)) return mobFreeCache.get(sk);
+            const sum = window.TradingEngine?.getExitPoolSummary?.(mt.symbol);
+            const free = sum && sum[mt.role] ? Math.max(0, Math.round(Number(sum[mt.role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+            mobFreeCache.set(sk, free);
+            return free;
+        };
         const rowsHtml = mobFilteredMembers.map((mem) => {
             const p = mem.pos || {};
             const mRole = _getMemberRole(bundle, mem);
@@ -7824,20 +7849,28 @@
                 ? `<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;padding-left:15px;">${protHtml}</div>`
                 : '';
             const inlineTagMob = (isTgtRole && protHtml) ? protHtml : '';
+            const freePoolMob = isPoolMobRow ? getMobPoolFree(poolMtMob) : 0;
+            const poolRowBtns = isPoolMobRow
+                ? `<span style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;">
+                    ${freePoolMob > 1e-6 ? `<button type="button" class="tv-mob-row-pooladd" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:26px;padding:0 7px;border:1px solid rgba(124,58,237,0.45);border-radius:6px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:11px;font-weight:800;cursor:pointer;touch-action:manipulation;">+${Number.isInteger(freePoolMob) ? freePoolMob : Number(freePoolMob.toFixed(4))}</button>` : ''}
+                    <button type="button" class="tv-mob-row-poolmanage" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="height:26px;padding:0 8px;border:1px solid ${memCol}66;border-radius:6px;background:${memCol}16;color:${memCol};font-size:11px;font-weight:800;cursor:pointer;touch-action:manipulation;">Manage</button>
+                </span>`
+                : '';
             return `
-                <button type="button" class="tv-mob-cluster-row" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;">
+                <div class="tv-mob-cluster-row" role="button" tabindex="0" data-mkey="${memKey}" data-ticket="${rawT}" data-role="${mRole}" style="width:100%;min-height:44px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-top:1px solid ${hairCol};background:transparent;color:${textCol};font-size:13px;cursor:pointer;text-align:left;touch-action:manipulation;box-sizing:border-box;">
                     <span style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1 1 auto;">
-                        <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                        <span style="display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;">
                             <span style="width:8px;height:8px;border-radius:999px;background:${memCol};flex-shrink:0;"></span>
                             <span style="font-weight:800;font-variant-numeric:tabular-nums;${isPoolMobRow ? `color:${memCol};` : ''}">${shortT}</span>
                             <span style="color:${memCol};font-weight:700;font-variant-numeric:tabular-nums;">${mLots}</span>
                             <span style="color:${mutedCol};font-variant-numeric:tabular-nums;">${meta.sub}</span>
                             ${inlineTagMob}
+                            ${poolRowBtns}
                         </span>
                         ${subLineMob}
                     </span>
                     <span style="font-weight:800;color:${meta.valCol};font-variant-numeric:tabular-nums;white-space:nowrap;">${meta.val} &#8250;</span>
-                </button>
+                </div>
             `;
         }).join('');
 
@@ -7863,7 +7896,9 @@
 
         const mobBadgeHtml = bundle.isMixed
             ? `<span style="font-size:12.5px;font-weight:800;">Grouped${(bundle.hasMixedRoles || bundle.role !== 'pos') ? ' ' + sideLbl : ''}</span>`
-            : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span><span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count}</span>`;
+            : (bundle.hasMixedRoles && bundle.roleCounts
+                ? `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${signedLots}</span><span style="font-size:12.5px;font-weight:800;">${sideLbl}</span>`
+                : `<span style="padding:2px 7px;border-radius:6px;background:${sideColor};color:#fff;font-size:11px;font-weight:800;">${sideLbl} ${signedLots}</span><span style="font-size:12.5px;font-weight:800;">&#215;${mobActionBundle.count}</span>`);
 
         const mobCloseVerb = bundle.hasMixedRoles
             ? ((bundle.roles && bundle.roles.includes('pos')) ? 'Close/Clear' : 'Clear')
@@ -7944,6 +7979,37 @@
             };
         }
 
+        hud.querySelectorAll('.tv-mob-row-pooladd').forEach((addBtn) => {
+            addBtn.onclick = (ev) => {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                const mem = _findBundleMember(bundle, addBtn.getAttribute('data-mkey'), addBtn.getAttribute('data-ticket'), addBtn.getAttribute('data-role'));
+                const mt = mem && mem.data && mem.data.mergedTarget;
+                if (!mt) return;
+                ui._mobileClusterKey = null;
+                ui._touchHoverPinned = false;
+                hideMobileOrderHud(ui);
+                openInlinePoolAddConfirm(ui, mt, mem.adapter || (mt.role === 'sl' ? mem.data.slLine : mem.data.tpLine), mem.data);
+            };
+        });
+        hud.querySelectorAll('.tv-mob-row-poolmanage').forEach((mgBtn) => {
+            mgBtn.onclick = (ev) => {
+                if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                const mem = _findBundleMember(bundle, mgBtn.getAttribute('data-mkey'), mgBtn.getAttribute('data-ticket'), mgBtn.getAttribute('data-role'));
+                const mt = mem && mem.data && mem.data.mergedTarget;
+                if (!mt) return;
+                const mKey = _getMemberKey(bundle, mem);
+                saveClusterReturnSnapshot(ui, null, bundle, bundle.leaderAdapter || mem.adapter, null, mKey, true);
+                ui._mobileClusterKey = null;
+                ui._touchHoverPinned = false;
+                hideMobileOrderHud(ui);
+                window.TVDraftOrderModes?.openHybridManageMergedTarget?.(ui, mt, null, {
+                    explicit: true,
+                    fromClusterKey: String(bundle.key),
+                    returnLabel: (bundle.hasMixedRoles && bundle.roleCounts) ? (_formatClusterRoleTag(bundle, 'ORD') || `×${bundle.count}`) : `×${bundle.count}`
+                });
+            };
+        });
+
         hud.querySelectorAll('.tv-mob-cluster-row').forEach((rowBtn) => {
             rowBtn.onclick = () => {
                 const mem = _findBundleMember(bundle, rowBtn.getAttribute('data-mkey'), rowBtn.getAttribute('data-ticket'), rowBtn.getAttribute('data-role'));
@@ -7988,7 +8054,21 @@
                         _executePickerBatchCloseOrClear(ui, subB);
                     }
                 };
-                if (bundle.isMixed && mobFilter === 'all') {
+                const mobPosRoleCnt = bundle.roleCounts ? Number(bundle.roleCounts.pos || 0) : 0;
+                const mobExitRoleCnt = bundle.roleCounts ? Number((bundle.roleCounts.tp || 0) + (bundle.roleCounts.sl || 0) + (bundle.roleCounts.dyn || 0)) : 0;
+                const hasMobSplitRoleMenu = Boolean(bundle.hasMixedRoles && mobPosRoleCnt > 0 && mobExitRoleCnt > 0);
+                if (hasMobSplitRoleMenu && mobFilter === 'all') {
+                    footer.innerHTML = `
+                        <button id="tv-mob-cluster-keep" type="button" style="flex:0.7 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
+                        <button id="tv-mob-close-pos" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#2962ff;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;touch-action:manipulation;">Pos (${bundle.buyLots > 0 ? '+' : '-'}${bundle.totalLots})</button>
+                        <button id="tv-mob-close-exits" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#f97316;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;touch-action:manipulation;">Exits (&#215;${mobExitRoleCnt})</button>
+                        <button id="tv-mob-cluster-confirm" type="button" style="flex:0.9 1 0;min-height:44px;border:none;border-radius:10px;background:#f23645;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;touch-action:manipulation;">All &#215;${bundle.count}</button>
+                    `;
+                    const btnPosC = footer.querySelector('#tv-mob-close-pos');
+                    if (btnPosC) btnPosC.onclick = () => execMobClose('pos');
+                    const btnExC = footer.querySelector('#tv-mob-close-exits');
+                    if (btnExC) btnExC.onclick = () => execMobClose('exits');
+                } else if (bundle.isMixed && mobFilter === 'all') {
                     footer.innerHTML = `
                         <button id="tv-mob-cluster-keep" type="button" style="flex:0.8 1 0;min-height:44px;border:1px solid ${hairCol};border-radius:10px;background:transparent;color:${textCol};font-size:12px;font-weight:700;cursor:pointer;touch-action:manipulation;">Keep</button>
                         <button id="tv-mob-close-buy" type="button" style="flex:1 1 0;min-height:44px;border:none;border-radius:10px;background:#2962ff;color:#fff;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">Buy &#215;${bundle.buyCount}</button>
@@ -12692,18 +12772,21 @@
             bar.style.borderColor = '#7c3aed';
             bar.setAttribute('data-mob-title', `Add +${fmtQ(freeLots)} to POOL ${roleTag} (${fmtQ(mt.lots)} active)`);
 
+            const halfStepVal = (freeLots >= minStep * 2 - 1e-6) ? Math.min(freeLots, snapQ(freeLots / 2) || freeLots) : 0;
             bar.innerHTML = `
                 <div id="tv-pa-qty-group" class="tv-seg-group">
                     <button id="tv-pa-dec" type="button" title="Decrease qty" style="padding:0 4px;border:none;background:transparent;color:${txtCol};font-size:11px;font-weight:800;cursor:pointer;">-</button>
-                    <input id="tv-pa-qty" type="number" step="${minStep > 0 ? minStep : 'any'}" min="${minStep > 0 ? minStep : 0}" max="${freeLots}" value="${curAdd}" title="Qty to add (max ${fmtQ(freeLots)})" style="color:${txtCol};font-weight:800;font-variant-numeric:tabular-nums;" />
+                    <input id="tv-pa-qty" type="number" inputmode="decimal" step="${minStep > 0 ? minStep : 'any'}" min="${minStep > 0 ? minStep : 0}" max="${freeLots}" value="${curAdd}" title="Qty to add (max ${fmtQ(freeLots)})" style="color:${txtCol};font-weight:800;font-variant-numeric:tabular-nums;" />
                     <button id="tv-pa-inc" type="button" title="Increase qty" style="padding:0 4px;border:none;background:transparent;color:${txtCol};font-size:11px;font-weight:800;cursor:pointer;">+</button>
                 </div>
+                ${halfStepVal > 1e-6 && halfStepVal < freeLots - 1e-6 ? `<button id="tv-pa-half" type="button" title="Add half (${fmtQ(halfStepVal)})" style="${btnSt('#7c3aed', Math.abs(curAdd - halfStepVal) < 1e-6)}">${fmtQ(halfStepVal)}</button>` : ''}
                 <button id="tv-pa-all" type="button" title="Select all ${fmtQ(freeLots)} free lots" style="${btnSt('#7c3aed', isAllSelected)}">All +${fmtQ(freeLots)}</button>
                 <button id="tv-pa-go" type="button" title="Confirm add (+${fmtQ(curAdd)} -> ${fmtQ((mt.lots || 0) + curAdd)})" style="${btnSt('#089981', true)}">${_cCheckIco}</button>
                 <button id="tv-pa-cancel" type="button" title="Cancel" style="${btnSt(mutedCol)}">${_cUndoIco}</button>
             `;
 
             const qtyIn = bar.querySelector('#tv-pa-qty');
+            const halfBtn = bar.querySelector('#tv-pa-half');
             const allBtn = bar.querySelector('#tv-pa-all');
             const goBtn = bar.querySelector('#tv-pa-go');
             const cancelBtn = bar.querySelector('#tv-pa-cancel');
@@ -12715,6 +12798,12 @@
                 const valid = val > 1e-6 && val <= freeLots + 1e-6;
                 if (valid) pending.addLots = Math.round(val * 1e6) / 1e6;
                 const onAll = valid && Math.abs(val - freeLots) < 1e-6;
+                const onHalf = valid && halfStepVal > 1e-6 && Math.abs(val - halfStepVal) < 1e-6;
+                if (halfBtn) {
+                    halfBtn.style.background = onHalf ? '#7c3aed' : 'rgba(124,58,237,0.12)';
+                    halfBtn.style.color = onHalf ? '#fff' : '#7c3aed';
+                    halfBtn.style.border = onHalf ? 'none' : '1px solid rgba(124,58,237,0.4)';
+                }
                 if (allBtn) {
                     allBtn.style.background = onAll ? '#7c3aed' : 'rgba(124,58,237,0.12)';
                     allBtn.style.color = onAll ? '#fff' : '#7c3aed';
@@ -12777,6 +12866,10 @@
                 if (qtyIn) qtyIn.value = String(next);
                 syncControls(next);
             };
+            if (halfBtn) halfBtn.onclick = () => {
+                if (qtyIn) qtyIn.value = String(halfStepVal);
+                syncControls(halfStepVal);
+            };
             if (allBtn) allBtn.onclick = () => {
                 if (qtyIn) qtyIn.value = String(freeLots);
                 syncControls(freeLots);
@@ -12785,6 +12878,16 @@
             if (cancelBtn) cancelBtn.onclick = dismissCancel;
             if (qtyIn) {
                 qtyIn.oninput = () => syncControls(qtyIn.value);
+                qtyIn.onwheel = (ev) => {
+                    if (!ev) return;
+                    ev.preventDefault();
+                    const cur = Number(qtyIn.value || pending.addLots || 0);
+                    const next = ev.deltaY < 0
+                        ? Math.min(freeLots, Math.round((cur + minStep) * 1e6) / 1e6)
+                        : Math.max(minStep, Math.round((cur - minStep) * 1e6) / 1e6);
+                    qtyIn.value = String(next);
+                    syncControls(next);
+                };
                 qtyIn.onkeydown = (ev) => {
                     if (!ev) return;
                     ev.stopPropagation();
