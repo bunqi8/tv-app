@@ -4800,31 +4800,19 @@
             const clampT = (t, l = 8) => Math.max(8, Math.min(effMaxBot(l, pw) - ph, Math.round(t)));
             const cands = [];
             if (cr) {
-                const cSideLeft = Math.round(cr.left - pw);
-                const cSideRight = Math.round(cr.right);
-                const cAbove = Math.round(cr.top - ph);
                 const cBelow = Math.round(cr.bottom);
-                const minTouchT = Math.max(8, Math.round(cr.top - ph + Math.min(ph, 28)));
-                const maxTouchT = Math.min(effMaxBot(8, pw) - ph, Math.round(cr.bottom - Math.min(ph, 28)));
-                const sideTopFor = (lVal) => {
-                    const midY = (cr.top + cr.bottom) / 2;
-                    const desiredT = anchorRect.top > midY
-                        ? Math.min(anchorRect.top - 10, Math.round(cr.bottom - ph))
-                        : (anchorRect.top - 10);
-                    const baseT = clampT(desiredT, lVal);
-                    if (maxTouchT >= minTouchT) return Math.max(minTouchT, Math.min(maxTouchT, baseT));
-                    return baseT;
-                };
                 const hPrefLeft = clampL(anchorRect.isLeft ? cr.left : (cr.right - pw));
-                if (cSideLeft >= 8) cands.push({ left: cSideLeft, top: sideTopFor(cSideLeft), prio: 0 });
-                if (cSideRight + pw <= vw - 8) cands.push({ left: cSideRight, top: sideTopFor(cSideRight), prio: 1 });
-                if (cBelow + ph <= effMaxBot(hPrefLeft, pw)) cands.push({ left: hPrefLeft, top: cBelow, prio: 2 });
-                if (cAbove >= 8) cands.push({ left: hPrefLeft, top: cAbove, prio: 3 });
-                if (!cands.length) {
-                    const fbL = vw <= 680 ? hPrefLeft : (cSideLeft >= 8 ? cSideLeft : clampL(cSideRight));
-                    const fbT = vw <= 680 ? clampT(cBelow <= effMaxBot(fbL, pw) ? cBelow : cAbove, fbL) : sideTopFor(fbL);
-                    cands.push({ left: fbL, top: fbT, prio: 4 });
+                if (cBelow + ph <= effMaxBot(hPrefLeft, pw)) {
+                    pop.style.left = `${hPrefLeft}px`;
+                    pop.style.top = `${cBelow}px`;
+                    return { crOverlap: 0 };
                 }
+                const swapTop = clampT(anchorRect.top - 40, hPrefLeft);
+                pop.style.left = `${hPrefLeft}px`;
+                pop.style.top = `${swapTop}px`;
+                const ix = Math.max(0, Math.min(hPrefLeft + pw, cr.right) - Math.max(hPrefLeft, cr.left));
+                const iy = Math.max(0, Math.min(swapTop + ph, cr.bottom) - Math.max(swapTop, cr.top));
+                return { crOverlap: Math.max(1, ix * iy) };
             } else {
                 const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
                 const maxBotPref = effMaxBot(prefLeft, pw);
