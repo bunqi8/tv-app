@@ -4728,8 +4728,22 @@
         return null;
     }
 
+    function _getReplayToolbarAvoidRect() {
+        try {
+            const rb = typeof document !== 'undefined' ? document.getElementById('tv-bar-replay-toolbar') : null;
+            if (!rb || (rb.style && rb.style.display === 'none')) return null;
+            const r = rb.getBoundingClientRect ? rb.getBoundingClientRect() : null;
+            if (r && r.width > 0 && r.height > 0 && r.top > 0) {
+                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+            }
+        } catch (_) {}
+        return null;
+    }
+
     function _collectHybridAvoidRects(ui, skipMtId = null) {
         const rects = [];
+        const rbRect = _getReplayToolbarAvoidRect();
+        if (rbRect) rects.push(rbRect);
         if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return rects;
         const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
         const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
@@ -4759,12 +4773,20 @@
         if (!pop) return;
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
+        const rbRect = _getReplayToolbarAvoidRect();
+        const effMaxBot = (l, w) => {
+            const base = vh - 12;
+            if (!rbRect) return base;
+            const hOver = (l + w > rbRect.left - 8) && (l < rbRect.right + 8);
+            return hOver ? Math.min(base, Math.max(80, Math.round(rbRect.top - 8))) : base;
+        };
         const pr = pop.getBoundingClientRect();
         const pw = (pr && pr.width > 0) ? Math.round(pr.width) : (pop.offsetWidth || 260);
         const ph = (pr && pr.height > 0) ? Math.round(pr.height) : (pop.offsetHeight || 150);
         if (vw <= 680) {
             const left = Math.max(8, Math.round((vw - pw) / 2));
-            const top = Math.max(48, Math.round(vh - ph - 62));
+            const maxBotMob = effMaxBot(left, pw);
+            const top = Math.max(48, Math.round(maxBotMob - ph - (rbRect ? 0 : 50)));
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
             let crOverlap = 0;
@@ -4778,40 +4800,44 @@
         }
         if (anchorRect && Number.isFinite(anchorRect.left)) {
             const clampL = (l) => Math.max(8, Math.min(vw - pw - 8, Math.round(l)));
-            const clampT = (t) => Math.max(8, Math.min(vh - ph - 12, Math.round(t)));
+            const clampT = (t, l = 8) => Math.max(8, Math.min(effMaxBot(l, pw) - ph, Math.round(t)));
             const cr = (opts && opts.keepClusterPicker && opts.clusterRect && Number.isFinite(opts.clusterRect.left))
                 ? opts.clusterRect
                 : null;
             const cands = [];
             if (cr) {
-                const cSideLeft = Math.round(cr.left - pw - 6);
-                const cSideRight = Math.round(cr.right + 6);
-                const cAbove = Math.round(cr.top - ph - 6);
-                const cBelow = Math.round(cr.bottom + 6);
-                const rowAlignTop = clampT(anchorRect.top - 10);
+                const cSideLeft = Math.round(cr.left - pw - 2);
+                const cSideRight = Math.round(cr.right + 2);
+                const cAbove = Math.round(cr.top - ph - 4);
+                const cBelow = Math.round(cr.bottom + 4);
                 const hPrefLeft = clampL(anchorRect.isLeft ? cr.left : (cr.right - pw));
-                if (cSideLeft >= 8) cands.push({ left: cSideLeft, top: rowAlignTop, prio: 0 });
-                if (cSideRight + pw <= vw - 8) cands.push({ left: cSideRight, top: rowAlignTop, prio: 1 });
-                if (cBelow + ph <= vh - 12) cands.push({ left: hPrefLeft, top: cBelow, prio: 2 });
+                if (cSideLeft >= 8) cands.push({ left: cSideLeft, top: clampT(anchorRect.top - 10, cSideLeft), prio: 0 });
+                if (cSideRight + pw <= vw - 8) cands.push({ left: cSideRight, top: clampT(anchorRect.top - 10, cSideRight), prio: 1 });
+                if (cBelow + ph <= effMaxBot(hPrefLeft, pw)) cands.push({ left: hPrefLeft, top: cBelow, prio: 2 });
                 if (cAbove >= 8) cands.push({ left: hPrefLeft, top: cAbove, prio: 3 });
-                if (!cands.length) cands.push({ left: cSideLeft >= 8 ? cSideLeft : clampL(cSideRight), top: rowAlignTop, prio: 4 });
+                if (!cands.length) {
+                    const fbL = cSideLeft >= 8 ? cSideLeft : clampL(cSideRight);
+                    cands.push({ left: fbL, top: clampT(anchorRect.top - 10, fbL), prio: 4 });
+                }
             } else {
                 const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
+                const maxBotPref = effMaxBot(prefLeft, pw);
                 const belowTop = Math.round(anchorRect.bottom + 6);
                 const aboveTop = Math.round(anchorRect.top - ph - 6);
-                const sideLeft = Math.round(anchorRect.left - pw - 10);
-                const sideRight = Math.round(anchorRect.right + 10);
-                if (belowTop + ph <= vh - 12) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
+                const sideLeft = Math.round(anchorRect.left - pw - 6);
+                const sideRight = Math.round(anchorRect.right + 6);
+                if (belowTop + ph <= maxBotPref) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
                 if (aboveTop >= 8) cands.push({ left: prefLeft, top: aboveTop, prio: 1 });
-                if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4), prio: 2 });
-                if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4), prio: 3 });
+                if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4, sideLeft), prio: 2 });
+                if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4, sideRight), prio: 3 });
                 if (!cands.length) {
-                    const spaceBelow = (vh - 12) - anchorRect.bottom;
+                    const spaceBelow = maxBotPref - anchorRect.bottom;
                     const spaceAbove = anchorRect.top - 8;
-                    cands.push({ left: prefLeft, top: clampT(spaceBelow >= spaceAbove ? belowTop : aboveTop), prio: 4 });
+                    cands.push({ left: prefLeft, top: clampT(spaceBelow >= spaceAbove ? belowTop : aboveTop, prefLeft), prio: 4 });
                 }
             }
             const obs = Array.isArray(avoidRects) ? [...avoidRects] : [];
+            if (rbRect && !obs.some(o => Math.abs(o.left - rbRect.left) < 2 && Math.abs(o.top - rbRect.top) < 2)) obs.push(rbRect);
             if (cr) obs.push(cr);
             const overlapArea = (cand) => {
                 let area = 0;
@@ -4892,11 +4918,14 @@
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
                 if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                if (ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+                if (ui._poolRowHoverDwellTimer) { clearTimeout(ui._poolRowHoverDwellTimer); ui._poolRowHoverDwellTimer = null; }
             }
         };
         pop.onfocusin = () => {
             pop._tvExplicitOpen = true;
             if (ui && ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+            if (ui && ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
         };
         pop.onmouseleave = (ev) => {
             if (ui) ui._isPointerInHybridMergePopover = false;
@@ -4907,10 +4936,11 @@
                 ui._hybridHoverExitTimer = setTimeout(() => {
                     ui._hybridHoverExitTimer = null;
                     if (ui._isPointerInHybridMergePopover || ui._isPointerInClusterPicker) return;
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.shouldKeepHoverAlive === 'function' && window.TVHoverPriceScale.shouldKeepHoverAlive(ui)) return;
                     if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
                         hideHybridMergePopover(ui, { preserveClusterReturn: Boolean(ui._hoveredClusterKey) });
                     }
-                }, 200);
+                }, 320);
             }
         };
         pop.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
@@ -5004,6 +5034,7 @@
         const backLbl = pop._tvReturnLabel || (ui._returnClusterSnapshot && ui._returnClusterSnapshot.label) || 'Cluster';
         const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${showBackToCluster ? backLbl : ''}:${pop._tvKeepClusterPicker ? 1 : 0}:${isDark ? 1 : 0}`;
         const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
+        pop._tvLastAnchorRect = effAnchor || null;
         if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
             _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
             return;
@@ -5112,9 +5143,14 @@
             const ph2 = (pR2 && pR2.height > 0) ? Math.round(pR2.height) : (pop.offsetHeight || 220);
             const cr2 = pop._tvClusterRect || effAnchor;
             const prefL2 = cr2 && Number.isFinite(cr2.right) ? (effAnchor?.isLeft ? cr2.left : cr2.right - pw2) : effAnchor.left;
+            const clampL2 = Math.max(8, Math.min(vw2 - pw2 - 8, Math.round(prefL2)));
+            const rb2 = _getReplayToolbarAvoidRect();
+            const maxBot2 = (rb2 && (clampL2 + pw2 > rb2.left - 8) && (clampL2 < rb2.right + 8))
+                ? Math.min(vh2 - 12, Math.max(80, Math.round(rb2.top - 8)))
+                : (vh2 - 12);
             const prefT2 = effAnchor && Number.isFinite(effAnchor.top) ? (effAnchor.top - 40) : (cr2 ? cr2.top : 100);
-            pop.style.left = `${Math.max(8, Math.min(vw2 - pw2 - 8, Math.round(prefL2)))}px`;
-            pop.style.top = `${Math.max(8, Math.min(vh2 - ph2 - 12, Math.round(prefT2)))}px`;
+            pop.style.left = `${clampL2}px`;
+            pop.style.top = `${Math.max(8, Math.min(maxBot2 - ph2, Math.round(prefT2)))}px`;
         }
         _installHybridPopoverGlobalGuards(ui, pop);
 

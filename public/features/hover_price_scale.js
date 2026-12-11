@@ -2704,6 +2704,62 @@
         return null;
     }
 
+    function _getReplayBarRect() {
+        try {
+            const rb = typeof document !== 'undefined' ? document.getElementById('tv-bar-replay-toolbar') : null;
+            if (!rb || (rb.style && rb.style.display === 'none')) return null;
+            const r = rb.getBoundingClientRect ? rb.getBoundingClientRect() : null;
+            if (r && r.width > 0 && r.height > 0 && r.top > 0) {
+                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function isPointInHybridHoverZone(ui, vpX, vpY) {
+        try {
+            if (!ui || !Number.isFinite(vpX) || !Number.isFinite(vpY)) return false;
+            const hm = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            if (!hm || hm.style.display === 'none') return false;
+            const hr = hm.getBoundingClientRect ? hm.getBoundingClientRect() : null;
+            if (!hr || !(hr.width > 0 && hr.height > 0)) return false;
+            if (vpX >= hr.left - 14 && vpX <= hr.right + 14 && vpY >= hr.top - 14 && vpY <= hr.bottom + 14) return true;
+            let ancR = (hm._tvLastAnchorRect && Number.isFinite(hm._tvLastAnchorRect.left)) ? hm._tvLastAnchorRect : null;
+            if (!ancR && ui._hoveredLineAdapter && typeof ui._getLineCanvasHitMetrics === 'function') {
+                const am = ui._getLineCanvasHitMetrics(ui._hoveredLineAdapter);
+                const ac = am && am.cache;
+                if (ac && ac.right > ac.left) {
+                    const docA = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+                    const cvA = docA && (typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docA) : docA.querySelector('canvas'));
+                    const cvRA = cvA && cvA.getBoundingClientRect ? cvA.getBoundingClientRect() : null;
+                    const ifElA = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (docA && docA.defaultView && docA.defaultView.frameElement);
+                    const ifRA = ifElA && ifElA.getBoundingClientRect ? ifElA.getBoundingClientRect() : { left: 0, top: 0 };
+                    if (cvRA) {
+                        ancR = {
+                            left: ifRA.left + cvRA.left + ac.left,
+                            right: ifRA.left + cvRA.left + ac.right,
+                            top: ifRA.top + cvRA.top + ac.top,
+                            bottom: ifRA.top + cvRA.top + (Number.isFinite(ac.bottom) ? ac.bottom : (ac.top + 22))
+                        };
+                    }
+                }
+            }
+            if (ancR && Number.isFinite(ancR.left)) {
+                if (vpX >= ancR.left - 14 && vpX <= ancR.right + 14 && vpY >= ancR.top - 14 && vpY <= ancR.bottom + 14) return true;
+                const fx1 = Math.min(ancR.left, hr.left) - 10;
+                const fx2 = Math.max(ancR.right, hr.right) + 10;
+                const fy1 = Math.min(ancR.top, hr.top) - 10;
+                const fy2 = Math.max(ancR.bottom, hr.bottom) + 10;
+                if (vpX >= fx1 && vpX <= fx2 && vpY >= fy1 && vpY <= fy2) {
+                    const hGap = Math.max(0, Math.max(hr.left - ancR.right, ancR.left - hr.right));
+                    const vGap = Math.max(0, Math.max(hr.top - ancR.bottom, ancR.top - hr.bottom));
+                    if (hGap <= 32 && vGap <= 32) return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
     function isPointInClusterHoverZone(ui, vpX, vpY) {
         try {
             if (!ui || !Number.isFinite(vpX) || !Number.isFinite(vpY)) return false;
@@ -2823,10 +2879,16 @@
             } else if (!overFloat && ui._isPointerInClusterPicker) {
                 ui._isPointerInClusterPicker = false;
             }
-            if (ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection) return;
-            if (overFloat || isPointInClusterHoverZone(ui, ev.clientX, ev.clientY)) {
+            if (overFloat && tgt && tgt.closest && tgt.closest('#tv-hybrid-merge-popover')) {
+                ui._isPointerInHybridMergePopover = true;
+            } else if (!overFloat && ui._isPointerInHybridMergePopover) {
+                ui._isPointerInHybridMergePopover = false;
+            }
+            if (ui._hoveredOrderTicket == null && ui._hoveredClusterKey == null && !ui._activeClusterSelection && !ui._activeHybridMergeMtId) return;
+            if (overFloat || isPointInClusterHoverZone(ui, ev.clientX, ev.clientY) || isPointInHybridHoverZone(ui, ev.clientX, ev.clientY)) {
                 if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
                 if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
                 return;
             }
             const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
@@ -2878,7 +2940,7 @@
                 return true;
             }
             const corrT = ui._hoveredOrderTicket ?? (ui._activeClusterSelection && ui._activeClusterSelection.selectedTicket);
-            if (pkVisible) {
+            if (pkVisible || hmVisible) {
                 if (ui.isMouseOverChart && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
                     const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
                     const cv0 = docRef && (typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : docRef.querySelector('canvas'));
@@ -2887,10 +2949,10 @@
                     const ifR = ifEl ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
                     const cx = ifR.left + (cvR ? cvR.left : 0) + ui._lastChartLocalX;
                     const cy = ifR.top + (cvR ? cvR.top : 0) + ui._lastChartLocalY;
-                    if (isPointInClusterHoverZone(ui, cx, cy)) return true;
+                    if (isPointInClusterHoverZone(ui, cx, cy) || isPointInHybridHoverZone(ui, cx, cy)) return true;
                 }
                 const pm = ui._lastParentMouse;
-                if (pm && (Date.now() - pm.at) < 420 && isPointInClusterHoverZone(ui, pm.clientX, pm.clientY)) return true;
+                if (pm && (Date.now() - pm.at) < 420 && (isPointInClusterHoverZone(ui, pm.clientX, pm.clientY) || isPointInHybridHoverZone(ui, pm.clientX, pm.clientY))) return true;
             }
             if (ui.isMouseOverChart && corrT != null && Number.isFinite(ui._lastChartLocalX) && Number.isFinite(ui._lastChartLocalY)) {
                 if (isInOrderCorridor(ui, corrT, ui._lastChartLocalX, ui._lastChartLocalY)) return true;
@@ -3028,6 +3090,8 @@
 
     function _collectVisibleOrderAvoidRects(ui, docRef, originLeft, originTop, bundle, fallbackPillRect) {
         const rects = [];
+        const rbRect = _getReplayBarRect();
+        if (rbRect) rects.push(rbRect);
         const seenAd = new Set();
         const seenCoord = new Set();
         if (fallbackPillRect) rects.push(fallbackPillRect);
@@ -3069,6 +3133,13 @@
     function _computeClusterPickerPosition(picker, bundle, pillRect, avoidRects = null) {
         const vw = window.innerWidth || 1280;
         const vh = window.innerHeight || 800;
+        const rbRect = _getReplayBarRect();
+        const effMaxBot = (l, w) => {
+            const base = vh - 12;
+            if (!rbRect) return base;
+            const hOver = (l + w > rbRect.left - 8) && (l < rbRect.right + 8);
+            return hOver ? Math.min(base, Math.max(80, Math.round(rbRect.top - 8))) : base;
+        };
         const pillLeft = pillRect.left;
         const pillRight = pillRect.right;
         const pillTop = pillRect.top;
@@ -3077,7 +3148,7 @@
         const overlapsRect = (r, l, t, w, h, padX = 6, padY = 4) => !(l + w <= r.left - padX || l >= r.right + padX || t + h <= r.top - padY || t >= r.bottom + padY);
         const overlapsAny = (l, t, w, h) => obstacles.some(r => overlapsRect(r, l, t, w, h));
         const clampLeft = (prefL, w) => Math.max(8, Math.min(vw - w - 8, prefL));
-        const clampTop = (prefT, h) => Math.max(8, Math.min(vh - h - 12, prefT));
+        const clampTop = (prefT, h, l = 8, w = 260) => Math.max(8, Math.min(effMaxBot(l, w) - h, prefT));
 
         picker.style.maxWidth = `${Math.min(540, Math.max(220, vw - 16))}px`;
         let r = picker.getBoundingClientRect();
@@ -3086,7 +3157,8 @@
 
         if (bundle && bundle.isUniversal) {
             const lUniv = Math.max(8, Math.min(vw - pw - 8, pillRight - pw));
-            const tUniv = (pillBottom + 6 + ph <= vh - 12) ? Math.round(pillBottom + 6) : Math.max(8, Math.round(vh - ph - 12));
+            const maxBotU = effMaxBot(lUniv, pw);
+            const tUniv = (pillBottom + 6 + ph <= maxBotU) ? Math.round(pillBottom + 6) : Math.max(8, Math.round(maxBotU - ph));
             return { left: lUniv, top: tUniv };
         }
 
@@ -3100,9 +3172,10 @@
         const rowBot = Math.max(pillBottom, midY + 12, rowObs.length ? Math.max(...rowObs.map(o => o.bottom)) : pillBottom);
         const rowTop = Math.min(pillTop, midY - 12, rowObs.length ? Math.min(...rowObs.map(o => o.top)) : pillTop);
 
-        // Anchor directly above or below the hovered block where empty space is available (preferring zero overlap with other order pills).
+        // Anchor directly above or below the hovered block where empty space is available (preferring zero overlap with other order pills & replay toolbar).
         const preferLeftAnchor = Boolean(bundle && bundle.isLeftSide);
         const anchorLeft = clampLeft(preferLeftAnchor ? pillLeft : (pillRight - pw), pw);
+        const maxBotHere = effMaxBot(anchorLeft, pw);
         const belowTop = Math.round(rowBot + 6);
         const aboveTop = Math.round(rowTop - ph - 6);
         const rowObsSet = new Set(rowObs);
@@ -3116,7 +3189,7 @@
             }
             return area;
         };
-        const belowFits = (belowTop + ph <= vh - 12);
+        const belowFits = (belowTop + ph <= maxBotHere);
         const aboveFits = (aboveTop >= 8);
         if (belowFits && aboveFits) {
             const belowArea = otherOverlapArea(anchorLeft, belowTop, pw, ph);
@@ -3125,9 +3198,9 @@
         }
         if (belowFits) return { left: anchorLeft, top: belowTop };
         if (aboveFits) return { left: anchorLeft, top: aboveTop };
-        const spaceBelow = Math.max(0, (vh - 12) - rowBot);
+        const spaceBelow = Math.max(0, maxBotHere - rowBot);
         const spaceAbove = Math.max(0, rowTop - 8);
-        const fallbackTop = spaceBelow >= spaceAbove ? clampTop(belowTop, ph) : clampTop(aboveTop, ph);
+        const fallbackTop = spaceBelow >= spaceAbove ? clampTop(belowTop, ph, anchorLeft, pw) : clampTop(aboveTop, ph, anchorLeft, pw);
         return { left: anchorLeft, top: fallbackTop };
     }
 
@@ -3740,11 +3813,13 @@
                 }
             }
             if (ui._clusterHoverExitTimer) clearTimeout(ui._clusterHoverExitTimer);
+            const hmOpenExit = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+            const exitDelayMs = (hmOpenExit && hmOpenExit.style.display !== 'none') ? 380 : 220;
             ui._clusterHoverExitTimer = setTimeout(() => {
                 ui._clusterHoverExitTimer = null;
-                if (ui._isPointerInClusterPicker || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
+                if (ui._isPointerInClusterPicker || ui._isPointerInHybridMergePopover || shouldKeepHoverAlive(ui) || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) return;
                 dismissClusterAndHover(ui, picker._tvDocRef);
-            }, 220);
+            }, exitDelayMs);
         };
 
         const pendingRowKey = picker._tvPendingRowCloseKey != null ? String(picker._tvPendingRowCloseKey) : '';
@@ -4340,10 +4415,10 @@
                         ui._poolCloseHoverTimer = setTimeout(() => {
                             ui._poolCloseHoverTimer = null;
                             const hmLater = document.getElementById('tv-hybrid-merge-popover');
-                            if (hmLater && hmLater.style.display !== 'none' && !hmLater._tvExplicitOpen && hmLater._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
+                            if (hmLater && hmLater.style.display !== 'none' && !hmLater._tvExplicitOpen && hmLater._tvFromClusterKey && !ui._isPointerInHybridMergePopover && !isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) {
                                 window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
                             }
-                        }, 90);
+                        }, 340);
                     }
                 }
             }
@@ -4359,14 +4434,17 @@
                 const rel = ev && ev.relatedTarget;
                 if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover')) return;
                 if (rel && rel.closest && rel.closest('.tv-cp-row')) return;
+                const hmOpenNow = document.getElementById('tv-hybrid-merge-popover');
+                const hmDelay = (hmOpenNow && hmOpenNow.style.display !== 'none' && !hmOpenNow._tvExplicitOpen && hmOpenNow._tvFromClusterKey) ? 340 : 55;
                 if (picker._tvClearPreviewTimer) clearTimeout(picker._tvClearPreviewTimer);
                 picker._tvClearPreviewTimer = setTimeout(() => {
                     picker._tvClearPreviewTimer = null;
                     if (ui._isPointerInHybridMergePopover) return;
+                    if (hmOpenNow && hmOpenNow.style.display !== 'none' && isPointInHybridHoverZone(ui, ui._lastParentMouse?.clientX, ui._lastParentMouse?.clientY)) return;
                     if (picker.style.display !== 'none' && picker.matches(':hover') && !picker.querySelector('.tv-cp-row:hover')) {
                         clearRowHoverPreview();
                     }
-                }, 55);
+                }, hmDelay);
             };
         });
 
@@ -10075,12 +10153,16 @@
             }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
-                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-cp-close-menu, #tv-cluster-side-rail, #tv-expanded-cluster-bar'));
+                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-hybrid-merge-popover, #tv-cp-close-menu, #tv-cluster-side-rail, #tv-expanded-cluster-bar'));
                 if (overFloating) {
                     clearCloseAutoCancel(ui);
                     if (ui._clusterHoverExitTimer) {
                         clearTimeout(ui._clusterHoverExitTimer);
                         ui._clusterHoverExitTimer = null;
+                    }
+                    if (ui._hybridHoverExitTimer) {
+                        clearTimeout(ui._hybridHoverExitTimer);
+                        ui._hybridHoverExitTimer = null;
                     }
                     return;
                 }
@@ -10106,6 +10188,12 @@
                 const ifRLeave = ifElLeave && ifElLeave.getBoundingClientRect ? ifElLeave.getBoundingClientRect() : { left: 0, top: 0 };
                 const vpLeaveX = Number.isFinite(e.clientX) ? (ifRLeave.left + e.clientX) : NaN;
                 const vpLeaveY = Number.isFinite(e.clientY) ? (ifRLeave.top + e.clientY) : NaN;
+                if (isPointInHybridHoverZone(ui, vpLeaveX, vpLeaveY) || shouldKeepHoverAlive(ui)) {
+                    if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                    if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                    if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                    return;
+                }
                 if (ui._hoveredClusterKey != null && (ui._isPointerInClusterPicker || isPointInClusterHoverZone(ui, vpLeaveX, vpLeaveY) || shouldKeepHoverAlive(ui))) {
                     if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
                     return;
@@ -10409,6 +10497,15 @@
             }
 
             if (foundTicket == null && foundStealthTarget == null) {
+                const hmIfEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || (iframeDoc && iframeDoc.defaultView && iframeDoc.defaultView.frameElement);
+                const hmIfR = hmIfEl && hmIfEl.getBoundingClientRect ? hmIfEl.getBoundingClientRect() : { left: 0, top: 0 };
+                const hmVpX = Number.isFinite(e.clientX) ? (hmIfR.left + e.clientX) : NaN;
+                const hmVpY = Number.isFinite(e.clientY) ? (hmIfR.top + e.clientY) : NaN;
+                if (isPointInHybridHoverZone(ui, hmVpX, hmVpY)) {
+                    if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                    if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                    return;
+                }
                 ui._clearOrderHoverDwell();
                 if ((ui._pendingTargetConfirm && !isAutoCancelCloseConfirm(ui)) || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated)) {
                     ui._clearOrderHoverExit();
@@ -13579,6 +13676,8 @@
         ensureConfirmCardCss,
         syncClusterSideRail,
         restoreLastClusterPicker,
+        shouldKeepHoverAlive,
+        isPointInHybridHoverZone,
         hideClusterSideRail,
         renderDesktopClusterPicker,
         hideDesktopClusterPicker,
