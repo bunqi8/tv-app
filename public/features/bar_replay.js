@@ -194,6 +194,10 @@
             this.startMode = 'bar';       // 'bar' | 'date' | 'first' | 'random'
             this.intrabarTicks = true;
             this.keepViewport = true;     // default ON: preserve chart visible range when cutting/stepping with Select Bar
+            this.pauseOnScroll = true;    // default ON: pause Bar Replay when user scrolls/pans chart during playback
+            this._scrollPauseCleanup = null;
+            this._ignoreChartScrollUntilMs = 0;
+            this._lastCutRecoveryState = null;
             this._pendingPreservedViewport = null;
             this._appliedPrefsKey = '';
             this._ctxListenersBound = false;
@@ -351,6 +355,7 @@
                 paceAnchorStepSec: Number(this.paceAnchorStepSec || 60),
                 paceAnchorRate: Number(this.paceAnchorRate || 1),
                 keepViewport: Boolean(this.keepViewport),
+                pauseOnScroll: Boolean(this.pauseOnScroll),
                 updatedAt: Date.now()
             };
             this._writeAllReplayPrefs(map);
@@ -388,12 +393,14 @@
                     this.updateInterval = this._resolveAdaptedStepForChartRes(this.chartRes || '60');
                 }
                 this.keepViewport = entry.keepViewport !== undefined ? Boolean(entry.keepViewport) : true;
+                this.pauseOnScroll = entry.pauseOnScroll !== undefined ? Boolean(entry.pauseOnScroll) : true;
             } else if (!this.active && !this._restoringTabSession) {
                 this.updateInterval = 'auto';
                 this._speedIdx = DEFAULT_SPEED_IDX >= 0 ? DEFAULT_SPEED_IDX : 8;
                 this.customSpeed = null;
                 this._paceMode = 'off';
                 this.keepViewport = true;
+                this.pauseOnScroll = true;
             }
             if (this.playing) {
                 this.pause();
@@ -450,6 +457,92 @@
             return this.keepViewport;
         }
 
+        setPauseOnScroll(enabled = true) {
+            this.pauseOnScroll = Boolean(enabled);
+            this._saveReplayPrefsForContext();
+            this._persistTabReplaySession();
+            this._syncBarState();
+            return this.pauseOnScroll;
+        }
+
+        _markProgrammaticChartScroll(durationMs = 450) {
+            this._ignoreChartScrollUntilMs = Math.max(this._ignoreChartScrollUntilMs || 0, Date.now() + Math.max(100, Number(durationMs || 450)));
+        }
+
+        _unbindScrollPauseListeners() {
+            if (typeof this._scrollPauseCleanup === 'function') {
+                try { this._scrollPauseCleanup(); } catch (_) {}
+                this._scrollPauseCleanup = null;
+            }
+        }
+
+        _bindScrollPauseListeners() {
+            this._unbindScrollPauseListeners();
+            if (!this.active || !this.playing) return;
+            const { doc } = this._getChartAndIframe();
+            const cleanups = [];
+            const triggerPause = () => {
+                if (!this.active || !this.playing || !this.pauseOnScroll) return;
+                if (this._fastForwarding) return;
+                this.pause('scroll');
+            };
+
+            if (doc) {
+                let dragOrigin = null;
+                const onWheel = () => triggerPause();
+                const onPointerDown = (e) => {
+                    if (e && e.button != null && e.button !== 0) return;
+                    dragOrigin = { x: Number(e.clientX || 0), y: Number(e.clientY || 0) };
+                };
+                const onPointerMove = (e) => {
+                    if (!dragOrigin) return;
+                    if (e && typeof e.buttons === 'number' && e.buttons === 0) { dragOrigin = null; return; }
+                    const dx = Math.abs(Number(e.clientX || 0) - dragOrigin.x);
+                    const dy = Math.abs(Number(e.clientY || 0) - dragOrigin.y);
+                    if (dx >= 6 || dy >= 6) {
+                        dragOrigin = null;
+                        triggerPause();
+                    }
+                };
+                const onPointerUp = () => { dragOrigin = null; };
+                const onTouchStart = (e) => {
+                    const t = e && e.touches && e.touches[0];
+                    if (t) dragOrigin = { x: Number(t.clientX || 0), y: Number(t.clientY || 0) };
+                };
+                const onTouchMove = (e) => {
+                    if (!dragOrigin) return;
+                    const t = e && e.touches && e.touches[0];
+                    if (!t) return;
+                    if (Math.abs(Number(t.clientX || 0) - dragOrigin.x) >= 6 || Math.abs(Number(t.clientY || 0) - dragOrigin.y) >= 6) {
+                        dragOrigin = null;
+                        triggerPause();
+                    }
+                };
+                doc.addEventListener('wheel', onWheel, { passive: true, capture: true });
+                doc.addEventListener('pointerdown', onPointerDown, { passive: true, capture: true });
+                doc.addEventListener('pointermove', onPointerMove, { passive: true, capture: true });
+                doc.addEventListener('pointerup', onPointerUp, { passive: true, capture: true });
+                doc.addEventListener('pointercancel', onPointerUp, { passive: true, capture: true });
+                doc.addEventListener('touchstart', onTouchStart, { passive: true, capture: true });
+                doc.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
+                doc.addEventListener('touchend', onPointerUp, { passive: true, capture: true });
+                cleanups.push(() => {
+                    doc.removeEventListener('wheel', onWheel, true);
+                    doc.removeEventListener('pointerdown', onPointerDown, true);
+                    doc.removeEventListener('pointermove', onPointerMove, true);
+                    doc.removeEventListener('pointerup', onPointerUp, true);
+                    doc.removeEventListener('pointercancel', onPointerUp, true);
+                    doc.removeEventListener('touchstart', onTouchStart, true);
+                    doc.removeEventListener('touchmove', onTouchMove, true);
+                    doc.removeEventListener('touchend', onPointerUp, true);
+                });
+            }
+
+            this._scrollPauseCleanup = () => {
+                for (const fn of cleanups) { try { fn(); } catch (_) {} }
+            };
+        }
+
         _captureViewportSnapshot(chart = null) {
             const c = chart || this._getChartAndIframe().chart;
             if (!c || typeof c.getVisibleRange !== 'function') return null;
@@ -483,6 +576,7 @@
                     paceAnchorStepSec: Number(this.paceAnchorStepSec || 60),
                     paceAnchorRate: Number(this.paceAnchorRate || 1),
                     keepViewport: Boolean(this.keepViewport),
+                    pauseOnScroll: Boolean(this.pauseOnScroll),
                     viewFrom: curVr ? Number(curVr.from) : 0,
                     viewTo: curVr ? Number(curVr.to) : 0,
                     speedIdx: Number(this._speedIdx),
@@ -559,6 +653,7 @@
                 if (Number(saved.paceAnchorStepSec) > 0) this.paceAnchorStepSec = Number(saved.paceAnchorStepSec);
                 if (Number(saved.paceAnchorRate) > 0) this.paceAnchorRate = Number(saved.paceAnchorRate);
                 this.keepViewport = saved.keepViewport !== undefined ? Boolean(saved.keepViewport) : true;
+                this.pauseOnScroll = saved.pauseOnScroll !== undefined ? Boolean(saved.pauseOnScroll) : true;
                 if (Number.isFinite(Number(saved.speedIdx)) && SPEED_STEPS[Number(saved.speedIdx)]) {
                     this._speedIdx = Number(saved.speedIdx);
                 }
@@ -1279,16 +1374,225 @@
                 const sorted = Array.from(m.values()).sort((a, b) => a.time - b.time);
                 if (sorted.length > 0) {
                     if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
+                    if (!this._earliestRenderedMsByRes) this._earliestRenderedMsByRes = new Map();
                     if (!this.active && sorted.length >= 15) {
                         this._capturedBarsByRes.set(liveRes, sorted);
                     }
-                    this._preloadedAllChartBars = sorted;
-                    this._preloadedAllRes = liveRes;
+                    if (barsOut.length >= 15 && Number.isFinite(firstRenderedMs) && firstRenderedMs < Infinity) {
+                        const prevEarliest = this._earliestRenderedMsByRes.get(liveRes) || Infinity;
+                        if (!this.active || firstRenderedMs < prevEarliest) {
+                            this._earliestRenderedMsByRes.set(liveRes, firstRenderedMs);
+                        }
+                    }
+                    // Never shrink a richer full-history capture during replay cuts/jumps
+                    if (this.active && this._preloadedAllRes === liveRes && Array.isArray(this._preloadedAllChartBars) && this._preloadedAllChartBars.length > 0) {
+                        this._mergeBarsIntoPreloaded(sorted, liveRes);
+                    } else {
+                        this._preloadedAllChartBars = sorted;
+                        this._preloadedAllRes = liveRes;
+                    }
                     if (!this.active) {
                         this._liveLastSecBeforeReplay = Math.floor(sorted[sorted.length - 1].time / 1000);
                     }
                 }
             } catch (_) {}
+        }
+
+        _normalizeBarList(arr) {
+            if (!Array.isArray(arr) || !arr.length) return [];
+            const m = new Map();
+            for (const b of arr) {
+                if (!b) continue;
+                const tRaw = Number(b.time ?? b[0]);
+                if (!(tRaw > 0)) continue;
+                const tMs = tRaw > 1e12 ? Math.floor(tRaw) : Math.floor(tRaw * 1000);
+                const close = Number(b.close ?? b[4]);
+                if (!Number.isFinite(close)) continue;
+                m.set(tMs, {
+                    time: tMs,
+                    open: Number(b.open ?? b[1] ?? close),
+                    high: Number(b.high ?? b[2] ?? close),
+                    low: Number(b.low ?? b[3] ?? close),
+                    close,
+                    volume: Number(b.volume ?? b[5] ?? 1)
+                });
+            }
+            return Array.from(m.values()).sort((a, b) => a.time - b.time);
+        }
+
+        _mergeBarsIntoPreloaded(newBars = [], res = null) {
+            const targetRes = String(res || this.chartRes || '60');
+            const incoming = this._normalizeBarList(newBars);
+            if (!incoming.length) return [];
+            const cur = (this._preloadedAllRes === targetRes && Array.isArray(this._preloadedAllChartBars))
+                ? this._preloadedAllChartBars
+                : (this._capturedBarsByRes?.get(targetRes) || []);
+            const merged = this._normalizeBarList(cur.concat(incoming));
+            this._preloadedAllChartBars = merged;
+            this._preloadedAllRes = targetRes;
+            if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
+            const existingCap = this._capturedBarsByRes.get(targetRes) || [];
+            if (merged.length >= existingCap.length) {
+                this._capturedBarsByRes.set(targetRes, merged);
+            }
+            return merged;
+        }
+
+        _collectLocalAvailableBars(resOverride = null) {
+            const { chart } = this._getChartAndIframe();
+            const res = String(resOverride || this.chartRes || '60');
+            const clean = cleanSymName(this.symbol || '');
+            this._captureCurrentSeriesBars(chart);
+
+            const parts = [];
+            if (this._preloadedAllRes === res && Array.isArray(this._preloadedAllChartBars)) {
+                parts.push(...this._preloadedAllChartBars);
+            }
+            if (this._capturedBarsByRes && Array.isArray(this._capturedBarsByRes.get(res))) {
+                parts.push(...this._capturedBarsByRes.get(res));
+            }
+            const suffix = `_${res}`;
+            if (this._capturedCacheEntries && clean) {
+                for (const [k, arr] of this._capturedCacheEntries.entries()) {
+                    if (k.toUpperCase().includes(clean) && k.endsWith(suffix) && Array.isArray(arr)) {
+                        parts.push(...arr);
+                    }
+                }
+            }
+            if (window._barsCache && clean) {
+                for (const [k, arr] of Object.entries(window._barsCache)) {
+                    if (k.toUpperCase().includes(clean) && k.endsWith(suffix) && Array.isArray(arr)) {
+                        parts.push(...arr);
+                    }
+                }
+            }
+            const bars = this._normalizeBarList(parts);
+            const earliestSec = bars.length ? Math.floor(bars[0].time / 1000) : 0;
+            const latestSec = bars.length ? Math.floor(bars[bars.length - 1].time / 1000) : 0;
+            const earliestRenderedMs = Number(this._earliestRenderedMsByRes?.get(res) || 0);
+            const earliestRenderedSec = earliestRenderedMs > 0 ? Math.floor(earliestRenderedMs / 1000) : 0;
+            return { bars, earliestSec, latestSec, earliestRenderedSec, res };
+        }
+
+        _pickAnchorInAvailableBars(bars, preferEarliest = true, minAnchorSec = 0) {
+            if (!Array.isArray(bars) || !bars.length) return 0;
+            let scope = bars;
+            if (preferEarliest && minAnchorSec > 0) {
+                const firstRenderedIdx = bars.findIndex(b => Math.floor(Number(b.time) / 1000) >= minAnchorSec);
+                if (firstRenderedIdx >= 0 && (bars.length - firstRenderedIdx) >= 15) {
+                    scope = bars.slice(firstRenderedIdx);
+                }
+            }
+            if (preferEarliest) {
+                const idx = scope.length > 20
+                    ? Math.min(20, Math.floor(scope.length * 0.15))
+                    : Math.min(scope.length - 1, Math.max(0, Math.min(4, Math.floor(scope.length * 0.25))));
+                return Math.floor(Number(scope[idx].time) / 1000);
+            }
+            const idx = Math.floor(scope.length / 2);
+            return Math.floor(Number(scope[idx].time) / 1000);
+        }
+
+        async _probeHistoryWindow(fromSec, toSec, resOverride = null) {
+            const sym = String(this.symbol || '');
+            const clean = cleanSymName(sym);
+            const res = String(resOverride || this.chartRes || '60');
+            const fSec = Math.max(0, Math.floor(Number(fromSec || 0)));
+            const tSec = Math.max(fSec + 1, Math.floor(Number(toSec || 0)));
+            const symUp = sym.toUpperCase();
+            const isIndian = (window.TradingEngine && typeof window.TradingEngine.getMarketType === 'function')
+                ? (window.TradingEngine.getMarketType(sym) === 'indian')
+                : (clean.includes('NIFTY') || symUp.startsWith('NSE:') || symUp.startsWith('BSE:') || symUp.startsWith('MCX:') || symUp.startsWith('NFO:'));
+
+            let bars = [];
+            let hadError = false;
+            let errorMsg = '';
+
+            if (isIndian && window.FyersAPI?.token && typeof window.FyersAPI.getDeepHistory === 'function') {
+                try {
+                    const fySym = sym.includes(':') ? sym : (window.FyersAPI.normalizeSymbol?.(sym) || sym);
+                    const r = await Promise.race([
+                        window.FyersAPI.getDeepHistory(fySym, res, fSec, tSec),
+                        new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))
+                    ]);
+                    bars = this._normalizeBarList(Array.isArray(r) ? r : (r?.data || []));
+                    hadError = Boolean(r?.hadError);
+                    errorMsg = String(r?.errorMsg || '');
+                } catch (e) {
+                    hadError = true;
+                    errorMsg = String(e?.message || e || 'Fyers history error');
+                }
+            } else if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
+                const sub = Array.from(this.subscribers.values()).find(s => cleanSymName(s?.symbolInfo?.name) === clean);
+                const symInfo = (sub && sub.symbolInfo) || { name: sym || clean, ticker: sym || clean, exchange: symUp.includes(':') ? symUp.split(':')[0] : '' };
+                try {
+                    window._tvReplayBypassDepth = (window._tvReplayBypassDepth || 0) + 1;
+                    const out = await Promise.race([
+                        new Promise((resolve) => {
+                            window.Datafeed.getBars(
+                                symInfo,
+                                res,
+                                { from: fSec, to: tSec, countBack: 500, firstDataRequest: false, _tvReplayBypass: true },
+                                (resBars) => resolve({ bars: resBars || [], hadError: false, errorMsg: '' }),
+                                (err) => resolve({ bars: [], hadError: true, errorMsg: String(err || 'History fetch failed') })
+                            );
+                        }),
+                        new Promise(resolve => setTimeout(() => resolve({ bars: [], hadError: true, errorMsg: 'History request timeout' }), 7000))
+                    ]);
+                    bars = this._normalizeBarList(out.bars);
+                    hadError = Boolean(out.hadError);
+                    errorMsg = String(out.errorMsg || '');
+                } catch (e) {
+                    hadError = true;
+                    errorMsg = String(e?.message || e || 'History fetch error');
+                } finally {
+                    window._tvReplayBypassDepth = Math.max(0, (window._tvReplayBypassDepth || 1) - 1);
+                }
+            } else {
+                hadError = true;
+                errorMsg = 'Broker history feed unavailable';
+            }
+
+            if (bars.length > 0) {
+                this._mergeBarsIntoPreloaded(bars, res);
+            }
+            return { bars, hadError, errorMsg };
+        }
+
+        async _fallbackToAvailableBars(errMsg = '', sourceLabel = 'Bar Replay', localSnap = null, requestedSec = 0) {
+            const local = (localSnap && localSnap.bars) ? localSnap : this._collectLocalAvailableBars();
+            const reason = String(errMsg || 'No history returned by API').trim();
+            if (local.bars.length > 0) {
+                if (!Array.isArray(this._preloadedAllChartBars) || local.bars.length > this._preloadedAllChartBars.length) {
+                    this._preloadedAllChartBars = local.bars.slice();
+                    this._preloadedAllRes = String(local.res || this.chartRes || '60');
+                }
+                const rangeStr = `${fmtIstClock(local.earliestSec * 1000)} – ${fmtIstClock(local.latestSec * 1000)}`;
+                const reqStr = requestedSec > 0 ? ` for ${fmtIstClock(requestedSec * 1000)}` : '';
+                window.FyersAPI?.showToast?.(
+                    `${sourceLabel}: ${reason}${reqStr} — showing available data (${local.bars.length} bars · ${rangeStr})`,
+                    'warning'
+                );
+                const fallbackSec = this._pickAnchorInAvailableBars(local.bars, true, Number(local.earliestRenderedSec || 0));
+                if (fallbackSec > 0) {
+                    return await this.jumpToTimestamp(fallbackSec, true, undefined, {
+                        preserveViewport: false,
+                        skipRecovery: true,
+                        autoKeepFuture: true
+                    });
+                }
+            } else {
+                window.FyersAPI?.showToast?.(
+                    `${sourceLabel}: ${reason} — no cached chart bars available.`,
+                    'warning'
+                );
+                if (!this.active) {
+                    this.stopSelectBar();
+                } else {
+                    await this.exitReplay();
+                }
+            }
+            return false;
         }
 
         // =========================================================
@@ -1691,6 +1995,7 @@
             }
             const toSec = anchorSec + barSec * 12;
             try {
+                this._markProgrammaticChartScroll(450);
                 Promise.resolve(chart.setVisibleRange({ from: fromSec, to: toSec })).catch(() => {});
                 this._didInitialCutScroll = true;
             } catch (_) {}
@@ -1704,6 +2009,7 @@
             const st = this._getLiveSeriesBarState();
             if (!(st.size > 0)) return false;
             try {
+                this._markProgrammaticChartScroll(450);
                 Promise.resolve(chart.setVisibleRange({ from: Number(vr.from), to: Number(vr.to) })).catch(() => {});
                 this._didInitialCutScroll = true;
                 return true;
@@ -2070,7 +2376,11 @@
             this._lastDeliveredBarByRes.clear();
             this._anchorOffsetByRes.clear();
 
+            if (!opts?.skipRecovery) {
+                this._lastCutRecoveryState = { attempted: false, prevCut: this.active ? Number(this.cutoffSec || 0) : 0, sourceMode: String(this.startMode || 'bar') };
+            }
             this._purgeSymbolDataCache(this.symbol);
+            this._markProgrammaticChartScroll(650);
             this._resetChartForReplay(chart, preservedVr ? false : scrollRange, '', preservedVr);
             this._notifyTradingStateChanged();
 
@@ -2094,55 +2404,158 @@
         async jumpToFirstAvailable() {
             this.startMode = 'first';
             this.clearTradeReplayContext(true);
-            const { chart } = this._getChartAndIframe();
-            if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
+            const local = this._collectLocalAvailableBars();
             const clean = cleanSymName(this.symbol);
             const barSec = Math.max(1, resolutionToSec(this.chartRes));
-            let earliestSec = 0;
+            const nowSec = Math.floor(Date.now() / 1000);
+            let candidateSec = 0;
+
             try {
                 if (window.Datafeed && typeof window.Datafeed.getEarliestParquetTime === 'function') {
                     const ex = String(this.symbol || '').includes(':') ? String(this.symbol).split(':')[0] : '';
                     const pq = await Promise.race([
                         window.Datafeed.getEarliestParquetTime({ name: this.symbol || clean, ticker: this.symbol || clean, exchange: ex }),
-                        new Promise(r => setTimeout(() => r(Infinity), 600))
+                        new Promise(r => setTimeout(() => r(Infinity), 700))
                     ]);
-                    if (Number.isFinite(pq) && pq > 0 && pq < Math.floor(Date.now() / 1000) - 86400) {
-                        earliestSec = Math.floor(pq) + barSec * 30;
+                    if (Number.isFinite(pq) && pq > 0 && pq < nowSec - 300) {
+                        candidateSec = Math.floor(pq);
                     }
                 }
             } catch (_) {}
-            if (!(earliestSec > 0)) {
-                if (this._preloadedAllChartBars.length > 20) {
-                    const idx = Math.min(30, Math.floor(this._preloadedAllChartBars.length * 0.15));
-                    earliestSec = Math.floor(this._preloadedAllChartBars[idx].time / 1000);
-                } else {
-                    const isIndian = window.TradingEngine?.getMarketType?.(this.symbol) === 'indian';
-                    const eMs = window._symbolEarliestTime && window._symbolEarliestTime[clean];
-                    earliestSec = (!isIndian && eMs)
-                        ? Math.floor(eMs / 1000) + barSec * 25
-                        : Math.floor(Date.now() / 1000) - Math.max(86400 * 30, barSec * 120);
+
+            if (!(candidateSec > 0)) {
+                const isIndian = window.TradingEngine?.getMarketType?.(this.symbol) === 'indian';
+                const eMs = window._symbolEarliestTime && window._symbolEarliestTime[clean];
+                if (!isIndian && eMs && Number.isFinite(Number(eMs))) {
+                    candidateSec = Math.floor(Number(eMs) / 1000);
                 }
             }
-            await this.jumpToTimestamp(earliestSec, true);
+
+            if (candidateSec > 0 && (local.bars.length === 0 || candidateSec < local.earliestSec - barSec * 15)) {
+                const probeTo = Math.min(local.earliestSec || nowSec, candidateSec + Math.max(barSec * 250, 86400 * 5));
+                const probe = await this._probeHistoryWindow(candidateSec, probeTo, this.chartRes);
+                if (probe.bars.length > 0) {
+                    if (probe.hadError) {
+                        window.FyersAPI?.showToast?.(
+                            `First available date: ${probe.errorMsg || 'partial history'} — starting from earliest loaded bar (${fmtIstClock(probe.bars[0].time)}).`,
+                            'warning'
+                        );
+                    }
+                    const anchor = this._pickAnchorInAvailableBars(probe.bars, true);
+                    await this.jumpToTimestamp(anchor, true, undefined, { preserveViewport: false });
+                    return;
+                }
+                await this._fallbackToAvailableBars(probe.errorMsg || 'Earliest API range returned no data', 'First available date', local, candidateSec);
+                return;
+            }
+
+            if (local.bars.length > 0) {
+                const lookbackFrom = Math.max(0, local.earliestSec - Math.max(86400 * 30, barSec * 400));
+                const probe = await this._probeHistoryWindow(lookbackFrom, local.earliestSec, this.chartRes);
+                const merged = this._collectLocalAvailableBars();
+                if (probe.hadError) {
+                    await this._fallbackToAvailableBars(probe.errorMsg || 'Failed to fetch earlier history', 'First available date', merged);
+                    return;
+                }
+                const targetSec = this._pickAnchorInAvailableBars(merged.bars, true, Number(merged.earliestRenderedSec || 0));
+                await this.jumpToTimestamp(targetSec, true, undefined, { preserveViewport: false });
+                return;
+            }
+
+            const initFrom = nowSec - Math.max(86400 * 30, barSec * 120);
+            const initProbe = await this._probeHistoryWindow(initFrom, nowSec, this.chartRes);
+            if (initProbe.bars.length > 0) {
+                if (initProbe.hadError) {
+                    window.FyersAPI?.showToast?.(
+                        `First available date: ${initProbe.errorMsg || 'partial history'} — showing ${initProbe.bars.length} available bars.`,
+                        'warning'
+                    );
+                }
+                await this.jumpToTimestamp(this._pickAnchorInAvailableBars(initProbe.bars, true), true, undefined, { preserveViewport: false });
+                return;
+            }
+            await this._fallbackToAvailableBars(initProbe.errorMsg || 'No historical bars available', 'First available date', this._collectLocalAvailableBars(), initFrom);
+        }
+
+        async _jumpToRequestedDate(targetSec) {
+            const sec = Math.floor(Number(targetSec || 0));
+            if (!(sec > 0)) return false;
+            this.startMode = 'date';
+            this.clearTradeReplayContext(true);
+            const barSec = Math.max(1, resolutionToSec(this.chartRes));
+            const nowSec = Math.floor(Date.now() / 1000);
+            let local = this._collectLocalAvailableBars();
+
+            // Fast-path if the target date already has local bars on-hand up to & including sec
+            const hasLocalAtOrBefore = local.bars.length > 0 && Math.floor(local.bars[0].time / 1000) <= sec;
+            if (hasLocalAtOrBefore && sec <= (local.latestSec + barSec * 5)) {
+                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+            }
+
+            const probeFrom = Math.max(0, sec - Math.max(barSec * 220, 86400 * 7));
+            const probeTo = Math.min(nowSec, Math.max(sec + barSec * 60, local.earliestSec > sec ? Math.min(local.earliestSec, sec + 86400) : sec + barSec * 60));
+            const probe = await this._probeHistoryWindow(probeFrom, probeTo, this.chartRes);
+            local = this._collectLocalAvailableBars();
+            const hasBarsForDate = local.bars.some(b => Math.floor(Number(b.time) / 1000) <= sec);
+            if (hasBarsForDate && !probe.hadError) {
+                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+            }
+            if (hasBarsForDate && probe.hadError) {
+                window.FyersAPI?.showToast?.(
+                    `Date jump: ${probe.errorMsg || 'partial history'} — showing available bars near ${fmtIstClock(sec * 1000)}.`,
+                    'warning'
+                );
+                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+            }
+            return await this._fallbackToAvailableBars(
+                probe.errorMsg || 'No data returned for selected date',
+                'Date jump',
+                local,
+                sec
+            );
         }
 
         async jumpToRandomBar() {
             this.startMode = 'random';
             this.clearTradeReplayContext(true);
-            const { chart } = this._getChartAndIframe();
-            if (!this._preloadedAllChartBars.length) this._captureCurrentSeriesBars(chart);
-            const list = this._preloadedAllChartBars;
-            if (list.length > 30) {
-                const lo = Math.min(list.length - 10, Math.max(20, Math.floor(list.length * 0.15)));
-                const hi = Math.max(lo + 1, Math.floor(list.length * 0.85));
-                const pick = list[lo + Math.floor(Math.random() * Math.max(1, hi - lo))];
+            let local = this._collectLocalAvailableBars();
+            const nowSec = Math.floor(Date.now() / 1000);
+            const barSec = Math.max(1, resolutionToSec(this.chartRes));
+
+            if (local.bars.length < 30) {
+                const probeTo = local.earliestSec > 0 ? local.earliestSec : nowSec;
+                const probeFrom = Math.max(0, probeTo - Math.max(86400 * 30, barSec * 250));
+                const probe = await this._probeHistoryWindow(probeFrom, probeTo, this.chartRes);
+                local = this._collectLocalAvailableBars();
+                if (probe.hadError) {
+                    if (local.bars.length === 0) {
+                        await this._fallbackToAvailableBars(probe.errorMsg || 'Failed to load bars for Random bar', 'Random bar', local);
+                        return;
+                    }
+                    window.FyersAPI?.showToast?.(
+                        `Random bar: ${probe.errorMsg || 'API fetch failed'} — picking from ${local.bars.length} available bars (${fmtIstClock(local.earliestSec * 1000)} – ${fmtIstClock(local.latestSec * 1000)}).`,
+                        'warning'
+                    );
+                }
+            }
+
+            const minRend = Number(local.earliestRenderedSec || 0);
+            const renderedList = (minRend > 0) ? local.bars.filter(b => Math.floor(Number(b.time) / 1000) >= minRend) : [];
+            const list = renderedList.length >= 15 ? renderedList : local.bars;
+            if (list.length > 0) {
+                const lo = list.length > 30
+                    ? Math.min(list.length - 10, Math.max(20, Math.floor(list.length * 0.15)))
+                    : Math.min(list.length - 1, Math.max(0, Math.floor(list.length * 0.15)));
+                const hi = list.length > 30
+                    ? Math.max(lo + 1, Math.floor(list.length * 0.85))
+                    : Math.max(lo + 1, list.length);
+                const pick = list[lo + Math.floor(Math.random() * Math.max(1, hi - lo))] || list[Math.min(list.length - 1, lo)];
                 if (pick && pick.time > 0) {
-                    await this.jumpToTimestamp(Math.floor(pick.time / 1000), true);
+                    await this.jumpToTimestamp(Math.floor(pick.time / 1000), true, undefined, { preserveViewport: false });
                     return;
                 }
             }
-            const daysBack = 3 + Math.floor(Math.random() * 45);
-            await this.jumpToTimestamp(Math.floor((Date.now() - daysBack * 86400 * 1000) / 1000), true);
+            await this._fallbackToAvailableBars('No historical bars available', 'Random bar', local);
         }
 
         async _promptRewindChoice(targetSec, conf) {
@@ -2497,6 +2910,12 @@
                 const clean = cleanSymName(wasSym);
                 if (restoreBars.length >= 15) {
                     window._barsCache[`${clean}_${wasRes}`] = restoreBars;
+                    const isMt5Sym = String(wasSym).toUpperCase().startsWith('MT5:') || Boolean(window.MT5API?.isMt5Symbol?.(clean));
+                    if (isMt5Sym) {
+                        const acc = window.MT5API?.getActiveAccount?.();
+                        const mt5Key = `MT5_${acc ? acc.id : 'default'}_${clean}_${wasRes}`;
+                        if (!window._barsCache[mt5Key]) window._barsCache[mt5Key] = restoreBars;
+                    }
                 }
                 if (this._capturedCacheEntries) {
                     for (const [ck, cArr] of this._capturedCacheEntries.entries()) {
@@ -2508,6 +2927,8 @@
             }
 
             if (this._barEl) this._barEl.style.display = 'none';
+            this._unbindScrollPauseListeners();
+            this._markProgrammaticChartScroll(650);
             this._updateHeaderBtnState();
 
             if (catchUpTargets.length > 0 && wasCutSec > 0) this._isCatchingUp = true;
@@ -2903,10 +3324,24 @@
             if (!this._pastWarnCache) this._pastWarnCache = new Map();
             this._pastWarnCache.set(key, now);
             const got = Number(info.gotCount || 0);
+            const stNow = this._getLiveSeriesBarState();
+            const isEmptySeries = !(stNow && stNow.size > 0);
             const msg = got > 0
                 ? `Past history incomplete (${errMsg}) — using ${got} available bars; playback allowed.`
                 : `Past history unavailable further back (${errMsg}) — staying on available bars.`;
             window.FyersAPI?.showToast?.(msg, 'warning');
+            if (got === 0 && isEmptySeries && this._lastCutRecoveryState && !this._lastCutRecoveryState.attempted) {
+                this._lastCutRecoveryState.attempted = true;
+                setTimeout(() => {
+                    if (!this.active) return;
+                    const stCheck = this._getLiveSeriesBarState();
+                    if (stCheck && stCheck.size > 0) return;
+                    const localNow = this._collectLocalAvailableBars();
+                    if (localNow.bars.length > 0) {
+                        this._fallbackToAvailableBars(errMsg, 'Replay history', localNow, this.cutoffSec);
+                    }
+                }, 120);
+            }
         }
 
         _getQueueTargets(plan = null) {
@@ -3203,6 +3638,7 @@
             const { doc } = this._getChartAndIframe();
             if (doc) this._bindKeyboardShortcuts(doc);
             this.playing = true;
+            this._bindScrollPauseListeners();
             this._renderBar();
             let lastStepMs = performance.now();
             let accumSteps = 0;
@@ -3248,10 +3684,12 @@
             scheduleNext();
         }
 
-        pause() {
+        pause(reason = 'user') {
             this._playPosLockUntil = Date.now() + 2500;
             const wasPlaying = this.playing;
             this.playing = false;
+            this._lastPauseReason = String(reason || 'user');
+            this._unbindScrollPauseListeners();
             if (this._playTimer) { clearTimeout(this._playTimer); this._playTimer = null; }
             if (wasPlaying && this.active && this.cutoffSec > 0) {
                 if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
@@ -3951,6 +4389,7 @@
         _applyReplayBar(srcBar, isBatchTail = true, batchMeta = null) {
             const barMs = Number(srcBar.time);
             this.cutoffSec = Math.floor(barMs / 1000);
+            if (isBatchTail) this._markProgrammaticChartScroll(400);
             const ui = batchMeta ? batchMeta.ui : window.TradeUIInstance;
             const pt = batchMeta ? batchMeta.pt : window.PaperTrading;
             const hasQueued = batchMeta ? batchMeta.hasQueued : Boolean(pt && typeof pt.processQueuedActionsUpTo === 'function');
@@ -4247,6 +4686,10 @@
                         <span>Maintain chart view</span>
                         <span class="tv-rm-sw-track" aria-hidden="true"><span class="tv-rm-sw-knob"></span></span>
                     </button>
+                    <button type="button" id="tv-rm-pausescroll" class="tv-rm-switch-row" role="switch" aria-checked="${this.pauseOnScroll ? 'true' : 'false'}">
+                        <span>Pause on scroll</span>
+                        <span class="tv-rm-sw-track" aria-hidden="true"><span class="tv-rm-sw-knob"></span></span>
+                    </button>
                 `;
             } else if (kind === 'speed') {
                 const plan = this._getEffectivePlaybackPlan();
@@ -4509,6 +4952,14 @@
                     keepViewSwitch.setAttribute('aria-checked', next ? 'true' : 'false');
                 };
             }
+            const pauseScrollSwitch = menu.querySelector('#tv-rm-pausescroll');
+            if (pauseScrollSwitch) {
+                pauseScrollSwitch.onclick = (e) => {
+                    e.stopPropagation();
+                    const next = this.setPauseOnScroll(!this.pauseOnScroll);
+                    pauseScrollSwitch.setAttribute('aria-checked', next ? 'true' : 'false');
+                };
+            }
             const spdSlider = menu.querySelector('#tv-rp-speed-slider');
             if (spdSlider) {
                 const syncSliderUi = (meta) => {
@@ -4766,7 +5217,7 @@
                     const acc = window.PaperTrading.getAccountById();
                     const hot = window.PaperTrading._ensureScopeHot(acc.id, window.PaperTrading.getActiveScope(acc.id));
                     m.remove();
-                    await this.jumpToTimestamp(hot.replayCursorSec, true);
+                    await this._jumpToRequestedDate(hot.replayCursorSec);
                 };
             }
             m.querySelectorAll('.tv-rd-pre').forEach(b => {
@@ -4774,7 +5225,7 @@
                     const item = presets[Number(b.getAttribute('data-idx'))];
                     const sec = typeof item[1] === 'number' ? item[1] : parseIstIsoToSec(item[1]);
                     m.remove();
-                    await this.jumpToTimestamp(sec, true);
+                    await this._jumpToRequestedDate(sec);
                 };
             });
             m.querySelector('#tv-rd-go').onclick = async () => {
@@ -4783,7 +5234,7 @@
                 const sec = parseIstIsoToSec(raw);
                 if (!Number.isFinite(sec) || sec <= 0) return;
                 m.remove();
-                await this.jumpToTimestamp(sec, true);
+                await this._jumpToRequestedDate(sec);
             };
         }
 
@@ -4990,7 +5441,7 @@
             const caretBtn = this._barEl.querySelector('#tv-rp-caret');
             if (caretBtn) {
                 caretBtn.classList.toggle('tv-rp-open', this.openMenu === 'start_point');
-                caretBtn.setAttribute('data-tooltip', `Select starting point · Maintain chart view: ${this.keepViewport ? 'ON' : 'OFF'}`);
+                caretBtn.setAttribute('data-tooltip', `Select starting point · Maintain view: ${this.keepViewport ? 'ON' : 'OFF'} · Pause on scroll: ${this.pauseOnScroll ? 'ON' : 'OFF'}`);
             }
 
             if (playBtn) {
