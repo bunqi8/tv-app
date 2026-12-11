@@ -147,9 +147,34 @@
                 }
                 const activePopEl = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
                 const popDomOpen = Boolean(activePopEl && activePopEl.style.display !== 'none' && activePopEl.isConnected);
+                const pkEl = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
+                const pkVisible = Boolean(pkEl && pkEl.style.display !== 'none' && pkEl.isConnected);
                 if (!popDomOpen && this._activeHybridMergeMtId) this._activeHybridMergeMtId = null;
                 if (popDomOpen && !activePopEl._tvExplicitOpen && !activePopEl._tvPoolAddMode && foundTicket == null && !this._isPointerInHybridMergePopover && this._activeHybridMergeMtId) {
                     window.TVDraftOrderModes?.hideHybridMergePopover?.(this);
+                } else if (!pkVisible && !this._hoveredClusterKey && !this._activeClusterSelection && foundTicket != null && String(foundTicket).startsWith('mt_') && !this._pendingTargetConfirm && !this._isDraggingTargetLine && !(this._posDragSession && this._posDragSession.activated)) {
+                    const mtData = this._mergedTargetLines && this._mergedTargetLines.get(String(foundTicket));
+                    if (mtData && mtData.mergedTarget && window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
+                        const ad = foundAdapter || mtData.tpLine || mtData.slLine;
+                        const hm = ad && typeof this._getLineCanvasHitMetrics === 'function' ? this._getLineCanvasHitMetrics(ad) : null;
+                        const hc = hm && hm.cache;
+                        let anchorR = null;
+                        if (hc && hc.right > hc.left) {
+                            const docRef = iframeDoc || (typeof this._resolveIframeDoc === 'function' ? this._resolveIframeDoc() : null);
+                            const cv0 = (docRef && typeof this._getMainChartPaneCanvas === 'function') ? this._getMainChartPaneCanvas(docRef) : (docRef ? docRef.querySelector('canvas') : null);
+                            const cvR = cv0 && cv0.getBoundingClientRect ? cv0.getBoundingClientRect() : null;
+                            const ifEl = (this.widget && this.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                            const ifR = ifEl && ifEl.getBoundingClientRect ? ifEl.getBoundingClientRect() : { left: 0, top: 0 };
+                            if (cvR) {
+                                const ox = ifR.left + cvR.left;
+                                const oy = ifR.top + cvR.top;
+                                anchorR = { left: ox + hc.left, right: ox + hc.right, top: oy + hc.top, bottom: oy + (Number.isFinite(hc.bottom) ? hc.bottom : (hc.top + 22)), isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft) };
+                            }
+                        }
+                        if (!popDomOpen || String(this._activeHybridMergeMtId || '') !== String(mtData.mergedTarget.id)) {
+                            window.TVDraftOrderModes.openHybridManageMergedTarget(this, mtData.mergedTarget, anchorR, { explicit: false });
+                        }
+                    }
                 }
                 return origHover.apply(this, arguments);
             };
@@ -10506,6 +10531,8 @@
             freeLots,
             addLots: freeLots,
             isTpEdit: role !== 'sl',
+            prevPrice: Number(mt.price || 0),
+            nextPrice: Number(mt.price || 0),
             lineObj: targetAd,
             data: entryData,
             symbol: mt.symbol || ui.currentSymbol,
@@ -10513,7 +10540,16 @@
             decimals: dec,
             status: 'idle',
             statusText: '',
-            _onRevert: () => { _clearPoolAddOutsideGuards(); }
+            _onRevert: () => {
+                _clearPoolAddOutsideGuards();
+                if (entryData && !entryData.destroyed && typeof entryData._applyMergedTargetProps === 'function') {
+                    entryData.lastPx = null;
+                    entryData.lastTxt = null;
+                    entryData.lastQty = null;
+                    entryData.lastFreeLots = null;
+                    entryData._applyMergedTargetProps();
+                }
+            }
         };
         if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
         return true;
@@ -12885,6 +12921,23 @@
             };
         }
         installOrderActionTracer(ui);
+        if (!ui._tvPoolDismissWrapped && typeof ui._dismissTargetConfirmBar === 'function') {
+            const origDismissBar = ui._dismissTargetConfirmBar;
+            ui._tvPoolDismissWrapped = true;
+            ui._dismissTargetConfirmBar = function () {
+                const pend = this._pendingTargetConfirm;
+                const mtEnt = pend && pend.data && pend.data.isMergedTargetEntry ? pend.data : null;
+                const res = origDismissBar.apply(this, arguments);
+                if (mtEnt && !mtEnt.destroyed && typeof mtEnt._applyMergedTargetProps === 'function') {
+                    mtEnt.lastPx = null;
+                    mtEnt.lastTxt = null;
+                    mtEnt.lastQty = null;
+                    mtEnt.lastFreeLots = null;
+                    mtEnt._applyMergedTargetProps();
+                }
+                return res;
+            };
+        }
         const wrapApply = (methodName, kind) => {
             const orig = ui[methodName];
             if (typeof orig !== 'function') return;

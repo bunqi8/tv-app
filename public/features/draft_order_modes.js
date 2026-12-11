@@ -5603,6 +5603,13 @@
                     }
                     ui._markLineNonPersistent?.(lineObj);
                     data[lineRoleProp] = lineObj;
+                    data.configured = false;
+                    if (isTp) data.tpConfigured = false;
+                    else data.slConfigured = false;
+                    data.lastPx = null;
+                    data.lastTxt = null;
+                    data.lastQty = null;
+                    data.lastFreeLots = null;
                     applyMtProps(lineObj);
                     ui._refreshOrderGroupHighlight?.();
                     ui._scheduleLayoutOverlappingLines?.(40);
