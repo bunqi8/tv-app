@@ -4028,6 +4028,7 @@
                             border:2px solid ${thumbBorder};box-shadow:0 1px 4px rgba(0,0,0,0.28);
                         }
                         #tv-replay-popup-menu .tv-rp-ticks { display:flex;justify-content:space-between;font-size:10px;color:${muted};margin-top:3px;font-variant-numeric:tabular-nums;user-select:none; }
+                        #tv-replay-popup-menu .tv-rp-bar-ticks { margin-top:2px;font-size:9.5px;font-weight:600;color:#2962ff;opacity:.88; }
                         #tv-replay-popup-menu .tv-rp-spd-list {
                             flex:1 1 auto;min-height:0;max-height:192px;overflow-y:auto;overflow-x:hidden;
                             overscroll-behavior:contain;padding-right:2px;
@@ -4047,6 +4048,29 @@
                     <div class="tv-rp-slider-wrap">
                         <input id="tv-rp-speed-slider" type="range" min="0" max="1000" step="1" value="${sliderPos}" style="--rp-pct:${pct}%;" aria-label="Replay speed slider (0.1x to 5000x)">
                         <div class="tv-rp-ticks"><span>0.1x</span><span>1x</span><span>25x</span><span>500x</span><span>5000x</span></div>
+                        <div id="tv-rp-bar-ticks" class="tv-rp-ticks tv-rp-bar-ticks" data-tooltip="Candle/bar completion pace at each slider stop">${(() => {
+                            const p = (typeof this._getEffectivePlaybackPlan === 'function') ? this._getEffectivePlaybackPlan() : null;
+                            const tfMult = (p && Number.isFinite(p.tfMult) && p.tfMult > 0) ? p.tfMult : 1;
+                            const effNow = (p && Number.isFinite(p.effectiveRate) && p.effectiveRate > 0) ? p.effectiveRate : 1;
+                            const curSecPerBar = (p && Number.isFinite(p.secPerBar) && p.secPerBar > 0) ? p.secPerBar : (1 / effNow);
+                            const ticksPerBar = Math.max(0.01, curSecPerBar * effNow);
+                            const fmtScale = (sec) => {
+                                if (!Number.isFinite(sec) || sec <= 0) return '—';
+                                if (sec < 0.5) {
+                                    const bps = 1 / sec;
+                                    const str = bps >= 100 ? String(Math.round(bps)) : (bps >= 10 ? String(Math.round(bps)) : String(Number(bps.toFixed(1))));
+                                    return `${str}b/s`;
+                                }
+                                if (sec < 1) return `${Number(sec.toFixed(1))}s`;
+                                if (sec < 60) return `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}s`;
+                                if (sec < 3600) return `${Number((sec / 60).toFixed(1))}m`;
+                                return `${Number((sec / 3600).toFixed(1))}h`;
+                            };
+                            return [0.1, 1, 25, 500, 5000].map(v => {
+                                const rate = Math.max(0.1, Math.min(5000, v * tfMult));
+                                return `<span data-stop="${v}">${fmtScale(ticksPerBar / rate)}</span>`;
+                            }).join('');
+                        })()}</div>
                     </div>
                     <button type="button" id="tv-rm-bar-pace-preset" class="tv-rm-preset${isBarPace ? ' tv-rm-pon-blue' : ''}" style="${rowCss}">
                         <span style="font-weight:700;color:${isBarPace ? (isDark ? '#93c5fd' : '#1d4ed8') : fg};">🎯 Lock Bar Pace</span>
