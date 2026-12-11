@@ -237,6 +237,9 @@
             this._tipEl = null;
             this._tipTimer = null;
             this._tipOwner = null;
+            this._barPointerInside = false;
+            this._barAnchorOffsetPx = 0;
+            this._playPosLockUntil = 0;
             this._intervalSubBound = false;
             this._headerBtn = null;
             this._outsideMenuClick = null;
@@ -472,14 +475,18 @@
             }
 
             const t0 = Date.now();
-            while (Date.now() - t0 < 4000) {
+            while (Date.now() - t0 < 5000) {
                 const { chart } = this._getChartAndIframe();
                 const st = this._getLiveSeriesBarState();
+                const ui = window.TradeUIInstance;
                 let curSym = '';
                 try { curSym = chart && typeof chart.symbol === 'function' ? String(chart.symbol() || '') : ''; } catch (_) {}
-                if (chart && curSym && (st.size >= 2 || (Date.now() - t0) > 1600)) break;
+                const chartReady = Boolean(window.__tvChartReady) && (!ui || typeof ui.isChartReadyForTradingPrimitives !== 'function' || ui.isChartReadyForTradingPrimitives(chart));
+                if (chart && curSym && st.size >= 2 && (chartReady || (Date.now() - t0) > 2500)) break;
                 await new Promise(r => setTimeout(r, 100));
             }
+            // Let initial boot getBars/subscribeBars settle before calling chart.resetData()
+            await new Promise(r => setTimeout(r, 260));
 
             const { chart } = this._getChartAndIframe();
             let curSym = '';
@@ -2931,6 +2938,7 @@
         play() {
             if (!this.active) { this.startSelectBar(); return; }
             if (this.playing) return;
+            this._playPosLockUntil = Date.now() + 2500;
             const { doc } = this._getChartAndIframe();
             if (doc) this._bindKeyboardShortcuts(doc);
             this.playing = true;
@@ -2950,6 +2958,7 @@
         }
 
         pause() {
+            this._playPosLockUntil = Date.now() + 2500;
             this.playing = false;
             if (this._playTimer) { clearTimeout(this._playTimer); this._playTimer = null; }
             this._renderBar();
@@ -3542,6 +3551,17 @@
         _bindBarTooltips() {
             if (!this._barEl || this._barEl.__tvRpTipsBound) return;
             this._barEl.__tvRpTipsBound = true;
+            this._barEl.addEventListener('pointerenter', () => {
+                this._barPointerInside = true;
+            });
+            this._barEl.addEventListener('pointerleave', () => {
+                this._barPointerInside = false;
+                this._playPosLockUntil = 0;
+                if (this._barAnchorOffsetPx) {
+                    this._barAnchorOffsetPx = 0;
+                    this._syncBarPosition();
+                }
+            });
             this._barEl.addEventListener('pointerover', (e) => {
                 if (!e || e.pointerType === 'touch') return;
                 const btn = e.target && e.target.closest ? e.target.closest('[data-tooltip]') : null;
@@ -3631,6 +3651,8 @@
                     { act: 'first',  label: 'First available date', svg: SVG.firstDate },
                     { act: 'random', label: 'Random bar',           svg: SVG.randomBar }
                 ];
+                const switchOnBg = isDark ? '#2962ff' : '#131722';
+                const switchOffBg = isDark ? '#434651' : '#b2b5be';
                 menu.innerHTML = `
                     <style>
                         #tv-replay-popup-menu .tv-rm-item { background:transparent; color:${fg}; padding:6px 10px; gap:8px; }
@@ -3639,9 +3661,31 @@
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rm-sub { color:rgba(255,255,255,0.82); }
                         #tv-replay-popup-menu .tv-rm-ico { width:24px; height:24px; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
                         #tv-replay-popup-menu .tv-rm-ico svg { width:22px; height:22px; display:block; }
+                        #tv-replay-popup-menu .tv-rm-switch-row {
+                            width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
+                            padding:7px 10px;border:none;border-radius:6px;background:transparent;color:${fg};
+                            cursor:pointer;text-align:left;font-family:inherit;font-size:13.5px;font-weight:400;box-sizing:border-box;
+                            transition:background-color 60ms ease;
+                        }
+                        #tv-replay-popup-menu .tv-rm-switch-row:hover { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rm-sw-track {
+                            position:relative;display:inline-block;width:34px;height:20px;border-radius:999px;flex-shrink:0;
+                            background:${switchOffBg};transition:background-color 140ms ease;
+                        }
+                        #tv-replay-popup-menu .tv-rm-switch-row[aria-checked="true"] .tv-rm-sw-track { background:${switchOnBg}; }
+                        #tv-replay-popup-menu .tv-rm-sw-knob {
+                            position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#ffffff;
+                            box-shadow:0 1px 2px rgba(0,0,0,0.28);transition:transform 140ms ease;
+                        }
+                        #tv-replay-popup-menu .tv-rm-switch-row[aria-checked="true"] .tv-rm-sw-knob { transform:translateX(14px); }
                     </style>
                     <div style="padding:4px 10px 6px;font-size:11px;font-weight:500;letter-spacing:0.4px;color:${muted};">SELECT STARTING POINT</div>
                     ${startOpts.map(o => `<button type="button" class="tv-rm-item${this.startMode === o.act ? ' tv-rm-act' : ''}" data-act="${o.act}" style="${rowCss}"><span class="tv-rm-ico">${o.svg}</span><span>${o.label}</span></button>`).join('')}
+                    <div style="height:1px;background:${border};margin:6px 4px;"></div>
+                    <button type="button" id="tv-rm-keepview" class="tv-rm-switch-row" role="switch" aria-checked="${this.keepViewport ? 'true' : 'false'}">
+                        <span>Maintain chart view</span>
+                        <span class="tv-rm-sw-track" aria-hidden="true"><span class="tv-rm-sw-knob"></span></span>
+                    </button>
                 `;
             } else if (kind === 'speed') {
                 const plan = this._getEffectivePlaybackPlan();
@@ -3843,6 +3887,14 @@
                 presetBtn.onclick = () => {
                     this._closeMenus();
                     this.applyLiveTickPreset(!this.autoTfPace);
+                };
+            }
+            const keepViewSwitch = menu.querySelector('#tv-rm-keepview');
+            if (keepViewSwitch) {
+                keepViewSwitch.onclick = (e) => {
+                    e.stopPropagation();
+                    const next = this.setKeepViewport(!this.keepViewport);
+                    keepViewSwitch.setAttribute('aria-checked', next ? 'true' : 'false');
                 };
             }
             const spdSlider = menu.querySelector('#tv-rp-speed-slider');
@@ -4171,6 +4223,24 @@
                 this._barEl.style.display = isMobile ? 'flex' : 'inline-flex';
             }
             this._barEl.style.bottom = bottomPx + 'px';
+            if (!isMobile) {
+                let off = Number(this._barAnchorOffsetPx || 0);
+                if (off !== 0) {
+                    const vw = window.innerWidth || 1200;
+                    const barW = this._barEl.getBoundingClientRect().width || 0;
+                    if (barW > 0) {
+                        const minLeft = 8;
+                        const maxLeft = Math.max(8, vw - barW - 8);
+                        const baseLeft = (vw - barW) / 2;
+                        const desiredLeft = Math.max(minLeft, Math.min(maxLeft, baseLeft + off));
+                        off = Math.round((desiredLeft - baseLeft) * 10) / 10;
+                        this._barAnchorOffsetPx = off;
+                    }
+                    this._barEl.style.left = `calc(50% + ${off}px)`;
+                } else {
+                    this._barEl.style.left = '50%';
+                }
+            }
         }
 
         _syncBarState() {
@@ -4184,6 +4254,12 @@
             const { isDark } = this.getTheme();
             const isMobile = (window.innerWidth || 1200) <= 680;
             const muted = '#787b86';
+            const playBtn = this._barEl.querySelector('#tv-rp-play');
+            const keepPlayPin = !isMobile && playBtn && (this._barPointerInside || Date.now() < (this._playPosLockUntil || 0));
+            const playLeftBefore = keepPlayPin ? playBtn.getBoundingClientRect().left : 0;
+            if (!isMobile && !keepPlayPin && this._barAnchorOffsetPx) {
+                this._barAnchorOffsetPx = 0;
+            }
             const sp = this._getCurrentSpeedMeta();
             const chartTfLabel = resolutionLabel(this.chartRes || '60');
             const ivLabel = this.updateInterval === 'auto' ? chartTfLabel : resolutionLabel(this.updateInterval);
@@ -4243,17 +4319,11 @@
             const cutBtn = this._barEl.querySelector('#tv-rp-cut');
             if (cutBtn) cutBtn.classList.toggle('tv-rp-act', Boolean(this.selectingBar));
             const caretBtn = this._barEl.querySelector('#tv-rp-caret');
-            if (caretBtn) caretBtn.classList.toggle('tv-rp-open', this.openMenu === 'start_point');
-            const keepVpBtn = this._barEl.querySelector('#tv-rp-keepview');
-            if (keepVpBtn) {
-                keepVpBtn.classList.toggle('tv-rp-act', Boolean(this.keepViewport));
-                keepVpBtn.setAttribute('aria-pressed', this.keepViewport ? 'true' : 'false');
-                keepVpBtn.setAttribute('data-tooltip', this.keepViewport
-                    ? 'Maintain chart view on Select Bar: ON'
-                    : 'Maintain chart view on Select Bar: OFF (auto-center)');
+            if (caretBtn) {
+                caretBtn.classList.toggle('tv-rp-open', this.openMenu === 'start_point');
+                caretBtn.setAttribute('data-tooltip', `Select starting point · Maintain chart view: ${this.keepViewport ? 'ON' : 'OFF'}`);
             }
 
-            const playBtn = this._barEl.querySelector('#tv-rp-play');
             if (playBtn) {
                 playBtn.disabled = !this.active;
                 playBtn.classList.toggle('tv-rp-act', Boolean(this.playing));
@@ -4308,6 +4378,12 @@
                 }
             }
             this._bindDockPositionObservers();
+            if (keepPlayPin && playLeftBefore > 0 && playBtn) {
+                const playLeftAfter = playBtn.getBoundingClientRect().left;
+                if (playLeftAfter > 0 && Math.abs(playLeftAfter - playLeftBefore) > 0.25) {
+                    this._barAnchorOffsetPx = (this._barAnchorOffsetPx || 0) + (playLeftBefore - playLeftAfter);
+                }
+            }
             this._syncBarPosition();
         }
 
@@ -4341,8 +4417,8 @@
                 ? `position:fixed;left:0;right:0;bottom:${bottomPx}px;z-index:100046;height:38px;display:${hiddenByFullscreen ? 'none' : 'flex'};align-items:center;justify-content:space-between;pointer-events:auto;background:${bg};color:${fg};border-top:1px solid ${border};border-bottom:1px solid ${border};box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`
                 : `position:fixed;left:50%;transform:translateX(-50%);bottom:${bottomPx}px;z-index:100046;height:38px;max-width:calc(100vw - 24px);display:${hiddenByFullscreen ? 'none' : 'inline-flex'};align-items:center;pointer-events:auto;background:${bg};color:${fg};border:1px solid ${border};border-radius:6px;box-shadow:0 4px 16px rgba(0,0,0,0.16);padding:0 2px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;transition:opacity .15s ease;`;
 
-            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp6`;
-            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-keepview') && this._barEl.querySelector('#tv-rp-step-back')) {
+            const layoutSig = `${isDark ? 'd' : 'l'}_${isMobile ? 'm' : 'w'}_rp7`;
+            if (this._barEl.__tvLayoutSig === layoutSig && this._barEl.querySelector('#tv-rp-step-back') && this._barEl.querySelector('#tv-rp-play')) {
                 this._syncBarState();
                 return;
             }
@@ -4355,7 +4431,7 @@
                     #tv-bar-replay-toolbar .tv-rp-div { width:1px;height:18px;background:${border};margin:0 4px;flex-shrink:0; }
                     #tv-bar-replay-toolbar .tv-rp-b {
                         all:unset;position:relative;z-index:0;box-sizing:border-box;height:100%;display:inline-flex;align-items:center;justify-content:center;
-                        pointer-events:auto;cursor:pointer;color:${fg};padding:0 7px;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;
+                        flex-shrink:0;pointer-events:auto;cursor:pointer;color:${fg};padding:0 7px;font-size:13px;font-weight:500;font-family:inherit;white-space:nowrap;
                         transition:background-color 60ms ease,opacity 60ms ease,color 60ms ease;
                     }
                     #tv-bar-replay-toolbar .tv-rp-b:before {
@@ -4370,40 +4446,37 @@
                 </style>
                 <div class="tv-rp-scroll">
                     <button type="button" id="tv-rp-paper-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Paper Trading Replay account" style="display:none;font-size:11.5px;font-weight:700;padding:0 8px;"></button>
-                    <button type="button" id="tv-rp-tt-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Time-Travelling: Queued Future Orders" style="display:none;font-size:11px;font-weight:700;padding:0 8px;margin-right:2px;"></button>
-                    <div style="display:inline-flex;align-items:center;height:100%;">
+                    <div style="display:inline-flex;align-items:center;height:100%;flex-shrink:0;">
                         <button type="button" id="tv-rp-cut" class="tv-rp-b apply-common-tooltip" data-tooltip="Select bar" style="gap:4px;padding:0 ${isMobile ? '6px' : '8px'};">
                             ${SVG.selectBar}
                             ${isMobile ? '' : '<span>Select bar</span>'}
                         </button>
-                        <button type="button" id="tv-rp-caret" class="tv-rp-b apply-common-tooltip" data-tooltip="Select starting point" style="padding:0 5px;min-width:22px;">
+                        <button type="button" id="tv-rp-caret" class="tv-rp-b apply-common-tooltip" data-tooltip="Select starting point" style="padding:0 5px;width:22px;min-width:22px;">
                             ${SVG.caret}
-                        </button>
-                        <button type="button" id="tv-rp-keepview" class="tv-rp-b apply-common-tooltip" data-tooltip="Maintain chart view on Select Bar: ON" aria-pressed="true" style="min-width:30px;padding:0 4px;">
-                            ${SVG.keepView}
                         </button>
                     </div>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-step-back" class="tv-rp-b apply-common-tooltip" data-tooltip="Back one candle (Shift+Left)" style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-step-back" class="tv-rp-b apply-common-tooltip" data-tooltip="Back one candle (Shift+Left)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.backward}
                     </button>
-                    <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip" data-tooltip="Play" data-icon="play" style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip" data-tooltip="Play" data-icon="play" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.play}
                     </button>
-                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward (Shift+Right)" style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward (Shift+Right)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.forward}
                     </button>
-                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="min-width:58px;padding:0 6px;text-align:center;font-variant-numeric:tabular-nums;"></button>
-                    <button type="button" id="tv-rp-charttf" class="tv-rp-b apply-common-tooltip" data-tooltip="Chart timeframe" style="min-width:40px;font-size:12.5px;font-weight:600;"></button>
-                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Step interval" style="min-width:34px;"></button>
+                    <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="width:68px;min-width:68px;padding:0 4px;text-align:center;font-variant-numeric:tabular-nums;"></button>
+                    <button type="button" id="tv-rp-charttf" class="tv-rp-b apply-common-tooltip" data-tooltip="Chart timeframe" style="min-width:48px;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;"></button>
+                    <button type="button" id="tv-rp-interval" class="tv-rp-b apply-common-tooltip" data-tooltip="Step interval" style="min-width:40px;font-variant-numeric:tabular-nums;"></button>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" style="min-width:34px;padding:0 4px;">
+                    <button type="button" id="tv-rp-realtime" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to real-time chart" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.realtime}
                     </button>
-                    <button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (IST)" style="display:none;margin:0 2px;padding:0 8px;color:${muted};font-size:11px;font-weight:600;"></button>
+                    <button type="button" id="tv-rp-tt-btn" class="tv-rp-b apply-common-tooltip" data-tooltip="Time-Travelling: Queued Future Orders" style="display:none;font-size:11px;font-weight:700;padding:0 8px;margin-left:2px;"></button>
+                    <button type="button" id="tv-rp-clock" class="tv-rp-b apply-common-tooltip" data-tooltip="Jump to Date (IST)" style="display:none;margin:0 2px;padding:0 6px;width:148px;min-width:148px;color:${muted};font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;"></button>
                 </div>
                 <div style="display:flex;align-items:center;height:100%;border-left:1px solid ${border};padding:0 2px;flex-shrink:0;">
-                    <button type="button" id="tv-rp-exit" class="tv-rp-b apply-common-tooltip" data-tooltip="Exit Bar Replay" style="min-width:34px;padding:0 6px;color:${muted};">${SVG.close}</button>
+                    <button type="button" id="tv-rp-exit" class="tv-rp-b apply-common-tooltip" data-tooltip="Exit Bar Replay" style="width:34px;min-width:34px;padding:0;color:${muted};">${SVG.close}</button>
                 </div>
             `;
 
@@ -4417,14 +4490,6 @@
             };
             const caretBtn = this._barEl.querySelector('#tv-rp-caret');
             if (caretBtn) caretBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('start_point', caretBtn); };
-            const keepVpBtn = this._barEl.querySelector('#tv-rp-keepview');
-            if (keepVpBtn) keepVpBtn.onclick = () => {
-                const next = this.setKeepViewport(!this.keepViewport);
-                window.FyersAPI?.showToast?.(
-                    next ? 'Maintain Chart View ON (Select Bar & Back preserve viewport)' : 'Maintain Chart View OFF (auto-centers cut bar)',
-                    'info'
-                );
-            };
             this._barEl.querySelector('#tv-rp-step-back').onclick = () => this.stepBackOneChartBar();
             this._barEl.querySelector('#tv-rp-play').onclick = () => this.togglePlay();
             this._barEl.querySelector('#tv-rp-step').onclick = () => this.stepOneChartBar();
