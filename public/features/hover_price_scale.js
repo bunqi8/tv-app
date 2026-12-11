@@ -2511,6 +2511,7 @@
 
         hideDesktopClusterPicker(ui);
         hideMobileOrderHud(ui);
+        hideCrosshairQuickRail(ui);
         ui._touchHoverPinned = false;
         ui._hoveredOrderTicket = null;
         if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
@@ -2716,6 +2717,7 @@
         ui._touchPinnedTicket = null;
         hideDesktopClusterPicker(ui);
         hideMobileOrderHud(ui);
+        hideCrosshairQuickRail(ui);
         if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
         if (typeof ui._applyChartHoverState === 'function') {
             ui._applyChartHoverState(null, null, docRef, null);
@@ -3555,6 +3557,7 @@
         ui._touchPinnedTicket = null;
         hideDesktopClusterPicker(ui);
         hideMobileOrderHud(ui);
+        hideCrosshairQuickRail(ui);
         if (window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
             window.TVNotify.dismiss('tv-expanded-cluster-bar');
         }
@@ -4140,6 +4143,11 @@
                 : '');
         const posSeedMembers = (bundle.members || []).filter(m => m && _getMemberRole(bundle, m) === 'pos' && !(m.data && m.data.isMergedTargetEntry));
         const canBatchSeedTargets = Boolean(!bundle.isMixed && !bundle.isUniversal && posSeedMembers.length >= 2 && !bundle.hasMixedTypes && (bundle.role === 'pos' || bundle.role === 'ord' || posSeedMembers.length >= 2));
+        const hybridPoolArmSum = (isHybridNow && !canBatchSeedTargets && window.TradingEngine?.getExitPoolSummary)
+            ? window.TradingEngine.getExitPoolSummary(cSym)
+            : null;
+        const armFreeTp = Number(hybridPoolArmSum?.tp?.remainingFreeLots || 0);
+        const armFreeSl = Number(hybridPoolArmSum?.sl?.remainingFreeLots || 0);
         const batchSeedHtml = canBatchSeedTargets
             ? `<div id="tv-cp-seedbar" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:2px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10px;">
                 <span style="color:${mutedCol};font-weight:700;white-space:nowrap;">Set ${posSeedMembers.length} Pos (or drag P):</span>
@@ -4149,7 +4157,15 @@
                     <button type="button" class="tv-cp-seed-btn" data-seed="dyn_sl" style="height:18px;padding:0 6px;border:1px solid #8b5cf655;border-radius:3px;background:rgba(139,92,246,0.10);color:#8b5cf6;font-size:10px;font-weight:800;cursor:pointer;">&#9889; +Dyn</button>
                 </span>
             </div>`
-            : '';
+            : ((armFreeTp > 1e-6 || armFreeSl > 1e-6)
+                ? `<div id="tv-cp-armbar" style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding:2px 3px 3px;border-bottom:1px solid ${hairCol};font-size:10px;">
+                    <span style="color:${mutedCol};font-weight:700;white-space:nowrap;">Free Pool Slots:</span>
+                    <span style="display:inline-flex;align-items:center;gap:4px;">
+                        ${armFreeTp > 1e-6 ? `<button type="button" class="tv-cp-arm-free" data-role="tp" data-lots="${armFreeTp}" title="Click then click/tap chart price to add Pool TP (${armFreeTp})" style="height:18px;padding:0 6px;border:1px solid #08998155;border-radius:3px;background:rgba(8,153,129,0.10);color:#089981;font-size:10px;font-weight:800;cursor:pointer;">+TP &#183; ${Number.isInteger(armFreeTp) ? armFreeTp : Number(armFreeTp.toFixed(4))}</button>` : ''}
+                        ${armFreeSl > 1e-6 ? `<button type="button" class="tv-cp-arm-free" data-role="sl" data-lots="${armFreeSl}" title="Click then click/tap chart price to add Pool SL (${armFreeSl})" style="height:18px;padding:0 6px;border:1px solid #f9731655;border-radius:3px;background:rgba(249,115,22,0.10);color:#f97316;font-size:10px;font-weight:800;cursor:pointer;">+SL &#183; ${Number.isInteger(armFreeSl) ? armFreeSl : Number(armFreeSl.toFixed(4))}</button>` : ''}
+                    </span>
+                </div>`
+                : '');
 
         const prevLeft = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.left)) ? ui._clusterPickerLockPos.left : -9999;
         const prevTop = (ui._clusterPickerLockPos && Number.isFinite(ui._clusterPickerLockPos.top)) ? ui._clusterPickerLockPos.top : -9999;
@@ -4351,6 +4367,15 @@
                     ? { ...bundle, role: 'pos', hasMixedRoles: false, count: posSeedMembers.length, members: posSeedMembers }
                     : bundle;
                 triggerSeedClusterTarget(ui, seedBundle, field);
+            };
+        });
+        picker.querySelectorAll('.tv-cp-arm-free').forEach((ab) => {
+            ab.onclick = () => {
+                const role = ab.getAttribute('data-role') === 'sl' ? 'sl' : 'tp';
+                const lots = Number(ab.getAttribute('data-lots') || 0);
+                ui._armedQuickPlace = { role, lots, symbol: cSym };
+                dismissClusterAndHover(ui, docRef);
+                window.FyersAPI?.showToast?.(`Hover/click or tap empty chart price to set Pool ${role.toUpperCase()} (${lots})`, 'info');
             };
         });
         picker.querySelectorAll('.tv-cp-tab').forEach((tb) => {
@@ -7159,11 +7184,12 @@
                         return { action: 'dismiss_destructive' };
                     }
                 }
-                if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._hoveredOrderTicket != null || ui._touchPinnedTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null || ui._mobileClusterKey != null)) {
+                if (!ui._pendingTargetConfirm && (ui._touchHoverPinned || ui._mobTapQuickCtx != null || ui._hoveredOrderTicket != null || ui._touchPinnedTicket != null || ui._hoveredStealthTarget != null || ui._hoveredLineTarget != null || ui._mobileClusterKey != null)) {
                     ui._touchHoverPinned = false;
                     ui._touchPinnedKind = null;
                     ui._touchPinnedTicket = null;
                     ui._mobileClusterKey = null;
+                    ui._mobTapQuickCtx = null;
                     ui._hoveredLineTarget = null;
                     hideMobileOrderHud(ui);
                     if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
@@ -7175,6 +7201,31 @@
                     layoutOverlappingChartLines(ui);
                     refreshOrderGroupHighlight(ui, iframeDoc);
                     return { action: 'cluster_collapse' };
+                }
+                if (ui._armedQuickPlace && !ui._pendingTargetConfirm && !ui._tvChartScrolling && typeof ui._getMainChartPriceAtClientY === 'function') {
+                    const arm = ui._armedQuickPlace;
+                    const tapPx = ui._getMainChartPriceAtClientY(e.target, e.clientY);
+                    if (tapPx > 0) {
+                        const ctxArm = _computeQuickAxisActionsAtPrice(ui, tapPx);
+                        const matchArm = ctxArm && ctxArm.actions.find(a => a.kind === 'pool' && a.role === arm.role);
+                        ui._armedQuickPlace = null;
+                        if (matchArm) {
+                            executeQuickAxisAction(ui, ctxArm, matchArm);
+                            return { action: 'armed_pool_create', price: ctxArm.price };
+                        }
+                        const armPos = (Array.isArray(ui.positions) ? ui.positions : []).find(p => p && Number(p.lots || 0) > 1e-6 && String(p.symbol || '').split(':').pop().toUpperCase().trim() === String(arm.symbol || '').split(':').pop().toUpperCase().trim()) || (Array.isArray(ui.positions) ? ui.positions[0] : null);
+                        if (armPos) {
+                            const ent = typeof ui._getAllChartGroupEntries === 'function' ? ui._getAllChartGroupEntries().find(([t]) => String(t) === String(armPos.ticket)) : null;
+                            _queueHybridPoolCreateConfirm(ui, armPos, ent ? ent[1] : null, arm.role, tapPx, { mode: 'confirm' });
+                            return { action: 'armed_pool_create', price: tapPx };
+                        }
+                    }
+                    ui._armedQuickPlace = null;
+                }
+                if (!ui._pendingTargetConfirm && !ui._tvChartScrolling && _isYBandClearOfOrders(ui, iframeDoc, localY)) {
+                    if (showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
+                        return { action: 'mob_empty_tap' };
+                    }
                 }
                 return null;
             }
@@ -7744,10 +7795,344 @@
         } catch (_) {}
     }
 
+    function _isYBandClearOfOrders(ui, docRef, localY) {
+        try {
+            if (!ui || !Number.isFinite(localY)) return false;
+            if (typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return true;
+            for (const [, d] of ui._getAllChartGroupEntries()) {
+                if (!d || d.destroyed) continue;
+                for (const ad of [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine, d.tpArmLine, d.slArmLine]) {
+                    if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                    const m = ui._getLineCanvasHitMetrics(ad);
+                    if (!m) continue;
+                    if (Number.isFinite(m.y) && Math.abs(localY - m.y) <= 22) return false;
+                    const c = m.cache;
+                    if (c && Number.isFinite(c.top) && Number.isFinite(c.bottom) && localY >= c.top - 10 && localY <= c.bottom + 10) return false;
+                }
+            }
+        } catch (_) {}
+        return true;
+    }
+
+    function _computeQuickAxisActionsAtPrice(ui, rawPrice) {
+        if (!ui) return null;
+        const sym = ui.currentSymbol || '';
+        const cleanSym = String(sym).split(':').pop().toUpperCase().trim();
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(sym) : 2;
+        const roundPx = (p) => (typeof ui._roundTargetPrice === 'function' && p > 0)
+            ? ui._roundTargetPrice(p, sym)
+            : Number(Number(p || 0).toFixed(dec));
+        const price = roundPx(Number(rawPrice || 0));
+        if (!(price > 0)) return null;
+        if (typeof ui.syncPricesWithChart === 'function') {
+            try { ui.syncPricesWithChart(); } catch (_) {}
+        }
+        const ask = Number(ui.currentAsk || 0);
+        const bid = Number(ui.currentBid || 0);
+        const mid = (ask > 0 && bid > 0) ? (ask + bid) / 2 : (ask || bid || price);
+        const fmtQ = (v) => {
+            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+        };
+
+        const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter((p) => {
+            if (!p || Number(p.lots || 0) <= 1e-6) return false;
+            return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cleanSym;
+        });
+        let buyLots = 0;
+        let sellLots = 0;
+        for (const p of symPos) {
+            const l = Number(p.lots || 0);
+            if (String(p.type || 'BUY').toUpperCase().includes('SELL')) sellLots += l;
+            else buyLots += l;
+        }
+        const totalOpenLots = Math.round((buyLots + sellLots) * 1e6) / 1e6;
+        const isHybrid = Boolean(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym));
+        const isNet = Boolean(!isHybrid && window.TradingEngine && typeof window.TradingEngine.isNettingMode === 'function' && window.TradingEngine.isNettingMode(sym));
+        const mode = isHybrid ? 'hybrid' : (isNet ? 'net' : 'hedge');
+        const actions = [];
+
+        if (isHybrid) {
+            const dirLock = buyLots > 1e-6 ? 'BUY' : (sellLots > 1e-6 ? 'SELL' : null);
+            if (totalOpenLots > 1e-6 && symPos[0] && window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function') {
+                const sum = window.TradingEngine.getExitPoolSummary(sym, symPos[0].account_id);
+                const posSide = (sum && sum.side) || dirLock || 'BUY';
+                const isTpZone = posSide === 'BUY' ? (price > mid) : (price < mid);
+                const isSlZone = posSide === 'BUY' ? (price < mid) : (price > mid);
+                const freeTp = Number(sum?.tp?.remainingFreeLots || 0);
+                const freeSl = Number(sum?.sl?.remainingFreeLots || 0);
+                if (isTpZone && freeTp > 1e-6) {
+                    actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `+ TP · ${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                }
+                if (isSlZone && freeSl > 1e-6) {
+                    actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+ SL · ${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
+                    actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, label: '⚡', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
+                }
+            }
+            if (!dirLock || dirLock === 'BUY') {
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+ BUY', title: `Draft BUY ${price < mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#2962ff' });
+            }
+            if (!dirLock || dirLock === 'SELL') {
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+ SELL', title: `Draft SELL ${price > mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#f23645' });
+            }
+        } else if (isNet) {
+            if (symPos.length > 0) {
+                const netPos = symPos[0];
+                const posSide = String(netPos.type || 'BUY').toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
+                const isTpZone = posSide === 'BUY' ? (price > mid) : (price < mid);
+                const isSlZone = posSide === 'BUY' ? (price < mid) : (price > mid);
+                const hasTp = Number(netPos.tp || 0) > 0;
+                const hasSl = Number(netPos.sl || 0) > 0;
+                if (isTpZone) {
+                    if (!hasTp) {
+                        actions.push({ id: 'net_tp', kind: 'target', role: 'tp', label: '+ TP', title: `Set TP @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
+                    } else if (Number(netPos.lots || 0) >= 2) {
+                        actions.push({ id: 'net_split_tp', kind: 'split', role: 'tp', label: 'Split TP', title: `Add Split TP leg @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
+                    }
+                }
+                if (isSlZone) {
+                    if (!hasSl) {
+                        actions.push({ id: 'net_sl', kind: 'target', role: 'sl', label: '+ SL', title: `Set SL @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
+                    } else if (Number(netPos.lots || 0) >= 2) {
+                        actions.push({ id: 'net_split_sl', kind: 'split', role: 'sl', label: 'Split SL', title: `Add Split SL leg @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
+                    }
+                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, label: '⚡', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
+                }
+            }
+            if (price <= mid) {
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+ BUY', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+ SELL', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
+            } else {
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+ SELL', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+ BUY', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
+            }
+        } else {
+            // Hedge mode: both sides open freely + offer +TP/+SL if open positions share one side and one lacks a target
+            if (symPos.length > 0 && ((buyLots > 1e-6 && sellLots <= 1e-6) || (sellLots > 1e-6 && buyLots <= 1e-6))) {
+                const oneSide = buyLots > 1e-6 ? 'BUY' : 'SELL';
+                const isTpZone = oneSide === 'BUY' ? (price > mid) : (price < mid);
+                const isSlZone = oneSide === 'BUY' ? (price < mid) : (price > mid);
+                const missTp = symPos.find(p => !(Number(p.tp || 0) > 0));
+                const missSl = symPos.find(p => !(Number(p.sl || 0) > 0));
+                if (isTpZone && missTp) actions.push({ id: 'hedge_tp', kind: 'target', role: 'tp', label: '+ TP', title: `Set TP for #${missTp.ticket} @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: missTp });
+                if (isSlZone && missSl) {
+                    actions.push({ id: 'hedge_sl', kind: 'target', role: 'sl', label: '+ SL', title: `Set SL for #${missSl.ticket} @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: missSl });
+                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, label: '⚡', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
+                }
+            }
+            if (price <= mid) {
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+ BUY', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+ SELL', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
+            } else {
+                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: '+ SELL', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
+                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: '+ BUY', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
+            }
+        }
+        return { price, formattedPx: price.toFixed(dec), dec, mode, sym, cleanSym, ask, bid, mid, actions };
+    }
+
+    function executeQuickAxisAction(ui, ctx, act) {
+        if (!ui || !ctx || !act) return false;
+        hideCrosshairQuickRail(ui);
+        if (ui._mobTapQuickCtx) {
+            ui._mobTapQuickCtx = null;
+            hideMobileOrderHud(ui);
+        }
+        if (act.kind === 'draft') {
+            if (typeof ui.openDraftOrderLine === 'function') {
+                ui.openDraftOrderLine(act.side, ctx.price, { forcePending: true });
+                return true;
+            }
+            return false;
+        }
+        const pos = act.subjectPos;
+        if (!pos) return false;
+        const entryPair = typeof ui._getAllChartGroupEntries === 'function'
+            ? ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(pos.ticket))
+            : null;
+        const entryData = entryPair ? entryPair[1] : null;
+        if (act.kind === 'pool') {
+            return _queueHybridPoolCreateConfirm(ui, pos, entryData, act.useDyn ? 'sl' : act.role, ctx.price, { useDyn: Boolean(act.useDyn) });
+        }
+        if (act.kind === 'dyn' && typeof ui._queueDynSlConfirm === 'function') {
+            ui._queueDynSlConfirm(entryData, pos, ctx.price, entryData ? entryData.dynSlLine : null);
+            return true;
+        }
+        if ((act.kind === 'target' || act.kind === 'split') && typeof ui._queueTargetConfirm === 'function') {
+            const lineObj = act.kind === 'target' && entryData ? (act.role === 'tp' ? entryData.tpLine : entryData.slLine) : null;
+            ui._queueTargetConfirm(entryData, pos, { [act.role]: ctx.price }, lineObj);
+            if (act.kind === 'split' && ui._pendingTargetConfirm) {
+                ui._pendingTargetConfirm.netSplitMode = true;
+                const halfL = Math.max(1, Math.round((Number(pos.lots || 2) / 2) * 1e6) / 1e6);
+                ui._pendingTargetConfirm.netSplitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(halfL, pos.symbol) : halfL;
+                if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    function hideCrosshairQuickRail(ui) {
+        const rail = typeof document !== 'undefined' ? document.getElementById('tv-crosshair-quick-rail') : null;
+        if (rail) rail.style.display = 'none';
+        if (ui) {
+            ui._crosshairQuickCtx = null;
+            ui._isPointerInCrosshairRail = false;
+        }
+    }
+
+    function syncCrosshairQuickRail(ui, e, iframeDoc, targetCanvas) {
+        try {
+            if (!ui || !e || typeof document === 'undefined') return false;
+            const m = _getMobileViewportMetrics(ui);
+            if (m.isMobileLayout || m.isTouchMode || ui._tvChartScrolling) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const railExisting = document.getElementById('tv-crosshair-quick-rail');
+            if (railExisting && railExisting.style.display !== 'none' && (ui._isPointerInCrosshairRail || (railExisting.matches && railExisting.matches(':hover')))) {
+                return true;
+            }
+            if (ui._mouseIsDownInChart || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const pk = document.getElementById('tv-cluster-picker');
+            const hm = document.getElementById('tv-hybrid-merge-popover');
+            if ((pk && pk.style.display !== 'none') || (hm && hm.style.display !== 'none')) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
+                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const cv = targetCanvas && targetCanvas.getBoundingClientRect ? targetCanvas : null;
+            const cvRect = cv ? cv.getBoundingClientRect() : null;
+            if (!cvRect || cvRect.width < 120 || cvRect.height < 80) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const localX = e.clientX - cvRect.left;
+            const localY = e.clientY - cvRect.top;
+            if (localX < 0 || localX > cvRect.width || localY < 28 || localY > cvRect.height - 28) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            if (!_isYBandClearOfOrders(ui, iframeDoc, localY)) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const px = typeof ui._getMainChartPriceAtClientY === 'function' ? ui._getMainChartPriceAtClientY(cv, e.clientY) : null;
+            const ctx = px > 0 ? _computeQuickAxisActionsAtPrice(ui, px) : null;
+            if (!ctx || !ctx.actions || ctx.actions.length === 0) {
+                hideCrosshairQuickRail(ui);
+                return false;
+            }
+            const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+            const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+            const vw = window.innerWidth || 1280;
+            const rightPx = Math.max(8, Math.round(vw - (ifRect.left + cvRect.right) + 6));
+            const topPx = Math.round(ifRect.top + cvRect.top + localY - 12);
+
+            let rail = railExisting;
+            if (!rail) {
+                rail = document.createElement('div');
+                rail.id = 'tv-crosshair-quick-rail';
+                rail.setAttribute('role', 'toolbar');
+                rail.setAttribute('aria-label', 'Crosshair quick trade & pool actions');
+                document.body.appendChild(rail);
+            }
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const bgCol = isDark ? 'rgba(26,30,40,0.94)' : 'rgba(255,255,255,0.96)';
+            const textCol = isDark ? '#d1d4dc' : '#131722';
+            const mutedCol = isDark ? '#8b92a5' : '#64748b';
+            const hairCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)';
+            rail.style.cssText = `position:fixed;right:${rightPx}px;top:${topPx}px;z-index:23;height:24px;padding:0 4px;display:inline-flex;align-items:center;gap:4px;border:1px solid ${hairCol};border-radius:5px;background:${bgCol};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;font-size:10.5px;font-weight:700;box-shadow:${isDark ? '0 2px 10px rgba(0,0,0,0.45)' : '0 2px 8px rgba(15,23,42,0.12)'};backdrop-filter:blur(6px);user-select:none;`;
+            rail.innerHTML = `<span style="color:${mutedCol};font-variant-numeric:tabular-nums;padding:0 2px;">${ctx.formattedPx}</span>` + ctx.actions.map((a, idx) =>
+                `<button type="button" class="tv-cqr-btn" data-idx="${idx}" title="${a.title || a.label}" style="height:18px;padding:0 6px;border:1px solid ${a.color}66;border-radius:3px;background:${a.color}1a;color:${a.color};font-size:10px;font-weight:800;cursor:pointer;white-space:nowrap;">${a.label}</button>`
+            ).join('');
+            ui._crosshairQuickCtx = ctx;
+            rail.onmouseenter = () => { ui._isPointerInCrosshairRail = true; };
+            rail.onmouseleave = () => { ui._isPointerInCrosshairRail = false; };
+            rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
+                btn.onclick = (ev) => {
+                    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+                    const idx = Number(btn.getAttribute('data-idx'));
+                    const act = ctx.actions[idx];
+                    if (act) executeQuickAxisAction(ui, ctx, act);
+                };
+            });
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function showMobileEmptyTapHud(ui, targetCanvas, clientY, iframeDoc) {
+        try {
+            if (!ui || typeof document === 'undefined') return false;
+            const m = _getMobileViewportMetrics(ui);
+            if (ui._tvChartScrolling) return false;
+            const px = typeof ui._getMainChartPriceAtClientY === 'function' ? ui._getMainChartPriceAtClientY(targetCanvas, clientY) : null;
+            const ctx = px > 0 ? _computeQuickAxisActionsAtPrice(ui, px) : null;
+            if (!ctx || !ctx.actions || ctx.actions.length === 0) return false;
+            ensureConfirmCardCss();
+            _bindMobileVisualViewport(ui);
+            ui._mobTapQuickCtx = ctx;
+            ui._mobileClusterKey = null;
+            ui._touchHoverPinned = false;
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const bgCol = isDark ? 'rgba(26,30,40,0.97)' : 'rgba(255,255,255,0.98)';
+            const textCol = isDark ? '#e2e8f0' : '#131722';
+            const mutedCol = isDark ? '#8b92a5' : '#64748b';
+            const hairCol = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.09)';
+            const cardW = Math.max(260, Math.min(m.vw - 12, 440));
+            let hud = document.getElementById('tv-mobile-order-hud');
+            if (!hud) {
+                hud = document.createElement('div');
+                hud.id = 'tv-mobile-order-hud';
+                hud.setAttribute('role', 'region');
+                hud.setAttribute('aria-label', 'Chart price quick actions');
+                document.body.appendChild(hud);
+            }
+            const modeLbl = ctx.mode === 'hybrid' ? 'HYBRID' : (ctx.mode === 'net' ? 'NET' : 'HEDGE');
+            hud.style.cssText = `position:fixed;left:50%;transform:translateX(-50%);bottom:calc(${m.bottomOffset}px + env(safe-area-inset-bottom, 0px));width:${cardW}px;max-width:calc(100vw - 12px);z-index:10045;display:block;background:${bgCol};backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid ${hairCol};border-radius:14px;box-shadow:${isDark ? '0 10px 28px rgba(0,0,0,0.52)' : '0 8px 24px rgba(15,23,42,0.16)'};color:${textCol};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,Ubuntu,sans-serif;overflow:hidden;box-sizing:border-box;touch-action:manipulation;`;
+            hud.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px 6px 12px;border-bottom:1px solid ${hairCol};">
+                    <span style="display:inline-flex;align-items:center;gap:6px;">
+                        <span style="padding:2px 6px;border-radius:5px;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:10px;font-weight:800;">${modeLbl}</span>
+                        <span style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;">@ ${ctx.formattedPx}</span>
+                    </span>
+                    <button id="tv-mob-tap-x" type="button" aria-label="Dismiss" style="width:36px;height:36px;border:none;border-radius:8px;background:${isDark ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:15px;font-weight:700;cursor:pointer;">&#10005;</button>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 10px 10px;">
+                    ${ctx.actions.map((a, idx) => `<button type="button" class="tv-mob-tap-act" data-idx="${idx}" style="flex:1 1 auto;min-height:40px;padding:0 12px;border:1px solid ${a.color}66;border-radius:10px;background:${a.color}1c;color:${a.color};font-size:13px;font-weight:800;cursor:pointer;white-space:nowrap;touch-action:manipulation;">${a.label}</button>`).join('')}
+                </div>
+            `;
+            const closeBtn = hud.querySelector('#tv-mob-tap-x');
+            if (closeBtn) closeBtn.onclick = () => hideMobileOrderHud(ui);
+            hud.querySelectorAll('.tv-mob-tap-act').forEach((btn) => {
+                btn.onclick = () => {
+                    const idx = Number(btn.getAttribute('data-idx'));
+                    const act = ctx.actions[idx];
+                    if (act) executeQuickAxisAction(ui, ctx, act);
+                };
+            });
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
     function hideMobileOrderHud(ui) {
         const hud = document.getElementById('tv-mobile-order-hud');
         if (hud) hud.style.display = 'none';
-        if (ui) ui._mobHudTicket = null;
+        if (ui) {
+            ui._mobHudTicket = null;
+            ui._mobTapQuickCtx = null;
+        }
     }
 
     function syncMobileClusterHud(ui, bundle, m) {
@@ -7910,13 +8295,22 @@
 
         const mobPosSeedMembers = (bundle.members || []).filter(mm => mm && _getMemberRole(bundle, mm) === 'pos' && !(mm.data && mm.data.isMergedTargetEntry));
         const canMobBatchSeed = Boolean(!bundle.isMixed && !bundle.isUniversal && mobPosSeedMembers.length >= 2 && !bundle.hasMixedTypes && (bundle.role === 'pos' || bundle.role === 'ord' || mobPosSeedMembers.length >= 2));
+        const isHybridMob = Boolean(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym));
+        const mobFreeSum = (isHybridMob && !canMobBatchSeed && window.TradingEngine?.getExitPoolSummary) ? window.TradingEngine.getExitPoolSummary(sym) : null;
+        const mobFreeTp = Number(mobFreeSum?.tp?.remainingFreeLots || 0);
+        const mobFreeSl = Number(mobFreeSum?.sl?.remainingFreeLots || 0);
         const mobBatchSeedHtml = canMobBatchSeed
             ? `<div style="display:flex;align-items:center;gap:6px;padding:6px 10px 4px;border-top:1px solid ${hairCol};">
                 <button type="button" class="tv-mob-cluster-seed" data-seed="sl" style="flex:1 1 0;min-height:36px;border:1px solid #f9731655;border-radius:8px;background:rgba(249,115,22,0.10);color:#f97316;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">+SL &#215;${mobPosSeedMembers.length}</button>
                 <button type="button" class="tv-mob-cluster-seed" data-seed="tp" style="flex:1 1 0;min-height:36px;border:1px solid #08998155;border-radius:8px;background:rgba(8,153,129,0.10);color:#089981;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">+TP &#215;${mobPosSeedMembers.length}</button>
                 <button type="button" class="tv-mob-cluster-seed" data-seed="dyn_sl" style="flex:1 1 0;min-height:36px;border:1px solid #8b5cf655;border-radius:8px;background:rgba(139,92,246,0.10);color:#8b5cf6;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">&#9889; +Dyn</button>
             </div>`
-            : '';
+            : ((mobFreeTp > 1e-6 || mobFreeSl > 1e-6)
+                ? `<div style="display:flex;align-items:center;gap:6px;padding:6px 10px 4px;border-top:1px solid ${hairCol};">
+                    ${mobFreeTp > 1e-6 ? `<button type="button" class="tv-mob-arm-free" data-role="tp" data-lots="${mobFreeTp}" style="flex:1 1 0;min-height:34px;border:1px solid #08998155;border-radius:8px;background:rgba(8,153,129,0.12);color:#089981;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">Tap Chart: +TP &#183; ${Number.isInteger(mobFreeTp) ? mobFreeTp : Number(mobFreeTp.toFixed(4))}</button>` : ''}
+                    ${mobFreeSl > 1e-6 ? `<button type="button" class="tv-mob-arm-free" data-role="sl" data-lots="${mobFreeSl}" style="flex:1 1 0;min-height:34px;border:1px solid #f9731655;border-radius:8px;background:rgba(249,115,22,0.12);color:#f97316;font-size:12px;font-weight:800;cursor:pointer;touch-action:manipulation;">Tap Chart: +SL &#183; ${Number.isInteger(mobFreeSl) ? mobFreeSl : Number(mobFreeSl.toFixed(4))}</button>` : ''}
+                </div>`
+                : '');
 
         hud.innerHTML = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 12px;">
@@ -7944,6 +8338,17 @@
                     ? { ...bundle, role: 'pos', hasMixedRoles: false, count: mobPosSeedMembers.length, members: mobPosSeedMembers }
                     : bundle;
                 triggerSeedClusterTarget(ui, seedB, sb.getAttribute('data-seed'));
+            };
+        });
+        hud.querySelectorAll('.tv-mob-arm-free').forEach((ab) => {
+            ab.onclick = () => {
+                const role = ab.getAttribute('data-role') === 'sl' ? 'sl' : 'tp';
+                const lots = Number(ab.getAttribute('data-lots') || 0);
+                ui._armedQuickPlace = { role, lots, symbol: sym };
+                ui._mobileClusterKey = null;
+                ui._touchHoverPinned = false;
+                hideMobileOrderHud(ui);
+                window.FyersAPI?.showToast?.(`Tap empty chart price to place Pool ${role.toUpperCase()} (${lots})`, 'info');
             };
         });
 
@@ -10421,17 +10826,23 @@
                 ui._clearOrderHoverDwell();
                 ui._hideLineHoverProjection();
                 hideDesktopClusterPicker(ui);
+                hideCrosshairQuickRail(ui);
                 return;
             }
             const autoClosePend = isAutoCancelCloseConfirm(ui);
             if (ui._pendingTargetConfirm && !autoClosePend) {
                 ui._clearOrderHoverDwell();
                 hideDesktopClusterPicker(ui);
+                hideCrosshairQuickRail(ui);
                 return;
             }
             const hasAnyOrders = Boolean((ui.nativeLines && ui.nativeLines.size > 0) || (ui.nativeOrderLines && ui.nativeOrderLines.size > 0));
             if (!hasAnyOrders || !ui._isMainChartCanvasTarget(e.target)) {
-                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-hybrid-merge-popover, #tv-cp-close-menu, #tv-cluster-side-rail, #tv-expanded-cluster-bar'));
+                if (!hasAnyOrders && e.type === 'mousemove' && ui._isMainChartCanvasTarget(e.target)) {
+                    syncCrosshairQuickRail(ui, e, iframeDoc, e.target);
+                    return;
+                }
+                const overFloating = Boolean(e.target && e.target.closest && e.target.closest('#tv-target-confirm-bar, #tv-target-confirm-actions, #tv-line-hover-projection, #tv-cluster-picker, #tv-hybrid-merge-popover, #tv-cp-close-menu, #tv-cluster-side-rail, #tv-expanded-cluster-bar, #tv-crosshair-quick-rail'));
                 if (overFloating) {
                     clearCloseAutoCancel(ui);
                     if (ui._clusterHoverExitTimer) {
@@ -10485,6 +10896,10 @@
                 }
                 if (autoClose) {
                     scheduleCloseAutoCancel(ui, 180);
+                }
+                const railElLeave = typeof document !== 'undefined' ? document.getElementById('tv-crosshair-quick-rail') : null;
+                if (!(railElLeave && (ui._isPointerInCrosshairRail || (railElLeave.matches && railElLeave.matches(':hover'))))) {
+                    hideCrosshairQuickRail(ui);
                 }
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
@@ -10804,6 +11219,7 @@
                     return;
                 }
                 if (curTicketStr !== '' || curStealthKey !== '') {
+                    hideCrosshairQuickRail(ui);
                     if (!ui._orderHoverExitTimer) {
                         const exitGraceMs = (ui._hoverScaleState && ui._hoverScaleState.isExpanded) ? 340 : 240;
                         ui._orderHoverExitTimer = setTimeout(() => {
@@ -10812,8 +11228,13 @@
                             dismissClusterAndHover(ui, iframeDoc);
                         }, exitGraceMs);
                     }
+                } else if (ui._hoveredClusterKey == null) {
+                    syncCrosshairQuickRail(ui, e, iframeDoc, e.target);
+                } else {
+                    hideCrosshairQuickRail(ui);
                 }
             } else if (curTicketStr === nextTicketStr && (curTicketStr !== '' || curStealthKey === nextStealthKey)) {
+                hideCrosshairQuickRail(ui);
                 ui._hoverFromDock = false;
                 ui._clearOrderHoverDwell();
                 ui._clearOrderHoverExit();
@@ -11284,6 +11705,11 @@
         const wasScrolling = Boolean(ui._tvChartScrolling);
         ui._tvChartScrolling = true;
         ui._tvChartScrollMobile = true;
+        hideCrosshairQuickRail(ui);
+        if (ui._mobTapQuickCtx) {
+            ui._mobTapQuickCtx = null;
+            hideMobileOrderHud(ui);
+        }
         if (ui._tvChartScrollTimer) {
             clearTimeout(ui._tvChartScrollTimer);
             ui._tvChartScrollTimer = null;
@@ -11385,6 +11811,7 @@
         window.TVDraftOrderModes?.hideHybridMergePopover?.(ui);
         hideDesktopClusterPicker(ui);
         hideMobileOrderHud(ui);
+        hideCrosshairQuickRail(ui);
         if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
 
         const mtKey = `mt_${mt.id}`;
@@ -14013,6 +14440,12 @@
         collectOrderScalePrices,
         handleChartTouchTap,
         ensureConfirmCardCss,
+        _computeQuickAxisActionsAtPrice,
+        _isYBandClearOfOrders,
+        executeQuickAxisAction,
+        hideCrosshairQuickRail,
+        syncCrosshairQuickRail,
+        showMobileEmptyTapHud,
         syncClusterSideRail,
         restoreLastClusterPicker,
         shouldKeepHoverAlive,
