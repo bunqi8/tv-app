@@ -441,6 +441,24 @@
         }
     }
 
+    function _getChartPaneWidgets(chart) {
+        try {
+            const cw = chart && chart._chartWidget;
+            if (!cw) return [];
+            if (typeof cw.paneWidgets === 'function') {
+                const res = cw.paneWidgets();
+                if (Array.isArray(res)) return res;
+            }
+            const raw = cw._paneWidgets;
+            if (Array.isArray(raw)) return raw;
+            if (raw && typeof raw.value === 'function') {
+                const v = raw.value();
+                if (Array.isArray(v)) return v;
+            }
+        } catch (_) {}
+        return [];
+    }
+
     function getMainPriceScaleApi() {
         try {
             if (!window.tvWidget) return null;
@@ -458,9 +476,7 @@
             const mode = typeof psApi.getMode === 'function' ? psApi.getMode() : 0;
             // Mode 2 = Percentage, Mode 3 = IndexedTo100 (TradingView ignores setVisiblePriceRange on both)
             if (mode === 2 || mode === 3) return null;
-            const mainPw = chart._chartWidget && Array.isArray(chart._chartWidget._paneWidgets)
-                ? chart._chartWidget._paneWidgets[0]
-                : null;
+            const mainPw = _getChartPaneWidgets(chart)[0] || null;
             let canvas = mainPw && (typeof mainPw.canvas === 'function' ? mainPw.canvas() : mainPw._canvas);
             let h = (canvas && canvas.clientHeight > 0) ? canvas.clientHeight : 0;
             if (!(h > 0) && window.TradeUI && typeof window.TradeUI._getMainChartPaneCanvas === 'function') {
@@ -9250,8 +9266,8 @@
                 const chart = window.tvWidget
                     ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart())
                     : null;
-                const pws = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
-                if (Array.isArray(pws) && pws.length > 0) {
+                const pws = _getChartPaneWidgets(chart);
+                if (pws.length > 0) {
                     const matched = pws.find((pw) => (typeof pw.hasCanvas === 'function' && pw.hasCanvas(canvas))
                         || pw._canvas === canvas || (typeof pw.canvas === 'function' && pw.canvas() === canvas));
                     return matched ? matched._state : null;
@@ -12256,8 +12272,8 @@
             const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null);
             if (!ch) return;
             try {
-                const pwArr = ch._chartWidget && ch._chartWidget._paneWidgets;
-                if (Array.isArray(pwArr) && pwArr[0] && typeof pwArr[0]._drawSources === 'function' && !pwArr[0]._tvDrawOrderPatched) {
+                const pwArr = _getChartPaneWidgets(ch);
+                if (pwArr[0] && typeof pwArr[0]._drawSources === 'function' && !pwArr[0]._tvDrawOrderPatched) {
                     ensurePaneDrawOrderPatched(ui);
                 }
             } catch (_) {}
@@ -12687,7 +12703,9 @@
             const curScaleX = (m && Number.isFinite(m.a) && m.a > 0) ? m.a : 1;
             const ratio = (meta && Number(meta.pixelRatio) > 0)
                 ? Number(meta.pixelRatio)
-                : ((canvasEl && canvasEl.clientWidth > 0) ? (canvasEl.width / canvasEl.clientWidth) : (typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1));
+                : ((meta && Number(meta.horizontalPixelRatio) > 0)
+                    ? Number(meta.horizontalPixelRatio)
+                    : ((canvasEl && canvasEl.clientWidth > 0) ? (canvasEl.width / canvasEl.clientWidth) : (typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1)));
             const adjScale = curScaleX > 0 ? (ratio / curScaleX) : 1;
 
             ctx.save();
@@ -13081,7 +13099,17 @@
     function ensurePaneDrawOrderPatched(ui) {
         try {
             const chart = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
-            const pws = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+            const rawPwHolder = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+            if (rawPwHolder && typeof rawPwHolder.subscribe === 'function' && !rawPwHolder._tvExecPwSub) {
+                rawPwHolder._tvExecPwSub = true;
+                try {
+                    rawPwHolder.subscribe(() => {
+                        ensurePaneDrawOrderPatched(ui);
+                        scheduleExecCandleMarkersSync(ui);
+                    });
+                } catch (_) {}
+            }
+            const pws = _getChartPaneWidgets(chart);
             if (!Array.isArray(pws) || pws.length === 0) return false;
             const getSrcTicketRank = (src) => {
                 if (!ui || !src || typeof ui._getAllChartGroupEntries !== 'function') return 0;
@@ -13134,8 +13162,12 @@
                             else delete sbg.tradingSources;
                         }
                     }
-                    if (pw === pws[0]) {
-                        _drawExecCandleMarkersInPane(this, ctx, meta, ui);
+                    const liveChart = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
+                    const isMainPane = typeof this.containsMainSeries === 'function'
+                        ? this.containsMainSeries()
+                        : (this === (_getChartPaneWidgets(liveChart)[0] || pws[0]));
+                    if (isMainPane) {
+                        _drawExecCandleMarkersInPane(this, ctx, meta, ui || window.TradeUIInstance || window.TradeUI);
                     }
                     if (Array.isArray(deferred) && deferred.length > 0 && st) {
                         const skip = new Set();
