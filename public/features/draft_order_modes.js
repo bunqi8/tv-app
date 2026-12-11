@@ -4807,7 +4807,11 @@
                 const minTouchT = Math.max(8, Math.round(cr.top - ph + Math.min(ph, 28)));
                 const maxTouchT = Math.min(effMaxBot(8, pw) - ph, Math.round(cr.bottom - Math.min(ph, 28)));
                 const sideTopFor = (lVal) => {
-                    const baseT = clampT(anchorRect.top - 10, lVal);
+                    const midY = (cr.top + cr.bottom) / 2;
+                    const desiredT = anchorRect.top > midY
+                        ? Math.min(anchorRect.top - 10, Math.round(cr.bottom - ph))
+                        : (anchorRect.top - 10);
+                    const baseT = clampT(desiredT, lVal);
                     if (maxTouchT >= minTouchT) return Math.max(minTouchT, Math.min(maxTouchT, baseT));
                     return baseT;
                 };
@@ -4946,7 +4950,12 @@
                 }, 320);
             }
         };
-        pop.onmousedown = (ev) => { if (ev) ev.stopPropagation(); };
+        pop.onmousedown = (ev) => {
+            pop._tvExplicitOpen = true;
+            if (ui && ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+            if (ui && ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+            if (ev) ev.stopPropagation();
+        };
     }
 
     function openPoolAddQtyPopover(ui, rawMt) {
