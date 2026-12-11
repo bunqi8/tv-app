@@ -3983,7 +3983,7 @@
                 ${leftHeaderHtml}
                 <span id="tv-cp-footer" style="display:inline-flex;align-items:center;gap:4px;flex-shrink:0;margin-left:auto;">
                     ${mergeBtnHtml}
-                    <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${bundle.isUniversal ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
+                    <button id="tv-cp-fanout" type="button" style="height:18px;padding:0 5px;border:1px solid ${accent}55;border-radius:3px;background:transparent;color:${accent};font-size:10px;font-weight:700;cursor:pointer;display:${(bundle.isUniversal || bundle.count < 2) ? 'none' : 'inline-flex'};align-items:center;">Fan Out</button>
                     <span id="tv-cp-close-wrap" style="position:relative;display:inline-flex;">
                         <button id="tv-cp-closeall" type="button" ${actionBundle.count === 0 ? 'disabled' : ''} style="height:18px;padding:0 5px;border:1px solid rgba(242,54,69,0.45);border-radius:3px;background:rgba(242,54,69,0.08);color:#f23645;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;opacity:${actionBundle.count === 0 ? 0.45 : 1};">${(window.TVOrderUI && window.TVOrderUI.ICONS.trash) || ''}<span>${closeMainLabel}</span></button>
                         ${closeMenuHtml}
@@ -4209,6 +4209,10 @@
                 clearTimeout(ui._poolRowHoverDwellTimer);
                 ui._poolRowHoverDwellTimer = null;
             }
+            if (ui._poolCloseHoverTimer) {
+                clearTimeout(ui._poolCloseHoverTimer);
+                ui._poolCloseHoverTimer = null;
+            }
             const hmOpen = document.getElementById('tv-hybrid-merge-popover');
             if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
                 window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
@@ -4243,6 +4247,10 @@
         const openPoolManagerFromClusterRow = (mem, rowEl, { explicit = false, keepClusterPicker = true } = {}) => {
             if (!mem || !mem.data || !mem.data.mergedTarget) return;
             if (!(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function')) return;
+            if (ui._poolCloseHoverTimer) {
+                clearTimeout(ui._poolCloseHoverTimer);
+                ui._poolCloseHoverTimer = null;
+            }
             const mKey = _getMemberKey(bundle, mem);
             saveClusterReturnSnapshot(ui, picker, bundle, adapter, docRef, mKey);
             const pkBox = picker.getBoundingClientRect ? picker.getBoundingClientRect() : null;
@@ -4266,6 +4274,10 @@
             if (ui._poolRowHoverDwellTimer) {
                 clearTimeout(ui._poolRowHoverDwellTimer);
                 ui._poolRowHoverDwellTimer = null;
+            }
+            if (ui._poolCloseHoverTimer) {
+                clearTimeout(ui._poolCloseHoverTimer);
+                ui._poolCloseHoverTimer = null;
             }
             if (!mem || !mem.data) return;
             const r = _getMemberRole(bundle, mem);
@@ -4324,7 +4336,15 @@
             } else {
                 const hmOpen = document.getElementById('tv-hybrid-merge-popover');
                 if (hmOpen && hmOpen.style.display !== 'none' && !hmOpen._tvExplicitOpen && hmOpen._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
-                    window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                    if (!ui._poolCloseHoverTimer) {
+                        ui._poolCloseHoverTimer = setTimeout(() => {
+                            ui._poolCloseHoverTimer = null;
+                            const hmLater = document.getElementById('tv-hybrid-merge-popover');
+                            if (hmLater && hmLater.style.display !== 'none' && !hmLater._tvExplicitOpen && hmLater._tvFromClusterKey && !ui._isPointerInHybridMergePopover) {
+                                window.TVDraftOrderModes?.hideHybridMergePopover?.(ui, { preserveClusterReturn: true });
+                            }
+                        }, 90);
+                    }
                 }
             }
         };
@@ -10208,6 +10228,42 @@
                 if (foundTicket !== null) break;
             }
 
+            let foundCandleAnchorRect = null;
+            const execHit = findExecMarkerAtPoint(ui, localX, localY);
+            if (execHit && !hoveredQtyTarget) {
+                const cBundle = _buildCandleOrdersBundle(ui, execHit);
+                if (cBundle && cBundle.members.length > 0) {
+                    foundCluster = cBundle;
+                    foundClusterAdapter = execHit.adapter || cBundle.leaderAdapter || null;
+                    foundTicket = null;
+                    foundAdapter = null;
+                    ui._hoverFromExecMarker = true;
+                    const canvasNow = typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+                    const cvR = canvasNow && canvasNow.getBoundingClientRect ? canvasNow.getBoundingClientRect() : null;
+                    const iframeElNow = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+                    const ifR = iframeElNow && iframeElNow.getBoundingClientRect ? iframeElNow.getBoundingClientRect() : { left: 0, top: 0 };
+                    if (cvR) {
+                        const ab = execHit.anchorBounds;
+                        const lL = ab ? ab.localLeft : (execHit.x - 16);
+                        const lR = ab ? ab.localRight : (execHit.x + 16);
+                        const lT = ab ? ab.localTop : (execHit.y - 14);
+                        const lB = ab ? ab.localBottom : (execHit.y + 14);
+                        foundCandleAnchorRect = {
+                            left: ifR.left + cvR.left + lL,
+                            right: ifR.left + cvR.left + lR,
+                            top: ifR.top + cvR.top + lT,
+                            bottom: ifR.top + cvR.top + lB,
+                            localLeft: lL,
+                            localRight: lR,
+                            localTop: lT,
+                            localBottom: lB
+                        };
+                    }
+                }
+            } else if (!execHit) {
+                ui._hoverFromExecMarker = false;
+            }
+
             const pkCur = typeof document !== 'undefined' ? document.getElementById('tv-cluster-picker') : null;
             const pkCurVisible = Boolean(pkCur && pkCur.style.display !== 'none');
             if (pkCurVisible && ui._hoveredClusterKey != null && (foundCluster == null || String(foundCluster.key) !== String(ui._hoveredClusterKey))) {
@@ -10225,43 +10281,6 @@
                         ui._clusterHoverExitTimer = null;
                     }
                     return;
-                }
-            }
-
-            let foundCandleAnchorRect = null;
-            const execHit = findExecMarkerAtPoint(ui, localX, localY);
-            if (execHit) {
-                if (execHit.count >= 2 && !foundCluster) {
-                    const cBundle = _buildCandleOrdersBundle(ui, execHit);
-                    if (cBundle && cBundle.members.length > 0) {
-                        foundCluster = cBundle;
-                        foundClusterAdapter = execHit.adapter || cBundle.leaderAdapter || null;
-                        const canvasNow = typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
-                        const cvR = canvasNow && canvasNow.getBoundingClientRect ? canvasNow.getBoundingClientRect() : null;
-                        const iframeElNow = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-                        const ifR = iframeElNow && iframeElNow.getBoundingClientRect ? iframeElNow.getBoundingClientRect() : { left: 0, top: 0 };
-                        if (cvR) {
-                            const ab = execHit.anchorBounds;
-                            const lL = ab ? ab.localLeft : (execHit.x - 16);
-                            const lR = ab ? ab.localRight : (execHit.x + 16);
-                            const lT = ab ? ab.localTop : (execHit.y - 14);
-                            const lB = ab ? ab.localBottom : (execHit.y + 14);
-                            foundCandleAnchorRect = {
-                                left: ifR.left + cvR.left + lL,
-                                right: ifR.left + cvR.left + lR,
-                                top: ifR.top + cvR.top + lT,
-                                bottom: ifR.top + cvR.top + lB,
-                                localLeft: lL,
-                                localRight: lR,
-                                localTop: lT,
-                                localBottom: lB
-                            };
-                        }
-                    }
-                } else if (foundTicket == null && !foundCluster) {
-                    foundTicket = execHit.leaderTicket;
-                    hoverSource = 'pill';
-                    foundAdapter = execHit.adapter || null;
                 }
             }
 
@@ -10498,7 +10517,7 @@
                 ui._activeClusterSelection = null;
                 ui._hoveredClusterKey = null;
                 hideDesktopClusterPicker(ui);
-            } else if (!ui._activeClusterSelection && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
+            } else if (!ui._hoverFromExecMarker && !ui._activeClusterSelection && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine && !(ui._posDragSession && ui._posDragSession.activated) && !_getMobileViewportMetrics(ui).isMobileLayout && ui._hoveredOrderTicket != null) {
                 const autoCluster = _findLiveClusterForTicket(ui, ui._hoveredOrderTicket, ui._hoveredClusterKey || null);
                 if (autoCluster && String(ui._tvExpandedClusterKey || '') !== String(autoCluster.key)) {
                     ui._activeClusterSelection = { bundle: autoCluster, selectedTicket: String(ui._hoveredOrderTicket) };
@@ -12564,26 +12583,33 @@
             if (exClick && e && e.button === 0 && Math.abs((e.clientX || 0) - exClick.x) < 8 && Math.abs((e.clientY || 0) - exClick.y) < 8) {
                 downEmptyPt = null;
                 const ex = exClick.hit;
-                if (ex && ex.count >= 2) {
+                if (ex && ex.count >= 1) {
                     const cBundle = _buildCandleOrdersBundle(ui, ex);
                     if (cBundle && cBundle.members.length > 0) {
                         const iframeElNow = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
                         const ifR = iframeElNow && iframeElNow.getBoundingClientRect ? iframeElNow.getBoundingClientRect() : { left: 0, top: 0 };
+                        const ab = ex.anchorBounds;
+                        const lL = ab ? ab.localLeft : (ex.x - 18);
+                        const lR = ab ? ab.localRight : (ex.x + 18);
+                        const lT = ab ? ab.localTop : (ex.y - 12);
+                        const lB = ab ? ab.localBottom : (ex.y + 12);
                         const aRect = exClick.rect ? {
-                            left: ifR.left + exClick.rect.left + ex.x - 18,
-                            right: ifR.left + exClick.rect.left + ex.x + 18,
-                            top: ifR.top + exClick.rect.top + ex.y - 12,
-                            bottom: ifR.top + exClick.rect.top + ex.y + 12,
-                            localLeft: ex.x - 18,
-                            localRight: ex.x + 18,
-                            localTop: ex.y - 12,
-                            localBottom: ex.y + 12
+                            left: ifR.left + exClick.rect.left + lL,
+                            right: ifR.left + exClick.rect.left + lR,
+                            top: ifR.top + exClick.rect.top + lT,
+                            bottom: ifR.top + exClick.rect.top + lB,
+                            localLeft: lL,
+                            localRight: lR,
+                            localTop: lT,
+                            localBottom: lB
                         } : null;
                         ui._hoverFromDock = false;
+                        ui._hoverFromExecMarker = true;
                         renderDesktopClusterPicker(ui, cBundle, ex.adapter || cBundle.leaderAdapter || null, iframeDoc, null, aRect);
                     }
                 } else if (ex && ex.leaderTicket != null && typeof ui._applyChartHoverState === 'function') {
                     ui._hoverFromDock = false;
+                    ui._hoverFromExecMarker = true;
                     ui._applyChartHoverState(ex.leaderTicket, null, iframeDoc, ex.adapter || null);
                 }
                 return;
@@ -13066,14 +13092,19 @@
             res.candleGroups.push(grp);
             sigParts.push(`${grp.key}:${count}:${grp.tickets.join(',')}`);
             if (Number.isFinite(grp.x) && Number.isFinite(grp.y)) {
+                const dirSignHit = grp.isBuy ? 1 : -1;
+                const yHitCenter = Number.isFinite(grp.yAnchorRaw)
+                    ? Math.round(grp.yAnchorRaw + dirSignHit * (count >= 2 ? 18 : 13))
+                    : grp.y;
+                const yHitHalf = count >= 2 ? 17 : 13;
                 const ab = {
                     localLeft: Math.round(grp.x - 16),
                     localRight: Math.round(grp.x + 16),
-                    localTop: Math.round(grp.y - 14),
-                    localBottom: Math.round(grp.y + 14)
+                    localTop: Math.round(yHitCenter - yHitHalf),
+                    localBottom: Math.round(yHitCenter + yHitHalf)
                 };
                 grp.anchorBounds = ab;
-                if (grp.x >= -16 && grp.x <= paneW + 16 && grp.y >= -18 && grp.y <= paneH + 18) {
+                if (grp.x >= -16 && grp.x <= paneW + 16 && yHitCenter >= -22 && yHitCenter <= paneH + 22) {
                     res.markers.push({
                         key: grp.key,
                         clusterKey: grp.key,
@@ -13085,7 +13116,8 @@
                         tickets: grp.tickets,
                         adapter: grp.adapters[0] || null,
                         x: Math.round(grp.x),
-                        y: grp.y,
+                        y: yHitCenter,
+                        ry: yHitHalf,
                         count,
                         buyCount: grp.isBuy ? count : 0,
                         sellCount: grp.isBuy ? 0 : count,
@@ -13333,17 +13365,19 @@
     function findExecMarkerAtPoint(ui, localX, localY) {
         const list = ui && ui._tvExecCandleMarkers;
         if (!Array.isArray(list) || !list.length) return null;
-        let best = null, bestDist = 24;
+        let best = null, bestScore = Infinity;
         for (let i = 0; i < list.length; i++) {
             const m = list[i];
             const rx = m.isSideArrow ? 7 : (m.count >= 2 ? 20 : 14);
-            const ry = m.isSideArrow ? (Number(m.ry) || 5) : 13;
+            const ry = m.isSideArrow ? (Number(m.ry) || 5) : (Number(m.ry) || 13);
             const dx = Math.abs(localX - m.x);
             const dy = Math.abs(localY - m.y);
             if (dx <= rx && dy <= ry) {
                 const d = Math.hypot(dx, dy);
-                if (d <= bestDist) {
-                    bestDist = d;
+                // Side arrows sit tightly at exact price and are smaller targets; prioritize direct side hits when overlapping
+                const score = m.isSideArrow ? (d - 6) : d;
+                if (score < bestScore) {
+                    bestScore = score;
                     best = m;
                 }
             }
@@ -13506,6 +13540,7 @@
         bindIframeInteractions,
         isReverseBtnHit,
         findCardChipHit,
+        findExecMarkerAtPoint,
         triggerCardChipAction,
         openInlinePoolAddConfirm,
         detectBadgeHit,

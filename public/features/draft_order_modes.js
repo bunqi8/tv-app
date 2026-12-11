@@ -4767,7 +4767,14 @@
             const top = Math.max(48, Math.round(vh - ph - 62));
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
-            return;
+            let crOverlap = 0;
+            const crMob = (opts && opts.keepClusterPicker && opts.clusterRect && Number.isFinite(opts.clusterRect.left)) ? opts.clusterRect : null;
+            if (crMob) {
+                const ix = Math.max(0, Math.min(left + pw, crMob.right) - Math.max(left, crMob.left));
+                const iy = Math.max(0, Math.min(top + ph, crMob.bottom) - Math.max(top, crMob.top));
+                crOverlap = ix * iy;
+            }
+            return { crOverlap };
         }
         if (anchorRect && Number.isFinite(anchorRect.left)) {
             const clampL = (l) => Math.max(8, Math.min(vw - pw - 8, Math.round(l)));
@@ -4821,13 +4828,22 @@
                 if (oa !== ob) return oa - ob;
                 return a.prio - b.prio;
             });
-            pop.style.left = `${cands[0].left}px`;
-            pop.style.top = `${cands[0].top}px`;
+            const chosen = cands[0];
+            pop.style.left = `${chosen.left}px`;
+            pop.style.top = `${chosen.top}px`;
+            let crOverlap = 0;
+            if (cr) {
+                const ix = Math.max(0, Math.min(chosen.left + pw, cr.right) - Math.max(chosen.left, cr.left));
+                const iy = Math.max(0, Math.min(chosen.top + ph, cr.bottom) - Math.max(chosen.top, cr.top));
+                crOverlap = ix * iy;
+            }
+            return { crOverlap };
         } else {
             const left = Math.max(8, Math.round((vw - pw) / 2));
             const top = Math.max(8, vh - ph - 64);
             pop.style.left = `${left}px`;
             pop.style.top = `${top}px`;
+            return { crOverlap: 0 };
         }
     }
 
@@ -5082,7 +5098,24 @@
                 }).join('')}
             </div>
         `;
-        _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+        const posRes = _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+        if (pop._tvKeepClusterPicker && posRes && posRes.crOverlap > 0 && cpEl) {
+            // No non-overlapping side room around #tv-cluster-picker: swap cleanly in-place under cursor with Back button
+            pop._tvKeepClusterPicker = false;
+            pop._tvExplicitOpen = true;
+            cpEl.style.display = 'none';
+            if (ui) ui._isPointerInClusterPicker = false;
+            const vw2 = window.innerWidth || 1280;
+            const vh2 = window.innerHeight || 800;
+            const pR2 = pop.getBoundingClientRect ? pop.getBoundingClientRect() : null;
+            const pw2 = (pR2 && pR2.width > 0) ? Math.round(pR2.width) : (pop.offsetWidth || 280);
+            const ph2 = (pR2 && pR2.height > 0) ? Math.round(pR2.height) : (pop.offsetHeight || 220);
+            const cr2 = pop._tvClusterRect || effAnchor;
+            const prefL2 = cr2 && Number.isFinite(cr2.right) ? (effAnchor?.isLeft ? cr2.left : cr2.right - pw2) : effAnchor.left;
+            const prefT2 = effAnchor && Number.isFinite(effAnchor.top) ? (effAnchor.top - 40) : (cr2 ? cr2.top : 100);
+            pop.style.left = `${Math.max(8, Math.min(vw2 - pw2 - 8, Math.round(prefL2)))}px`;
+            pop.style.top = `${Math.max(8, Math.min(vh2 - ph2 - 12, Math.round(prefT2)))}px`;
+        }
         _installHybridPopoverGlobalGuards(ui, pop);
 
         const contOpts = {
