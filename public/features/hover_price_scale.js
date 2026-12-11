@@ -12186,25 +12186,7 @@
                 dismissClusterAndHover(ui, iframeDoc, { force: true });
             }
         }, true);
-        try {
-            const ch = window.tvWidget && (window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null));
-            const ts = ch && typeof ch.timeScale === 'function' ? ch.timeScale() : null;
-            if (ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function' && !ts._tvScrollFadeSub) {
-                ts._tvScrollFadeSub = true;
-                ts.subscribeVisibleLogicalRangeChange(() => {
-                    scheduleExecCandleMarkersSync(ui, iframeDoc);
-                    if (ui._hoverScaleState && (ui._hoverScaleState.animRaf != null || ui._hoverScaleState.restoring)) return;
-                    if (!ui._mouseIsDownInChart && !(Date.now() - (ui._lastTouchInteractAt || 0) < 900) && !(Date.now() - (ui._lastWheelAt || 0) < 400)) return;
-                    notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
-                });
-            }
-            if (ch && !ch._tvExecChartSub) {
-                ch._tvExecChartSub = true;
-                try { ch.onDataLoaded?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 60)); } catch (_) {}
-                try { ch.onIntervalChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 140)); } catch (_) {}
-                try { ch.onSymbolChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 180)); } catch (_) {}
-            }
-        } catch (_) {}
+        ensureExecChartSubscriptions(ui, iframeDoc);
     }
 
     function watchLinePaneViews(ui, line, data, epoch, applyFn) {
@@ -12267,22 +12249,70 @@
         } catch (_) {}
     }
 
+    function ensureExecChartSubscriptions(ui, iframeDocOverride = null) {
+        try {
+            if (!ui || !window.tvWidget) return;
+            const iframeDoc = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null);
+            if (!ch) return;
+            try {
+                const pwArr = ch._chartWidget && ch._chartWidget._paneWidgets;
+                if (Array.isArray(pwArr) && pwArr[0] && typeof pwArr[0]._drawSources === 'function' && !pwArr[0]._tvDrawOrderPatched) {
+                    ensurePaneDrawOrderPatched(ui);
+                }
+            } catch (_) {}
+            const ts = typeof ch.timeScale === 'function' ? ch.timeScale() : null;
+            if (ts && typeof ts.subscribeVisibleLogicalRangeChange === 'function' && !ts._tvScrollFadeSub) {
+                ts._tvScrollFadeSub = true;
+                ts.subscribeVisibleLogicalRangeChange(() => {
+                    scheduleExecCandleMarkersSync(ui, iframeDoc);
+                    if (ui._hoverScaleState && (ui._hoverScaleState.animRaf != null || ui._hoverScaleState.restoring)) return;
+                    if (!ui._mouseIsDownInChart && !(Date.now() - (ui._lastTouchInteractAt || 0) < 900) && !(Date.now() - (ui._lastWheelAt || 0) < 400)) return;
+                    notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
+                });
+            }
+            try {
+                const cwE = ch._chartWidget;
+                const mW = cwE && typeof cwE.model === 'function' ? cwE.model() : null;
+                const mdlE = mW && typeof mW.model === 'function' ? mW.model() : mW;
+                const msE = mdlE && typeof mdlE.mainSeries === 'function' ? mdlE.mainSeries() : null;
+                const evE = msE && typeof msE.dataEvents === 'function' ? msE.dataEvents() : null;
+                if (evE && !msE._tvExecDataSub) {
+                    msE._tvExecDataSub = true;
+                    try { evE.completed?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 40)); } catch (_) {}
+                    try { evE.updated?.().subscribe?.(null, () => scheduleExecCandleMarkersSync(ui, iframeDoc)); } catch (_) {}
+                }
+            } catch (_) {}
+            if (!ch._tvExecChartSub) {
+                ch._tvExecChartSub = true;
+                try { ch.onDataLoaded?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 60)); } catch (_) {}
+                try { ch.onIntervalChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 140)); } catch (_) {}
+                try { ch.onSymbolChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 180)); } catch (_) {}
+            }
+        } catch (_) {}
+    }
+
+    function _parseExecSecVal(raw) {
+        if (raw == null || raw === '') return 0;
+        if (typeof raw === 'number' || /^\s*\d+(\.\d+)?\s*$/.test(String(raw))) {
+            const num = Number(raw);
+            if (Number.isFinite(num) && num > 0) {
+                return num > 1e11 ? Math.floor(num / 1000) : Math.floor(num);
+            }
+        }
+        const parsed = Date.parse(String(raw));
+        if (Number.isFinite(parsed) && parsed > 0) {
+            return Math.floor(parsed / 1000);
+        }
+        return 0;
+    }
+
     function _parsePosExecSec(pos) {
         if (!pos) return 0;
         const cands = [pos.open_ts, pos.open_time, pos.time, pos.time_msc, pos.time_setup_msc, pos.time_setup];
         for (let i = 0; i < cands.length; i++) {
-            const raw = cands[i];
-            if (raw == null || raw === '') continue;
-            if (typeof raw === 'number' || /^\s*\d+(\.\d+)?\s*$/.test(String(raw))) {
-                const num = Number(raw);
-                if (Number.isFinite(num) && num > 0) {
-                    return num > 1e11 ? Math.floor(num / 1000) : Math.floor(num);
-                }
-            }
-            const parsed = Date.parse(String(raw));
-            if (Number.isFinite(parsed) && parsed > 0) {
-                return Math.floor(parsed / 1000);
-            }
+            const sec = _parseExecSecVal(cands[i]);
+            if (sec > 0) return sec;
         }
         return 0;
     }
@@ -12312,7 +12342,9 @@
     }
 
     function scheduleExecCandleMarkersSync(ui, iframeDocOverride = null) {
-        if (!ui || ui._tvExecMarkersRaf) return;
+        if (!ui) return;
+        try { ensurePaneDrawOrderPatched(ui); } catch (_) {}
+        if (ui._tvExecMarkersRaf) return;
         ui._tvExecMarkersRaf = requestAnimationFrame(() => {
             ui._tvExecMarkersRaf = null;
             syncExecCandleMarkers(ui, iframeDocOverride);
@@ -12330,46 +12362,114 @@
         ui._tvNativeExecShapes.clear();
     }
 
-    function _applyNativeExecShapeProps(ui, shape, entry) {
-        if (!shape || !entry || entry.destroyed) return;
+    function _collectExecFillLegs(ui) {
+        const legs = [];
+        if (!ui) return legs;
+        const seenTickets = new Set();
+        const pushPosLegs = (pos, adapter = null) => {
+            if (!pos) return;
+            const ticket = pos.ticket;
+            if (ticket != null) {
+                const tk = String(ticket);
+                if (seenTickets.has(tk)) return;
+                seenTickets.add(tk);
+            }
+            const posSideU = String(pos.type || 'BUY').toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
+            const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(pos.symbol) : 2;
+            const fills = Array.isArray(pos.entryFills) && pos.entryFills.length > 0 ? pos.entryFills : null;
+            let addedFromFills = 0;
+            if (fills) {
+                for (let i = 0; i < fills.length; i++) {
+                    const f = fills[i];
+                    if (!f) continue;
+                    const fPx = Number(f.tradePrice ?? f.price ?? 0);
+                    const fSec = _parseExecSecVal(f.ts ?? f.time ?? f.orderDateTime);
+                    if (!(fPx > 0) || !(fSec > 0)) continue;
+                    const fSideU = String(f.type || posSideU).toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
+                    const isBuy = fSideU === 'BUY';
+                    legs.push({
+                        ticket,
+                        pos,
+                        adapter,
+                        execSec: fSec,
+                        entryPx: fPx,
+                        isBuy,
+                        dir: isBuy ? 'buy' : 'sell',
+                        lots: Number(f.lots ?? f.qty ?? pos.lots ?? 0),
+                        dec
+                    });
+                    addedFromFills++;
+                }
+            }
+            if (addedFromFills === 0) {
+                const entryPx = Number(pos.open_price || 0);
+                const execSec = _parsePosExecSec(pos);
+                if (!(entryPx > 0) || !(execSec > 0)) return;
+                const isBuy = posSideU === 'BUY';
+                legs.push({
+                    ticket,
+                    pos,
+                    adapter,
+                    execSec,
+                    entryPx,
+                    isBuy,
+                    dir: isBuy ? 'buy' : 'sell',
+                    lots: Number(pos.lots || 0),
+                    dec
+                });
+            }
+        };
+
+        if (ui.nativeLines && ui.nativeLines.size > 0) {
+            for (const [ticket, data] of ui.nativeLines.entries()) {
+                if (!data || data.destroyed || !data.pos) continue;
+                pushPosLegs(data.pos, data.posLine || null);
+            }
+            return legs;
+        }
+
+        // Fallback during early page reload or replay reset before async createPositionLine builds nativeLines
         try {
-            if (shape._line && shape._line._isDestroyed) return;
-            shape.setDirection(entry.dir);
-            shape.setPrice(entry.entryPx);
-            shape.setTime(entry.barTimeSec);
-            if (typeof shape.setArrowBuyColor === 'function') shape.setArrowBuyColor('#2962ff');
-            if (typeof shape.setArrowSellColor === 'function') shape.setArrowSellColor('#f23645');
-            if (typeof shape.setArrowHeight === 'function') shape.setArrowHeight(7);
-            if (typeof shape.setArrowSpacing === 'function') shape.setArrowSpacing(2);
-            if (typeof shape.setTextColor === 'function') shape.setTextColor(entry.dir === 'buy' ? '#2962ff' : '#f23645');
-            if (typeof shape.setText === 'function') shape.setText(entry.text || '');
-            if (typeof shape.setTooltip === 'function') shape.setTooltip(entry.tooltip || '');
-            if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(shape);
+            const curSym = String(ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
+            if (!curSym) return legs;
+            const activeBrokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) : 'paper';
+            let rawList = [];
+            if (activeBrokerKey === 'paper' && window.PaperTrading) {
+                rawList = typeof window.PaperTrading.getPositionsForChart === 'function'
+                    ? window.PaperTrading.getPositionsForChart(ui.currentSymbol)
+                    : (typeof window.PaperTrading.getPositions === 'function' ? window.PaperTrading.getPositions() : []);
+            } else {
+                rawList = Array.isArray(ui.positions) && ui.positions.length > 0
+                    ? ui.positions
+                    : ((activeBrokerKey === 'mt5' && window.MT5API && Array.isArray(window.MT5API.positions)) ? window.MT5API.positions : []);
+            }
+            const activeAccObj = (activeBrokerKey === 'mt5' && window.MT5API && typeof window.MT5API.getActiveAccount === 'function')
+                ? window.MT5API.getActiveAccount()
+                : null;
+            const activeAccId = activeAccObj ? String(activeAccObj.id) : (window.MT5API && window.MT5API.activeAccountId ? String(window.MT5API.activeAccountId) : '');
+            for (let i = 0; i < (rawList || []).length; i++) {
+                const p = rawList[i];
+                if (!p) continue;
+                if (activeBrokerKey === 'mt5' && activeAccId && p.account_id && String(p.account_id) !== activeAccId) continue;
+                const pSym = String(p.symbol || '').split(':').pop().toUpperCase().trim();
+                if (pSym !== curSym) continue;
+                pushPosLegs(p, null);
+            }
         } catch (_) {}
+        return legs;
     }
 
-    function syncExecCandleMarkers(ui, iframeDocOverride = null) {
+    function _resolveChartSeriesAxes(ui, paneState = null) {
         try {
-            if (!ui) return;
-            const iframeDoc = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
-            const legacyLayer = iframeDoc ? iframeDoc.getElementById('tv-exec-candle-layer') : null;
-            if (legacyLayer) legacyLayer.remove();
-            if (!ui._tvNativeExecShapes) ui._tvNativeExecShapes = new Map();
-
-            const cleanHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
-            if (cleanHide || !ui.nativeLines || ui.nativeLines.size === 0 || !window.tvWidget) {
-                ui._tvExecCandleMarkers = [];
-                _clearNativeExecShapes(ui);
-                return;
+            const stModel = paneState && typeof paneState.model === 'function' ? paneState.model() : null;
+            let model = stModel && typeof stModel.mainSeries === 'function' ? stModel : null;
+            let ch = null;
+            if (!model && window.tvWidget) {
+                ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : (window.tvWidget.chart ? window.tvWidget.chart() : null);
+                const cw = ch && ch._chartWidget;
+                const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
+                model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
             }
-            const ch = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
-            if (!ch || typeof ch.createExecutionShape !== 'function') {
-                ui._tvExecCandleMarkers = [];
-                return;
-            }
-            const cw = ch && ch._chartWidget;
-            const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
-            const model = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
             const ms = model && typeof model.mainSeries === 'function' ? model.mainSeries() : null;
             const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
             const items = bars
@@ -12382,150 +12482,338 @@
             const ts = model && typeof model.timeScale === 'function' ? model.timeScale() : null;
             const ps = ms && typeof ms.priceScale === 'function' ? ms.priceScale() : null;
             const firstVal = ms && typeof ms.firstValue === 'function' ? ms.firstValue() : NaN;
-            if (!items || !items.length || !ts || typeof ts.indexToCoordinate !== 'function' || !ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) {
-                ui._tvExecCandleMarkers = [];
-                if (!ui._tvExecRetryTimer && (ui._tvExecRetryCount || 0) < 12) {
+            return { ch, model, ms, items, ts, ps, firstVal };
+        } catch (_) {
+            return { ch: null, model: null, ms: null, items: null, ts: null, ps: null, firstVal: NaN };
+        }
+    }
+
+    function _computeExecCandleRenderData(ui, axes, paneW = 1200, paneH = 600) {
+        const res = {
+            ready: false,
+            needsRetry: false,
+            legCount: 0,
+            candleGroups: [],
+            sideArrows: [],
+            markers: [],
+            sig: ''
+        };
+        if (!ui) return res;
+        const cleanHide = Boolean(window.TVDraftOrderModes && typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode());
+        if (cleanHide) {
+            res.ready = true;
+            return res;
+        }
+        const legs = _collectExecFillLegs(ui);
+        res.legCount = legs.length;
+        if (!legs.length) {
+            res.ready = true;
+            return res;
+        }
+        const { items, ts, ps, firstVal } = axes || {};
+        if (!items || !items.length || !ts || typeof ts.indexToCoordinate !== 'function' || !ps || typeof ps.priceToCoordinate !== 'function' || !Number.isFinite(firstVal)) {
+            res.needsRetry = true;
+            return res;
+        }
+        res.ready = true;
+        const barSpacing = (typeof ts.barSpacing === 'function' ? ts.barSpacing() : Number(ts._barSpacing)) || 8;
+        const activeGroups = new Map();
+        const sideArrowMap = new Map();
+        const firstBarRaw = items[0] && items[0].value ? Number(items[0].value[0]) : NaN;
+        const firstBarSec = Number.isFinite(firstBarRaw) ? (firstBarRaw > 1e11 ? Math.floor(firstBarRaw / 1000) : Math.floor(firstBarRaw)) : 0;
+
+        for (let i = 0; i < legs.length; i++) {
+            const leg = legs[i];
+            const slotIdx = _findBarSlotByExecSec(items, leg.execSec);
+            if (slotIdx < 0) {
+                if (firstBarSec > 0 && leg.execSec < firstBarSec) {
+                    res.needsRetry = true;
+                }
+                continue;
+            }
+            const barItem = items[slotIdx];
+            const barIdx = barItem ? barItem.index : -1;
+            if (!Number.isFinite(barIdx) || barIdx < 0) {
+                res.needsRetry = true;
+                continue;
+            }
+            const rawBarT = barItem && barItem.value ? Number(barItem.value[0]) : leg.execSec;
+            const barTimeSec = rawBarT > 1e11 ? Math.floor(rawBarT / 1000) : Math.floor(rawBarT);
+            const barHigh = barItem && barItem.value && Number.isFinite(Number(barItem.value[2])) ? Number(barItem.value[2]) : leg.entryPx;
+            const barLow = barItem && barItem.value && Number.isFinite(Number(barItem.value[3])) ? Number(barItem.value[3]) : leg.entryPx;
+
+            const x = ts.indexToCoordinate(barIdx);
+            if (!Number.isFinite(x)) {
+                res.needsRetry = true;
+                continue;
+            }
+            const anchorPx = leg.isBuy ? barLow : barHigh;
+            const yAnchorRaw = ps.priceToCoordinate(anchorPx, firstVal);
+            const yExecRaw = ps.priceToCoordinate(leg.entryPx, firstVal);
+
+            const grpKey = `${barTimeSec}:${leg.dir}`;
+            let grp = activeGroups.get(grpKey);
+            if (!grp) {
+                const yHit = Number.isFinite(yAnchorRaw) ? (yAnchorRaw + (leg.isBuy ? 10 : -10)) : NaN;
+                grp = {
+                    key: grpKey,
+                    dir: leg.dir,
+                    isBuy: leg.isBuy,
+                    color: leg.isBuy ? '#2962ff' : '#f23645',
+                    barIdx,
+                    barTimeSec,
+                    entryPx: leg.entryPx,
+                    x,
+                    yAnchorRaw,
+                    y: Number.isFinite(yHit) ? Math.round(yHit) : -999,
+                    tickets: [],
+                    ticketSet: new Set(),
+                    adapters: [],
+                    tipLines: []
+                };
+                activeGroups.set(grpKey, grp);
+            }
+            if (leg.ticket != null) {
+                const tk = String(leg.ticket);
+                if (!grp.ticketSet.has(tk)) {
+                    grp.ticketSet.add(tk);
+                    grp.tickets.push(leg.ticket);
+                    if (leg.adapter) grp.adapters.push(leg.adapter);
+                }
+            }
+            grp.tipLines.push(`${leg.dir.toUpperCase()} ${leg.lots} @ ${leg.entryPx.toFixed(leg.dec)} (#${leg.ticket})`);
+
+            // Exact-price side arrow (◀) per distinct (candle, side, exactPrice) matching SuperTrend Strategy
+            const pxKey = `${barTimeSec}:${leg.dir}:${leg.entryPx.toFixed(leg.dec)}`;
+            let sa = sideArrowMap.get(pxKey);
+            if (!sa) {
+                const tipOffset = Math.max(2, Math.min(6.5, barSpacing * 0.34));
+                sa = {
+                    key: pxKey,
+                    dir: leg.dir,
+                    isBuy: leg.isBuy,
+                    color: leg.isBuy ? '#2962ff' : '#f23645',
+                    barIdx,
+                    barTimeSec,
+                    entryPx: leg.entryPx,
+                    xTip: x + tipOffset,
+                    yExecRaw,
+                    tickets: [],
+                    ticketSet: new Set(),
+                    adapters: []
+                };
+                sideArrowMap.set(pxKey, sa);
+            }
+            if (leg.ticket != null) {
+                const tk = String(leg.ticket);
+                if (!sa.ticketSet.has(tk)) {
+                    sa.ticketSet.add(tk);
+                    sa.tickets.push(leg.ticket);
+                    if (leg.adapter) sa.adapters.push(leg.adapter);
+                }
+            }
+        }
+
+        const sigParts = [];
+        for (const grp of activeGroups.values()) {
+            const count = grp.tipLines.length || grp.tickets.length;
+            grp.count = count;
+            res.candleGroups.push(grp);
+            sigParts.push(`${grp.key}:${count}:${grp.tickets.join(',')}`);
+            if (Number.isFinite(grp.x) && Number.isFinite(grp.y) && grp.x >= -16 && grp.x <= paneW + 16 && grp.y >= -18 && grp.y <= paneH + 18) {
+                res.markers.push({
+                    key: grp.key,
+                    barIdx: grp.barIdx,
+                    barTimeSec: grp.barTimeSec,
+                    ticket: grp.tickets[0],
+                    leaderTicket: grp.tickets[0],
+                    tickets: grp.tickets,
+                    adapter: grp.adapters[0] || null,
+                    x: Math.round(grp.x),
+                    y: grp.y,
+                    count,
+                    buyCount: grp.isBuy ? count : 0,
+                    sellCount: grp.isBuy ? 0 : count,
+                    isBuy: grp.isBuy,
+                    isMixed: false,
+                    color: grp.color
+                });
+            }
+        }
+        for (const sa of sideArrowMap.values()) {
+            res.sideArrows.push(sa);
+            sigParts.push(`S:${sa.key}:${sa.tickets.join(',')}`);
+            if (Number.isFinite(sa.xTip) && Number.isFinite(sa.yExecRaw) && sa.xTip >= -16 && sa.xTip <= paneW + 16 && sa.yExecRaw >= -16 && sa.yExecRaw <= paneH + 16) {
+                res.markers.push({
+                    key: `side:${sa.key}`,
+                    isSideArrow: true,
+                    barIdx: sa.barIdx,
+                    barTimeSec: sa.barTimeSec,
+                    ticket: sa.tickets[0],
+                    leaderTicket: sa.tickets[0],
+                    tickets: sa.tickets,
+                    adapter: sa.adapters[0] || null,
+                    x: Math.round(sa.xTip + 5),
+                    y: Math.round(sa.yExecRaw),
+                    count: sa.tickets.length,
+                    buyCount: sa.isBuy ? sa.tickets.length : 0,
+                    sellCount: sa.isBuy ? 0 : sa.tickets.length,
+                    isBuy: sa.isBuy,
+                    isMixed: false,
+                    color: sa.color
+                });
+            }
+        }
+        res.sig = `${items.length}|${sigParts.join(';')}`;
+        return res;
+    }
+
+    function _drawExecCandleMarkersInPane(pw, ctx, meta, ui) {
+        try {
+            if (!pw || !ctx || !ui) return;
+            const st = typeof pw.state === 'function' ? pw.state() : null;
+            const axes = _resolveChartSeriesAxes(ui, st);
+            const canvasEl = ctx.canvas;
+            const paneW = (canvasEl && canvasEl.clientWidth > 0) ? canvasEl.clientWidth : ((meta && Number(meta.mediaSize?.width) > 0) ? meta.mediaSize.width : 1200);
+            const paneH = (canvasEl && canvasEl.clientHeight > 0) ? canvasEl.clientHeight : ((meta && Number(meta.mediaSize?.height) > 0) ? meta.mediaSize.height : 600);
+            const data = _computeExecCandleRenderData(ui, axes, paneW, paneH);
+            ui._tvExecCandleMarkers = data.markers;
+            ui._tvLastPaintedExecSig = data.sig;
+            if (!data.candleGroups.length && !data.sideArrows.length) return;
+
+            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+            const outlineCol = isDark ? 'rgba(19, 23, 34, 0.94)' : 'rgba(255, 255, 255, 0.96)';
+            const m = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+            const curScaleX = (m && Number.isFinite(m.a) && m.a > 0) ? m.a : 1;
+            const ratio = (meta && Number(meta.pixelRatio) > 0)
+                ? Number(meta.pixelRatio)
+                : ((canvasEl && canvasEl.clientWidth > 0) ? (canvasEl.width / canvasEl.clientWidth) : (typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1));
+            const adjScale = curScaleX > 0 ? (ratio / curScaleX) : 1;
+
+            ctx.save();
+            if (Math.abs(adjScale - 1) > 0.02) {
+                ctx.scale(adjScale, adjScale);
+            }
+            if (paneW > 0 && paneH > 0) {
+                ctx.beginPath();
+                ctx.rect(0, 0, paneW, paneH);
+                ctx.clip();
+            }
+
+            // 1. Vertical candle arrow below low (BUY ▲) / above high (SELL ▼) + stack count ×N
+            for (let i = 0; i < data.candleGroups.length; i++) {
+                const grp = data.candleGroups[i];
+                if (!Number.isFinite(grp.x) || !Number.isFinite(grp.yAnchorRaw)) continue;
+                if (grp.x < -20 || grp.x > paneW + 20) continue;
+                const cx = Math.round(grp.x);
+                const dirSign = grp.isBuy ? 1 : -1;
+                const tipY = Math.round(grp.yAnchorRaw) + dirSign * 4;
+                if (tipY < -20 || tipY > paneH + 20) continue;
+
+                ctx.beginPath();
+                ctx.moveTo(cx, tipY);
+                ctx.lineTo(cx + 4.8, tipY + dirSign * 6.8);
+                ctx.lineTo(cx + 1.7, tipY + dirSign * 6.8);
+                ctx.lineTo(cx + 1.7, tipY + dirSign * 10.5);
+                ctx.lineTo(cx - 1.7, tipY + dirSign * 10.5);
+                ctx.lineTo(cx - 1.7, tipY + dirSign * 6.8);
+                ctx.lineTo(cx - 4.8, tipY + dirSign * 6.8);
+                ctx.closePath();
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 2.0;
+                ctx.strokeStyle = outlineCol;
+                ctx.stroke();
+                ctx.fillStyle = grp.color;
+                ctx.fill();
+
+                if (grp.count >= 2) {
+                    const txt = `×${grp.count}`;
+                    const ty = tipY + dirSign * 17.5;
+                    ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.lineWidth = 2.6;
+                    ctx.strokeStyle = outlineCol;
+                    ctx.strokeText(txt, cx, ty);
+                    ctx.fillStyle = grp.color;
+                    ctx.fillText(txt, cx, ty);
+                }
+            }
+
+            // 2. Exact execution-price side arrow (◀ arrow_left pointing into the candle at exact entry price)
+            for (let i = 0; i < data.sideArrows.length; i++) {
+                const sa = data.sideArrows[i];
+                if (!Number.isFinite(sa.xTip) || !Number.isFinite(sa.yExecRaw)) continue;
+                const tx = Math.round(sa.xTip);
+                const ty = Math.round(sa.yExecRaw);
+                if (tx < -20 || tx > paneW + 20 || ty < -14 || ty > paneH + 14) continue;
+
+                ctx.beginPath();
+                ctx.moveTo(tx, ty);
+                ctx.lineTo(tx + 6.5, ty - 4.6);
+                ctx.lineTo(tx + 6.5, ty - 1.6);
+                ctx.lineTo(tx + 10.5, ty - 1.6);
+                ctx.lineTo(tx + 10.5, ty + 1.6);
+                ctx.lineTo(tx + 6.5, ty + 1.6);
+                ctx.lineTo(tx + 6.5, ty + 4.6);
+                ctx.closePath();
+                ctx.lineJoin = 'round';
+                ctx.lineWidth = 2.0;
+                ctx.strokeStyle = outlineCol;
+                ctx.stroke();
+                ctx.fillStyle = sa.color;
+                ctx.fill();
+            }
+
+            ctx.restore();
+        } catch (_) {}
+    }
+
+    function syncExecCandleMarkers(ui, iframeDocOverride = null) {
+        try {
+            if (!ui) return;
+            const iframeDoc = iframeDocOverride || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
+            const legacyLayer = iframeDoc ? iframeDoc.getElementById('tv-exec-candle-layer') : null;
+            if (legacyLayer) legacyLayer.remove();
+            if (ui._tvNativeExecShapes && ui._tvNativeExecShapes.size > 0) {
+                _clearNativeExecShapes(ui);
+            }
+
+            ensurePaneDrawOrderPatched(ui);
+            if (iframeDoc && !iframeDoc._tvHoverScaleBound) {
+                bindIframeInteractions(ui, iframeDoc);
+            } else {
+                ensureExecChartSubscriptions(ui, iframeDoc);
+            }
+
+            const axes = _resolveChartSeriesAxes(ui, null);
+            const canvas = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
+            const paneHost = canvas && canvas.parentElement;
+            const paneW = (canvas && canvas.clientWidth) || (paneHost && paneHost.clientWidth) || 1200;
+            const paneH = (canvas && canvas.clientHeight) || (paneHost && paneHost.clientHeight) || 600;
+            const data = _computeExecCandleRenderData(ui, axes, paneW, paneH);
+            ui._tvExecCandleMarkers = data.markers;
+
+            if (data.needsRetry && !ui._tvExecRetryTimer) {
+                const sigNow = `${data.legCount}:${axes && axes.items ? axes.items.length : 0}`;
+                if (ui._tvExecLastRetrySig !== sigNow) {
+                    ui._tvExecLastRetrySig = sigNow;
+                    ui._tvExecRetryCount = 0;
+                }
+                if ((ui._tvExecRetryCount || 0) < 20) {
                     ui._tvExecRetryCount = (ui._tvExecRetryCount || 0) + 1;
                     ui._tvExecRetryTimer = setTimeout(() => {
                         ui._tvExecRetryTimer = null;
                         scheduleExecCandleMarkersSync(ui, iframeDoc);
                     }, 220);
                 }
-                return;
-            }
-            ui._tvExecRetryCount = 0;
-
-            const canvas = iframeDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(iframeDoc) : null;
-            const paneHost = canvas && canvas.parentElement;
-            const paneW = (canvas && canvas.clientWidth) || (paneHost && paneHost.clientWidth) || 1200;
-            const paneH = (canvas && canvas.clientHeight) || (paneHost && paneHost.clientHeight) || 600;
-            const activeGroups = new Map();
-
-            for (const [ticket, data] of ui.nativeLines.entries()) {
-                if (!data || data.destroyed || !data.pos) continue;
-                const pos = data.pos;
-                const entryPx = Number(pos.open_price || 0);
-                if (!(entryPx > 0)) continue;
-                const execSec = _parsePosExecSec(pos);
-                if (!(execSec > 0) || Number.isNaN(execSec)) continue;
-                const slotIdx = _findBarSlotByExecSec(items, execSec);
-                if (slotIdx < 0) continue;
-                const barItem = items[slotIdx];
-                const barIdx = barItem ? barItem.index : -1;
-                if (!Number.isFinite(barIdx) || barIdx < 0) continue;
-                const rawBarT = barItem && barItem.value ? Number(barItem.value[0]) : execSec;
-                const barTimeSec = rawBarT > 1e11 ? Math.floor(rawBarT / 1000) : Math.floor(rawBarT);
-                const isBuy = String(pos.type || 'BUY').toUpperCase().includes('BUY');
-                const dir = isBuy ? 'buy' : 'sell';
-                const key = `${barTimeSec}:${dir}`;
-
-                const barHigh = barItem && barItem.value && Number.isFinite(Number(barItem.value[2])) ? Number(barItem.value[2]) : entryPx;
-                const barLow = barItem && barItem.value && Number.isFinite(Number(barItem.value[3])) ? Number(barItem.value[3]) : entryPx;
-                const x = ts.indexToCoordinate(barIdx);
-                const anchorPx = isBuy ? barLow : barHigh;
-                const yRaw = ps.priceToCoordinate(anchorPx, firstVal);
-                const yCoord = Number.isFinite(yRaw) ? (yRaw + (isBuy ? 14 : -14)) : NaN;
-
-                let grp = activeGroups.get(key);
-                if (!grp) {
-                    grp = {
-                        key,
-                        dir,
-                        isBuy,
-                        barIdx,
-                        barTimeSec,
-                        entryPx,
-                        x: Number.isFinite(x) ? Math.round(x) : -999,
-                        y: Number.isFinite(yCoord) ? Math.round(yCoord) : -999,
-                        tickets: [],
-                        adapters: [],
-                        tipLines: []
-                    };
-                    activeGroups.set(key, grp);
-                }
-                grp.tickets.push(ticket);
-                if (data.posLine) grp.adapters.push(data.posLine);
-                const lotsVal = Number(pos.lots || 0);
-                const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(pos.symbol) : 2;
-                grp.tipLines.push(`${dir.toUpperCase()} ${lotsVal} @ ${entryPx.toFixed(dec)} (#${ticket})`);
+            } else if (!data.needsRetry) {
+                ui._tvExecRetryCount = 0;
             }
 
-            // Drop removed or stale/destroyed native execution shapes
-            for (const [key, entry] of Array.from(ui._tvNativeExecShapes.entries())) {
-                const dead = Boolean(!entry || (!entry.shape && !entry.creating) || (entry.shape && entry.shape._line && entry.shape._line._isDestroyed));
-                if (!activeGroups.has(key) || dead) {
-                    if (entry) entry.destroyed = true;
-                    try { if (entry && entry.shape && typeof entry.shape.remove === 'function') entry.shape.remove(); } catch (_) {}
-                    ui._tvNativeExecShapes.delete(key);
-                }
+            if (axes && axes.model && typeof axes.model.lightUpdate === 'function' && ui._tvLastPaintedExecSig !== data.sig) {
+                axes.model.lightUpdate();
             }
-
-            // Build hit-test markers list (screen coords for click/hover consolidated Safe-Zone popup) & create/update TradingView native execution shapes
-            const markers = [];
-            for (const grp of activeGroups.values()) {
-                const count = grp.tickets.length;
-                const labelText = count > 1 ? `×${count}` : '';
-                const tipStr = grp.tipLines.join('\n');
-                const sig = `${grp.barTimeSec}|${grp.dir}|${grp.entryPx}|${labelText}|${tipStr}`;
-                let entry = ui._tvNativeExecShapes.get(grp.key);
-                if (!entry) {
-                    entry = {
-                        key: grp.key,
-                        sig,
-                        dir: grp.dir,
-                        barTimeSec: grp.barTimeSec,
-                        barIdx: grp.barIdx,
-                        entryPx: grp.entryPx,
-                        text: labelText,
-                        tooltip: tipStr,
-                        creating: true,
-                        destroyed: false,
-                        shape: null
-                    };
-                    ui._tvNativeExecShapes.set(grp.key, entry);
-                    Promise.resolve(ch.createExecutionShape()).then((shape) => {
-                        entry.creating = false;
-                        if (!shape) return;
-                        if (entry.destroyed || ui._tvNativeExecShapes.get(grp.key) !== entry) {
-                            try { shape.remove(); } catch (_) {}
-                            return;
-                        }
-                        if (typeof ui._markLineNonPersistent === 'function') ui._markLineNonPersistent(shape);
-                        entry.shape = shape;
-                        _applyNativeExecShapeProps(ui, shape, entry);
-                    }).catch(() => {
-                        entry.creating = false;
-                    });
-                } else if (entry.sig !== sig) {
-                    entry.sig = sig;
-                    entry.barIdx = grp.barIdx;
-                    entry.entryPx = grp.entryPx;
-                    entry.text = labelText;
-                    entry.tooltip = tipStr;
-                    if (entry.shape) _applyNativeExecShapeProps(ui, entry.shape, entry);
-                }
-
-                if (grp.x >= -16 && grp.x <= paneW + 16 && grp.y >= -16 && grp.y <= paneH + 16) {
-                    markers.push({
-                        key: grp.key,
-                        barIdx: grp.barIdx,
-                        barTimeSec: grp.barTimeSec,
-                        ticket: grp.tickets[0],
-                        leaderTicket: grp.tickets[0],
-                        tickets: grp.tickets,
-                        adapter: grp.adapters[0] || null,
-                        x: grp.x,
-                        y: grp.y,
-                        count,
-                        buyCount: grp.isBuy ? count : 0,
-                        sellCount: grp.isBuy ? 0 : count,
-                        isBuy: grp.isBuy,
-                        isMixed: false,
-                        color: grp.isBuy ? '#2962ff' : '#f23645'
-                    });
-                }
-            }
-            ui._tvExecCandleMarkers = markers;
         } catch (_) {}
     }
 
@@ -12535,8 +12823,8 @@
         let best = null, bestDist = 24;
         for (let i = 0; i < list.length; i++) {
             const m = list[i];
-            const rx = m.count >= 2 ? 22 : 14;
-            const ry = 13;
+            const rx = m.isSideArrow ? 9 : (m.count >= 2 ? 22 : 14);
+            const ry = m.isSideArrow ? 8 : 13;
             const dx = Math.abs(localX - m.x);
             const dy = Math.abs(localY - m.y);
             if (dx <= rx && dy <= ry) {
@@ -12846,6 +13134,9 @@
                             else delete sbg.tradingSources;
                         }
                     }
+                    if (pw === pws[0]) {
+                        _drawExecCandleMarkersInPane(this, ctx, meta, ui);
+                    }
                     if (Array.isArray(deferred) && deferred.length > 0 && st) {
                         const skip = new Set();
                         try {
@@ -13142,6 +13433,16 @@
 
         ensureChartCreateTracked(ui);
 
+        if (typeof ui.clearAllNativeChartLines === 'function' && !ui._tvClearLineExecWrapped) {
+            const origClearLines = ui.clearAllNativeChartLines.bind(ui);
+            ui._tvClearLineExecWrapped = true;
+            ui.clearAllNativeChartLines = function () {
+                const res = origClearLines.apply(this, arguments);
+                try { scheduleExecCandleMarkersSync(this); } catch (_) {}
+                return res;
+            };
+        }
+
         if (typeof ui.syncNativeChartLines === 'function' && !ui._tvSyncLineRecoveryWrapped) {
             const origSync = ui.syncNativeChartLines.bind(ui);
             ui._tvSyncLineRecoveryWrapped = true;
@@ -13228,6 +13529,19 @@
                 uiNow._patchLineOrderIdCanvasRenderer(uiNow._hoverPreview.line, '__HOVER_PREVIEW__', 1, 'main');
                 uiNow._forceLineRedraw?.(uiNow._hoverPreview.line);
             }
+        }
+        if (uiNow) {
+            scheduleExecCandleMarkersSync(uiNow, docNow);
+            let bootPaneTries = 0;
+            const bootEnsureExec = () => {
+                if (!uiNow) return;
+                const patched = ensurePaneDrawOrderPatched(uiNow);
+                scheduleExecCandleMarkersSync(uiNow, docNow);
+                if (!patched && ++bootPaneTries < 12) {
+                    setTimeout(bootEnsureExec, 150);
+                }
+            };
+            setTimeout(bootEnsureExec, 80);
         }
     } catch (_) {}
 })();
