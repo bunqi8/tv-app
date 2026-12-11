@@ -1388,71 +1388,86 @@
         if (!ui || typeof ui._getAllChartGroupEntries !== 'function') return null;
         const entries = ui._getAllChartGroupEntries();
         const members = [];
-        let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0, execCount = 0, buyExec = 0, sellExec = 0, pendingCount = 0, totalPnl = 0, buyPnl = 0, sellPnl = 0;
         for (const [ticket, d] of entries) {
             if (!d || d.destroyed) continue;
-            const isPend = Boolean(d.isPendingOrderData && d.ord && !d.pos);
-            const p = isPend ? ui._asPositionLikeForOrd(d.ord) : d.pos;
-            if (!p || p.isDraft || String(p.ticket) === '__DRAFT__') continue;
-            const rawSide = String((isPend ? d.ord.type : p.type) || 'BUY').toUpperCase();
-            const isBuy = rawSide.includes('BUY');
-            const lots = Number((isPend ? d.ord.lots : p.lots) || 0);
-            if (isBuy) { buyLots += lots; buyCount++; }
-            else { sellLots += lots; sellCount++; }
-            if (isPend) pendingCount++;
-            else {
-                execCount++;
-                const memPnl = _getLivePosPnl(ui, p);
-                totalPnl += memPnl;
-                if (isBuy) { buyExec++; buyPnl += memPnl; }
-                else { sellExec++; sellPnl += memPnl; }
+            const isPoolMt = Boolean(d.isMergedTargetEntry && d.mergedTarget);
+            const isOrdEntry = Boolean(!isPoolMt && d.isPendingOrderData && d.ord && !d.pos);
+            const isNetSplit = Boolean(isOrdEntry && d.ord && d.ord.reduceOnly && (d.ord.netExitRole === 'tp' || d.ord.netExitRole === 'sl'));
+            if (isPoolMt) {
+                const mt = d.mergedTarget;
+                const mRole = mt.role === 'sl' ? 'sl' : 'tp';
+                const p = d.pos || mt;
+                const ad = mRole === 'sl' ? (d.slLine || d.tpLine) : (d.tpLine || d.slLine);
+                if (!p || !(Number(mt.lots || p.lots || 0) > 1e-6)) continue;
+                const isBuy = String(mt.side || p.type || 'BUY').toUpperCase().includes('BUY');
+                members.push({
+                    ticket,
+                    role: mRole,
+                    memberKey: `${String(ticket)}:${mRole}`,
+                    data: d,
+                    pos: p,
+                    price: Number(mt.price || 0),
+                    adapter: ad,
+                    entryAdapter: ad,
+                    isBuy,
+                    isPending: false,
+                    isPoolMt: true
+                });
+                continue;
             }
-            const ad = isPend ? d.line : d.posLine;
+            const p = isOrdEntry ? ui._asPositionLikeForOrd(d.ord) : d.pos;
+            if (!p || p.isDraft || String(p.ticket) === '__DRAFT__') continue;
+            const rawSide = String((isOrdEntry ? d.ord.type : p.type) || 'BUY').toUpperCase();
+            const isBuy = rawSide.includes('BUY');
+            if (isNetSplit) {
+                const mRole = d.ord.netExitRole === 'sl' ? 'sl' : 'tp';
+                const ad = d.line;
+                members.push({
+                    ticket,
+                    role: mRole,
+                    memberKey: `${String(ticket)}:${mRole}`,
+                    data: d,
+                    pos: p,
+                    price: Number(d.ord.price || 0),
+                    adapter: ad,
+                    entryAdapter: ad,
+                    isBuy,
+                    isPending: false,
+                    isNetSplit: true
+                });
+                continue;
+            }
+            const ad = isOrdEntry ? d.line : (d.posLine || d.line);
             members.push({
                 ticket,
+                role: 'pos',
+                memberKey: `${String(ticket)}:pos`,
                 data: d,
                 pos: p,
-                price: Number((isPend ? d.ord.price : (p.open_price || p.price_open || 0)) || 0),
+                price: Number((isOrdEntry ? d.ord.price : (p.open_price || p.price_open || 0)) || 0),
                 adapter: ad,
                 entryAdapter: ad,
                 isBuy,
-                isPending: isPend,
+                isPending: isOrdEntry,
             });
         }
         if (members.length === 0) return null;
+        const uRank = (m) => (m.role === 'pos' ? (m.isPending ? 1 : 0) : (m.role === 'tp' ? 2 : (m.role === 'sl' ? 3 : 4)));
         members.sort((a, b) => {
-            if (a.isPending !== b.isPending) return a.isPending ? 1 : -1;
+            const ra = uRank(a);
+            const rb = uRank(b);
+            if (ra !== rb) return ra - rb;
             return b.price - a.price;
         });
-        buyLots = Number(buyLots.toFixed(4));
-        sellLots = Number(sellLots.toFixed(4));
-        const totalLots = Number((buyLots + sellLots).toFixed(4));
-        const isMixed = buyLots > 0 && sellLots > 0;
-        const isBuy = buyLots >= sellLots;
+        const stats = _computeClusterStats(ui, members, 'pos');
         const leader = members[0];
         return {
             key: 'universal:all',
             role: 'pos',
             isUniversal: true,
-            isPending: execCount === 0 && pendingCount > 0,
-            hasMixedTypes: execCount > 0 && pendingCount > 0,
-            execCount,
-            buyExec,
-            sellExec,
-            pendingCount,
-            isBuy,
-            isMixed,
-            buyLots,
-            sellLots,
-            buyCount,
-            sellCount,
-            buyPnl: Number(buyPnl.toFixed(2)),
-            sellPnl: Number(sellPnl.toFixed(2)),
-            totalLots,
+            ...stats,
             count: members.length,
-            totalPnl: Number(totalPnl.toFixed(2)),
-            accent: isMixed ? '#475569' : (isBuy ? '#2962ff' : '#f23645'),
-            mixedMeta: isMixed ? { buyLots, sellLots, buyCount, sellCount, buyPnl: Number(buyPnl.toFixed(2)), sellPnl: Number(sellPnl.toFixed(2)), buyExec, sellExec, count: members.length, isPending: execCount === 0 && pendingCount > 0 } : null,
+            accent: _resolveClusterAccent('pos', stats),
             leaderTicket: leader.ticket,
             leaderAdapter: leader.adapter,
             tickets: members.map(m => String(m.ticket)),
@@ -1562,6 +1577,12 @@
     }
 
     function _getMemberTargetPrice(ui, pos, d, role) {
+        if (d && d.isMergedTargetEntry && d.mergedTarget) {
+            return Number(d.mergedTarget.price || 0);
+        }
+        if (d && d.isPendingOrderData && d.ord && d.ord.reduceOnly && (d.ord.netExitRole === 'tp' || d.ord.netExitRole === 'sl')) {
+            return Number(d.ord.price || 0);
+        }
         if (!pos) return 0;
         if (role === 'tp') {
             return Number((d && d.pendingTpPrice != null ? d.pendingTpPrice : (ui._getEffectiveTargetPrice ? ui._getEffectiveTargetPrice(pos, 'tp') : pos.tp)) || 0);
@@ -1578,6 +1599,7 @@
 
     function _computeClusterStats(ui, members, primaryRole = 'pos') {
         let buyLots = 0, sellLots = 0, buyCount = 0, sellCount = 0;
+        let openBuyLots = 0, openSellLots = 0;
         let buyPnl = 0, sellPnl = 0, buyExec = 0, sellExec = 0;
         let execCount = 0, pendingCount = 0;
         const rolesSet = new Set();
@@ -1615,17 +1637,20 @@
             else execCount++;
             if (m.isBuy) {
                 buyLots += l; buyCount++;
-                if (!memPend && mRole === 'pos') { buyExec++; buyPnl += mpnl; }
+                if (!memPend && mRole === 'pos') { openBuyLots += l; buyExec++; buyPnl += mpnl; }
             } else {
                 sellLots += l; sellCount++;
-                if (!memPend && mRole === 'pos') { sellExec++; sellPnl += mpnl; }
+                if (!memPend && mRole === 'pos') { openSellLots += l; sellExec++; sellPnl += mpnl; }
             }
         }
+        const useOpenOnly = execCount > 0 && pendingCount > 0 && hasPosRole;
+        const effBuyLots = Number((useOpenOnly ? openBuyLots : buyLots).toFixed(4));
+        const effSellLots = Number((useOpenOnly ? openSellLots : sellLots).toFixed(4));
         const roles = Array.from(rolesSet).sort((a, b) => (CLUSTER_ROLE_ORDER.indexOf(a) - CLUSTER_ROLE_ORDER.indexOf(b)));
         const hasMixedRoles = roles.length > 1;
         const isStopPair = roles.length === 2 && rolesSet.has('sl') && rolesSet.has('dyn');
-        buyLots = Number(buyLots.toFixed(4));
-        sellLots = Number(sellLots.toFixed(4));
+        buyLots = effBuyLots;
+        sellLots = effSellLots;
         buyPnl = Number(buyPnl.toFixed(2));
         sellPnl = Number(sellPnl.toFixed(2));
         const totalLots = Number((buyLots + sellLots).toFixed(4));
@@ -1919,6 +1944,12 @@
                 }
             } else if (d && d.isMergedTargetEntry && d.mergedTarget && typeof window.TradingEngine.deleteMergedTarget === 'function') {
                 await window.TradingEngine.deleteMergedTarget({ id: d.mergedTarget.id, symbol: d.mergedTarget.symbol, accountId: d.mergedTarget.account_id || d.mergedTarget.accountId });
+            } else if (d && d.isPendingOrderData && d.ord && d.ord.reduceOnly && (d.ord.netExitRole === 'tp' || d.ord.netExitRole === 'sl')) {
+                if (typeof window.TradingEngine.cancelOrder === 'function') {
+                    await window.TradingEngine.cancelOrder({ ticket: d.ord.ticket, accountId: d.ord.account_id });
+                } else if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
+                    await window.PaperTrading.cancelOrder(d.ord.ticket);
+                }
             } else if ((role === 'tp' || role === 'sl') && typeof window.TradingEngine.modifyOrder === 'function' && d && d.isPendingOrderData && d.ord) {
                 await window.TradingEngine.modifyOrder({ ticket: d.ord.ticket, accountId: d.ord.account_id, [role]: 0 });
             } else if ((role === 'tp' || role === 'sl') && typeof window.TradingEngine.modifyPosition === 'function') {
@@ -2023,6 +2054,14 @@
                     if (md && md.isMergedTargetEntry && md.mergedTarget && typeof window.TradingEngine.deleteMergedTarget === 'function') {
                         return window.TradingEngine.deleteMergedTarget({ id: md.mergedTarget.id, symbol: md.mergedTarget.symbol, accountId: md.mergedTarget.account_id || md.mergedTarget.accountId });
                     }
+                    if (md && md.isPendingOrderData && md.ord && md.ord.reduceOnly && (md.ord.netExitRole === 'tp' || md.ord.netExitRole === 'sl')) {
+                        if (typeof window.TradingEngine.cancelOrder === 'function') {
+                            return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                        }
+                        if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
+                            return window.PaperTrading.cancelOrder(md.ord.ticket);
+                        }
+                    }
                     if (mRole === 'tp' || mRole === 'sl') {
                         const patch = mRole === 'tp' ? { tp: 0 } : { sl: 0 };
                         if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
@@ -2090,7 +2129,10 @@
             });
 
         let winCount = 0, lossCount = 0;
+        const hasPosInSide = sideMembers.some(m => _getMemberRole(bundle, m) === 'pos');
         for (const mem of sideMembers) {
+            const mRole = _getMemberRole(bundle, mem);
+            if (hasPosInSide && mRole !== 'pos') continue;
             const memPend = Boolean(mem.isPending || bundle.isPending || (mem.data && mem.data.isPendingOrderData && mem.data.ord && !mem.data.pos));
             if (memPend) continue;
             const pnl = _computeMemberLivePnl(ui, bundle, mem);
@@ -2099,7 +2141,9 @@
         }
 
         let out = sideMembers.filter((mem) => {
+            const mRole = _getMemberRole(bundle, mem);
             if (pnlFilter !== 'all') {
+                if (hasPosInSide && mRole !== 'pos') return false;
                 const memPend = Boolean(mem.isPending || bundle.isPending || (mem.data && mem.data.isPendingOrderData && mem.data.ord && !mem.data.pos));
                 if (memPend) return false;
                 const pnl = _computeMemberLivePnl(ui, bundle, mem);
@@ -3349,7 +3393,15 @@
             : '';
         if (role === 'tp' || role === 'sl' || role === 'dyn') {
             const px = _getMemberTargetPrice(ui, p, d, role);
-            const estPnl = (px > 0 && ui._estimatePositionPnlAtPrice) ? Number(ui._estimatePositionPnlAtPrice(p, px) || 0) : 0;
+            let pnlSubject = p;
+            if (d && d.isPendingOrderData && d.ord && d.ord.reduceOnly && (d.ord.netExitRole === 'tp' || d.ord.netExitRole === 'sl')) {
+                const ordSym = String(d.ord.symbol || '').split(':').pop().toUpperCase().trim();
+                const allPosList = Array.isArray(ui.positions) ? ui.positions : [];
+                const parentPos = allPosList.find(pp => pp && Number(pp.ticket) === Number(d.ord.netParentTicket))
+                    || allPosList.find(pp => pp && String(pp.symbol || '').split(':').pop().toUpperCase().trim() === ordSym);
+                if (parentPos) pnlSubject = { ...parentPos, lots: Number(d.ord.lots || p.lots || 0) };
+            }
+            const estPnl = (px > 0 && ui._estimatePositionPnlAtPrice) ? Number(ui._estimatePositionPnlAtPrice(pnlSubject, px) || 0) : 0;
             const sign = estPnl >= 0 ? '+' : '-';
             const col = role === 'tp' ? '#089981' : (estPnl > 0.004 ? '#089981' : '#f23645');
             const kindPrefix = mixedPrefix || (role === 'dyn' ? '⚡' : '');
@@ -3900,7 +3952,7 @@
         const showTabs = bundle.isMixed || canFilterPending;
         const leftHeaderHtml = showTabs
             ? `<span style="display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap;white-space:nowrap;min-width:0;">
-                <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">All &#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}</button>
+                <button type="button" class="tv-cp-tab" data-filter="all" style="${tabStyle('all', textCol)}">${bundle.hasMixedRoles && bundle.roleCounts && roleTag ? `All ${roleTag}` : `All &#215;${bundle.count}${roleTag ? ' ' + roleTag : ''}`}</button>
                 ${bundle.isMixed ? `<button type="button" class="tv-cp-tab" data-filter="buy" style="${tabStyle('buy', '#2962ff')}">+${bundle.buyLots} &#215;${bundle.buyCount}</button>` : ''}
                 ${bundle.isMixed ? `<button type="button" class="tv-cp-tab" data-filter="sell" style="${tabStyle('sell', '#f23645')}">-${bundle.sellLots} &#215;${bundle.sellCount}</button>` : ''}
                 ${canFilterPending ? `<button type="button" class="tv-cp-tab" data-filter="pending" style="${tabStyle('pending', '#6366f1')}">Pend &#215;${bundle.pendingCount}</button>` : ''}
@@ -3953,8 +4005,9 @@
                 const memBuy = mem.isBuy != null ? Boolean(mem.isBuy) : String(p.type || 'BUY').toUpperCase().includes('BUY');
                 const memColor = mRole === 'tp' ? '#089981' : (mRole === 'sl' ? '#f97316' : (mRole === 'dyn' ? '#8b5cf6' : (memBuy ? '#2962ff' : '#f23645')));
                 const rawT = String(mem.ticket || '');
-                const shortT = isPoolRow ? `POOL ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`;
-                const mLots = isPoolRow ? String(Number(poolMt.lots || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+                const isNetSplitRow = Boolean(mem.data && mem.data.isPendingOrderData && mem.data.ord && mem.data.ord.reduceOnly && (mem.data.ord.netExitRole === 'tp' || mem.data.ord.netExitRole === 'sl'));
+                const shortT = isPoolRow ? `POOL ${mRole.toUpperCase()}` : (isNetSplitRow ? `SPLIT ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`);
+                const mLots = (isPoolRow || isNetSplitRow) ? String(Number((poolMt ? poolMt.lots : p.lots) || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
                 const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
                 const symDot = (mRole === 'pos' && !mem.isPending) ? '●' : '◇';
                 const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
@@ -7707,8 +7760,9 @@
             const isPoolMobRow = Boolean(mem.data && mem.data.isMergedTargetEntry && mem.data.mergedTarget);
             const poolMtMob = isPoolMobRow ? mem.data.mergedTarget : null;
             const rawT = String(mem.ticket || '');
-            const shortT = isPoolMobRow ? `POOL ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`;
-            const mLots = isPoolMobRow ? String(Number(poolMtMob.lots || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
+            const isNetSplitMobRow = Boolean(mem.data && mem.data.isPendingOrderData && mem.data.ord && mem.data.ord.reduceOnly && (mem.data.ord.netExitRole === 'tp' || mem.data.ord.netExitRole === 'sl'));
+            const shortT = isPoolMobRow ? `POOL ${mRole.toUpperCase()}` : (isNetSplitMobRow ? `SPLIT ${mRole.toUpperCase()}` : `#${rawT.length > 4 ? rawT.slice(-4) : rawT}`);
+            const mLots = (isPoolMobRow || isNetSplitMobRow) ? String(Number((poolMtMob ? poolMtMob.lots : p.lots) || 0)) : `${memBuy ? '+' : '-'}${Number(p.lots || 0)}`;
             const meta = _getClusterRoleMeta(ui, bundle, mem, dec);
             const protHtml = _getClusterRowProtTagsHtml(ui, bundle, mem, dec, isDark);
             const isTgtRole = mRole === 'tp' || mRole === 'sl' || mRole === 'dyn';
@@ -8148,7 +8202,10 @@
             const valHtml = bundle.execCount > 0
                 ? `<span id="tv-uop-pnl" style="color:${pnlCol};font-size:${totFontSz};font-weight:800;font-variant-numeric:tabular-nums;">${pnlStr}</span>`
                 : '';
-            const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
+            const pillRoleTag = bundle.hasMixedRoles && bundle.roleCounts
+                ? _formatClusterRoleTag(bundle, 'ORD')
+                : `&#215;${bundle.count}`;
+            const bodySig = `${bundle.buyLots}:${bundle.sellLots}:${bundle.buyCount}:${bundle.sellCount}:${bundle.buyExec}:${bundle.sellExec}:${bundle.count}:${bundle.pendingCount}:${bundle.execCount}:${bundle.hasMixedRoles ? 1 : 0}:${bundle.roleCounts ? `${bundle.roleCounts.pos}:${bundle.roleCounts.tp}:${bundle.roleCounts.sl}:${bundle.roleCounts.dyn}` : ''}:${isDark ? 1 : 0}:${m.isMobileLayout ? 1 : 0}`;
             if (pill._tvBodySig !== bodySig) {
                 pill._tvBodySig = bodySig;
                 if (bundle.isMixed) {
@@ -8174,12 +8231,12 @@
                         </span>
                         <span style="display:inline-flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:1px;padding:2px ${m.isMobileLayout ? '7px' : '9px'};border-left:1px solid ${divCol};white-space:nowrap;font-variant-numeric:tabular-nums;flex-shrink:0;">
                             ${valHtml}
-                            <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;color:${mutedNeutralCol};"><span>&#215;${bundle.count}</span>${pendBadge}</span>
+                            <span style="display:inline-flex;align-items:center;gap:2px;font-size:${m.isMobileLayout ? '9.5px' : '10px'};font-weight:700;color:${mutedNeutralCol};"><span>${pillRoleTag}</span>${pendBadge}</span>
                         </span>
                     `;
                 } else {
                     const singleBadge = `<span style="padding:0 7px;background:${brdCol};color:#fff;display:inline-flex;align-items:center;font-variant-numeric:tabular-nums;">${bundle.isBuy ? '+' : '-'}${bundle.totalLots}</span>`;
-                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span style="color:${mutedNeutralCol};">&#215;${bundle.count}</span>${valHtml}${pendBadge}</span>`;
+                    pill.innerHTML = `${singleBadge}<span style="display:inline-flex;align-items:center;gap:5px;padding:0 7px;white-space:nowrap;"><span style="color:${mutedNeutralCol};">${pillRoleTag}</span>${valHtml}${pendBadge}</span>`;
                 }
             } else if (bundle.execCount > 0) {
                 const pnlEl = pill.querySelector('#tv-uop-pnl');
