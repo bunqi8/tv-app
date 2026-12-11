@@ -7829,24 +7829,28 @@
         }
         const ask = Number(ui.currentAsk || 0);
         const bid = Number(ui.currentBid || 0);
-        const mid = (ask > 0 && bid > 0) ? (ask + bid) / 2 : (ask || bid || price);
-        const fmtQ = (v) => {
-            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
-            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
-        };
-
         const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter((p) => {
             if (!p || Number(p.lots || 0) <= 1e-6) return false;
             return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cleanSym;
         });
         let buyLots = 0;
         let sellLots = 0;
+        let openPxSum = 0;
         for (const p of symPos) {
             const l = Number(p.lots || 0);
+            const op = Number(p.open_price || p.price_open || 0);
+            if (op > 0) openPxSum += op * l;
             if (String(p.type || 'BUY').toUpperCase().includes('SELL')) sellLots += l;
             else buyLots += l;
         }
         const totalOpenLots = Math.round((buyLots + sellLots) * 1e6) / 1e6;
+        const avgEntryPx = (openPxSum > 0 && totalOpenLots > 1e-6) ? (openPxSum / totalOpenLots) : 0;
+        const chartLastPx = Number((typeof ui.getChartPrice === 'function' ? ui.getChartPrice() : 0) || ui.lastLiveCandlePrice || 0);
+        const mid = (ask > 0 && bid > 0) ? (ask + bid) / 2 : (ask || bid || chartLastPx || avgEntryPx || price);
+        const fmtQ = (v) => {
+            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+        };
         const isHybrid = Boolean(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym));
         const isNet = Boolean(!isHybrid && window.TradingEngine && typeof window.TradingEngine.isNettingMode === 'function' && window.TradingEngine.isNettingMode(sym));
         const mode = isHybrid ? 'hybrid' : (isNet ? 'net' : 'hedge');
@@ -7854,19 +7858,50 @@
 
         if (isHybrid) {
             const dirLock = buyLots > 1e-6 ? 'BUY' : (sellLots > 1e-6 ? 'SELL' : null);
-            if (totalOpenLots > 1e-6 && symPos[0] && window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function') {
-                const sum = window.TradingEngine.getExitPoolSummary(sym, symPos[0].account_id);
+            if (totalOpenLots > 1e-6 && symPos[0]) {
+                let sum = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+                    ? window.TradingEngine.getExitPoolSummary(sym, symPos[0].account_id)
+                    : null;
+                if (!sum || !(Number(sum.totalOpenLots || 0) > 1e-6)) {
+                    const sumClean = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+                        ? window.TradingEngine.getExitPoolSummary(cleanSym)
+                        : null;
+                    if (sumClean && Number(sumClean.totalOpenLots || 0) > 1e-6) sum = sumClean;
+                }
+                if (!sum || !(Number(sum.totalOpenLots || 0) > 1e-6)) {
+                    const fallbackMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+                        ? (window.TradingEngine.getMergedTargets(cleanSym) || [])
+                        : [];
+                    const buildFb = (roleName) => {
+                        const ents = fallbackMts.filter(m => m && (m.role === 'sl' ? 'sl' : 'tp') === roleName);
+                        const pLots = ents.reduce((s, m) => s + Number(m.lots || 0), 0);
+                        const iLots = symPos.filter(p => !ents.some(m => !m.isPoolExit && (m.tickets || []).map(Number).includes(Number(p.ticket))) && Number(roleName === 'tp' ? (p.tp || 0) : (p.sl || 0)) > 0)
+                            .reduce((s, p) => s + Number(p.lots || 0), 0);
+                        return { remainingFreeLots: Math.max(0, Math.round((totalOpenLots - pLots - iLots) * 1e6) / 1e6), entries: ents };
+                    };
+                    sum = { side: dirLock || 'BUY', totalOpenLots, tp: buildFb('tp'), sl: buildFb('sl') };
+                }
                 const posSide = (sum && sum.side) || dirLock || 'BUY';
                 const isTpZone = posSide === 'BUY' ? (price > mid) : (price < mid);
                 const isSlZone = posSide === 'BUY' ? (price < mid) : (price > mid);
                 const freeTp = Number(sum?.tp?.remainingFreeLots || 0);
                 const freeSl = Number(sum?.sl?.remainingFreeLots || 0);
-                if (isTpZone && freeTp > 1e-6) {
-                    actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `+ TP · ${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                const tpEntries = Array.isArray(sum?.tp?.entries) ? sum.tp.entries : [];
+                const slEntries = Array.isArray(sum?.sl?.entries) ? sum.sl.entries : [];
+                if (isTpZone) {
+                    if (freeTp > 1e-6) {
+                        actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `+ TP · ${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                    } else if (tpEntries.length > 0 && Number(tpEntries[0].lots || 0) > 1e-6) {
+                        actions.push({ id: 'pool_split_tp', kind: 'pool_split', role: 'tp', poolEntry: tpEntries[0], label: 'Split TP', title: `Split TP Pool to @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
+                    }
                 }
-                if (isSlZone && freeSl > 1e-6) {
-                    actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+ SL · ${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
-                    actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, label: '⚡', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
+                if (isSlZone) {
+                    if (freeSl > 1e-6) {
+                        actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+ SL · ${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
+                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, label: '⚡', title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
+                    } else if (slEntries.length > 0 && Number(slEntries[0].lots || 0) > 1e-6) {
+                        actions.push({ id: 'pool_split_sl', kind: 'pool_split', role: 'sl', poolEntry: slEntries[0], label: 'Split SL', title: `Split SL Pool to @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
+                    }
                 }
             }
             if (!dirLock || dirLock === 'BUY') {
@@ -7951,6 +7986,17 @@
             ? ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(pos.ticket))
             : null;
         const entryData = entryPair ? entryPair[1] : null;
+        if (act.kind === 'pool_split' && act.poolEntry) {
+            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
+                window.TVDraftOrderModes.openHybridManageMergedTarget(ui, act.poolEntry, null, {
+                    explicit: true,
+                    openSplit: true,
+                    seedSplitPrice: ctx.price
+                });
+                return true;
+            }
+            return false;
+        }
         if (act.kind === 'pool') {
             return _queueHybridPoolCreateConfirm(ui, pos, entryData, act.useDyn ? 'sl' : act.role, ctx.price, { useDyn: Boolean(act.useDyn) });
         }
