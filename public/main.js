@@ -1069,7 +1069,7 @@ const _tvAppBootOnLoad = function() {
                 }
             })
             .catch((err) => console.error('[HoverPriceScale] Lazy load failed:', err));
-        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261210dm11'))
+        wave2Promise.then(() => window.TVLazyLoadFeature('features/draft_order_modes.js?v=20261211dm12'))
             .catch((err) => console.error('[DraftOrderModes] Lazy load failed:', err));
         const bottomDockPromise = window.__tvBottomDockPromise || window.TVLazyLoadFeature('features/bottom_dock.js?v=20261210fyers11', { immediate: true })
             .catch((err) => { window.__tvBottomDockFailed = true; console.error('[BottomDock] Lazy load failed:', err); });
@@ -1077,7 +1077,7 @@ const _tvAppBootOnLoad = function() {
         wave2Promise.then(() => Promise.all([
             window.TVLazyLoadFeature('features/account_archive_db.js?v=20261209arch1', { immediate: true }),
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261210wm24', { immediate: true }),
-            window.TVLazyLoadFeature('features/bar_replay.js?v=20261210rp19', { immediate: true }),
+            window.TVLazyLoadFeature('features/bar_replay.js?v=20261211rp21', { immediate: true }),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),

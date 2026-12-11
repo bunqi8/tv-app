@@ -2781,6 +2781,14 @@
 
         const isUserDrawingSource = (s) => {
             if (!s) return false;
+            if (s._tvSystemShape) return false;
+            try {
+                if (typeof s.userEditEnabled === 'function' && !s.userEditEnabled()) return false;
+                const p = typeof s.properties === 'function' ? s.properties() : null;
+                if (p && (p.disableSelection === true || (p.disableSelection && typeof p.disableSelection.value === 'function' && p.disableSelection.value() === true))) {
+                    return false;
+                }
+            } catch (_) {}
             const tn = String((s.toolname || (typeof s.properties === 'function' && s.properties() && s.properties().toolname) || (s.constructor && s.constructor.name) || '')).toLowerCase();
             if (tn.includes('order') || tn.includes('position') || tn.includes('execution') || tn === 'cursor' || tn === 'dot' || tn === 'arrow') return false;
             return typeof s.points === 'function' || tn.startsWith('linetool') || Boolean(s._isLineTool);
@@ -2920,7 +2928,8 @@
                 let nextPlacing = false;
                 let nextEditing = false;
                 if (model) {
-                    if (typeof model.lineBeingCreated === 'function' && model.lineBeingCreated()) {
+                    const cr = typeof model.lineBeingCreated === 'function' ? model.lineBeingCreated() : null;
+                    if (cr && isUserDrawingSource(cr) && (nextToolActive || state.pointerDownInChart)) {
                         nextPlacing = true;
                     }
                     if (!isDraggingOrderLine()) {
@@ -3077,7 +3086,8 @@
                 if (!isDraggingOrderLine()) {
                     const { model } = getChartModelCtx();
                     if (model) {
-                        if (model.lineBeingCreated && model.lineBeingCreated()) return true;
+                        const crNow = model.lineBeingCreated ? model.lineBeingCreated() : null;
+                        if (crNow && isUserDrawingSource(crNow) && (state.toolActive || state.pointerDownInChart)) return true;
                         if (isUserDrawingSource(model.lineBeingEdited && model.lineBeingEdited())) return true;
                         if (isUserDrawingSource(model.hoveredSource && model.hoveredSource())) return true;
                         const moved = model.sourcesBeingMoved ? model.sourcesBeingMoved() : null;
