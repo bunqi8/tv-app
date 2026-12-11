@@ -12712,7 +12712,7 @@
             const grpKey = `${barTimeSec}:${leg.dir}`;
             let grp = activeGroups.get(grpKey);
             if (!grp) {
-                const yHit = Number.isFinite(yAnchorRaw) ? (yAnchorRaw + (leg.isBuy ? 10 : -10)) : NaN;
+                const yHit = Number.isFinite(yAnchorRaw) ? (yAnchorRaw + (leg.isBuy ? 13 : -13)) : NaN;
                 grp = {
                     key: grpKey,
                     dir: leg.dir,
@@ -12934,35 +12934,31 @@
                 ctx.clip();
             }
 
-            // 1. Vertical candle arrow below low (BUY ▲) / above high (SELL ▼) + stack count ×N
+            // 1. Vertical candle arrow below low (BUY ▲) / above high (SELL ▼) matching TradingView thin long arrow
             for (let i = 0; i < data.candleGroups.length; i++) {
                 const grp = data.candleGroups[i];
                 if (!Number.isFinite(grp.x) || !Number.isFinite(grp.yAnchorRaw)) continue;
                 if (grp.x < -20 || grp.x > paneW + 20) continue;
                 const cx = Math.round(grp.x);
                 const dirSign = grp.isBuy ? 1 : -1;
-                const tipY = Math.round(grp.yAnchorRaw) + dirSign * 4;
+                const tipY = Math.round(grp.yAnchorRaw) + dirSign * 6;
                 if (tipY < -20 || tipY > paneH + 20) continue;
 
                 ctx.beginPath();
                 ctx.moveTo(cx, tipY);
-                ctx.lineTo(cx + 4.8, tipY + dirSign * 6.8);
-                ctx.lineTo(cx + 1.7, tipY + dirSign * 6.8);
-                ctx.lineTo(cx + 1.7, tipY + dirSign * 10.5);
-                ctx.lineTo(cx - 1.7, tipY + dirSign * 10.5);
-                ctx.lineTo(cx - 1.7, tipY + dirSign * 6.8);
-                ctx.lineTo(cx - 4.8, tipY + dirSign * 6.8);
+                ctx.lineTo(cx + 4.5, tipY + dirSign * 5);
+                ctx.lineTo(cx + 1.5, tipY + dirSign * 5);
+                ctx.lineTo(cx + 1.5, tipY + dirSign * 14);
+                ctx.lineTo(cx - 1.5, tipY + dirSign * 14);
+                ctx.lineTo(cx - 1.5, tipY + dirSign * 5);
+                ctx.lineTo(cx - 4.5, tipY + dirSign * 5);
                 ctx.closePath();
-                ctx.lineJoin = 'round';
-                ctx.lineWidth = 2.0;
-                ctx.strokeStyle = outlineCol;
-                ctx.stroke();
                 ctx.fillStyle = grp.color;
                 ctx.fill();
 
                 if (grp.count >= 2) {
                     const txt = `×${grp.count}`;
-                    const ty = tipY + dirSign * 17.5;
+                    const ty = tipY + dirSign * 21;
                     ctx.font = 'bold 10px -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif';
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
