@@ -213,7 +213,7 @@
                     `;
                 }
             }
-            const isMutedMm = Boolean(isMismatch && monitor?.getMismatchMuted?.(`${feBranch}|${beBranch}`));
+            const isMutedMm = Boolean(isMismatch && this._isPairDismissed(`${feBranch}|${beBranch}`));
             const mismatchBanner = isMismatch
                 ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:var(--p-sub,#fffbeb);border:1px solid rgba(245,158,11,0.45);color:var(--p-warn,#92400e);font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <span>Mismatch: UI <b>${esc(feBranch)}</b> · Bridge <b>${esc(beBranch)}</b></span>

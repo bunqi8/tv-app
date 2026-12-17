@@ -169,7 +169,15 @@ test('Branch mismatch dismissal persists across new frontend/backend commits unt
   const mm2 = bs.getMismatchState({ liveDeployedBuild: { short_sha: 'bbb2222' } }, 'dev', { short_sha: 'bbb2222' }, { branch: 'feat/phase1-alert-hub', short_sha: 'be22222' });
   assert.equal(mm2.dismissed, true);
 
+  // Verify popover render helpers run cleanly with zero ReferenceErrors when muted
+  const extrasHtml = bs.renderBackendExtrasHtml(be, 'dev', { esc: (s) => String(s || ''), formatAge: () => '1h', formatLocalTime: () => '' });
+  assert.match(extrasHtml, /tv-bs-unmute-mm/);
+  assert.match(bs.renderSectionHtml('dev', (s) => String(s || '')), /Branch:/);
+  assert.match(bs.renderHfControlHtml(mon, (s) => String(s || '')), /tv-hf-vis-det/);
+
   bs.unmuteMismatch(mm2.key);
   const mm3 = bs.getMismatchState(mon, 'dev', { short_sha: 'ccc3333' }, be);
   assert.equal(mm3.dismissed, false);
+  const extrasUnmuted = bs.renderBackendExtrasHtml(be, 'dev', { esc: (s) => String(s || ''), formatAge: () => '1h', formatLocalTime: () => '' });
+  assert.doesNotMatch(extrasUnmuted, /tv-bs-unmute-mm/);
 });
