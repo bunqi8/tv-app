@@ -31,7 +31,6 @@
     { src: 'custom_indicators_ui.js?v=20261207mob15' },
     { src: 'strategy_engine.js?v=20261125exec1' },
     { src: 'strategy_tester_ui.js?v=20261207smart1' },
-    { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261209tip2' },
     { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261210tab1' },

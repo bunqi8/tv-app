@@ -3,19 +3,32 @@ function setupCustomIndicatorsDialog(widget) {
         const iframe = document.querySelector('#tv_chart_container iframe');
         const iframeDoc = iframe.contentWindow.document;
         
-        // --- PRELOAD MONACO EDITOR (Delayed to prevent lag) ---
+        // --- MONACO EDITOR (Lazy-loaded on demand when Pine Code Editor opens) ---
         let monacoEditorInstance = null;
-        setTimeout(() => {
-            if (window.require && !window.monaco) {
-                require.config({ paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs' }});
-                require(['vs/editor/editor.main'], function() {
-                    monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({
-                        noSemanticValidation: true,
-                        noSyntaxValidation: true
-                    });
-                });
+        let _monacoLoadPromise = null;
+        function ensureMonacoLoaded(onReady) {
+            if (window.monaco && window.monaco.editor) { onReady(); return; }
+            if (!_monacoLoadPromise) {
+                _monacoLoadPromise = new Promise((resolve, reject) => {
+                    const loadMain = () => {
+                        if (!window.require) return reject(new Error('Monaco loader unavailable'));
+                        window.require.config({ paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs' }});
+                        window.require(['vs/editor/editor.main'], () => {
+                            try { monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: true }); } catch (_) {}
+                            resolve(window.monaco);
+                        }, reject);
+                    };
+                    if (window.require) { loadMain(); return; }
+                    const sc = document.createElement('script');
+                    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js';
+                    sc.async = true;
+                    sc.onload = loadMain;
+                    sc.onerror = () => reject(new Error('Failed to load Monaco loader'));
+                    (document.head || document.documentElement).appendChild(sc);
+                }).catch((e) => { _monacoLoadPromise = null; console.warn('[PineEditor] Monaco load error:', e); });
             }
-        }, 3000);
+            _monacoLoadPromise.then((m) => { if (m) onReady(); });
+        }
 
         // --- 1. AUTO REMOVE & RE-ADD (Hot Reload Workflow) ---
         const autoLoad = sessionStorage.getItem('tv_auto_reload_study');
@@ -1852,10 +1865,9 @@ function setupCustomIndicatorsDialog(widget) {
                 }
             }
 
-            if (window.require && !window.monaco) {
-                require.config({ paths: { 'vs': 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs' }});
-                require(['vs/editor/editor.main'], function() {
-                    monaco.languages.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: true });
+            if (!window.monaco) {
+                ensureMonacoLoaded(function() {
+                    if (!editorContainer.isConnected) return;
                     monacoEditorInstance = monaco.editor.create(editorContainer, {
                         value: initialCode, language: 'javascript', theme: 'vs-light',
                         minimap: { enabled: true, scale: 0.75 }, automaticLayout: true, fontSize: 13,

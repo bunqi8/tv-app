@@ -548,6 +548,12 @@ async function ensureParquetLoaded(url) {
         DFLog.info('cache', `Downloaded ${(bytes.length / 1024).toFixed(1)} KB in ${dt}ms`);
     }
 
+    // Lazy-ensure DuckDB is booted right before mounting into VFS
+    if (!window.db && typeof window._tvWaitForDuckDB === 'function') {
+        await window._tvWaitForDuckDB(8000);
+    }
+    if (!window.db) return null;
+
     // Deterministic VFS filename from URL hash
     const vfsName = 'pq_' + simpleHash(url) + '.parquet';
     await window.db.registerFileBuffer(vfsName, bytes);

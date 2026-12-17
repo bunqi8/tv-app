@@ -89,15 +89,9 @@ window._tvStartDuckDB = function () {
     if (!_duckPromise) {
         _duckPromise = initDuckDB().catch((err) => {
             console.error(err);
+            _duckPromise = null;
             return null;
         });
     }
     return _duckPromise;
 };
-
-if (window.__tvChartReady) {
-    setTimeout(() => window._tvStartDuckDB(), 50);
-} else {
-    window.addEventListener('tv:chartReady', () => setTimeout(() => window._tvStartDuckDB(), 50), { once: true });
-    setTimeout(() => window._tvStartDuckDB(), 25000);
-}
