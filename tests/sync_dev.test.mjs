@@ -37,7 +37,7 @@ test('sync_dev merges clean branch into dev and aborts cleanly on real conflict 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-sync-dev-'));
   const bare = path.join(tmp, 'origin.git');
   const work = path.join(tmp, 'work');
-  const env = {
+  const cleanEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
     GIT_AUTHOR_NAME: 'Test',
@@ -45,6 +45,10 @@ test('sync_dev merges clean branch into dev and aborts cleanly on real conflict 
     GIT_COMMITTER_NAME: 'Test',
     GIT_COMMITTER_EMAIL: 'test@example.com',
   };
+  for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_PREFIX']) {
+    delete cleanEnv[k];
+  }
+  const env = cleanEnv;
   const git = (args, cwd = work) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
 
   try {

@@ -65,6 +65,16 @@ def build_manual_fallback_steps(
 
 def _git(args: List[str], cwd: str, env: Optional[Dict[str, str]] = None, check: bool = True) -> subprocess.CompletedProcess:
     merged_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    for k in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+    ):
+        merged_env.pop(k, None)
     return subprocess.run(["git"] + args, cwd=cwd, env=merged_env, text=True, capture_output=True, check=check)
 
 
