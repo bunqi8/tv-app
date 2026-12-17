@@ -649,7 +649,10 @@ function bootWidget() {
                         // Ultimate fallback using API
                         const fb = window.tvWidget.createButton();
                         fb.innerHTML = '<div style="color: #2962FF; display: flex; align-items: center;" title="Option Chain"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28" fill="none"><rect x="5.5" y="7.5" width="17" height="13" rx="1.5" stroke="currentColor" stroke-width="1.2"></rect><path stroke="currentColor" stroke-width="1.2" d="M5.5 12.5h17M14 7.5v13"></path></svg></div>';
-                        fb.addEventListener('click', () => { if (window.openOptionsChainModal) window.openOptionsChainModal(); });
+                        fb.addEventListener('click', () => {
+                            if (window.openOptionsChainModal) { window.openOptionsChainModal(); return; }
+                            window.TVLazyLoadFeature('options_chain.js?v=20261207fastboot3', { immediate: true, type: 'module' }).then(() => window.openOptionsChainModal?.()).catch(() => {});
+                        });
                         return;
                     }
                     
@@ -673,7 +676,8 @@ function bootWidget() {
                     const realBtn = iframeDoc.getElementById('btn-option-chain-real');
                     if (realBtn) {
                         realBtn.addEventListener('click', () => {
-                            if (window.openOptionsChainModal) window.openOptionsChainModal();
+                            if (window.openOptionsChainModal) { window.openOptionsChainModal(); return; }
+                            window.TVLazyLoadFeature('options_chain.js?v=20261207fastboot3', { immediate: true, type: 'module' }).then(() => window.openOptionsChainModal?.()).catch(() => {});
                         });
                         
                         // Explicitly check golden period and inject available toolbar buttons
@@ -902,12 +906,13 @@ const _tvAppBootOnLoad = function() {
             const run = () => {
                 window.TVBootProgress?.trackModule?.(clean, 'loading');
                 if (typeof window.__tvLoadCachedScript === 'function') {
-                    window.__tvLoadCachedScript(clean).then(() => { window.TVBootProgress?.trackModule?.(clean, 'ok'); resolve(clean); }, (err) => { window.TVBootProgress?.trackModule?.(clean, 'error'); reject(err || new Error(`Failed to load lazy feature: ${clean}`)); });
+                    window.__tvLoadCachedScript(clean, opts).then(() => { window.TVBootProgress?.trackModule?.(clean, 'ok'); resolve(clean); }, (err) => { window.TVBootProgress?.trackModule?.(clean, 'error'); reject(err || new Error(`Failed to load lazy feature: ${clean}`)); });
                     return;
                 }
                 const sc = document.createElement('script');
                 const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
                 sc.src = appBase + clean;
+                if (opts && opts.type) sc.type = opts.type;
                 sc.async = true;
                 sc.onload = () => { window.TVBootProgress?.trackModule?.(clean, 'ok'); resolve(clean); };
                 sc.onerror = () => { window.TVBootProgress?.trackModule?.(clean, 'error'); reject(new Error(`Failed to load lazy feature: ${clean}`)); };

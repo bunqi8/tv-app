@@ -727,6 +727,7 @@
                     rb._preloadedAllChartBars = [];
                 }
             }
+            try { if (typeof env?._tvTerminateDuckDB === 'function') env._tvTerminateDuckDB('manual_purge'); } catch (_) {}
         }
 
         if (actionId === 'trim_logs' || actionId === 'purge_all') {

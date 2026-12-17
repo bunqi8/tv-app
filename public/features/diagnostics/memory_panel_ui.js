@@ -100,7 +100,7 @@
                 ? (duckHasVfsOnly ? `${report.parquetCache.totalMB} MB VFS` : `${workerSumMB} MB`)
                 : (_duckProbeInFlight ? 'Querying…' : `${report.parquetCache.totalMB} MB VFS`));
         const duckCardSub = !rd.duckBooted
-            ? 'Worker not started'
+            ? (window._tvDuckLastTerminated ? `Auto-reclaimed (${window._tvDuckLastTerminated.reason})` : 'Worker not started')
             : (rd.workerProbeOk
                 ? `WASM ${rd.wasmLinearMB}M · Worker V8 ${rd.workerTotalMB}M · SQL ${rd.duckProbeExact ? rd.duckSqlUsedMB + 'M' : '—'} · ${report.parquetCache.fileCount} VFS`
                 : (rd.duckProbeExact

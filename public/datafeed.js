@@ -437,7 +437,12 @@ const DFLog = {
 // Each URL is downloaded exactly ONCE, then all queries run locally.
 // -----------------------------------------------------------------------
 const parquetCache = {};
-if (typeof window !== 'undefined') window._tvParquetCache = parquetCache;
+if (typeof window !== 'undefined') {
+    window._tvParquetCache = parquetCache;
+    window.addEventListener('DuckDBTerminated', () => {
+        for (const k of Object.keys(parquetCache)) delete parquetCache[k];
+    });
+}
 
 async function resolveParquetUrlWithFallback(url) {
     try {

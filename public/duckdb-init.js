@@ -74,12 +74,74 @@ async function initDuckDB() {
     URL.revokeObjectURL(worker_url);
     
     console.log("DuckDB-WASM Initialized Successfully!");
+    const IDLE_TERMINATE_MS = 25000;
+    let _activeConns = 0;
+    let _idleTimer = null;
+    const scheduleIdleReclaim = () => {
+        if (_idleTimer) clearTimeout(_idleTimer);
+        _idleTimer = setTimeout(() => {
+            if (_activeConns > 0 || (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive())) {
+                scheduleIdleReclaim();
+                return;
+            }
+            window._tvTerminateDuckDB('idle_25s');
+        }, IDLE_TERMINATE_MS);
+    };
+
+    const origConnect = db.connect.bind(db);
+    db.connect = async function (...args) {
+        if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+        _activeConns++;
+        const conn = await origConnect(...args);
+        let closed = false;
+        const release = () => {
+            if (closed) return;
+            closed = true;
+            _activeConns = Math.max(0, _activeConns - 1);
+            if (_activeConns === 0) scheduleIdleReclaim();
+        };
+        const safetyTimer = setTimeout(release, 15000);
+        const origClose = typeof conn.close === 'function' ? conn.close.bind(conn) : null;
+        conn.close = async function (...cArgs) {
+            clearTimeout(safetyTimer);
+            try { return origClose ? await origClose(...cArgs) : undefined; }
+            finally { release(); }
+        };
+        return conn;
+    };
+
+    if (typeof db.registerFileBuffer === 'function') {
+        const origReg = db.registerFileBuffer.bind(db);
+        db.registerFileBuffer = async function (...args) {
+            if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+            try { return await origReg(...args); }
+            finally { if (_activeConns === 0) scheduleIdleReclaim(); }
+        };
+    }
+
+    window._tvTerminateDuckDB = function (reason = 'manual') {
+        if (_activeConns > 0 && reason === 'idle_25s') return false;
+        if (_idleTimer) { clearTimeout(_idleTimer); _idleTimer = null; }
+        const curDb = window.db;
+        const curWorker = window._tvDuckWorker;
+        window.db = null;
+        window._tvDuckWorker = null;
+        window._tvQueryDuckWorkerMem = null;
+        _duckPromise = null;
+        try { if (curDb && typeof curDb.terminate === 'function') curDb.terminate(); } catch (_) {}
+        try { if (curWorker && typeof curWorker.terminate === 'function') curWorker.terminate(); } catch (_) {}
+        window._tvDuckLastTerminated = { reason, at: Date.now() };
+        try { window.dispatchEvent(new CustomEvent('DuckDBTerminated', { detail: { reason } })); } catch (_) {}
+        return true;
+    };
+
     window.db = db;
     // Increase WASM memory limit to prevent out-of-bounds crashes on Parquet decoding
     const conn = await db.connect();
     await conn.query(`PRAGMA memory_limit='1GB'`);
     await conn.close();
-    
+    scheduleIdleReclaim();
+
     // Let TradingView know the DB is ready
     window.dispatchEvent(new Event('DuckDBReady'));
     return db;
