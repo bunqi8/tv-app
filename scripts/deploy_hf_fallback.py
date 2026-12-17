@@ -19,11 +19,22 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
+def _resolve_git_common_dir(repo_root):
+    try:
+        out = subprocess.check_output(["git", "-C", repo_root, "rev-parse", "--git-common-dir"], text=True).strip()
+        if out:
+            return os.path.abspath(os.path.join(repo_root, out) if not os.path.isabs(out) else out)
+    except Exception:
+        pass
+    return os.path.join(repo_root, ".git")
+
+
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(SCRIPT_DIR)
-CACHE_FILE = os.path.join(REPO_ROOT, ".git", "tv_security_cache.json")
-DIR_CACHE_FILE = os.path.join(REPO_ROOT, ".git", "tv_hf_dir_cache.json")
-HISTORY_CACHE_FILE = os.path.join(REPO_ROOT, ".git", "tv_security_history_cache.json")
+GIT_COMMON_DIR = _resolve_git_common_dir(REPO_ROOT)
+CACHE_FILE = os.path.join(GIT_COMMON_DIR, "tv_security_cache.json")
+DIR_CACHE_FILE = os.path.join(GIT_COMMON_DIR, "tv_hf_dir_cache.json")
+HISTORY_CACHE_FILE = os.path.join(GIT_COMMON_DIR, "tv_security_history_cache.json")
 sys.path.insert(0, SCRIPT_DIR)
 from generate_asset_manifest import generate_asset_manifest
 
@@ -42,8 +53,14 @@ def run_pre_deploy_guards():
         cwd=REPO_ROOT,
     )
     subprocess.check_call([sys.executable, os.path.join(SCRIPT_DIR, "perf_guard.py"), "--all"], cwd=REPO_ROOT)
-    js_files = sorted(glob.glob(os.path.join(REPO_ROOT, "public", "*.js")) + glob.glob(os.path.join(REPO_ROOT, "public", "features", "*.js")))
-    for jf in js_files:
+    js_files = []
+    pub_dir = os.path.join(REPO_ROOT, "public")
+    for root, dirs, files in os.walk(pub_dir):
+        dirs[:] = sorted(d for d in dirs if d != "chart_engine" and not d.startswith("."))
+        for fn in sorted(files):
+            if fn.endswith(".js"):
+                js_files.append(os.path.join(root, fn))
+    for jf in sorted(js_files):
         subprocess.check_call(["node", "--check", jf], cwd=REPO_ROOT)
 
 

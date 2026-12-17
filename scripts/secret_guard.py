@@ -459,6 +459,27 @@ def collect_dir_files(dir_path: str) -> List[str]:
     return out
 
 
+def resolve_worktree_cache_path(repo_root: str, cache_path: str) -> str:
+    if not cache_path:
+        return ""
+    abs_cache = os.path.abspath(cache_path)
+    dot_git = os.path.join(os.path.abspath(repo_root), ".git")
+    if os.path.isfile(dot_git) and abs_cache.startswith(dot_git + os.sep):
+        try:
+            common = subprocess.check_output(
+                ["git", "-C", repo_root, "rev-parse", "--git-common-dir"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            if common:
+                common_abs = os.path.abspath(os.path.join(repo_root, common) if not os.path.isabs(common) else common)
+                rel = os.path.relpath(abs_cache, dot_git)
+                return os.path.join(common_abs, rel)
+        except Exception:
+            pass
+    return cache_path
+
+
 def save_json_file(path: str, payload: Dict) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -479,6 +500,7 @@ def main() -> int:
     args = parser.parse_args()
 
     repo_root = os.path.abspath(args.repo)
+    resolved_cache = resolve_worktree_cache_path(repo_root, args.cache)
     audit: Optional[Dict] = None
 
     if args.commit_msg:
@@ -490,7 +512,7 @@ def main() -> int:
     elif args.history:
         findings, audit = check_history(
             repo_root,
-            cache_path=args.cache,
+            cache_path=resolved_cache,
             force_rescan=args.force_rescan,
         )
         mode_label = "history (all branches)"
@@ -500,7 +522,7 @@ def main() -> int:
         slug, branch, short_sha = git_meta(repo_root)
         findings, audit = scan_file_list(
             target_dir, rels, repo_slug=slug, branch=branch, short_sha=short_sha,
-            cache_path=args.cache, force_rescan=args.force_rescan,
+            cache_path=resolved_cache, force_rescan=args.force_rescan,
         )
         mode_label = f"dir:{os.path.basename(target_dir)}"
     else:
@@ -508,7 +530,7 @@ def main() -> int:
         slug, branch, short_sha = git_meta(repo_root)
         findings, audit = scan_file_list(
             repo_root, tracked, repo_slug=slug, branch=branch, short_sha=short_sha,
-            cache_path=args.cache, force_rescan=args.force_rescan,
+            cache_path=resolved_cache, force_rescan=args.force_rescan,
         )
         mode_label = "all tracked"
 
@@ -521,8 +543,8 @@ def main() -> int:
     if audit is not None:
         if args.audit_out:
             save_json_file(args.audit_out, audit)
-        if args.cache:
-            save_json_file(args.cache, audit)
+        if resolved_cache:
+            save_json_file(resolved_cache, audit)
         t = audit["totals"]
         print(
             f"Secret Guard OK ({mode_label}: {t['total_files']} files, "

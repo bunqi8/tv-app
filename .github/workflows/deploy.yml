@@ -41,7 +41,7 @@ jobs:
 
       - name: Verify JS Syntax
         run: |
-          for f in public/*.js public/features/*.js; do
+          find public -path 'public/chart_engine' -prune -o -type f -name '*.js' -print | sort | while IFS= read -r f; do
             node --check "$f"
           done
 

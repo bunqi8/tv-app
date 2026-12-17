@@ -153,6 +153,60 @@ def check_critical_files(repo_root: str, baseline: Dict, staged_only: bool) -> L
     return findings
 
 
+def check_module_sizes(repo_root: str, baseline: Dict, staged_only: bool = False) -> List[str]:
+    findings: List[str] = []
+    max_new = int(baseline.get("max_new_module_lines", 800))
+    if max_new <= 0:
+        return findings
+    legacy_caps: Dict[str, int] = {
+        str(k): int(v) for k, v in (baseline.get("legacy_monolith_line_caps") or {}).items()
+    }
+    candidates = set()
+    try:
+        out = subprocess.check_output(["git", "-C", repo_root, "ls-files", "--", "public"], text=True)
+        for line in out.splitlines():
+            if line.endswith(".js"):
+                candidates.add(line)
+    except Exception:
+        pass
+    if staged_only:
+        try:
+            sout = subprocess.check_output(
+                ["git", "-C", repo_root, "diff", "--cached", "--name-only", "--diff-filter=AM", "--", "public"],
+                text=True,
+            )
+            for line in sout.splitlines():
+                if line.endswith(".js"):
+                    candidates.add(line)
+        except Exception:
+            pass
+
+    for rel in sorted(candidates):
+        if rel.startswith("public/chart_engine/"):
+            continue
+        full = os.path.join(repo_root, rel)
+        if not os.path.isfile(full):
+            continue
+        try:
+            with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                lines = sum(1 for _ in f)
+        except Exception:
+            continue
+        cap = legacy_caps.get(rel, max_new)
+        if lines > cap:
+            if rel in legacy_caps:
+                findings.append(
+                    f"{rel} grew to {lines} lines (legacy monolith cap {cap}). "
+                    f"Extract new code (>= 60 lines) into public/features/<domain>/*.js instead of expanding monoliths."
+                )
+            else:
+                findings.append(
+                    f"{rel} is {lines} lines (hard ceiling {max_new} lines, target <= 400). "
+                    f"Split into focused modules under public/features/<domain>/."
+                )
+    return findings
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify chart-first boot budgets and non-blocking guards.")
     parser.add_argument("--staged", action="store_true", help="Inspect staged diff + working-tree <head> budget")
@@ -166,6 +220,7 @@ def main() -> int:
     findings = []
     findings.extend(check_head_scripts_and_budgets(repo_root, baseline))
     findings.extend(check_critical_files(repo_root, baseline, staged_only=args.staged))
+    findings.extend(check_module_sizes(repo_root, baseline, staged_only=args.staged))
 
     if findings:
         print("PERF GUARD BLOCKED OPERATION:", file=sys.stderr)
