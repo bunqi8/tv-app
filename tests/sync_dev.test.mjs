@@ -221,17 +221,74 @@ test('TVDevSyncUI resolves all frontend PAT sources and retries past 403 gist-on
   assert.match(ui.statusText, /Merged feat\/memory-diagnostics → dev \(abc1234\)/);
   assert.equal(ctx.TVBuildStatus._devSyncToken, 'github_pat_repo_writer_02');
 
-  // Verify clear diagnostic when no PAT has write permission
+  // Verify clear diagnostic + inline instant PAT prompt + instant override run & vault save
+  const store = new Map([
+    ['tv_gh_accounts_v1', JSON.stringify([{ token: 'ghp_read_only_1' }])],
+  ]);
+  let failOnce = true;
   const ctxNoWrite = {
     TVBuildStatus: { loadedBuild: { repo: 'bunqi8/tv-app' } },
-    localStorage: { getItem: (k) => (k === 'tv_gh_accounts_v1' ? JSON.stringify([{ token: 'ghp_read_only_1' }]) : null) },
-    fetch: async () => ({ status: 403, text: async () => 'Forbidden' }),
+    MT5API: {
+      encryptVaultSecret: async (s) => `enc:test:${s}`,
+      decryptVaultSecret: async (s) => (String(s).startsWith('enc:test:') ? String(s).slice(9) : s),
+    },
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+    fetch: async (_u, opts) => {
+      const auth = opts?.headers?.Authorization || '';
+      if (!failOnce && auth === 'Bearer ghp_instant_write_99') {
+        return { status: 204 };
+      }
+      return { status: 403, text: async () => 'Forbidden' };
+    },
     Set,
   };
   ctxNoWrite.window = ctxNoWrite;
   vm.runInNewContext(code, ctxNoWrite);
-  await ctxNoWrite.TVDevSyncUI.syncBranchToDev('feat/memory-diagnostics');
-  assert.equal(ctxNoWrite.TVDevSyncUI.statusKind, 'warn');
-  assert.match(ctxNoWrite.TVDevSyncUI.statusText, /tried 1, HTTP 403/);
-  assert.match(ctxNoWrite.TVDevSyncUI.manualCmd, /sync_dev\.py --branch feat\/memory-diagnostics/);
+  const ui2 = ctxNoWrite.TVDevSyncUI;
+  const esc = (s) => String(s || '');
+
+  await ui2.syncBranchToDev('feat/memory-diagnostics');
+  assert.equal(ui2.statusKind, 'warn');
+  assert.equal(ui2.needsManualPat, true);
+  assert.match(ui2.statusText, /tried 1, HTTP 403/);
+  assert.match(ui2.manualCmd, /sync_dev\.py --branch feat\/memory-diagnostics/);
+
+  const rowWithPrompt = ui2.renderRowHtml('dev', esc, [{ branch: 'feat/memory-diagnostics', short_sha: 'b0dcd50' }]);
+  assert.match(rowWithPrompt, /tv-dev-sync-pat-input/);
+  assert.match(rowWithPrompt, /tv-dev-sync-pat-save/);
+  assert.match(rowWithPrompt, /tv-dev-sync-pat-run/);
+
+  // Run one-shot with save=false (should succeed without persisting to localStorage)
+  failOnce = false;
+  await ui2.syncBranchToDev('feat/memory-diagnostics', null, {
+    overrideToken: 'ghp_instant_write_99',
+    onlyOverride: true,
+    save: false,
+  });
+  assert.equal(ui2.statusKind, 'ok');
+  assert.equal(ui2.needsManualPat, false);
+  assert.equal(store.has('tv_dev_sync_pat_enc_v1'), false);
+
+  // Run with save=true -> encrypted save + resolved automatically in fresh instance
+  await ui2.syncBranchToDev('feat/memory-diagnostics', null, {
+    overrideToken: 'ghp_instant_write_99',
+    onlyOverride: true,
+    save: true,
+  });
+  assert.equal(store.get('tv_dev_sync_pat_enc_v1'), 'enc:test:ghp_instant_write_99');
+
+  const ctxReloaded = {
+    TVBuildStatus: { loadedBuild: { repo: 'bunqi8/tv-app' } },
+    MT5API: ctxNoWrite.MT5API,
+    localStorage: ctxNoWrite.localStorage,
+    fetch: ctxNoWrite.fetch,
+    Set,
+  };
+  ctxReloaded.window = ctxReloaded;
+  vm.runInNewContext(code, ctxReloaded);
+  await ctxReloaded.TVDevSyncUI.syncBranchToDev('feat/memory-diagnostics');
+  assert.equal(ctxReloaded.TVDevSyncUI.statusKind, 'ok');
 });
