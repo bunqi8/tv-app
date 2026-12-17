@@ -45,3 +45,7 @@ Thumbs.db
 .vscode/
 .idea/
 pinecode/
+
+# Python bytecode
+__pycache__/
+*.py[cod]
