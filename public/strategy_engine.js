@@ -72,6 +72,14 @@
 
         // Called on each bar before user logic
         onBarStart(barIndex, barData) {
+            if (Array.isArray(this.rawTrades) && this.rawTrades.length > 0 && barIndex <= this.barIndex) {
+                while (this.rawTrades.length > 0 && this.rawTrades[this.rawTrades.length - 1].barIndex >= barIndex) {
+                    this.rawTrades.pop();
+                }
+            }
+            if (Array.isArray(this.rawTrades) && this.rawTrades.length > 5500) {
+                this.rawTrades.splice(0, this.rawTrades.length - 5000);
+            }
             this.barIndex = barIndex;
             this.currentBar = barData; // { time, open, high, low, close, volume }
             if (barData && barData.time) {

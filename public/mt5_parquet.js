@@ -501,12 +501,19 @@
         },
 
         async queryBars(server, symbol, resolution, fromSec, toSec, countBack = 500, firstDataRequest = false) {
-            if (!window.db || typeof window.ensureParquetLoaded !== 'function') {
+            if (typeof window.ensureParquetLoaded !== 'function') {
                 return null;
             }
 
             const resolved = await this.resolveParquetFiles(server, symbol, resolution, fromSec, toSec);
             if (!resolved || !resolved.urls || resolved.urls.length === 0) {
+                return null;
+            }
+
+            if (!window.db && typeof window._tvWaitForDuckDB === 'function') {
+                await window._tvWaitForDuckDB(8000);
+            }
+            if (!window.db) {
                 return null;
             }
 

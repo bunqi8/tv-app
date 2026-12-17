@@ -26,12 +26,9 @@
   const WAVE2_SCRIPTS = [
     { src: 'duckdb-init.js?v=20261207fastboot3', type: 'module' },
     { src: 'dataset_timing.js?v=20261209tip1' },
-    { src: 'options_chain.js?v=20261207fastboot3', type: 'module' },
-    { src: 'preseeded_indicators.js?v=20261021a' },
     { src: 'custom_indicators_ui.js?v=20261207mob15' },
     { src: 'strategy_engine.js?v=20261125exec1' },
     { src: 'strategy_tester_ui.js?v=20261207smart1' },
-    { src: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.39.0/min/vs/loader.min.js', external: 1 },
     { src: 'fyers_ui.js?v=20261209tip2' },
     { src: 'mt5_ui.js?v=20261209tip1' },
     { src: 'build_status.js?v=20261210tab1' },
@@ -42,8 +39,7 @@
     { src: 'watchlist_ui.js?v=20261209tip1' }
   ];
   if (!hasInd) {
-    const i = WAVE2_SCRIPTS.findIndex((s) => s.src.startsWith('preseeded_indicators.js'));
-    if (i >= 0) WAVE1_SCRIPTS.splice(5, 0, WAVE2_SCRIPTS.splice(i, 1)[0]);
+    WAVE1_SCRIPTS.splice(5, 0, { src: 'preseeded_indicators.js?v=20261021a' });
   }
 
   const DB='tv_asset_cache_v1',ST='scripts',SNAP='tv_asset_manifest_snap_v1::'+base,st=window.__tvAssetCacheStats={enabled:!1,mode:'direct',manifestSha:'',hits:0,misses:0,hitBytes:0,missBytes:0,errors:[],files:{}};

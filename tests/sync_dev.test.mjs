@@ -181,3 +181,57 @@ test('Branch mismatch dismissal persists across new frontend/backend commits unt
   const extrasUnmuted = bs.renderBackendExtrasHtml(be, 'dev', { esc: (s) => String(s || ''), formatAge: () => '1h', formatLocalTime: () => '' });
   assert.doesNotMatch(extrasUnmuted, /tv-bs-unmute-mm/);
 });
+
+test('TVDevSyncUI resolves all frontend PAT sources and retries past 403 gist-only PATs', async () => {
+  const vm = await import('node:vm');
+  const code = fs.readFileSync(path.join(REPO_ROOT, 'public/features/branch_switcher/dev_sync.js'), 'utf8');
+  const lsMap = new Map([
+    ['tv_master_gist_token', 'enc:v1:encryptedBlobShouldBeSkipped'],
+    ['tv_gh_accounts_v1', JSON.stringify([{ token: 'ghp_gist_only_01' }, { token: 'enc:ignored_blob' }])],
+    ['tv_script_tokens', JSON.stringify([{ token: 'github_pat_repo_writer_02' }])],
+    ['tv_broker_engine_config', JSON.stringify({ githubPat: 'ghp_gist_only_01' })],
+  ]);
+  const seenAuth = [];
+  const ctx = {
+    TVBuildStatus: { loadedBuild: { repo: 'bunqi8/tv-app' } }, // _workflowDispatchToken intentionally empty
+    MT5API: { _resolveAllGitHubPats: async () => ['ghp_resolved_00'] },
+    localStorage: { getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null) },
+    fetch: async (_url, opts) => {
+      const auth = opts?.headers?.Authorization || '';
+      seenAuth.push(auth);
+      if (auth === 'Bearer github_pat_repo_writer_02') {
+        return { status: 201, json: async () => ({ sha: 'abc1234567' }) };
+      }
+      return { status: 403, text: async () => 'Resource not accessible by personal access token' };
+    },
+    navigator: {},
+    Set,
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(code, ctx);
+  const ui = ctx.TVDevSyncUI;
+
+  await ui.syncBranchToDev('feat/memory-diagnostics');
+  assert.deepEqual(seenAuth, [
+    'Bearer ghp_resolved_00',
+    'Bearer ghp_gist_only_01',
+    'Bearer github_pat_repo_writer_02',
+  ]);
+  assert.equal(ui.statusKind, 'ok');
+  assert.match(ui.statusText, /Merged feat\/memory-diagnostics → dev \(abc1234\)/);
+  assert.equal(ctx.TVBuildStatus._devSyncToken, 'github_pat_repo_writer_02');
+
+  // Verify clear diagnostic when no PAT has write permission
+  const ctxNoWrite = {
+    TVBuildStatus: { loadedBuild: { repo: 'bunqi8/tv-app' } },
+    localStorage: { getItem: (k) => (k === 'tv_gh_accounts_v1' ? JSON.stringify([{ token: 'ghp_read_only_1' }]) : null) },
+    fetch: async () => ({ status: 403, text: async () => 'Forbidden' }),
+    Set,
+  };
+  ctxNoWrite.window = ctxNoWrite;
+  vm.runInNewContext(code, ctxNoWrite);
+  await ctxNoWrite.TVDevSyncUI.syncBranchToDev('feat/memory-diagnostics');
+  assert.equal(ctxNoWrite.TVDevSyncUI.statusKind, 'warn');
+  assert.match(ctxNoWrite.TVDevSyncUI.statusText, /tried 1, HTTP 403/);
+  assert.match(ctxNoWrite.TVDevSyncUI.manualCmd, /sync_dev\.py --branch feat\/memory-diagnostics/);
+});

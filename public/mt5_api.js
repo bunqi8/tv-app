@@ -2051,9 +2051,9 @@
                 this.notifyOrderListeners(this.orders);
             }
 
-            // Cache accounts to localStorage and update Symbol Search exchanges dynamically
+            // Cache accounts to localStorage (throttled when unchanged/background to avoid cross-tab StorageEvent IPC)
             try {
-                localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
+                this._saveAccountsCache?.(false);
                 if (typeof configurationData !== 'undefined' && typeof window.getExchangesConfig === 'function') {
                     configurationData.exchanges = window.getExchangesConfig();
                 }
@@ -5281,13 +5281,31 @@
             const canonSym = typeof this.canonicalizeSymbol === 'function' ? this.canonicalizeSymbol(cleanSym) : cleanSym;
             const actId = this.activeAccountId ? String(this.activeAccountId) : '';
             if (!qRec.accountId || !actId || qRec.accountId === actId || !this._liveQuotesBySymbol.has(cleanSym)) {
+                this._liveQuotesBySymbol.delete(cleanSym);
                 this._liveQuotesBySymbol.set(cleanSym, qRec);
-                if (canonSym && canonSym !== cleanSym) this._liveQuotesBySymbol.set(canonSym, qRec);
+                if (canonSym && canonSym !== cleanSym) {
+                    this._liveQuotesBySymbol.delete(canonSym);
+                    this._liveQuotesBySymbol.set(canonSym, qRec);
+                }
+                while (this._liveQuotesBySymbol.size > 150) {
+                    const oldest = this._liveQuotesBySymbol.keys().next().value;
+                    if (oldest === undefined) break;
+                    this._liveQuotesBySymbol.delete(oldest);
+                }
             }
             if (qRec.accountId) {
-                this._liveQuotesByAccountSymbol.set(`${qRec.accountId}:${cleanSym}`, qRec);
+                const k1 = `${qRec.accountId}:${cleanSym}`;
+                this._liveQuotesByAccountSymbol.delete(k1);
+                this._liveQuotesByAccountSymbol.set(k1, qRec);
                 if (canonSym && canonSym !== cleanSym) {
-                    this._liveQuotesByAccountSymbol.set(`${qRec.accountId}:${canonSym}`, qRec);
+                    const k2 = `${qRec.accountId}:${canonSym}`;
+                    this._liveQuotesByAccountSymbol.delete(k2);
+                    this._liveQuotesByAccountSymbol.set(k2, qRec);
+                }
+                while (this._liveQuotesByAccountSymbol.size > 150) {
+                    const oldestAcc = this._liveQuotesByAccountSymbol.keys().next().value;
+                    if (oldestAcc === undefined) break;
+                    this._liveQuotesByAccountSymbol.delete(oldestAcc);
                 }
             }
         }
@@ -5864,9 +5882,7 @@
                 });
             }
 
-            try {
-                localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
-            } catch (_) {}
+            this._saveAccountsCache?.(true);
 
             const isNowActiveConnected = Boolean(curActive && curActive.is_connected);
 
@@ -7651,11 +7667,20 @@
                 (cleanLogin && (pAid === cleanLogin || pAid.replace(/^mt5_/, '') === cleanLogin));
         }
 
-        _persistAccountsCache() {
+        _persistAccountsCache(force = false) {
+            this._saveAccountsCache(force);
+        }
+
+        _saveAccountsCache(force = false) {
             try {
-                if (Array.isArray(this.accounts) && this.accounts.length > 0) {
-                    localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
-                }
+                if (!Array.isArray(this.accounts) || (!force && this.accounts.length === 0)) return;
+                const json = JSON.stringify(this.accounts);
+                if (json === this._lastAccountsCacheJson) return;
+                const now = Date.now();
+                if (!force && this._lastAccountsCacheAt && (now - this._lastAccountsCacheAt) < 20000) return;
+                this._lastAccountsCacheJson = json;
+                this._lastAccountsCacheAt = now;
+                localStorage.setItem('mt5_accounts_cache', json);
             } catch (_) {}
         }
 

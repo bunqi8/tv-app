@@ -17,6 +17,25 @@
 
     if (window.__TV_FLIGHT_RECORDER_INSTALLED__) return;
     window.__TV_FLIGHT_RECORDER_INSTALLED__ = true;
+    // Global localStorage no-op deduplicator & cross-tab IPC meter: identical writes trigger 0 Mojo StorageEvents
+    (function installLsDedup() {
+        try {
+            if (typeof Storage === 'undefined' || window.__tvLsDedupInstalled) return;
+            window.__tvLsDedupInstalled = true;
+            const st = window.__tvLsWriteStats = { writes: 0, bytes: 0, skipped: 0, byKey: {} };
+            const origSet = Storage.prototype.setItem, origGet = Storage.prototype.getItem;
+            Storage.prototype.setItem = function (k, v) {
+                const key = String(k), str = String(v);
+                if (this === window.localStorage) {
+                    try { if (origGet.call(this, key) === str) { st.skipped++; return; } } catch (_) {}
+                    st.writes++; st.bytes += str.length;
+                    const rec = st.byKey[key] || (st.byKey[key] = { writes: 0, bytes: 0 });
+                    rec.writes++; rec.bytes += str.length;
+                }
+                return origSet.apply(this, arguments);
+            };
+        } catch (_) {}
+    })();
 
     const STORAGE_KEY_SESSION = 'tv_fr_session_current';
     const STORAGE_KEY_LAST_CRASH = 'tv_fr_last_crash_report';
@@ -34,7 +53,7 @@
     const SLOW_BOOT_SAFETY_CHECK_MS = 12000;
 
     const HEARTBEAT_INTERVAL_MS = 5000;         // 5 seconds
-    const TIMELINE_MAX_ITEMS = 1440;             // 2 hours at 5s interval
+    const TIMELINE_MAX_ITEMS = 360;              // Rolling 30m timeline (keeps JSON light)
     const ERRORS_MAX_ITEMS = 250;                // Last 250 grouped console/network errors & warnings
     const DEFAULT_AUTO_DL_INTERVAL_MS = 3600000; // 1 hour
 
@@ -76,7 +95,10 @@
                 bootWidgetMs: null,
                 slowBootSaved: false,
                 lastReport: null,
-                longTaskObserver: null
+                longTaskObserver: null,
+                memCheckpoints: [],
+                baselineT0: null,
+                peakMem: null
             };
 
             // Initialize IndexedDB in background
@@ -233,17 +255,38 @@
             } catch (_) {}
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => this.markBootPhase('dom_content_loaded'), { once: true });
             else this.markBootPhase('dom_content_loaded');
+            this.captureBootMemCheckpoint('page_boot');
+            window.addEventListener('tv:wave2Ready', () => this.captureBootMemCheckpoint('wave2_ready'), { once: true });
+            window.addEventListener('DuckDBReady', () => this.captureBootMemCheckpoint('duckdb_ready'), { once: true });
+            setTimeout(() => { if (this._bootState && !this._bootState.baselineT0) this.captureMemoryBaseline('settled_t0'); }, 15000);
             setTimeout(() => { if (this._bootState.chartReadyMs === null && !this._bootState.slowBootSaved) this.maybeRecordSlowBoot('watchdog_timeout'); }, SLOW_BOOT_SAFETY_CHECK_MS);
         }
+
+        captureBootMemCheckpoint(label, setBaseline = false) {
+            if (!this._bootState) return null;
+            const clean = String(label || 'checkpoint').slice(0, 32), list = this._bootState.memCheckpoints || (this._bootState.memCheckpoints = []);
+            if (!setBaseline && (list.length >= 24 || list.some(c => c.label === clean))) return null;
+            const snap = this.takeSnapshot(), ui = window.TradeUIInstance;
+            let iframeDom = 0;
+            try { const fr = document.querySelector('#tv_chart_container iframe, iframe[id^="tradingview_"]'); const d = fr && (fr.contentDocument || fr.contentWindow?.document); if (d?.getElementsByTagName) iframeDom = d.getElementsByTagName('*').length; } catch (_) {}
+            const pt = { label: clean, atMs: this._perfNow(), ts: snap.t, usedMB: snap.mem ? snap.mem.usedMB : null, totalMB: snap.mem ? snap.mem.totalMB : null, domTotal: Number(snap.dom?.total || 0) + iframeDom, canvases: Number(snap.dom?.canvases || 0), barsTotal: Number(snap.cache?.bars || 0), adapters: ui?.nativeLines instanceof Map ? ui.nativeLines.size : 0, openPositions: Array.isArray(ui?.positions) ? ui.positions.length : 0 };
+            if (setBaseline) this._bootState.baselineT0 = pt;
+            if (list.length < 24 && !list.some(c => c.label === clean)) list.push(pt);
+            return pt;
+        }
+        captureMemoryBaseline(label = 'settled_t0') { return this.captureBootMemCheckpoint(label, true); }
 
         markBootPhase(name, meta) {
             if (!name || !this._bootState) return;
             const atMs = this._perfNow();
             const safeMeta = this._sanitizeBootMeta(meta);
             if (this._bootState.marks.length < 40) this._bootState.marks.push(safeMeta ? { name: String(name).slice(0, 40), atMs, meta: safeMeta } : { name: String(name).slice(0, 40), atMs });
-            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) this._bootState.bootWidgetMs = atMs;
+            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) { this._bootState.bootWidgetMs = atMs; this.captureBootMemCheckpoint('bootWidget_call'); }
             if (name === 'chart_ready' && this._bootState.chartReadyMs === null) {
                 this._bootState.chartReadyMs = atMs;
+                this.captureBootMemCheckpoint('chart_ready');
+                setTimeout(() => { if (this._bootState && (!this._bootState.baselineT0 || this._bootState.baselineT0.label === 'settled_t0')) this.captureMemoryBaseline('settled_t0'); }, 2500);
+                setTimeout(() => { this.captureBootMemCheckpoint('post_load_6s'); }, 6000);
                 if (this._bootState.longTaskObserver) { try { this._bootState.longTaskObserver.disconnect(); } catch (_) {} this._bootState.longTaskObserver = null; }
                 this.maybeRecordSlowBoot('chart_ready');
             }
@@ -413,9 +456,7 @@
                     if (firstKey) this._rawArgsById.delete(firstKey);
                 }
             }
-            try {
-                localStorage.setItem(STORAGE_KEY_ERRORS, JSON.stringify(this.errors));
-            } catch (_) {}
+            if (this._flushErrors) this._errorsDirty = true, this._schedulePersist('errors', 10000);
             if (!this._hudLogTimer) {
                 this._hudLogTimer = setTimeout(() => {
                     this._hudLogTimer = null;
@@ -455,6 +496,10 @@
             }
             if (Array.isArray(rawArgs) && lid) {
                 this._rawArgsById.set(lid, rawArgs.slice(0, 6));
+                if (this._rawArgsById.size > 60) {
+                    const firstKey = this._rawArgsById.keys().next().value;
+                    if (firstKey) this._rawArgsById.delete(firstKey);
+                }
             }
             if (!this._hudLogUpdateTimer) {
                 this._hudLogUpdateTimer = setTimeout(() => {
@@ -488,7 +533,7 @@
                 this.notifications.unshift(rec);
                 if (this.notifications.length > 200) this.notifications.length = 200;
             }
-            try { localStorage.setItem(STORAGE_KEY_NOTIFICATIONS, JSON.stringify(this.notifications)); } catch (_) {}
+            this._ntfsDirty = true; this._schedulePersist('ntfs', 5000);
             if (!this._hudLogUpdateTimer) {
                 this._hudLogUpdateTimer = setTimeout(() => {
                     this._hudLogUpdateTimer = null;
@@ -530,16 +575,32 @@
         takeSnapshot() {
             const now = Date.now();
 
-            // 1. Memory stats via Chrome performance.memory
+            // 1. Memory stats via Chrome performance.memory (same-origin iframe shares V8 isolate; never double-count)
             let mem = null;
             if (window.performance && window.performance.memory) {
                 const pMem = window.performance.memory;
+                const usedBytes = Number(pMem.usedJSHeapSize || 0);
+                let distinctIframeBytes = 0;
+                try {
+                    const frEl = document.querySelector('#tv_chart_container iframe, iframe[id^="tradingview_"]');
+                    const iMem = frEl && frEl.contentWindow && frEl.contentWindow.performance && frEl.contentWindow.performance.memory;
+                    if (iMem && Number.isFinite(iMem.usedJSHeapSize)) {
+                        const sameIsolate = (Number(iMem.usedJSHeapSize) === usedBytes && Number(iMem.totalJSHeapSize || 0) === Number(pMem.totalJSHeapSize || 0));
+                        if (!sameIsolate) distinctIframeBytes = Number(iMem.usedJSHeapSize);
+                    }
+                } catch (_) {}
+                const combUsed = usedBytes + distinctIframeBytes;
                 mem = {
-                    usedMB: Math.round((pMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10,
-                    totalMB: Math.round((pMem.totalJSHeapSize / (1024 * 1024)) * 10) / 10,
-                    limitMB: Math.round((pMem.jsHeapSizeLimit / (1024 * 1024)) * 10) / 10,
-                    pctOfLimit: Math.round((pMem.usedJSHeapSize / pMem.jsHeapSizeLimit) * 100)
+                    usedMB: Math.round((combUsed / (1024 * 1024)) * 10) / 10,
+                    outerUsedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
+                    iframeUsedMB: Math.round((distinctIframeBytes / (1024 * 1024)) * 10) / 10,
+                    totalMB: Math.round((Number(pMem.totalJSHeapSize || 0) / (1024 * 1024)) * 10) / 10,
+                    limitMB: Math.round((Number(pMem.jsHeapSizeLimit || 0) / (1024 * 1024)) * 10) / 10,
+                    pctOfLimit: pMem.jsHeapSizeLimit ? Math.round((combUsed / pMem.jsHeapSizeLimit) * 100) : 0
                 };
+                if (this._bootState && (!this._bootState.peakMem || mem.totalMB > this._bootState.peakMem.totalMB || mem.usedMB > this._bootState.peakMem.usedMB)) {
+                    this._bootState.peakMem = { usedMB: Math.max(mem.usedMB, this._bootState.peakMem?.usedMB || 0), totalMB: Math.max(mem.totalMB, this._bootState.peakMem?.totalMB || 0), atMs: this._perfNow() };
+                }
             }
 
             // 2. DOM metrics + attach same-origin iframe error listeners
@@ -554,7 +615,7 @@
             if (window._barsCache) {
                 const keys = Object.keys(window._barsCache);
                 barCacheKeys = keys.length;
-                for (let i = 0; i < Math.min(keys.length, 30); i++) {
+                for (let i = 0; i < keys.length; i++) {
                     const b = window._barsCache[keys[i]];
                     if (Array.isArray(b)) totalBarsApprox += b.length;
                 }
@@ -596,50 +657,39 @@
             };
         }
 
+        _schedulePersist(kind, delayMs = 8000) {
+            if (kind === 'errors' && !this._errSaveTmr) this._errSaveTmr = setTimeout(() => { this._errSaveTmr = null; if (this._errorsDirty) { this._errorsDirty = false; try { localStorage.setItem(STORAGE_KEY_ERRORS, JSON.stringify(this.errors)); } catch (_) {} } }, delayMs);
+            if (kind === 'ntfs' && !this._ntfSaveTmr) this._ntfSaveTmr = setTimeout(() => { this._ntfSaveTmr = null; if (this._ntfsDirty) { this._ntfsDirty = false; try { localStorage.setItem(STORAGE_KEY_NOTIFICATIONS, JSON.stringify(this.notifications)); } catch (_) {} } }, delayMs);
+        }
+        _flushLs() {
+            if (this._errSaveTmr) { clearTimeout(this._errSaveTmr); this._errSaveTmr = null; }
+            if (this._ntfSaveTmr) { clearTimeout(this._ntfSaveTmr); this._ntfSaveTmr = null; }
+            if (this._errorsDirty) { this._errorsDirty = false; try { localStorage.setItem(STORAGE_KEY_ERRORS, JSON.stringify(this.errors)); } catch (_) {} }
+            if (this._ntfsDirty) { this._ntfsDirty = false; try { localStorage.setItem(STORAGE_KEY_NOTIFICATIONS, JSON.stringify(this.notifications)); } catch (_) {} }
+            try { window.__tvFlushApiUsage?.(); } catch (_) {}
+        }
+        get _flushErrors() { return true; }
         startHeartbeat() {
             this.heartbeatTimer = setInterval(() => {
                 try {
                     const snapshot = this.takeSnapshot();
+                    if (window.monaco && (window.monaco.editor || window.monaco.languages) && this._bootState && !this._bootState.monacoMarked) { this._bootState.monacoMarked = true; this.captureBootMemCheckpoint('monaco_ready'); }
                     this.lastHeartbeatTime = snapshot.t;
-
-                    // Append to rolling timeline
                     this.timeline.push(snapshot);
-                    if (this.timeline.length > TIMELINE_MAX_ITEMS) {
-                        this.timeline.shift();
+                    if (this.timeline.length > TIMELINE_MAX_ITEMS) this.timeline.shift();
+                    // Persist timeline & session every 6th beat (~30s, or >=60s if hidden) to prevent cross-tab StorageEvent IPC storms
+                    this._tlBeat = (this._tlBeat || 0) + 1;
+                    const hidden = typeof document !== 'undefined' && document.hidden;
+                    if (this._tlBeat % (hidden ? 12 : 6) === 0) {
+                        localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
+                        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify({ sessionId: this.sessionId, startTime: this.startTime, lastHeartbeatTime: this.lastHeartbeatTime, orderlyShutdown: false, uptimeSec: Math.floor((this.lastHeartbeatTime - this.startTime) / 1000), finalMem: snapshot.mem, finalDom: snapshot.dom, finalCache: snapshot.cache, userAgent: navigator.userAgent }));
                     }
-
-                    // Synchronously update localStorage
-                    localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
-
-                    // Update session record
-                    const sessionData = {
-                        sessionId: this.sessionId,
-                        startTime: this.startTime,
-                        lastHeartbeatTime: this.lastHeartbeatTime,
-                        orderlyShutdown: false,
-                        uptimeSec: Math.floor((this.lastHeartbeatTime - this.startTime) / 1000),
-                        finalMem: snapshot.mem,
-                        finalDom: snapshot.dom,
-                        finalCache: snapshot.cache,
-                        userAgent: navigator.userAgent
-                    };
-                    localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sessionData));
-
-                    // Update HUD display
                     this.updateHUD(snapshot);
-
-                    // Multi-Tier Proactive Auto-Healer & Circuit-Breaker:
-                    // Stage 1 (Memory >= 2200 MB / ~52% limit): Defensive cache & stream reset
-                    // Stage 2 (Memory >= 2800 MB / ~67% limit): Deep flush & bridge socket reconnection
-                    // Stage 3 (Memory >= 3400 MB / ~82% limit): Orderly state preservation & auto-reload before browser OOM kill
                     if (snapshot.mem) {
-                        if (snapshot.mem.pctOfLimit >= 82 || snapshot.mem.usedMB >= 3400) {
-                            this.triggerStage3AutoReloadCircuitBreaker(snapshot.mem);
-                        } else if (snapshot.mem.pctOfLimit >= 67 || snapshot.mem.usedMB >= 2800) {
-                            this.triggerStage2DeepPurge(snapshot.mem);
-                        } else if (snapshot.mem.pctOfLimit >= 52 || snapshot.mem.usedMB >= 2200) {
-                            this.triggerStage1DefensivePurge(snapshot.mem);
-                        }
+                        if (snapshot.mem.pctOfLimit >= 82 || snapshot.mem.usedMB >= 3400) this.triggerStage3AutoReloadCircuitBreaker(snapshot.mem);
+                        else if (snapshot.mem.pctOfLimit >= 67 || snapshot.mem.usedMB >= 2800) this.triggerStage2DeepPurge(snapshot.mem);
+                        else if (snapshot.mem.pctOfLimit >= 52 || snapshot.mem.usedMB >= 2200) this.triggerStage1DefensivePurge(snapshot.mem);
+                        else if (snapshot.mem.usedMB >= 950 && window.TVMemoryDiagMath?.runSafeMemoryRelief) window.TVMemoryDiagMath.runSafeMemoryRelief('purge_all', window);
                     }
                 } catch (_) {}
             }, HEARTBEAT_INTERVAL_MS);
@@ -670,18 +720,12 @@
         installShutdownHandlers() {
             const markOrderly = () => {
                 try {
+                    this._flushLs();
                     const raw = localStorage.getItem(STORAGE_KEY_SESSION);
-                    if (raw) {
-                        const sess = JSON.parse(raw);
-                        sess.orderlyShutdown = true;
-                        sess.shutdownTime = Date.now();
-                        localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sess));
-                    }
+                    if (raw) { const sess = JSON.parse(raw); sess.orderlyShutdown = true; sess.shutdownTime = Date.now(); localStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(sess)); }
                 } catch (_) {}
             };
-
-            window.addEventListener('beforeunload', markOrderly);
-            window.addEventListener('pagehide', markOrderly);
+            window.addEventListener('beforeunload', markOrderly); window.addEventListener('pagehide', markOrderly);
         }
 
         registerSessionStart() {
@@ -1470,46 +1514,46 @@
                 return { events, latestHeader: d.latestHeader || null, byPat: d.byPat || {}, savedDup: Number(d.savedDup || 0) };
             } catch (_) { return { events: [], latestHeader: null, byPat: {}, savedDup: 0 }; }
         };
+        let ghMem = null, ghTmr = null, hfMem = null, hfTmr = null;
+        const flushApiUsage = window.__tvFlushApiUsage = () => {
+            if (ghTmr) { clearTimeout(ghTmr); ghTmr = null; } if (hfTmr) { clearTimeout(hfTmr); hfTmr = null; }
+            if (ghMem) { try { localStorage.setItem(KEY, JSON.stringify(ghMem)); } catch (_) {} ghMem = null; }
+            if (hfMem) { try { localStorage.setItem(HF_KEY, JSON.stringify(hfMem)); } catch (_) {} hfMem = null; }
+        };
         const record = (urlStr, method, authHdr, res, meta = {}) => {
-            const now = Date.now(), st = load(), src = classify(urlStr), path = cleanPath(urlStr), pat = maskPat(authHdr), code = res ? Number(res.status || 0) : 0;
+            const now = Date.now(), st = ghMem || load(), src = classify(urlStr), path = cleanPath(urlStr), pat = maskPat(authHdr), code = res ? Number(res.status || 0) : 0;
             const isDup = !meta.saved && st.events.some(e => e && e.path === path && e.m === method && (now - e.ts) < 20000);
-            if (meta.saved) { st.savedDup = (st.savedDup || 0) + 1; }
+            if (meta.saved) st.savedDup = (st.savedDup || 0) + 1;
             let hdr = st.latestHeader;
             try {
-                const h = res && res.headers;
-                const rem = h && h.get('X-RateLimit-Remaining'), lim = h && h.get('X-RateLimit-Limit'), used = h && h.get('X-RateLimit-Used'), rst = h && h.get('X-RateLimit-Reset');
-                if (rem !== null || lim !== null) {
-                    hdr = { remaining: rem !== null ? +rem : null, limit: lim !== null ? +lim : null, used: used !== null ? +used : null, resetAtMs: rst ? +rst * 1000 : null, auth: pat !== 'none', pat, updatedAtMs: now };
-                    st.byPat[pat] = { ...hdr };
-                }
+                const h = res && res.headers, rem = h && h.get('X-RateLimit-Remaining'), lim = h && h.get('X-RateLimit-Limit'), used = h && h.get('X-RateLimit-Used'), rst = h && h.get('X-RateLimit-Reset');
+                if (rem !== null || lim !== null) { hdr = { remaining: rem !== null ? +rem : null, limit: lim !== null ? +lim : null, used: used !== null ? +used : null, resetAtMs: rst ? +rst * 1000 : null, auth: pat !== 'none', pat, updatedAtMs: now }; st.byPat[pat] = { ...hdr }; }
             } catch (_) {}
             if (!meta.saved) st.events.push({ ts: now, src, m: method, path, pat, auth: pat !== 'none', st: code, dup: isDup ? 1 : 0 });
             st.events = st.events.filter(e => (now - Number(e.ts || 0)) <= 3600000).slice(-250);
-            try { localStorage.setItem(KEY, JSON.stringify({ events: st.events, latestHeader: hdr, byPat: st.byPat, savedDup: st.savedDup })); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
+            ghMem = { events: st.events, latestHeader: hdr, byPat: st.byPat, savedDup: st.savedDup };
+            if (!ghTmr) ghTmr = setTimeout(() => { ghTmr = null; if (ghMem) { try { localStorage.setItem(KEY, JSON.stringify(ghMem)); } catch (_) {} ghMem = null; } }, 5000);
+            try { window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
         };
         const HF_KEY = 'tv_hf_api_usage_v1';
         const loadHf = () => {
             const now = Date.now();
-            try {
-                const d = JSON.parse(localStorage.getItem(HF_KEY) || '{}');
-                return { events: Array.isArray(d.events) ? d.events.filter(e => e && (now - Number(e.ts || 0)) <= 3600000).slice(-200) : [], latestHeader: d.latestHeader || null, savedDup: Number(d.savedDup || 0) };
-            } catch (_) { return { events: [], latestHeader: null, savedDup: 0 }; }
+            try { const d = JSON.parse(localStorage.getItem(HF_KEY) || '{}'); return { events: Array.isArray(d.events) ? d.events.filter(e => e && (now - Number(e.ts || 0)) <= 3600000).slice(-200) : [], latestHeader: d.latestHeader || null, savedDup: Number(d.savedDup || 0) }; } catch (_) { return { events: [], latestHeader: null, savedDup: 0 }; }
         };
         const recordHf = (urlStr, method, res, saved) => {
-            const now = Date.now(), st = loadHf(), path = cleanPath(urlStr), code = res ? Number(res.status || 0) : 0;
+            const now = Date.now(), st = hfMem || loadHf(), path = cleanPath(urlStr), code = res ? Number(res.status || 0) : 0;
             if (saved) st.savedDup = (st.savedDup || 0) + 1;
             let hdr = st.latestHeader;
             try {
-                const rl = res && res.headers && (res.headers.get('RateLimit') || res.headers.get('ratelimit') || '');
-                const pol = res && res.headers && (res.headers.get('RateLimit-Policy') || res.headers.get('ratelimit-policy') || '');
+                const rl = res && res.headers && (res.headers.get('RateLimit') || res.headers.get('ratelimit') || ''), pol = res && res.headers && (res.headers.get('RateLimit-Policy') || res.headers.get('ratelimit-policy') || '');
                 const rm = rl.match(/\br=(\d+)/), tm = rl.match(/\bt=(\d+)/), qm = pol.match(/\bq=(\d+)/), wm = pol.match(/\bw=(\d+)/);
-                if (rm || qm) {
-                    hdr = { remaining: rm ? +rm[1] : null, limit: qm ? +qm[1] : 500, windowSec: wm ? +wm[1] : 300, resetAtMs: tm ? (now + (+tm[1]) * 1000) : null, updatedAtMs: now };
-                }
+                if (rm || qm) hdr = { remaining: rm ? +rm[1] : null, limit: qm ? +qm[1] : 500, windowSec: wm ? +wm[1] : 300, resetAtMs: tm ? (now + (+tm[1]) * 1000) : null, updatedAtMs: now };
             } catch (_) {}
             if (!saved) st.events.push({ ts: now, m: method, path, st: code });
             st.events = st.events.filter(e => (now - Number(e.ts || 0)) <= 3600000).slice(-200);
-            try { localStorage.setItem(HF_KEY, JSON.stringify({ events: st.events, latestHeader: hdr, savedDup: st.savedDup })); window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
+            hfMem = { events: st.events, latestHeader: hdr, savedDup: st.savedDup };
+            if (!hfTmr) hfTmr = setTimeout(() => { hfTmr = null; if (hfMem) { try { localStorage.setItem(HF_KEY, JSON.stringify(hfMem)); } catch (_) {} hfMem = null; } }, 5000);
+            try { window.dispatchEvent(new CustomEvent('tv_gh_usage_updated')); } catch (_) {}
         };
         const origFetch = window.fetch.bind(window);
         window.fetch = function (input, init) {

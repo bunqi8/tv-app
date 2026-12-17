@@ -437,6 +437,52 @@ const DFLog = {
 // Each URL is downloaded exactly ONCE, then all queries run locally.
 // -----------------------------------------------------------------------
 const parquetCache = {};
+const _barsCacheOrder = [];
+function pruneBarsCache(activeKey, maxKeys = 8, maxBarsPerKey = 25000) {
+    if (typeof window === 'undefined' || !window._barsCache) return;
+    if (activeKey) {
+        const idx = _barsCacheOrder.indexOf(activeKey);
+        if (idx >= 0) _barsCacheOrder.splice(idx, 1);
+        _barsCacheOrder.push(activeKey);
+        const arr = window._barsCache[activeKey];
+        if (Array.isArray(arr) && arr.length > maxBarsPerKey) {
+            window._barsCache[activeKey] = arr.slice(arr.length - maxBarsPerKey);
+        }
+    }
+    const keys = Object.keys(window._barsCache);
+    if (keys.length <= maxKeys) return;
+    for (const k of _barsCacheOrder.slice()) {
+        if (Object.keys(window._barsCache).length <= maxKeys) break;
+        if (k !== activeKey && Object.prototype.hasOwnProperty.call(window._barsCache, k)) {
+            delete window._barsCache[k];
+        }
+    }
+}
+const _lastBarOrder = [];
+function pruneLastBarMap(activeKey, maxKeys = 24) {
+    if (typeof window === 'undefined' || !window._tvLastBar) return;
+    if (activeKey) {
+        const idx = _lastBarOrder.indexOf(activeKey);
+        if (idx >= 0) _lastBarOrder.splice(idx, 1);
+        _lastBarOrder.push(activeKey);
+    }
+    const keys = Object.keys(window._tvLastBar);
+    if (keys.length <= maxKeys) return;
+    for (const k of _lastBarOrder.slice()) {
+        if (Object.keys(window._tvLastBar).length <= maxKeys) break;
+        if (k !== activeKey && Object.prototype.hasOwnProperty.call(window._tvLastBar, k)) {
+            delete window._tvLastBar[k];
+        }
+    }
+}
+if (typeof window !== 'undefined') {
+    window._tvPruneBarsCache = pruneBarsCache;
+    window._tvPruneLastBar = pruneLastBarMap;
+    window._tvParquetCache = parquetCache;
+    window.addEventListener('DuckDBTerminated', () => {
+        for (const k of Object.keys(parquetCache)) delete parquetCache[k];
+    });
+}
 
 async function resolveParquetUrlWithFallback(url) {
     try {
@@ -546,6 +592,12 @@ async function ensureParquetLoaded(url) {
         const dt = (performance.now() - t0).toFixed(0);
         DFLog.info('cache', `Downloaded ${(bytes.length / 1024).toFixed(1)} KB in ${dt}ms`);
     }
+
+    // Lazy-ensure DuckDB is booted right before mounting into VFS
+    if (!window.db && typeof window._tvWaitForDuckDB === 'function') {
+        await window._tvWaitForDuckDB(8000);
+    }
+    if (!window.db) return null;
 
     // Deterministic VFS filename from URL hash
     const vfsName = 'pq_' + simpleHash(url) + '.parquet';
@@ -755,6 +807,7 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
             for (const b of curCache) bMap.set(b.time, b);
             for (const b of returnBars) bMap.set(b.time, b);
             window._barsCache[genKey] = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
+            pruneBarsCache(genKey);
 
             if (returnBars.length > 0) {
                 const oldestSec = Math.floor(returnBars[0].time / 1000);
@@ -2208,6 +2261,7 @@ const Datafeed = {
                             for (const b of returnBars) bMap.set(b.time, b);
                             const merged = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
                             window._barsCache[generalCacheKey] = merged;
+                            pruneBarsCache(generalCacheKey);
 
                             window.BarLimitManager.setBarCount(generalCacheKey, merged.length);
                             if (merged.length > 0) {
@@ -2650,6 +2704,7 @@ const Datafeed = {
             if (lastBar) {
                 window._tvLastBar[unifiedKey] = lastBar;
                 window._tvLastBar[cacheKey] = lastBar;
+                pruneLastBarMap(unifiedKey);
             }
 
             let isBackfillingGap = false;
@@ -2990,6 +3045,7 @@ const Datafeed = {
             if (!lastBar) {
                 lastBar = { time: barTime, open: px, high: px, low: px, close: px, volume: isDailyBar ? vT : vD };
                 window._tvLastBar[cacheKey] = lastBar;
+                pruneLastBarMap(cacheKey);
                 fyersDispatcher.dispatch(lastBar, true);
                 return;
             }

@@ -524,6 +524,14 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 requestAnimationFrame(() => this.syncPosition());
                 const cdn = getActiveCdn();
                 const hasPat = this._hasAnyGitHubToken();
+                if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function') {
+                    window.TVBranchSwitcher.fetchPreviews(true).then(() => {
+                        if (this.isPopoverOpen) {
+                            this.render();
+                            this.syncPosition();
+                        }
+                    }).catch(() => {});
+                }
                 this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
                 if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshHfSpacesVisibility === 'function') {
                     window.TVBranchSwitcher.refreshHfSpacesVisibility(false).then(() => {
@@ -538,13 +546,26 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
         }
 
         async refresh({ checkRemote = false, force = false } = {}) {
-            if (this.isChecking && !force) return;
+            if (this.isChecking && !force && (Date.now() - (this._checkingSince || 0)) < 12000) return;
             this.isChecking = true;
+            this._checkingSince = Date.now();
+            const gen = (this._refreshGen = (this._refreshGen || 0) + 1);
+            const stuckGuard = setTimeout(() => {
+                if (this._refreshGen === gen && this.isChecking) {
+                    this.isChecking = false;
+                    this.render();
+                }
+            }, 12500);
             this.render();
+            const previewsP = ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function')
+                ? window.TVBranchSwitcher.fetchPreviews(Boolean(force)).then(() => { if (this.isPopoverOpen) this.render(); }).catch(() => null)
+                : Promise.resolve(null);
             try {
                 // 1. Always fetch live build_info.json with cache bypass
                 const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
-                const buildRes = await fetch(`${appBase}build_info.json?_=${Date.now()}`, { cache: 'no-store' }).catch(() => null);
+                const buildOpts = { cache: 'no-store' };
+                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') buildOpts.signal = AbortSignal.timeout(6000);
+                const buildRes = await fetch(`${appBase}build_info.json?_=${Date.now()}`, buildOpts).catch(() => null);
                 if (buildRes && buildRes.ok) {
                     const data = await buildRes.json().catch(() => null);
                     if (data && typeof data === 'object') {
@@ -608,12 +629,13 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 if (this.isPopoverOpen || (checkRemote && !this.tvReleaseInfo)) {
                     await this._fetchTvReleaseInfo(Boolean(force));
                 }
-                if ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher) {
-                    await window.TVBranchSwitcher.fetchPreviews(Boolean(force));
-                }
+                await previewsP;
             } finally {
-                this.lastCheckedAt = Date.now();
-                this.isChecking = false;
+                clearTimeout(stuckGuard);
+                if (this._refreshGen === gen) {
+                    this.lastCheckedAt = Date.now();
+                    this.isChecking = false;
+                }
                 this.render();
             }
         }
@@ -797,14 +819,15 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 const ts = Date.now();
                 const repoSlug = getRepoSlug(this);
                 const activeBranch = encodeURIComponent(getActiveBranchName(this));
+                const ghSig = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? AbortSignal.timeout(7000) : undefined;
                 const [cRes, rRes] = await Promise.all([
-                    fetch(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}?_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null),
-                    fetch(`https://api.github.com/repos/${repoSlug}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${activeBranch}&per_page=1&_=${ts}`, { headers: ghHeaders, cache: 'no-store' }).catch(() => null)
+                    fetch(`https://api.github.com/repos/${repoSlug}/commits/${activeBranch}?_=${ts}`, { headers: ghHeaders, cache: 'no-store', signal: ghSig }).catch(() => null),
+                    fetch(`https://api.github.com/repos/${repoSlug}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${activeBranch}&per_page=1&_=${ts}`, { headers: ghHeaders, cache: 'no-store', signal: ghSig }).catch(() => null)
                 ]);
                 lastPair = { cRes, rRes };
                 if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
                     const scopes = String((cRes && cRes.headers && cRes.headers.get('X-OAuth-Scopes')) || (rRes && rRes.headers && rRes.headers.get('X-OAuth-Scopes')) || '');
-                    if (tok && /\bworkflow\b/.test(scopes)) {
+                    if (tok && (/\bworkflow\b/.test(scopes) || (!scopes && tok.startsWith('github_pat_')))) {
                         this._workflowDispatchToken = tok;
                     }
                     return lastPair;
@@ -1040,7 +1063,17 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
         }
 
         renderPopover(st) {
-            if (this.popover && typeof document !== 'undefined' && document.activeElement && this.popover.contains(document.activeElement) && (document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'INPUT')) {
+            const act = (this.popover && typeof document !== 'undefined') ? document.activeElement : null;
+            if (act && this.popover.contains(act) && (act.tagName === 'SELECT' || act.tagName === 'INPUT')) {
+                const hdrChk = this.popover.querySelector('#tv-commit-hdr-checking');
+                if (hdrChk) hdrChk.style.display = this.isChecking ? 'inline' : 'none';
+                if (!act._tvDeferredRenderBound) {
+                    act._tvDeferredRenderBound = true;
+                    act.addEventListener('blur', () => {
+                        act._tvDeferredRenderBound = false;
+                        if (this.isPopoverOpen) this.render();
+                    }, { once: true });
+                }
                 return;
             }
             const loaded = this.loadedBuild || {};

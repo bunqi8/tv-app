@@ -37,3 +37,10 @@ Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.tes
 1. Branch new worktrees from `dev` (`git worktree add <dir> -b feat/<name> dev`).
 2. `dev` **never auto-pulls** on `feat/*` pushes; when ready to test combined features in `dev`, run `git sync-dev --branch feat/<name>` (syncs GitHub + HF Space), click `Deploy & Status` -> `Sync → dev`, or dispatch `integrate-dev.yml` (`workflow_dispatch`).
 3. On merge conflict (exit `3` / `[dev-sync] Conflict` issue), `dev` is left untouched — run `python3 scripts/sync_dev.py --branch feat/<name> --manual-worktree /tmp/resolve-dev`, resolve markers, verify (`secret_guard`, `perf_guard`, `node --test`), commit, and `git push origin dev`.
+
+## 6. Long-Session Memory & Storage IPC Checklist (Before Finishing Any Feature)
+When modifying Storage, Ticks, Studies, Replay, or Canvas rendering:
+1. **Storage IPC Check**: Are any new `localStorage.setItem` calls triggered by ticks, WebSockets, HTTP failures, or `< 15s` timers? If yes -> move to IndexedDB, debounce `>= 10s` + `pagehide` flush, and guard equality.
+2. **O(1) Bounds Check**: Does every `Map` / `Set` / array pushed on ticks, bars, or symbols have an explicit max size / LRU eviction and cleanup in `destroy()` / `exitReplay()` / `unsubscribeBars()`?
+3. **Zero Per-Frame Allocation Check**: Inside `pw._drawSources` / `paneViews` / `renderDrawings`, verify no `new Set()`, `.slice().sort()`, `<canvas>` creation, or `document.hidden` redraw churn runs every frame.
+4. **Regression Guard**: Add a source/behavior assertion in `tests/long_session_memory_guards.test.mjs` and run `node --test tests/long_session_memory_guards.test.mjs tests/memory_diagnostics.test.mjs`.

@@ -139,6 +139,8 @@
                         localStorage.setItem(REMOTE_INDICATORS_KEY, JSON.stringify(loaded));
                     } catch (_) {}
                 }
+                // Release static 524 KB bundle strings once synced into localStorage
+                try { window.PRESEEDED_REMOTE_INDICATORS = null; } catch (_) {}
             }
             return loaded;
         }
