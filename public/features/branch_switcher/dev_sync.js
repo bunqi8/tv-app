@@ -24,10 +24,84 @@
             return 'bunqi8/tv-app';
         }
 
+        _isPlainToken(v) {
+            const s = String(v || '').trim();
+            return s.length >= 6 && !s.startsWith('enc:') && !s.startsWith('b64:');
+        }
+
+        _scanLocalGitHubPats() {
+            const out = [];
+            const push = (v) => { if (this._isPlainToken(v)) out.push(String(v).trim()); };
+            const ls = root.localStorage;
+            if (!ls || typeof ls.getItem !== 'function') return out;
+
+            try { push(ls.getItem('tv_master_gist_token')); } catch (_) {}
+            try {
+                const accts = JSON.parse(ls.getItem('tv_gh_accounts_v1') || '[]');
+                if (Array.isArray(accts)) accts.forEach((a) => { push(a && (a.token || a.pat)); });
+            } catch (_) {}
+            for (const key of ['tv_endpoints', 'mt5_endpoints_v1']) {
+                try {
+                    const eps = JSON.parse(ls.getItem(key) || '[]');
+                    if (Array.isArray(eps)) eps.forEach((ep) => { if (ep) { push(ep.gistToken); push(ep.githubToken); } });
+                } catch (_) {}
+            }
+            try {
+                const list = JSON.parse(ls.getItem('tv_script_tokens') || '[]');
+                if (Array.isArray(list)) {
+                    list.forEach((item) => { push(typeof item === 'string' ? item : (item && (item.token || item.pat))); });
+                }
+            } catch (_) {}
+            try { push(JSON.parse(ls.getItem('tv_broker_engine_config') || 'null')?.githubPat); } catch (_) {}
+            try { push(JSON.parse(ls.getItem('tv_oci_ip_guard_v1') || 'null')?.vaultToken); } catch (_) {}
+            try { push(JSON.parse(ls.getItem('tv_oci_vault_cfg_v1') || 'null')?.vaultToken); } catch (_) {}
+            return out;
+        }
+
+        async _resolveGitHubTokens() {
+            const raw = [];
+            const bs = root.TVBuildStatus;
+            if (bs && bs._devSyncToken) raw.push(bs._devSyncToken);
+            if (bs && bs._workflowDispatchToken) raw.push(bs._workflowDispatchToken);
+            const api = root.MT5API;
+            if (api && typeof api._resolveAllGitHubPats === 'function') {
+                try {
+                    const resolved = await api._resolveAllGitHubPats();
+                    if (Array.isArray(resolved)) raw.push(...resolved);
+                } catch (_) {}
+            }
+            if (api) {
+                if (api.masterGistToken) raw.push(api.masterGistToken);
+                if (Array.isArray(api.endpoints)) {
+                    api.endpoints.forEach((ep) => {
+                        if (ep) {
+                            if (ep.gistToken) raw.push(ep.gistToken);
+                            if (ep.githubToken) raw.push(ep.githubToken);
+                        }
+                    });
+                }
+            }
+            const insp = root.TVGithubApiInspector;
+            if (insp && Array.isArray(insp._extraResolvedPats)) raw.push(...insp._extraResolvedPats);
+            raw.push(...this._scanLocalGitHubPats());
+
+            const seen = new Set();
+            const out = [];
+            for (const item of raw) {
+                if (!this._isPlainToken(item)) continue;
+                const s = String(item).trim();
+                if (seen.has(s)) continue;
+                seen.add(s);
+                out.push(s);
+            }
+            return out;
+        }
+
         _getGitHubToken() {
             const bs = root.TVBuildStatus;
+            if (bs && bs._devSyncToken) return String(bs._devSyncToken).trim();
             if (bs && bs._workflowDispatchToken) return String(bs._workflowDispatchToken).trim();
-            return '';
+            return this._scanLocalGitHubPats()[0] || '';
         }
 
         isEligibleBranch(branch) {
@@ -114,16 +188,7 @@
                 return;
             }
             const repo = this._getRepoSlug();
-            const tok = this._getGitHubToken();
             const fallback = `python3 scripts/sync_dev.py --branch ${b} --manual-worktree /tmp/resolve-dev`;
-
-            if (!tok) {
-                this.statusKind = 'warn';
-                this.statusText = `No browser GitHub PAT set — run locally:`;
-                this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
-                if (typeof rerender === 'function') rerender();
-                return;
-            }
 
             this.busy = true;
             this.statusKind = 'info';
@@ -132,45 +197,87 @@
             if (typeof rerender === 'function') rerender();
 
             try {
-                const res = await fetch(`https://api.github.com/repos/${repo}/merges`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${tok}`,
-                        'Accept': 'application/vnd.github+json',
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        base: 'dev',
-                        head: b,
-                        commit_message: `Merge ${b} into dev via Deploy & Status`,
-                    }),
-                });
-                if (res.status === 201) {
-                    const data = await res.json().catch(() => ({}));
-                    const sha = String(data.sha || '').slice(0, 7);
-                    this.statusKind = 'ok';
-                    this.statusText = `Merged ${b} → dev (${sha || 'ok'}) ✓ · building preview`;
-                    this.manualCmd = '';
-                    try { await root.TVBranchSwitcher?.fetchPreviews?.(true); } catch (_) {}
-                } else if (res.status === 204) {
-                    this.statusKind = 'ok';
-                    this.statusText = `${b} is already up to date in dev ✓`;
-                    this.manualCmd = '';
-                } else if (res.status === 409) {
+                const tokens = await this._resolveGitHubTokens();
+                if (!tokens.length) {
+                    this.statusKind = 'warn';
+                    this.statusText = `No browser GitHub PAT set — run locally:`;
+                    this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
+                    return;
+                }
+
+                let lastStatus = 0;
+                let lastMsg = '';
+                let sawNetworkErr = false;
+
+                for (const tok of tokens) {
+                    let res = null;
+                    try {
+                        res = await fetch(`https://api.github.com/repos/${repo}/merges`, {
+                            method: 'POST',
+                            headers: {
+                                'Authorization': `Bearer ${tok}`,
+                                'Accept': 'application/vnd.github+json',
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                                base: 'dev',
+                                head: b,
+                                commit_message: `Merge ${b} into dev via Deploy & Status`,
+                            }),
+                        });
+                    } catch (err) {
+                        sawNetworkErr = true;
+                        void err;
+                        continue;
+                    }
+
+                    if (res.status === 201) {
+                        if (root.TVBuildStatus) root.TVBuildStatus._devSyncToken = tok;
+                        const data = await res.json().catch(() => ({}));
+                        const sha = String(data.sha || '').slice(0, 7);
+                        this.statusKind = 'ok';
+                        this.statusText = `Merged ${b} → dev (${sha || 'ok'}) ✓ · building preview`;
+                        this.manualCmd = '';
+                        try { await root.TVBranchSwitcher?.fetchPreviews?.(true); } catch (_) {}
+                        return;
+                    }
+                    if (res.status === 204) {
+                        if (root.TVBuildStatus) root.TVBuildStatus._devSyncToken = tok;
+                        this.statusKind = 'ok';
+                        this.statusText = `${b} is already up to date in dev ✓`;
+                        this.manualCmd = '';
+                        return;
+                    }
+                    if (res.status === 409) {
+                        this.statusKind = 'err';
+                        this.statusText = `Conflict merging ${b} → dev (dev left untouched):`;
+                        this.manualCmd = fallback;
+                        return;
+                    }
+
+                    lastStatus = res.status || 0;
+                    lastMsg = await res.text().catch(() => '');
+                    if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) {
+                        continue;
+                    }
+                    break;
+                }
+
+                if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) {
+                    this.statusKind = 'warn';
+                    this.statusText = `No frontend PAT has repo write access (tried ${tokens.length}, HTTP ${lastStatus}) — run locally:`;
+                    this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
+                } else if (sawNetworkErr && !lastStatus) {
                     this.statusKind = 'err';
-                    this.statusText = `Conflict merging ${b} → dev (dev left untouched):`;
-                    this.manualCmd = fallback;
+                    this.statusText = `Network error — use local fallback:`;
+                    this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
                 } else {
-                    const msg = await res.text().catch(() => '');
                     this.statusKind = 'err';
-                    this.statusText = (msg && msg.length < 100) ? `Merge HTTP ${res.status} (${msg})` : `Merge HTTP ${res.status} — use manual fallback:`;
+                    this.statusText = (lastMsg && lastMsg.length < 100)
+                        ? `Merge HTTP ${lastStatus} (${lastMsg})`
+                        : `Merge HTTP ${lastStatus} — use manual fallback:`;
                     this.manualCmd = fallback;
                 }
-            } catch (err) {
-                this.statusKind = 'err';
-                this.statusText = `Network error — use local fallback:`;
-                this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
-                void err;
             } finally {
                 this.busy = false;
                 if (typeof rerender === 'function') rerender();

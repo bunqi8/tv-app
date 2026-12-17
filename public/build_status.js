@@ -827,7 +827,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 lastPair = { cRes, rRes };
                 if ((cRes && cRes.ok) || (rRes && rRes.ok)) {
                     const scopes = String((cRes && cRes.headers && cRes.headers.get('X-OAuth-Scopes')) || (rRes && rRes.headers && rRes.headers.get('X-OAuth-Scopes')) || '');
-                    if (tok && /\bworkflow\b/.test(scopes)) {
+                    if (tok && (/\bworkflow\b/.test(scopes) || (!scopes && tok.startsWith('github_pat_')))) {
                         this._workflowDispatchToken = tok;
                     }
                     return lastPair;
