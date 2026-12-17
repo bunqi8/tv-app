@@ -68,6 +68,11 @@
     const IST_OFFSET_MS = 19800000; // UTC+5:30
     const TAB_REPLAY_SESSION_KEY = 'tv_tab_replay_session_v1';
     const REPLAY_PREFS_KEY = 'tv_bar_replay_prefs_v1';
+    const REPLAY_HOLD_DEFAULTS_KEY = 'tv_bar_replay_hold_defaults_v1';
+    const DEFAULT_HOLD_BACK_BPS = 10;
+    const DEFAULT_HOLD_FWD_BPS = 25;
+    const MIN_HOLD_BPS = 1;
+    const MAX_HOLD_BPS = 250;
 
     const DEFAULT_SUPPORTED_INTERVALS = ['1T', '10T', '100T', '1000T', '1S', '5S', '10S', '15S', '30S', '45S', '1', '2', '3', '5', '10', '15', '30', '60', '120', '240', 'D', 'W', 'M'];
 
@@ -270,6 +275,7 @@
             this._stepHoldSkipClickDir = '';
             this._stepHoldSkipClickUntil = 0;
             this._stepHoldInFlight = false;
+            this._holdDefaults = this._readGlobalHoldDefaults();
             this._intervalSubBound = false;
             this._headerBtn = null;
             this._outsideMenuClick = null;
@@ -301,6 +307,55 @@
                 }
                 localStorage.setItem(REPLAY_PREFS_KEY, JSON.stringify(map));
             } catch (_) {}
+        }
+
+        _sanitizeHoldMaxBps(val, fallback) {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n <= 0) return fallback;
+            return Math.max(MIN_HOLD_BPS, Math.min(MAX_HOLD_BPS, Math.round(n)));
+        }
+
+        _readGlobalHoldDefaults() {
+            let parsed = null;
+            try {
+                const raw = localStorage.getItem(REPLAY_HOLD_DEFAULTS_KEY);
+                parsed = raw ? JSON.parse(raw) : null;
+            } catch (_) {}
+            return {
+                backMaxBps: this._sanitizeHoldMaxBps(parsed?.backMaxBps, DEFAULT_HOLD_BACK_BPS),
+                fwdMaxBps: this._sanitizeHoldMaxBps(parsed?.fwdMaxBps, DEFAULT_HOLD_FWD_BPS)
+            };
+        }
+
+        getHoldSpeedDefaults() {
+            if (!this._holdDefaults || typeof this._holdDefaults !== 'object') {
+                this._holdDefaults = this._readGlobalHoldDefaults();
+            }
+            return { ...this._holdDefaults };
+        }
+
+        setHoldSpeedDefaults(next = {}, persist = true) {
+            const cur = this.getHoldSpeedDefaults();
+            const updated = {
+                backMaxBps: next && next.backMaxBps !== undefined ? this._sanitizeHoldMaxBps(next.backMaxBps, cur.backMaxBps) : cur.backMaxBps,
+                fwdMaxBps: next && next.fwdMaxBps !== undefined ? this._sanitizeHoldMaxBps(next.fwdMaxBps, cur.fwdMaxBps) : cur.fwdMaxBps
+            };
+            this._holdDefaults = updated;
+            if (persist) {
+                try {
+                    localStorage.setItem(REPLAY_HOLD_DEFAULTS_KEY, JSON.stringify({ ...updated, updatedAt: Date.now() }));
+                } catch (_) {}
+            }
+            if (this.panelOpen && this._barEl) this._syncBarState();
+            try { window.dispatchEvent(new CustomEvent('tv_bar_replay_hold_defaults_changed', { detail: { ...updated } })); } catch (_) {}
+            return { ...updated };
+        }
+
+        resetHoldSpeedDefaults() {
+            return this.setHoldSpeedDefaults({
+                backMaxBps: DEFAULT_HOLD_BACK_BPS,
+                fwdMaxBps: DEFAULT_HOLD_FWD_BPS
+            }, true);
         }
 
         _getActiveAccountScopeTag(symbolHint = null) {
@@ -418,6 +473,12 @@
                 this._applySavedReplayPrefsForContext(false);
             };
             window.addEventListener('mt5_accounts_updated', onCtxChange);
+            window.addEventListener('storage', (ev) => {
+                if (ev && ev.key === REPLAY_HOLD_DEFAULTS_KEY) {
+                    this._holdDefaults = this._readGlobalHoldDefaults();
+                    if (this.panelOpen && this._barEl) this._syncBarState();
+                }
+            });
             window.addEventListener('fyers_accounts_updated', onCtxChange);
             window.addEventListener('fyers_connection_status', onCtxChange);
             const tryBindHooks = () => {
@@ -2635,8 +2696,8 @@
             const curCut = Number(this.cutoffSec || 0);
             const rawRightRatio = (this.active && curCut >= curVp.from && curCut <= curVp.to)
                 ? (curVp.to - curCut) / span
-                : 0.22;
-            const rightRatio = Math.min(0.4, Math.max(0.12, rawRightRatio));
+                : 0.16;
+            const rightRatio = Math.min(0.22, Math.max(0.06, rawRightRatio));
             let from = Math.max(0, Math.round(tSec - span * (1 - rightRatio)));
             const firstLocal = Array.isArray(this._preloadedAllChartBars) && this._preloadedAllChartBars.length > 0
                 ? Math.floor(Number(this._preloadedAllChartBars[0].time || 0) / 1000)
@@ -2644,7 +2705,7 @@
             if (firstLocal > 0 && from < firstLocal && tSec >= firstLocal) {
                 from = firstLocal;
             }
-            const to = Math.max(Math.round(from + span), Math.round(tSec + span * 0.12));
+            const to = Math.max(Math.round(from + span), Math.round(tSec + span * 0.08));
             return {
                 ...extraOpts,
                 preserveViewport: true,
@@ -4135,7 +4196,7 @@
                 .filter(s => s > 0 && s <= Number(this.cutoffSec || 0));
 
             // Pick the latest bar in N earlier candle buckets (default 1) so Forward/Backward stay symmetric
-            const barsCount = Math.max(1, Math.min(8, Math.floor(Number(opts?.barsCount || 1))));
+            const barsCount = Math.max(1, Math.min(24, Math.floor(Number(opts?.barsCount || 1))));
             let prevSec = 0;
             let lastBucket = curBucket;
             let bucketsMoved = 0;
@@ -4187,7 +4248,7 @@
             if (!this.active) { this.startSelectBar(); return false; }
             const fromHold = Boolean(opts && opts.fromHold);
             if (this.playing) this.pause();
-            if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
+            if (!fromHold && this.subscribers.size === 0) await this._waitForSubscriber(200);
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
                 window.FyersAPI?.showToast?.(
@@ -4200,7 +4261,7 @@
             if (!fromHold || targetMoves === 1) {
                 const beforeState = this._getLiveSeriesBarState();
                 const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
-                // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least N visible bars render
+                // Step across closed-session gaps / sub-bars until at least N visible candle buckets advance
                 for (let attempt = 0; attempt < 96 && this._queue.length > 0; attempt++) {
                     const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
                     let lastTargetBkt = null;
@@ -4221,6 +4282,7 @@
                         count++;
                     }
                     await this.advanceSteps(Math.max(1, count), { fromHold });
+                    if (lastTargetBkt !== null && distinctBkts >= targetMoves) break;
                     if (!fromHold && targetMoves === 1) await new Promise(r => setTimeout(r, 8));
                     const afterState = this._getLiveSeriesBarState();
                     if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
@@ -4256,7 +4318,8 @@
             const t = Math.min(1, Math.max(0, Number(repeatElapsedMs || 0)) / rampMs);
             const eased = Math.pow(t, 1.35);
             const minBps = 1;
-            const maxBps = dir === 'back' ? 25 : 100;
+            const defs = this.getHoldSpeedDefaults();
+            const maxBps = Math.max(minBps, dir === 'back' ? defs.backMaxBps : defs.fwdMaxBps);
             return Number((minBps * Math.pow(maxBps / minBps, eased)).toFixed(2));
         }
 
@@ -4310,19 +4373,35 @@
             if (this._globalHoldReleaseBound) return;
             this._globalHoldReleaseBound = true;
             const stop = () => { if (this._stepHoldDir) this._stopStepHold(); };
+            const stopOnWindowBlur = (e) => {
+                // Capture-phase blur catches unrelated child element blurs across the DOM; only stop if the browser window itself blurs
+                if (!this._stepHoldDir) return;
+                if (e && e.target !== window) return;
+                if (document.activeElement && document.activeElement.tagName === 'IFRAME' && !document.hidden) return;
+                this._stopStepHold();
+            };
+            const stopOnVis = () => {
+                if (document.hidden && this._stepHoldDir) this._stopStepHold();
+            };
             window.addEventListener('pointerup', stop, true);
             window.addEventListener('pointercancel', stop, true);
-            window.addEventListener('blur', stop, true);
-            document.addEventListener('visibilitychange', stop, true);
+            window.addEventListener('blur', stopOnWindowBlur);
+            document.addEventListener('visibilitychange', stopOnVis, true);
         }
 
-        _startStepHold(dir, source = 'btn', btnEl = null) {
+        _startStepHold(dir, source = 'btn', btnEl = null, pointerId = null) {
             if (!this.active) {
                 if (dir === 'fwd' || dir === 'back') this.startSelectBar();
                 return;
             }
             this._bindGlobalHoldRelease();
             this._stopStepHold();
+            if (btnEl && pointerId != null && typeof btnEl.setPointerCapture === 'function') {
+                try {
+                    btnEl.setPointerCapture(pointerId);
+                    this._holdPointerCapture = { btn: btnEl, id: pointerId };
+                } catch (_) {}
+            }
             const gen = ++this._stepHoldGen;
             this._stepHoldDir = dir;
             this._stepHoldSource = source;
@@ -4384,7 +4463,7 @@
                 if (rawTargetGap < 45) {
                     const dtMs = Math.min(180, Math.max(12, frameNow - lastFrameMs));
                     holdAccum += (dtMs * targetRate) / 1000;
-                    barsCount = Math.max(1, Math.min(dir === 'back' ? 8 : 48, Math.floor(holdAccum)));
+                    barsCount = Math.max(1, Math.min(dir === 'back' ? 24 : 48, Math.floor(holdAccum)));
                     holdAccum = Math.max(0, holdAccum - barsCount);
                 } else {
                     holdAccum = 0;
@@ -5022,7 +5101,7 @@
                 position:fixed;left:${Math.max(8, Math.min(window.innerWidth - clampedW - 8, Math.round(rect.left)))}px;
                 bottom:${Math.max(46, Math.round(window.innerHeight - rect.top + 6))}px;
                 ${isFixedCard ? `width:${estW}px;min-width:${Math.min(estW, 300)}px;max-width:calc(100vw - 16px);overflow:hidden;display:flex;flex-direction:column;` : `min-width:${estW}px;max-width:min(350px,calc(100vw - 16px));overflow-y:auto;overflow-x:hidden;`}
-                max-height:${isFixedCard ? 'min(460px,72vh)' : 'min(410px,68vh)'};box-sizing:border-box;
+                max-height:${isFixedCard ? 'min(560px,80vh)' : 'min(410px,68vh)'};box-sizing:border-box;
                 scrollbar-width:thin;scrollbar-color:${scrollThumb} transparent;
                 background:${bg};color:${fg};border:1px solid ${border};border-radius:8px;
                 padding:6px;box-shadow:0 8px 28px rgba(0,0,0,0.22);z-index:100090;
@@ -5082,6 +5161,11 @@
                 const spNow = this._getCurrentSpeedMeta();
                 const sliderCfg = this._getSliderPaceConfig(plan);
                 this._activeSliderBounds = sliderCfg.bounds;
+                const hDefs = this.getHoldSpeedDefaults();
+                const backPresets = [5, 10, 25, 50];
+                const fwdPresets = [10, 25, 50, 100];
+                const chipBg = isDark ? '#2a2e39' : '#f0f3fa';
+                const inpBg = isDark ? '#131722' : '#f8f9fd';
                 const sliderPos = speedValToSliderPos(spNow.val, sliderCfg.bounds);
                 const pct = Math.max(0, Math.min(100, (Number(sliderPos) / 1000) * 100)).toFixed(2);
                 const trackBg = isDark ? '#2a2e39' : '#e0e3eb';
@@ -5158,6 +5242,23 @@
                         #tv-replay-popup-menu .tv-rp-spd-lbl { font-weight:600;font-variant-numeric:tabular-nums;min-width:46px;flex-shrink:0; }
                         #tv-replay-popup-menu .tv-rp-spd-right { display:inline-flex;align-items:center;justify-content:flex-end;gap:10px;min-width:0;margin-left:auto; }
                         #tv-replay-popup-menu .tv-rp-spd-bar { font-size:11px;font-weight:700;color:#2962ff;font-variant-numeric:tabular-nums;min-width:68px;text-align:right;white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rp-hold-box { flex-shrink:0;margin-top:6px;padding:7px 10px 4px;border-top:1px solid ${border};display:flex;flex-direction:column;gap:6px; }
+                        #tv-replay-popup-menu .tv-rp-hold-hdr { display:flex;align-items:center;justify-content:space-between;gap:8px; }
+                        #tv-replay-popup-menu .tv-rp-hold-reset { all:unset;cursor:pointer;font-size:10.5px;font-weight:600;color:#2962ff;padding:2px 6px;border-radius:4px; }
+                        #tv-replay-popup-menu .tv-rp-hold-reset:hover { background:rgba(41,98,255,0.12); }
+                        #tv-replay-popup-menu .tv-rp-hold-row { display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap; }
+                        #tv-replay-popup-menu .tv-rp-hold-lbl { font-size:12px;font-weight:600;color:${fg};min-width:74px;white-space:nowrap; }
+                        #tv-replay-popup-menu .tv-rp-hold-ctrl { display:inline-flex;align-items:center;gap:3px;background:${inpBg};border:1px solid ${border};border-radius:5px;padding:1px 3px;height:24px;box-sizing:border-box; }
+                        #tv-replay-popup-menu .tv-rp-hold-adj { all:unset;cursor:pointer;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;font-size:13px;font-weight:600;color:${fg}; }
+                        #tv-replay-popup-menu .tv-rp-hold-adj:hover { background:${hoverBg}; }
+                        #tv-replay-popup-menu .tv-rp-hold-inp { width:38px;border:none;background:transparent;color:${fg};text-align:center;font-family:inherit;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;outline:none;-moz-appearance:textfield; }
+                        #tv-replay-popup-menu .tv-rp-hold-inp::-webkit-outer-spin-button,
+                        #tv-replay-popup-menu .tv-rp-hold-inp::-webkit-inner-spin-button { -webkit-appearance:none;margin:0; }
+                        #tv-replay-popup-menu .tv-rp-hold-unit { font-size:10.5px;color:${muted};padding-right:2px;user-select:none; }
+                        #tv-replay-popup-menu .tv-rp-hold-chips { display:inline-flex;align-items:center;gap:3px;margin-left:auto; }
+                        #tv-replay-popup-menu .tv-rp-hold-chip { all:unset;cursor:pointer;height:20px;padding:0 6px;border-radius:4px;font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;color:${muted};background:${chipBg};transition:background-color 60ms ease,color 60ms ease; }
+                        #tv-replay-popup-menu .tv-rp-hold-chip:hover { color:${fg}; }
+                        #tv-replay-popup-menu .tv-rp-hold-chip.tv-rm-act { background:#2962ff;color:#ffffff; }
                         #tv-replay-popup-menu .tv-rm-item.tv-rm-act .tv-rp-spd-bar { color:#ffffff;opacity:0.95; }
                         #tv-replay-popup-menu .tv-rp-spd-list::-webkit-scrollbar,
                         #tv-replay-popup-menu::-webkit-scrollbar { width:4px;height:4px; }
@@ -5185,6 +5286,36 @@
                     </button>
                     <div class="tv-rp-spd-list">
                         ${SPEED_STEPS.map((s, idx) => `<button type="button" class="tv-rm-item${(this.customSpeed == null && idx === this._speedIdx) ? ' tv-rm-act' : ''}" data-spd="${idx}" style="${rowCss}"><span class="tv-rp-spd-lbl">${s.label}</span><span class="tv-rp-spd-right"><span class="tv-rm-sub">${s.desc}</span><span class="tv-rp-spd-bar">${barPaceForVal(s.val, true)}</span></span></button>`).join('')}
+                    </div>
+                    <div class="tv-rp-hold-box" id="tv-rp-hold-box">
+                        <div class="tv-rp-hold-hdr">
+                            <span style="font-size:10.5px;font-weight:600;letter-spacing:0.35px;color:${muted};white-space:nowrap;">HOLD MAX SPEED (GLOBAL)</span>
+                            <button type="button" id="tv-rp-hold-reset" class="tv-rp-hold-reset" title="Reset global defaults (10 / 25 b/s)">Reset (10/25)</button>
+                        </div>
+                        <div class="tv-rp-hold-row" id="tv-rp-hold-back-row">
+                            <span class="tv-rp-hold-lbl">◀| Backward</span>
+                            <div class="tv-rp-hold-ctrl">
+                                <button type="button" class="tv-rp-hold-adj" data-hdir="back" data-hdelta="-1" aria-label="Decrease backward hold max speed">−</button>
+                                <input id="tv-rp-hold-back-inp" class="tv-rp-hold-inp" type="number" min="${MIN_HOLD_BPS}" max="${MAX_HOLD_BPS}" step="1" value="${hDefs.backMaxBps}" aria-label="Backward hold max bars per second">
+                                <span class="tv-rp-hold-unit">b/s</span>
+                                <button type="button" class="tv-rp-hold-adj" data-hdir="back" data-hdelta="1" aria-label="Increase backward hold max speed">+</button>
+                            </div>
+                            <div class="tv-rp-hold-chips">
+                                ${backPresets.map(v => `<button type="button" class="tv-rp-hold-chip${hDefs.backMaxBps === v ? ' tv-rm-act' : ''}" data-hpreset-dir="back" data-hpreset="${v}">${v}</button>`).join('')}
+                            </div>
+                        </div>
+                        <div class="tv-rp-hold-row" id="tv-rp-hold-fwd-row">
+                            <span class="tv-rp-hold-lbl">|▶ Forward</span>
+                            <div class="tv-rp-hold-ctrl">
+                                <button type="button" class="tv-rp-hold-adj" data-hdir="fwd" data-hdelta="-5" aria-label="Decrease forward hold max speed">−</button>
+                                <input id="tv-rp-hold-fwd-inp" class="tv-rp-hold-inp" type="number" min="${MIN_HOLD_BPS}" max="${MAX_HOLD_BPS}" step="1" value="${hDefs.fwdMaxBps}" aria-label="Forward hold max bars per second">
+                                <span class="tv-rp-hold-unit">b/s</span>
+                                <button type="button" class="tv-rp-hold-adj" data-hdir="fwd" data-hdelta="5" aria-label="Increase forward hold max speed">+</button>
+                            </div>
+                            <div class="tv-rp-hold-chips">
+                                ${fwdPresets.map(v => `<button type="button" class="tv-rp-hold-chip${hDefs.fwdMaxBps === v ? ' tv-rm-act' : ''}" data-hpreset-dir="fwd" data-hpreset="${v}">${v}</button>`).join('')}
+                            </div>
+                        </div>
                     </div>
                 `;
             } else if (kind === 'chart_tf') {
@@ -5391,6 +5522,68 @@
                         syncSliderUi(meta);
                     };
                 });
+            }
+
+            const holdBox = menu.querySelector('#tv-rp-hold-box');
+            if (holdBox) {
+                const backInp = holdBox.querySelector('#tv-rp-hold-back-inp');
+                const fwdInp = holdBox.querySelector('#tv-rp-hold-fwd-inp');
+                const syncHoldUi = (defs) => {
+                    if (backInp && Number(backInp.value) !== defs.backMaxBps) backInp.value = String(defs.backMaxBps);
+                    if (fwdInp && Number(fwdInp.value) !== defs.fwdMaxBps) fwdInp.value = String(defs.fwdMaxBps);
+                    holdBox.querySelectorAll('[data-hpreset-dir]').forEach((chip) => {
+                        const cDir = chip.getAttribute('data-hpreset-dir');
+                        const cVal = Number(chip.getAttribute('data-hpreset'));
+                        const cur = cDir === 'back' ? defs.backMaxBps : defs.fwdMaxBps;
+                        chip.classList.toggle('tv-rm-act', cur === cVal);
+                    });
+                };
+                const applyHoldDirVal = (dirKey, val) => {
+                    const updated = this.setHoldSpeedDefaults(
+                        dirKey === 'back' ? { backMaxBps: val } : { fwdMaxBps: val },
+                        true
+                    );
+                    syncHoldUi(updated);
+                };
+                if (backInp) {
+                    backInp.onclick = (e) => e.stopPropagation();
+                    backInp.onchange = (e) => { e.stopPropagation(); applyHoldDirVal('back', backInp.value); };
+                    backInp.onkeydown = (e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') applyHoldDirVal('back', backInp.value);
+                    };
+                }
+                if (fwdInp) {
+                    fwdInp.onclick = (e) => e.stopPropagation();
+                    fwdInp.onchange = (e) => { e.stopPropagation(); applyHoldDirVal('fwd', fwdInp.value); };
+                    fwdInp.onkeydown = (e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') applyHoldDirVal('fwd', fwdInp.value);
+                    };
+                }
+                holdBox.querySelectorAll('.tv-rp-hold-adj').forEach((adjBtn) => {
+                    adjBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        const hDir = adjBtn.getAttribute('data-hdir');
+                        const delta = Number(adjBtn.getAttribute('data-hdelta') || 0);
+                        const cur = this.getHoldSpeedDefaults();
+                        const base = hDir === 'back' ? cur.backMaxBps : cur.fwdMaxBps;
+                        applyHoldDirVal(hDir, Math.max(MIN_HOLD_BPS, Math.min(MAX_HOLD_BPS, base + delta)));
+                    };
+                });
+                holdBox.querySelectorAll('[data-hpreset-dir]').forEach((chip) => {
+                    chip.onclick = (e) => {
+                        e.stopPropagation();
+                        applyHoldDirVal(chip.getAttribute('data-hpreset-dir'), Number(chip.getAttribute('data-hpreset')));
+                    };
+                });
+                const resetHoldBtn = holdBox.querySelector('#tv-rp-hold-reset');
+                if (resetHoldBtn) {
+                    resetHoldBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        syncHoldUi(this.resetHoldSpeedDefaults());
+                    };
+                }
             }
 
             menu.querySelectorAll('.tv-rm-item').forEach((btn) => {
@@ -5840,10 +6033,17 @@
                     playBtn.innerHTML = this.playing ? SVG.pause : SVG.play;
                 }
             }
+            const hDefs = this.getHoldSpeedDefaults();
             const stepBackBtn = this._barEl.querySelector('#tv-rp-step-back');
-            if (stepBackBtn) stepBackBtn.disabled = !this.active;
+            if (stepBackBtn) {
+                stepBackBtn.disabled = !this.active;
+                stepBackBtn.setAttribute('data-tooltip', `Back one candle · Hold up to ${hDefs.backMaxBps} b/s (Shift+Left)`);
+            }
             const stepBtn = this._barEl.querySelector('#tv-rp-step');
-            if (stepBtn) stepBtn.disabled = !this.active;
+            if (stepBtn) {
+                stepBtn.disabled = !this.active;
+                stepBtn.setAttribute('data-tooltip', `Forward · Hold up to ${hDefs.fwdMaxBps} b/s (Shift+Right)`);
+            }
 
             const spdBtn = this._barEl.querySelector('#tv-rp-speed');
             if (spdBtn) {
@@ -5962,6 +6162,7 @@
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-act:before { background-color:${activeBg}; }
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-open:before,
                     #tv-bar-replay-toolbar .tv-rp-b.tv-rp-hold:before { background-color:${openBg}; }
+                    #tv-bar-replay-toolbar .tv-rp-b.tv-rp-holdbtn { touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none; }
                     #tv-bar-replay-toolbar .tv-rp-b:disabled { opacity:0.38;cursor:default; }
                     #tv-bar-replay-toolbar .tv-rp-b svg { display:block;pointer-events:none; }
                 </style>
@@ -5977,13 +6178,13 @@
                         </button>
                     </div>
                     <div class="tv-rp-div"></div>
-                    <button type="button" id="tv-rp-step-back" class="tv-rp-b apply-common-tooltip" data-tooltip="Back one candle · Hold to rewind faster (Shift+Left)" style="width:34px;min-width:34px;padding:0;">
+                    <button type="button" id="tv-rp-step-back" class="tv-rp-b tv-rp-holdbtn apply-common-tooltip" data-tooltip="Back one candle · Hold to rewind faster (Shift+Left)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.backward}
                     </button>
                     <button type="button" id="tv-rp-play" class="tv-rp-b apply-common-tooltip" data-tooltip="Play" data-icon="play" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.play}
                     </button>
-                    <button type="button" id="tv-rp-step" class="tv-rp-b apply-common-tooltip" data-tooltip="Forward · Hold to step faster (Shift+Right)" style="width:34px;min-width:34px;padding:0;">
+                    <button type="button" id="tv-rp-step" class="tv-rp-b tv-rp-holdbtn apply-common-tooltip" data-tooltip="Forward · Hold to step faster (Shift+Right)" style="width:34px;min-width:34px;padding:0;">
                         ${SVG.forward}
                     </button>
                     <button type="button" id="tv-rp-speed" class="tv-rp-b apply-common-tooltip" data-tooltip="Replay speed" style="width:68px;min-width:68px;padding:0 4px;text-align:center;font-variant-numeric:tabular-nums;"></button>
@@ -6013,18 +6214,14 @@
             if (caretBtn) caretBtn.onclick = (e) => { e.stopPropagation(); this._openPopoverMenu('start_point', caretBtn); };
             const bindHoldStepBtn = (btn, dir, singleFn) => {
                 if (!btn) return;
+                btn.addEventListener('contextmenu', (e) => { e.preventDefault(); });
+                btn.addEventListener('dragstart', (e) => { e.preventDefault(); });
                 btn.addEventListener('pointerdown', (e) => {
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     if (!this.active) return;
-                    try {
-                        if (e.pointerId != null && typeof btn.setPointerCapture === 'function') {
-                            btn.setPointerCapture(e.pointerId);
-                            this._holdPointerCapture = { btn, id: e.pointerId };
-                        }
-                    } catch (_) {}
                     this._stepHoldSkipClickDir = dir;
                     this._stepHoldSkipClickUntil = Date.now() + 8000;
-                    this._startStepHold(dir, 'btn', btn);
+                    this._startStepHold(dir, 'btn', btn, e.pointerId);
                 });
                 const stopHold = () => {
                     if (this._stepHoldDir === dir) this._stopStepHold();
