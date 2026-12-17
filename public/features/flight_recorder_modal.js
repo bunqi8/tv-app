@@ -417,7 +417,7 @@
                 : new Promise((res, rej) => { const s = document.createElement('script'); s.src = rel; s.onload = res; s.onerror = rej; document.head.appendChild(s); }));
             if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel) {
                 modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading RAM Breakdown analyzer…</div>`;
-                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem1'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem1')])
+                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem2'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem2')])
                     .then(() => { if (document.body.contains(modal) && STATE.tab === 'ram') renderInspectorContents(fr, modal); })
                     .catch(() => { if (document.body.contains(modal)) modal.querySelector('.fr-log-list, div:last-child').textContent = 'Failed to load RAM analyzer modules.'; });
                 return;
@@ -656,7 +656,7 @@
                 ${crashHtml}
                 ${tabsRibbonHtml}
                 <div class="fr-vitals-ribbon">
-                    <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · <button type="button" data-fr-view="ram" style="background:none;border:none;padding:0;color:var(--fr-acc);font:inherit;font-weight:700;cursor:pointer;text-decoration:underline;" title="Open full RAM Breakdown">RAM ${current.mem ? `${current.mem.usedMB}/${current.mem.limitMB}MB (${current.mem.pctOfLimit}%)${current.mem.iframeUsedMB > 0 ? ` [${current.mem.outerUsedMB}+${current.mem.iframeUsedMB}M iframe]` : ''}` : 'N/A'}</button> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
+                    <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · <button type="button" data-fr-view="ram" style="background:none;border:none;padding:0;color:var(--fr-acc);font:inherit;font-weight:700;cursor:pointer;text-decoration:underline;" title="Open full RAM Breakdown">V8 Heap ${current.mem ? `${current.mem.usedMB}M live (${current.mem.totalMB}M comm / ${current.mem.limitMB}M cap)` : 'N/A'}</button> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
                 </div>
 
                 <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">

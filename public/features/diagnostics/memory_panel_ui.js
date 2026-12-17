@@ -6,6 +6,9 @@
     'use strict';
 
     let _uaProbeState = null;
+    let _duckProbe = null;
+    let _duckProbeInFlight = false;
+    let _lastRefreshFn = null;
 
     function esc(str) {
         return String(str == null ? '' : str)
@@ -23,17 +26,29 @@
         return { fg: 'var(--fr-acc)', bg: 'rgba(37,99,235,0.11)', bd: 'rgba(37,99,235,0.3)', label: 'INFO' };
     }
 
-    async function runDeepOsProbe(fr, modal) {
+    function kickDuckProbe() {
+        if (_duckProbeInFlight || !window.db || !window.TVMemoryDiagMath?.probeDuckDbMemoryAsync) return;
+        _duckProbeInFlight = true;
+        window.TVMemoryDiagMath.probeDuckDbMemoryAsync(window)
+            .then((res) => {
+                _duckProbe = res;
+                _duckProbeInFlight = false;
+                if (_lastRefreshFn && document.getElementById('tv-fr-inspector-modal')) _lastRefreshFn();
+            })
+            .catch(() => { _duckProbeInFlight = false; });
+    }
+
+    async function runDeepOsProbe() {
         if (!window.performance || typeof window.performance.measureUserAgentSpecificMemory !== 'function') {
             _uaProbeState = {
                 ok: false,
-                note: 'Browser hides measureUserAgentSpecificMemory() unless COOP/COEP headers are served; Brave Tab Tooltip / Task Manager includes DuckDB WASM + Skia/GPU surfaces not visible to JS.'
+                note: 'Chromium restricts measureUserAgentSpecificMemory() unless COOP/COEP headers are enabled. Without it, JS only sees V8 JS Heap + DuckDB SQL allocator; Blink C++, V8 CodeSpace, Emscripten WASM base (~150 MB), and GPU Skia canvas pages make up the rest of Brave Tab Tooltip.'
             };
-            if (typeof window.TVFlightRecorderRefreshModal === 'function') window.TVFlightRecorderRefreshModal();
+            if (_lastRefreshFn) _lastRefreshFn();
             return;
         }
         _uaProbeState = { loading: true };
-        if (typeof window.TVFlightRecorderRefreshModal === 'function') window.TVFlightRecorderRefreshModal();
+        if (_lastRefreshFn) _lastRefreshFn();
         try {
             const res = await window.performance.measureUserAgentSpecificMemory();
             const totalMB = Math.round((Number(res?.bytes || 0) / (1024 * 1024)) * 10) / 10;
@@ -47,9 +62,9 @@
                 .sort((a, b) => b.mb - a.mb) : [];
             _uaProbeState = { ok: true, totalMB, breakdown };
         } catch (err) {
-            _uaProbeState = { ok: false, note: (err && err.message) ? err.message : 'Cross-origin isolated context required for OS breakdown.' };
+            _uaProbeState = { ok: false, note: (err && err.message) ? err.message : 'Cross-origin isolation required for full OS breakdown.' };
         }
-        if (typeof window.TVFlightRecorderRefreshModal === 'function') window.TVFlightRecorderRefreshModal();
+        if (_lastRefreshFn) _lastRefreshFn();
     }
 
     function renderStackedBar(components) {
@@ -58,39 +73,39 @@
         if (!(total > 0)) return '';
         const segs = active.map((c) => {
             const pct = Math.max(1.5, Math.round((c.estimatedMB / total) * 1000) / 10);
-            return `<div title="${esc(c.label)}: ${c.estimatedMB} MB" style="width:${pct}%;background:${c.color};height:100%;"></div>`;
+            return `<div title="${esc(c.label)}: ${c.exact ? '' : '~'}${c.estimatedMB} MB" style="width:${pct}%;background:${c.color};height:100%;"></div>`;
         }).join('');
         return `<div style="display:flex;width:100%;height:9px;border-radius:999px;overflow:hidden;background:var(--fr-bd);gap:1px;margin:6px 0 8px;">${segs}</div>`;
     }
 
     function renderBodyHtml(report) {
-        const topUsed = report.topHeap ? `${report.topHeap.usedMB} MB` : 'N/A';
-        const iframeUsed = report.iframeHeap ? `${report.iframeHeap.usedMB} MB` : 'N/A';
-        const combHeap = `${report.combinedJsHeapMB} MB`;
-        const estProc = `~${report.estimatedProcessTotalMB} MB`;
+        const liveHeap = report.sharedV8Heap ? `${report.sharedV8Heap.usedMB} MB` : 'N/A';
+        const commHeap = report.sharedV8Heap ? `${report.sharedV8Heap.totalMB} MB` : 'N/A';
+        const duckMB = report.replayDuck.duckBooted ? `~${report.replayDuck.duckEstMB} MB` : '0 MB';
+        const ce = report.chartEngine || {};
         const d = report.demo || {};
 
         const summaryCards = `
             <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px;">
                 <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#059669;">
-                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">OUTER JS HEAP</div>
-                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(topUsed)}</div>
-                    <div style="font-size:9.5px;color:var(--fr-mut);">Main UI &amp; adapters</div>
-                </div>
-                <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#0891b2;">
-                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">CHART IFRAME HEAP</div>
-                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(iframeUsed)}</div>
-                    <div style="font-size:9.5px;color:var(--fr-mut);">${d.adapters} live line primitives</div>
-                </div>
-                <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#2563eb;">
-                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">COMBINED V8 HEAP</div>
-                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(combHeap)}</div>
-                    <div style="font-size:9.5px;color:var(--fr-mut);">Outer + TradingView iframe</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">V8 JS HEAP (SHARED)</div>
+                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(liveHeap)}</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);">Committed VM: ${esc(commHeap)}</div>
                 </div>
                 <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#7c3aed;">
-                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">EST. TAB FOOTPRINT</div>
-                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(estProc)}</div>
-                    <div style="font-size:9.5px;color:var(--fr-mut);">JS + Canvas + DuckDB/TV C++</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">DUCKDB WASM WORKER</div>
+                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${esc(duckMB)}</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);">${report.replayDuck.duckBooted ? (report.replayDuck.duckProbeExact ? `Live SQL: ${report.replayDuck.duckLiveMB}M · ${report.parquetCache.fileCount} pq` : 'Booted (hidden off-heap)') : 'Idle / not started'}</div>
+                </div>
+                <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#2563eb;">
+                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">CHART &amp; DEMO LINES</div>
+                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">${d.adapters} lines</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);">${ce.renderedBars.toLocaleString()} bars · ${ce.studiesCount} studies</div>
+                </div>
+                <div class="fr-log-item" style="margin:0;padding:7px 9px;border-left-color:#475569;">
+                    <div style="font-size:9.5px;color:var(--fr-mut);font-weight:700;">EST. BRAVE TAB TOTAL</div>
+                    <div style="font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;">~${report.estimatedProcessTotalMB} MB</div>
+                    <div style="font-size:9.5px;color:var(--fr-mut);">V8 + WASM + Blink/Canvas C++</div>
                 </div>
             </div>
         `;
@@ -99,14 +114,14 @@
             <div class="fr-log-item" style="padding:7px 10px;border-left-color:${d.openPositions >= 25 ? '#ea580c' : 'var(--fr-acc)'};background:rgba(37,99,235,0.06);">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <span style="font-size:11px;font-weight:700;color:var(--fr-fg);">
-                        Demo / Paper Mode Active: ${esc(d.accountName || 'Paper')} (${esc(d.scope)}) · ${esc(report.symbol || 'Chart')}
+                        Demo / Paper Mode: ${esc(d.accountName || 'Paper')} (${esc(d.scope)}) · ${esc(report.symbol || 'Chart')}
                     </span>
                     <span style="font-size:10.5px;font-weight:700;color:var(--fr-acc);font-variant-numeric:tabular-nums;">
                         ${d.openPositions} pos · ${d.pendingOrders} ord · ${d.adapters} native chart lines
                     </span>
                 </div>
                 <div style="font-size:10.5px;color:var(--fr-mut);margin-top:3px;line-height:1.35;">
-                    Demo tabs grow RAM faster because every open position/order allocates native TradingView line primitives inside the chart iframe (${d.adapters} active adapters), each ticked &amp; synced with HoverPriceScale/Skia backing buffers, plus Paper Engine history &amp; DuckDB Parquet caches.
+                    Outer window + TradingView iframe share 1 V8 Isolate (${esc(liveHeap)} live / ${esc(commHeap)} committed). Brave Tooltip shows total OS Process Private Memory (~${report.estimatedProcessTotalMB} MB est.) by adding DuckDB DedicatedWorker WASM + Blink/Skia/ChartEngine C++.
                 </div>
             </div>
         ` : '';
@@ -147,6 +162,13 @@
             `;
         }).join('');
 
+        const pqHtml = (report.parquetCache.topFiles || []).length ? report.parquetCache.topFiles.map((f) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;font-size:10.5px;border-bottom:1px dashed var(--fr-bd);">
+                <span style="font-family:ui-monospace,monospace;color:var(--fr-fg);">${esc(f.name)}</span>
+                <span style="color:var(--fr-mut);font-variant-numeric:tabular-nums;">${f.mb >= 0.1 ? `${f.mb} MB` : `${f.kb} KB`}</span>
+            </div>
+        `).join('') : '<div style="font-size:10.5px;color:var(--fr-mut);">No Parquet VFS buffers mounted.</div>';
+
         const barKeysHtml = (report.barsCache.topKeys || []).length ? report.barsCache.topKeys.map((k) => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;font-size:10.5px;border-bottom:1px dashed var(--fr-bd);">
                 <span style="font-family:ui-monospace,monospace;color:var(--fr-fg);">${esc(k.key)} ${k.isActive ? '<b style="color:var(--fr-ok);">(ACTIVE)</b>' : '<span style="color:var(--fr-mut);">(inactive)</span>'}</span>
@@ -177,29 +199,34 @@
             ${summaryCards}
             ${demoBanner}
             ${uaHtml}
-            <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.3px;">Why RAM Is High (Live Diagnosis)</div>
+            <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.3px;">Why RAM Is Used (Live Diagnosis)</div>
             ${reasonsHtml}
             <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:10px 0 2px;text-transform:uppercase;letter-spacing:0.3px;">Memory Breakdown By Subsystem</div>
             ${renderStackedBar(report.components)}
             <div style="border:1px solid var(--fr-bd);border-radius:7px;background:var(--fr-bg);overflow:hidden;margin-bottom:8px;">${rowsHtml}</div>
             <details style="margin-bottom:6px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px 9px;background:var(--fr-bg);">
+                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Parquet VFS Files (${report.parquetCache.fileCount} files · ${report.parquetCache.totalMB} MB)</summary>
+                <div style="margin-top:6px;">${pqHtml}</div>
+            </details>
+            <details style="margin-bottom:6px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px 9px;background:var(--fr-bg);">
                 <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Top Cached Bar Series (${report.barsCache.keyCount} keys · ${report.barsCache.totalBars.toLocaleString()} bars · ~${report.barsCache.totalMB} MB)</summary>
                 <div style="margin-top:6px;">${barKeysHtml}</div>
             </details>
             <details style="margin-bottom:6px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px 9px;background:var(--fr-bg);">
-                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Top LocalStorage Keys (${report.recorder.localStorageMB} MB total · Preseeded Indicators: ~${report.recorder.preseededMB} MB)</summary>
+                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Top LocalStorage Keys (${report.recorder.localStorageMB} MB total · Preseeded: ~${report.recorder.preseededMB} MB)</summary>
                 <div style="margin-top:6px;">${lsKeysHtml}</div>
             </details>
-            <div style="font-size:10px;color:var(--fr-mut);padding:2px 2px 6px;">
-                Note: Brave's Tab Tooltip ("3.6 GB") reports full OS Process RSS = Outer V8 Heap (${topUsed}) + Chart Iframe V8 Heap (${iframeUsed}) + DuckDB-WASM linear heap (up to 1 GB) + GPU/Skia Canvas &amp; Blink C++ textures across ${report.canvasDom.canvases} canvases.
-            </div>
         `;
     }
 
     function render(modal, fr, ctx) {
         if (!modal || !window.TVMemoryDiagMath) return;
         const { crashHtml = '', tabsRibbonHtml = '', sizeBtnLabel = 'Size: Auto', onTabSwitch, onRefresh } = ctx || {};
-        const report = window.TVMemoryDiagMath.collectMemoryReport(window);
+        _lastRefreshFn = onRefresh || null;
+        if (!_duckProbe && !_duckProbeInFlight && window.db) {
+            kickDuckProbe();
+        }
+        const report = window.TVMemoryDiagMath.collectMemoryReport(window, { duckProbe: _duckProbe });
         modal.classList.remove('fr-size-empty', 'fr-size-compact', 'fr-size-medium', 'fr-size-wide');
         modal.classList.add('fr-size-wide');
 
@@ -229,7 +256,11 @@
         `;
 
         const refreshBtn = document.getElementById('tv-fr-ram-refresh');
-        if (refreshBtn) refreshBtn.onclick = () => { if (onRefresh) onRefresh(); };
+        if (refreshBtn) refreshBtn.onclick = () => {
+            _duckProbe = null;
+            kickDuckProbe();
+            if (onRefresh) onRefresh();
+        };
         const purgeBtn = document.getElementById('tv-fr-ram-purge-bars');
         if (purgeBtn) purgeBtn.onclick = () => {
             const res = window.TVMemoryDiagMath.runSafeMemoryRelief('purge_inactive_bars', window);
@@ -245,7 +276,7 @@
             if (onRefresh) onRefresh();
         };
         const uaBtn = document.getElementById('tv-fr-ram-ua-probe');
-        if (uaBtn) uaBtn.onclick = () => runDeepOsProbe(fr, modal);
+        if (uaBtn) uaBtn.onclick = () => runDeepOsProbe();
         const copyBtn = document.getElementById('tv-fr-ram-copy');
         if (copyBtn) copyBtn.onclick = async () => {
             try {

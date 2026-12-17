@@ -534,23 +534,27 @@
         takeSnapshot() {
             const now = Date.now();
 
-            // 1. Memory stats via Chrome performance.memory (outer window + same-origin TradingView iframe)
+            // 1. Memory stats via Chrome performance.memory (same-origin iframe shares V8 isolate; never double-count)
             let mem = null;
             if (window.performance && window.performance.memory) {
                 const pMem = window.performance.memory;
-                let iframeUsedBytes = 0;
+                const usedBytes = Number(pMem.usedJSHeapSize || 0);
+                let distinctIframeBytes = 0;
                 try {
                     const frEl = document.querySelector('#tv_chart_container iframe, iframe[id^="tradingview_"]');
                     const iMem = frEl && frEl.contentWindow && frEl.contentWindow.performance && frEl.contentWindow.performance.memory;
-                    if (iMem && Number.isFinite(iMem.usedJSHeapSize)) iframeUsedBytes = Number(iMem.usedJSHeapSize);
+                    if (iMem && Number.isFinite(iMem.usedJSHeapSize)) {
+                        const sameIsolate = (Number(iMem.usedJSHeapSize) === usedBytes && Number(iMem.totalJSHeapSize || 0) === Number(pMem.totalJSHeapSize || 0));
+                        if (!sameIsolate) distinctIframeBytes = Number(iMem.usedJSHeapSize);
+                    }
                 } catch (_) {}
-                const combUsed = Number(pMem.usedJSHeapSize || 0) + iframeUsedBytes;
+                const combUsed = usedBytes + distinctIframeBytes;
                 mem = {
                     usedMB: Math.round((combUsed / (1024 * 1024)) * 10) / 10,
-                    outerUsedMB: Math.round((pMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10,
-                    iframeUsedMB: Math.round((iframeUsedBytes / (1024 * 1024)) * 10) / 10,
-                    totalMB: Math.round((pMem.totalJSHeapSize / (1024 * 1024)) * 10) / 10,
-                    limitMB: Math.round((pMem.jsHeapSizeLimit / (1024 * 1024)) * 10) / 10,
+                    outerUsedMB: Math.round((usedBytes / (1024 * 1024)) * 10) / 10,
+                    iframeUsedMB: Math.round((distinctIframeBytes / (1024 * 1024)) * 10) / 10,
+                    totalMB: Math.round((Number(pMem.totalJSHeapSize || 0) / (1024 * 1024)) * 10) / 10,
+                    limitMB: Math.round((Number(pMem.jsHeapSizeLimit || 0) / (1024 * 1024)) * 10) / 10,
                     pctOfLimit: pMem.jsHeapSizeLimit ? Math.round((combUsed / pMem.jsHeapSizeLimit) * 100) : 0
                 };
             }

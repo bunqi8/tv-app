@@ -1,6 +1,6 @@
 /**
  * Memory & Demo-Trading RAM Breakdown Engine (features/diagnostics/memory_math.js)
- * Pure estimators + live telemetry collector for top window, chart iframe, demo lines, caches & DuckDB.
+ * Accurate non-double-counted telemetry across V8 Isolate, Chart Engine, Demo Lines, Parquet, DuckDB & Caches.
  */
 (function (g) {
     'use strict';
@@ -9,11 +9,10 @@
     const MB = 1024 * 1024;
 
     function round1(n) { return Math.round((Number(n) || 0) * 10) / 10; }
-    function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
     function bytesToMB(bytes) { return round1((Number(bytes) || 0) / MB); }
 
     /**
-     * Bounded, cycle-safe JSON/value byte estimator that samples large arrays to stay < 1ms.
+     * Bounded, cycle-safe byte estimator that samples large arrays/Maps cleanly.
      */
     function estimateBytes(val, opts = {}) {
         const maxDepth = Number.isFinite(opts.maxDepth) ? opts.maxDepth : 4;
@@ -78,9 +77,7 @@
                 objBytes += 16 + k.length * 2;
                 try { objBytes += walk(v[k], depth + 1); } catch (_) { objBytes += 16; }
             }
-            if (keys.length > kCap) {
-                objBytes += (keys.length - kCap) * 40;
-            }
+            if (keys.length > kCap) objBytes += (keys.length - kCap) * 40;
             return objBytes;
         }
 
@@ -151,6 +148,85 @@
         };
     }
 
+    function collectParquetVfsStats(env) {
+        const cache = env && (env._tvParquetCache || env.parquetCache);
+        const rows = [];
+        let totalBytes = 0;
+        if (cache && typeof cache === 'object') {
+            for (const url of Object.keys(cache)) {
+                const item = cache[url];
+                const b = item && item.bytes ? Number(item.bytes.byteLength || item.bytes.length || 0) : 0;
+                totalBytes += b;
+                rows.push({
+                    name: item?.vfsName || String(url).split('/').pop(),
+                    url,
+                    mb: bytesToMB(b),
+                    kb: round1(b / KB),
+                    bytes: b
+                });
+            }
+            rows.sort((a, b) => b.bytes - a.bytes);
+        }
+        return {
+            fileCount: rows.length,
+            totalBytes,
+            totalMB: bytesToMB(totalBytes),
+            topFiles: rows.slice(0, 10)
+        };
+    }
+
+    function collectChartEngineStats(env) {
+        let renderedBars = 0;
+        let studiesCount = 0;
+        let shapesCount = 0;
+        let studyNames = [];
+        try {
+            const w = env && env.tvWidget;
+            const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));
+            if (ch) {
+                if (typeof ch.getAllStudies === 'function') {
+                    const st = ch.getAllStudies() || [];
+                    studiesCount = st.length;
+                    studyNames = st.slice(0, 8).map(s => String(s?.name || '')).filter(Boolean);
+                }
+                if (typeof ch.getAllShapes === 'function') {
+                    shapesCount = (ch.getAllShapes() || []).length;
+                }
+                const cw = ch._chartWidget;
+                const mWrap = cw && typeof cw.model === 'function' ? cw.model() : (ch && typeof ch.model === 'function' ? ch.model() : null);
+                const mdl = mWrap && typeof mWrap.model === 'function' ? mWrap.model() : mWrap;
+                const ms = mdl && typeof mdl.mainSeries === 'function' ? mdl.mainSeries() : null;
+                const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
+                if (bars) {
+                    if (typeof bars.size === 'function') renderedBars = Number(bars.size() || 0);
+                    else if (Array.isArray(bars._items)) renderedBars = bars._items.length;
+                }
+            }
+        } catch (_) {}
+        const monacoLoaded = Boolean(env?.monaco && (env.monaco.editor || env.monaco.languages));
+        let loadedScriptsMB = 0;
+        let loadedScriptsCount = 0;
+        try {
+            const files = env?.__tvAssetCacheStats?.files;
+            if (files) loadedScriptsCount = Object.keys(files).length;
+            const entries = env?.performance?.getEntriesByType ? env.performance.getEntriesByType('resource') : [];
+            let sum = 0;
+            for (let i = 0; i < entries.length; i++) {
+                sum += Number(entries[i]?.decodedBodySize || entries[i]?.encodedBodySize || 0);
+            }
+            loadedScriptsMB = bytesToMB(sum);
+        } catch (_) {}
+        return {
+            renderedBars,
+            studiesCount,
+            shapesCount,
+            studyNames,
+            monacoLoaded,
+            loadedScriptsCount,
+            loadedScriptsMB
+        };
+    }
+
     function collectDemoAndChartLinesStats(env) {
         const ui = env && env.TradeUIInstance;
         const pt = env && env.PaperTrading;
@@ -202,7 +278,6 @@
             ? env.TradingEngine.getActiveBrokerKey(ui.currentSymbol)
             : (pt ? 'paper' : 'unknown');
 
-        // Each native TradingView PositionLine/OrderLine allocates paneViews + priceAxisViews + offscreen text/Skia state inside iframe
         const estimatedNativeLineBytes = adapters * 420 * KB;
         const paperStateBytes = hotBytes + histBytes + activityBytes;
 
@@ -242,12 +317,9 @@
                 canvases = list.length;
                 for (let i = 0; i < list.length; i++) {
                     const c = list[i];
-                    const w = Number(c.width || 0);
-                    const h = Number(c.height || 0);
-                    canvasPixels += w * h;
+                    canvasPixels += Number(c.width || 0) * Number(c.height || 0);
                 }
             } catch (_) {}
-            // 4 bytes/px RGBA * ~2 (compositor backing + GPU/software mirror surface)
             return { nodes, canvases, canvasPixels, canvasBytes: canvasPixels * 4 * 2, scripts };
         };
         const parent = countDoc(doc);
@@ -306,7 +378,7 @@
         };
     }
 
-    function collectReplayAndDuckDbStats(env) {
+    function collectReplayAndDuckDbStats(env, parquetStats = null, liveDuckProbe = null) {
         const rb = env && env.TVBarReplay;
         const allBars = Array.isArray(rb?._preloadedAllChartBars) ? rb._preloadedAllChartBars.length : 0;
         const pastBars = Array.isArray(rb?._preloadedPastChartBars) ? rb._preloadedPastChartBars.length : 0;
@@ -319,12 +391,17 @@
         }
         const replayBytes = (allBars + pastBars + futBars + capturedBars) * 112;
 
-        const duckBooted = Boolean(env?.duckdbPromise || env?.duckdbConn || env?.duckdb || env?._tvDuckdbReady);
+        // duckdb-init.js assigns window.db
+        const duckBooted = Boolean(env?.db || env?.duckdbPromise || env?.duckdbConn || env?.duckdb || env?._tvDuckdbReady);
         const sym = String(env?.TradeUIInstance?.currentSymbol || '');
         const isMt5Sym = Boolean(env?.MT5API && typeof env.MT5API.isMt5Symbol === 'function' && env.MT5API.isMt5Symbol(sym));
         const parquetFolders = env?.SyncManager?.latestFolders ? Object.keys(env.SyncManager.latestFolders).length : 0;
-        // Worker runtime + Arrow/WASM heap baseline (~140MB idle, ~650MB+ active MT5 Parquet queries)
-        const duckEstBytes = duckBooted ? (isMt5Sym ? 640 * MB : 160 * MB) : 0;
+        const vfsBytes = Number(parquetStats?.totalBytes || 0);
+        const duckLiveBytes = (liveDuckProbe && liveDuckProbe.ok && Number.isFinite(liveDuckProbe.totalBytes))
+            ? Number(liveDuckProbe.totalBytes)
+            : 0;
+        // Emscripten/WASM linear heap + DedicatedWorker runtime floor (~140MB base) + live DuckDB allocator/VFS
+        const duckEstBytes = duckBooted ? Math.max((isMt5Sym ? 180 * MB : 140 * MB) + duckLiveBytes + vfsBytes, duckLiveBytes) : 0;
 
         return {
             replayActive: Boolean(rb && typeof rb.isActive === 'function' && rb.isActive()),
@@ -336,11 +413,43 @@
             replayEstBytes: replayBytes,
             duckBooted,
             duckLimitMB: 1024,
+            duckLiveMB: bytesToMB(duckLiveBytes),
+            duckLiveTags: liveDuckProbe?.tags || [],
+            duckProbeExact: Boolean(liveDuckProbe && liveDuckProbe.ok),
             isMt5Sym,
             parquetFolders,
             duckEstMB: bytesToMB(duckEstBytes),
             duckEstBytes
         };
+    }
+
+    async function probeDuckDbMemoryAsync(env = g) {
+        const db = env && env.db;
+        if (!db || typeof db.connect !== 'function') {
+            return { ok: false, booted: false, totalBytes: 0, tags: [] };
+        }
+        let conn = null;
+        try {
+            conn = await Promise.race([
+                db.connect(),
+                new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1200))
+            ]);
+            const res = await conn.query('SELECT tag, CAST(SUM(memory_usage_bytes) AS DOUBLE) AS bytes FROM duckdb_memory() GROUP BY tag ORDER BY bytes DESC');
+            const tags = [];
+            let totalBytes = 0;
+            for (const row of res) {
+                const b = Number(row.bytes || 0);
+                totalBytes += b;
+                tags.push({ tag: String(row.tag || 'UNKNOWN'), mb: bytesToMB(b), bytes: b });
+            }
+            return { ok: true, booted: true, totalBytes, totalMB: bytesToMB(totalBytes), tags };
+        } catch (err) {
+            return { ok: false, booted: true, error: String(err?.message || err || 'unavailable'), totalBytes: 0, tags: [] };
+        } finally {
+            if (conn && typeof conn.close === 'function') {
+                try { await conn.close(); } catch (_) {}
+            }
+        }
     }
 
     function diagnoseTopDrivers(report) {
@@ -349,37 +458,41 @@
         const bars = report.barsCache || {};
         const rd = report.replayDuck || {};
         const rec = report.recorder || {};
-        const iframeMB = report.iframeHeap ? report.iframeHeap.usedMB : 0;
-        const topMB = report.topHeap ? report.topHeap.usedMB : 0;
+        const ce = report.chartEngine || {};
+        const pq = report.parquetCache || {};
+        const sharedUsed = report.sharedV8Heap ? report.sharedV8Heap.usedMB : 0;
+        const sharedComm = report.sharedV8Heap ? report.sharedV8Heap.totalMB : 0;
 
         if (d.adapters >= 40 || d.openPositions >= 25) {
-            const sev = d.adapters >= 180 ? 'critical' : 'high';
             reasons.push({
                 id: 'demo_chart_lines',
-                severity: sev,
+                severity: d.adapters >= 180 ? 'critical' : 'high',
                 title: `${d.openPositions} open ${d.isDemoMode ? 'demo ' : ''}positions created ${d.adapters} live chart line primitives`,
                 detail: `Inside the chart iframe, each position spawns pos + SL/TP/DynSL/decoy adapters (~${d.adapters} total). On every price tick and 2s sync, TradingView & HoverPriceScale update and re-render all ${d.adapters} adapters + canvas draw hooks (~${d.lineEstMB} MB estimated + continuous V8/Skia churn).`,
-                fixHint: 'Close/merge unneeded stacked tickets or reduce concurrent TP/SL lines; watch Iframe Heap drop cleanly.'
-            });
-        }
-
-        if (iframeMB >= 120 || (topMB > 0 && iframeMB > topMB * 0.45)) {
-            reasons.push({
-                id: 'iframe_heap_hidden',
-                severity: iframeMB >= 350 ? 'high' : 'info',
-                title: `Chart iframe V8 heap (${iframeMB} MB) is separate from top-window heap (${topMB} MB)`,
-                detail: `Previously Diagnostics only read window.performance.memory (${topMB} MB), hiding the TradingView iframe's own ${iframeMB} MB JS heap plus Skia/Canvas GPU buffers and Web Worker memory that Brave Task Manager counts.`,
-                fixHint: 'Switch symbols/timeframes less without reloading or run Purge Inactive Caches below.'
+                fixHint: 'Close/merge stacked demo positions or reduce concurrent TP/SL lines to drop iframe & compositor load.'
             });
         }
 
         if (rd.duckBooted) {
+            const liveStr = rd.duckProbeExact
+                ? `DuckDB allocator reports ${rd.duckLiveMB} MB live + ${pq.fileCount} Parquet VFS files (${pq.totalMB} MB) + ~140–180 MB WASM/Worker runtime`
+                : `window.db Worker is booted (cap ${rd.duckLimitMB} MB · ~140–180 MB WASM linear runtime + ${pq.totalMB} MB Parquet buffers, invisible to performance.memory)`;
             reasons.push({
                 id: 'duckdb_worker',
-                severity: rd.isMt5Sym ? 'high' : 'warn',
-                title: `DuckDB-WASM worker active (${rd.duckLimitMB} MB ceiling · ~${rd.duckEstMB} MB est. off-heap)`,
-                detail: `duckdb-init.js boots @duckdb/duckdb-wasm on every tab (${rd.isMt5Sym ? 'active on MT5 Parquet symbol' : 'even on non-MT5 Fyers/index tabs'}). WebAssembly Worker linear memory is invisible to performance.memory.`,
-                fixHint: 'Keeping multiple chart tabs open multiplies DuckDB-WASM workers (each adds hundreds of MB in Activity Monitor).'
+                severity: rd.duckEstMB >= 400 ? 'high' : 'info',
+                title: `DuckDB-WASM DedicatedWorker active (~${rd.duckEstMB} MB off-heap + VFS)`,
+                detail: `${liveStr}.`,
+                fixHint: 'Purging unused Parquet buffers or closing duplicate chart tabs releases WASM Worker memory.'
+            });
+        }
+
+        if (sharedComm > sharedUsed + 20) {
+            reasons.push({
+                id: 'v8_committed_vs_live',
+                severity: 'info',
+                title: `V8 committed heap (${sharedComm} MB) vs live JS objects (${sharedUsed} MB)`,
+                detail: `Brave counts all committed V8 heap pages (${sharedComm} MB), compiled JIT/CodeCache, Blink C++ DOM/Oilpan, and Skia GPU canvas surfaces across the shared outer window + TradingView iframe isolate (${ce.renderedBars.toLocaleString()} chart bars, ${ce.studiesCount} studies, ${report.canvasDom.canvases} canvases).`,
+                fixHint: ''
             });
         }
 
@@ -387,9 +500,9 @@
             reasons.push({
                 id: 'bars_cache_bloat',
                 severity: bars.totalMB >= 40 ? 'high' : 'warn',
-                title: `${bars.keyCount} cached symbol/TF bar series (${bars.totalBars.toLocaleString()} bars · ~${bars.totalMB} MB JS objects)`,
-                detail: `${bars.inactiveKeys} inactive symbol/timeframe keys (${bars.inactiveBars.toLocaleString()} bars, ~${bars.inactiveMB} MB) remain pinned in window._barsCache with no automatic LRU eviction until emergency OOM auto-heal.`,
-                fixHint: 'Click "Purge Inactive Caches" below to drop stale symbol bar arrays immediately.'
+                title: `${bars.keyCount} cached symbol/TF bar series (${bars.totalBars.toLocaleString()} bars · ~${bars.totalMB} MB)`,
+                detail: `${bars.inactiveKeys} inactive keys (${bars.inactiveBars.toLocaleString()} bars, ~${bars.inactiveMB} MB) stay pinned in window._barsCache.`,
+                fixHint: 'Click "Purge Inactive Caches" above to release inactive bar & Parquet buffers.'
             });
         }
 
@@ -397,9 +510,9 @@
             reasons.push({
                 id: 'idle_replay_snapshot',
                 severity: 'warn',
-                title: `Idle Bar Replay still holding ${rd.replayAllBars.toLocaleString()} preloaded bars (~${rd.replayEstMB} MB)`,
-                detail: 'TVBarReplay keeps _preloadedAllChartBars / past / future snapshot arrays in RAM after exiting replay.',
-                fixHint: 'Purge Inactive Caches also releases idle replay snapshots.'
+                title: `Idle Bar Replay holding ${rd.replayAllBars.toLocaleString()} preloaded bars (~${rd.replayEstMB} MB)`,
+                detail: 'TVBarReplay keeps preloaded past/future snapshot arrays after exiting replay.',
+                fixHint: 'Click "Purge Inactive Caches" above.'
             });
         }
 
@@ -408,51 +521,78 @@
                 id: 'recorder_refs',
                 severity: 'warn',
                 title: `Diagnostics retaining ${rec.rawRefsCount} raw console refs & ${rec.localStorageMB} MB localStorage`,
-                detail: 'FlightRecorder console logs & raw argument references stay alive in memory until trimmed or cleared.',
-                fixHint: 'Click "Trim Log Refs" below to free retained console objects.'
-            });
-        }
-
-        if (reasons.length === 0) {
-            reasons.push({
-                id: 'healthy_tab',
-                severity: 'ok',
-                title: 'No runaway JS cache detected in this snapshot',
-                detail: 'Top heap, chart iframe heap, and tracked caches look normal right now. If Brave still reports > 1.5 GB, use "Run Deep OS Probe" (or note GPU/Skia Canvas compositor caches & Brave shared GPU/other tabs).',
-                fixHint: ''
+                detail: 'Console log refs stay alive in memory until trimmed.',
+                fixHint: 'Click "Trim Log Refs" above.'
             });
         }
 
         return reasons;
     }
 
-    function collectMemoryReport(env = g) {
+    function collectMemoryReport(env = g, opts = {}) {
         const topHeap = readPerfMem(env);
         const { iframeDoc, iframeWin } = resolveIframeDocAndWin(env);
-        const iframeHeap = iframeWin ? readPerfMem(iframeWin) : null;
+        const rawIframeHeap = iframeWin ? readPerfMem(iframeWin) : null;
+        const sharesIsolate = Boolean(
+            topHeap && rawIframeHeap
+            && topHeap.usedBytes === rawIframeHeap.usedBytes
+            && topHeap.totalBytes === rawIframeHeap.totalBytes
+        );
+        const iframeDistinctHeap = (rawIframeHeap && !sharesIsolate) ? rawIframeHeap : null;
+
         const barsCache = collectBarsCacheStats(env);
+        const parquetCache = collectParquetVfsStats(env);
+        const chartEngine = collectChartEngineStats(env);
         const demo = collectDemoAndChartLinesStats(env);
         const canvasDom = collectCanvasAndDomStats(env && env.document, iframeDoc);
         const recorder = collectStorageAndRecorderStats(env);
-        const replayDuck = collectReplayAndDuckDbStats(env);
+        const replayDuck = collectReplayAndDuckDbStats(env, parquetCache, opts.duckProbe || null);
 
-        const combinedJsHeapMB = round1((topHeap?.usedMB || 0) + (iframeHeap?.usedMB || 0));
-        const totalEstOffHeapAndPrimitivesMB = round1(
-            demo.lineEstMB + replayDuck.duckEstMB + canvasDom.canvasEstMB
-        );
+        const sharedUsedMB = round1((topHeap?.usedMB || 0) + (iframeDistinctHeap?.usedMB || 0));
+        const sharedCommittedMB = round1((topHeap?.totalMB || 0) + (iframeDistinctHeap?.totalMB || 0));
+        const sharedV8Heap = topHeap ? {
+            usedMB: sharedUsedMB,
+            totalMB: sharedCommittedMB,
+            limitMB: topHeap.limitMB,
+            pctOfLimit: topHeap.pctOfLimit,
+            sharesIsolate
+        } : null;
+
+        // Baseline native Chromium renderer overhead (Blink, PartitionAlloc, Skia, V8 CodeCache + chart_engine C++)
+        const rendererBaseMB = 135;
         const estimatedProcessTotalMB = round1(
-            combinedJsHeapMB + replayDuck.duckEstMB + canvasDom.canvasEstMB + (demo.lineEstMB * 0.6)
+            (sharedCommittedMB || sharedUsedMB) + replayDuck.duckEstMB + canvasDom.canvasEstMB + (demo.lineEstMB * 0.5) + rendererBaseMB
         );
 
         const components = [
             {
+                id: 'v8_heap',
+                label: 'Shared V8 JS Heap (Outer + Chart Iframe Isolate)',
+                estimatedMB: sharedCommittedMB || sharedUsedMB,
+                exact: Boolean(sharedV8Heap),
+                countText: sharedV8Heap ? `${sharedUsedMB} MB live objects · ${sharedCommittedMB} MB committed VM (${sharedV8Heap.pctOfLimit}% of ${sharedV8Heap.limitMB}MB cap)` : 'Unavailable',
+                severity: sharedUsedMB >= 400 ? 'high' : 'ok',
+                color: '#059669'
+            },
+            {
                 id: 'duckdb',
-                label: 'DuckDB-WASM Worker (Off-Heap)',
+                label: 'DuckDB-WASM DedicatedWorker + Parquet VFS',
                 estimatedMB: replayDuck.duckEstMB,
-                exact: false,
-                countText: replayDuck.duckBooted ? `${replayDuck.isMt5Sym ? 'Active MT5/Parquet' : 'Booted idle'} · cap ${replayDuck.duckLimitMB}MB` : 'Not booted',
+                exact: replayDuck.duckProbeExact,
+                countText: replayDuck.duckBooted
+                    ? `${replayDuck.duckProbeExact ? `Allocator ${replayDuck.duckLiveMB} MB + ` : ''}${parquetCache.fileCount} Parquet files (${parquetCache.totalMB} MB) · Worker WASM runtime (~140–180 MB)`
+                    : 'Not booted',
                 severity: replayDuck.duckEstMB >= 400 ? 'high' : (replayDuck.duckBooted ? 'warn' : 'ok'),
                 color: '#7c3aed'
+            },
+            {
+                id: 'chromium_base',
+                label: 'Blink, Skia, V8 JIT CodeCache & ChartEngine C++',
+                estimatedMB: rendererBaseMB,
+                exact: false,
+                countText: `${chartEngine.renderedBars.toLocaleString()} chart bars · ${chartEngine.studiesCount} studies · ${chartEngine.loadedScriptsCount} modules (${chartEngine.loadedScriptsMB} MB)${chartEngine.monacoLoaded ? ' · Monaco' : ''}`,
+                severity: 'info',
+                color: '#475569'
             },
             {
                 id: 'demo_lines',
@@ -462,24 +602,6 @@
                 countText: `${demo.adapters} native TV adapters across ${demo.lineGroups} groups`,
                 severity: demo.adapters >= 180 ? 'critical' : (demo.adapters >= 40 ? 'high' : 'ok'),
                 color: '#2563eb'
-            },
-            {
-                id: 'iframe_heap',
-                label: 'TradingView Chart Iframe V8 Heap',
-                estimatedMB: iframeHeap ? iframeHeap.usedMB : 0,
-                exact: Boolean(iframeHeap),
-                countText: iframeHeap ? `${iframeHeap.usedMB} / ${iframeHeap.limitMB} MB (${iframeHeap.pctOfLimit}%)` : 'Unavailable',
-                severity: (iframeHeap?.usedMB || 0) >= 350 ? 'high' : 'ok',
-                color: '#0891b2'
-            },
-            {
-                id: 'top_heap',
-                label: 'Outer Window V8 JS Heap',
-                estimatedMB: topHeap ? topHeap.usedMB : 0,
-                exact: Boolean(topHeap),
-                countText: topHeap ? `${topHeap.usedMB} / ${topHeap.limitMB} MB (${topHeap.pctOfLimit}%)` : 'Unavailable',
-                severity: (topHeap?.usedMB || 0) >= 400 ? 'high' : 'ok',
-                color: '#059669'
             },
             {
                 id: 'canvas_dom',
@@ -532,12 +654,16 @@
             ts: Date.now(),
             symbol: String(env?.TradeUIInstance?.currentSymbol || ''),
             topHeap,
-            iframeHeap,
-            combinedJsHeapMB,
-            totalEstOffHeapAndPrimitivesMB,
+            iframeHeap: iframeDistinctHeap,
+            sharesIsolate,
+            sharedV8Heap,
+            combinedJsHeapMB: sharedUsedMB,
+            committedJsHeapMB: sharedCommittedMB,
             estimatedProcessTotalMB,
             demo,
             barsCache,
+            parquetCache,
+            chartEngine,
             canvasDom,
             recorder,
             replayDuck,
@@ -562,6 +688,15 @@
                         const arr = env._barsCache[key];
                         if (Array.isArray(arr)) freedBars += arr.length;
                         delete env._barsCache[key];
+                        removedKeys++;
+                    }
+                }
+            }
+            const pq = env?._tvParquetCache;
+            if (pq && typeof pq === 'object') {
+                for (const url of Object.keys(pq)) {
+                    if (!uiSym || !url.toUpperCase().includes(uiSym)) {
+                        delete pq[url];
                         removedKeys++;
                     }
                 }
@@ -611,6 +746,7 @@
     const api = {
         estimateBytes,
         collectMemoryReport,
+        probeDuckDbMemoryAsync,
         diagnoseTopDrivers,
         runSafeMemoryRelief,
         readPerfMem
