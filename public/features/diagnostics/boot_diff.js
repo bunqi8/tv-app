@@ -14,7 +14,9 @@
         chart_ready: '3. Chart & Layout Ready',
         wave2_ready: '4. Wave 2 Features Loaded',
         duckdb_ready: '5. DuckDB WASM Ready',
+        monaco_ready: '6. Monaco Editor Ready',
         settled_t0: '6. Settled Baseline (T₀)',
+        post_load_6s: '7. Post-Load Settled (+6s)',
         manual_t0: 'Manual Baseline (T₀)'
     };
 
@@ -100,7 +102,16 @@
             };
         }
 
-        return { waterfall, baselineDiff };
+        let peakUsedMB = curUsedMB != null ? curUsedMB : 0;
+        let peakTotalMB = curTotalMB != null ? curTotalMB : 0;
+        let peakAtSec = null;
+        const storedPeak = fr?._bootState?.peakMem;
+        if (storedPeak && Number.isFinite(storedPeak.totalMB) && storedPeak.totalMB >= peakTotalMB) {
+            peakTotalMB = storedPeak.totalMB;
+            peakUsedMB = Number.isFinite(storedPeak.usedMB) ? storedPeak.usedMB : peakUsedMB;
+            peakAtSec = Number.isFinite(storedPeak.atMs) ? round1(storedPeak.atMs / 1000) : null;
+        }
+        return { waterfall, baselineDiff, peak: peakTotalMB > 0 ? { usedMB: peakUsedMB, totalMB: peakTotalMB, atSec: peakAtSec } : null };
     }
 
     const api = { computeBootAndGrowthDiff, PHASE_LABELS };

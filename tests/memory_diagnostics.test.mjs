@@ -22,6 +22,12 @@ test('probeDuckDbMemoryAsync queries PRAGMA database_size and globFiles cleanly'
         close: async () => {}
     };
     const res = await memMath.probeDuckDbMemoryAsync({
+        _tvQueryDuckWorkerMem: async () => ({
+            wasmLinearBytes: 72 * 1024 * 1024,
+            wasmResBytes: 35 * 1024 * 1024,
+            workerUsedBytes: 12 * 1024 * 1024,
+            workerTotalBytes: 24 * 1024 * 1024
+        }),
         db: {
             connect: async () => fakeConn,
             globFiles: async () => [{ fileName: 'pq_1.parquet', fileSize: 2 * 1024 * 1024 }]
@@ -31,6 +37,9 @@ test('probeDuckDbMemoryAsync queries PRAGMA database_size and globFiles cleanly'
     assert.equal(res.sqlMemoryMB, 42.5);
     assert.equal(res.sqlLimitMB, 1024);
     assert.equal(res.vfsFiles.length, 1);
+    assert.equal(res.workerProbeOk, true);
+    assert.equal(res.wasmLinearBytes, 72 * 1024 * 1024);
+    assert.equal(res.workerTotalBytes, 24 * 1024 * 1024);
 });
 
 test('collectMemoryReport uses only real measurements without synthetic constants', () => {
@@ -79,7 +88,8 @@ test('computeBootAndGrowthDiff builds step waterfall deltas and T0 -> Now rate a
                 { label: 'chart_ready', atMs: 4200, ts: tBase + 4100, usedMB: 104, totalMB: 138, domTotal: 1950 },
                 { label: 'settled_t0', atMs: 6700, ts: tBase + 6600, usedMB: 120, totalMB: 155, domTotal: 2050, barsTotal: 1000, adapters: 2, openPositions: 1 }
             ],
-            baselineT0: { label: 'settled_t0', ts: tBase + 6600, usedMB: 120, totalMB: 155, domTotal: 2050, barsTotal: 1000, adapters: 2, openPositions: 1 }
+            baselineT0: { label: 'settled_t0', ts: tBase + 6600, usedMB: 120, totalMB: 155, domTotal: 2050, barsTotal: 1000, adapters: 2, openPositions: 1 },
+            peakMem: { usedMB: 245, totalMB: 310, atMs: 8500 }
         }
     };
     const report = {
@@ -99,6 +109,34 @@ test('computeBootAndGrowthDiff builds step waterfall deltas and T0 -> Now rate a
     assert.equal(diff.baselineDiff.domDelta, 400);
     assert.equal(diff.baselineDiff.barsDelta, 2500);
     assert.equal(diff.baselineDiff.adaptersDelta, 40);
+    assert.equal(diff.peak.totalMB, 310);
+    assert.equal(diff.peak.atSec, 8.5);
+});
+
+test('collectMemoryReport adds Worker WASM + V8 heap and flags DuckDB + Monaco drivers', () => {
+    const sharedMem = { usedJSHeapSize: 70 * 1024 * 1024, totalJSHeapSize: 100 * 1024 * 1024, jsHeapSizeLimit: 4096 * 1024 * 1024 };
+    const env = {
+        performance: { memory: sharedMem },
+        monaco: { editor: {} },
+        db: { connect: async () => ({}) },
+        document: { getElementsByTagName: () => [], querySelectorAll: () => [], querySelector: () => null }
+    };
+    const report = memMath.collectMemoryReport(env, {
+        duckProbe: {
+            ok: true,
+            sqlMemoryBytes: 0,
+            sqlLimitBytes: 1024 * 1024 * 1024,
+            vfsFiles: [],
+            workerProbeOk: true,
+            wasmLinearBytes: 80 * 1024 * 1024,
+            wasmResBytes: 35 * 1024 * 1024,
+            workerUsedBytes: 15 * 1024 * 1024,
+            workerTotalBytes: 30 * 1024 * 1024
+        }
+    });
+    assert.equal(report.measurableTotalMB, 210);
+    assert.ok(report.reasons.some(r => r.id === 'duckdb_wasm_worker'));
+    assert.ok(report.reasons.some(r => r.id === 'monaco_eager_preload'));
 });
 
 test('runSafeMemoryRelief purges inactive _barsCache and _tvParquetCache cleanly', () => {

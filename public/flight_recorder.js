@@ -78,7 +78,8 @@
                 lastReport: null,
                 longTaskObserver: null,
                 memCheckpoints: [],
-                baselineT0: null
+                baselineT0: null,
+                peakMem: null
             };
 
             // Initialize IndexedDB in background
@@ -266,6 +267,7 @@
                 this._bootState.chartReadyMs = atMs;
                 this.captureBootMemCheckpoint('chart_ready');
                 setTimeout(() => { if (this._bootState && (!this._bootState.baselineT0 || this._bootState.baselineT0.label === 'settled_t0')) this.captureMemoryBaseline('settled_t0'); }, 2500);
+                setTimeout(() => { this.captureBootMemCheckpoint('post_load_6s'); }, 6000);
                 if (this._bootState.longTaskObserver) { try { this._bootState.longTaskObserver.disconnect(); } catch (_) {} this._bootState.longTaskObserver = null; }
                 this.maybeRecordSlowBoot('chart_ready');
             }
@@ -579,6 +581,9 @@
                     limitMB: Math.round((Number(pMem.jsHeapSizeLimit || 0) / (1024 * 1024)) * 10) / 10,
                     pctOfLimit: pMem.jsHeapSizeLimit ? Math.round((combUsed / pMem.jsHeapSizeLimit) * 100) : 0
                 };
+                if (this._bootState && (!this._bootState.peakMem || mem.totalMB > this._bootState.peakMem.totalMB || mem.usedMB > this._bootState.peakMem.usedMB)) {
+                    this._bootState.peakMem = { usedMB: Math.max(mem.usedMB, this._bootState.peakMem?.usedMB || 0), totalMB: Math.max(mem.totalMB, this._bootState.peakMem?.totalMB || 0), atMs: this._perfNow() };
+                }
             }
 
             // 2. DOM metrics + attach same-origin iframe error listeners
@@ -639,6 +644,10 @@
             this.heartbeatTimer = setInterval(() => {
                 try {
                     const snapshot = this.takeSnapshot();
+                    if (window.monaco && (window.monaco.editor || window.monaco.languages) && this._bootState && !this._bootState.monacoMarked) {
+                        this._bootState.monacoMarked = true;
+                        this.captureBootMemCheckpoint('monaco_ready');
+                    }
                     this.lastHeartbeatTime = snapshot.t;
 
                     // Append to rolling timeline

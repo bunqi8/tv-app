@@ -92,17 +92,20 @@
         const ce = report.chartEngine || {};
         const st = report.storageProbe || null;
 
-        const duckHasVfsOnly = Boolean(rd.duckProbeExact && rd.duckSqlUsedMB === 0 && report.parquetCache.totalMB > 0);
+        const workerSumMB = Math.round(((rd.wasmLinearMB || 0) + (rd.workerTotalMB || rd.workerUsedMB || 0) + (rd.duckProbeExact ? rd.duckSqlUsedMB : 0)) * 10) / 10;
+        const duckHasVfsOnly = Boolean(rd.duckProbeExact && workerSumMB === 0 && report.parquetCache.totalMB > 0);
         const duckCardVal = !rd.duckBooted
             ? '0 MB (Idle)'
-            : (rd.duckProbeExact
-                ? (duckHasVfsOnly ? `${report.parquetCache.totalMB} MB VFS` : `${rd.duckSqlUsedMB} MB`)
+            : (rd.workerProbeOk || rd.duckProbeExact
+                ? (duckHasVfsOnly ? `${report.parquetCache.totalMB} MB VFS` : `${workerSumMB} MB`)
                 : (_duckProbeInFlight ? 'Querying…' : `${report.parquetCache.totalMB} MB VFS`));
         const duckCardSub = !rd.duckBooted
             ? 'Worker not started'
-            : (rd.duckProbeExact
-                ? `SQL ${rd.duckRaw?.memory_usage || rd.duckSqlUsedMB + 'M'} · Cap ${rd.duckRaw?.memory_limit || rd.duckSqlLimitMB + 'M'} · ${report.parquetCache.fileCount} VFS`
-                : (rd.duckProbeError ? `PRAGMA err: ${rd.duckProbeError}` : `${report.parquetCache.fileCount} VFS files (${report.parquetCache.totalMB}M)`));
+            : (rd.workerProbeOk
+                ? `WASM ${rd.wasmLinearMB}M · Worker V8 ${rd.workerTotalMB}M · SQL ${rd.duckProbeExact ? rd.duckSqlUsedMB + 'M' : '—'} · ${report.parquetCache.fileCount} VFS`
+                : (rd.duckProbeExact
+                    ? `SQL ${rd.duckRaw?.memory_usage || rd.duckSqlUsedMB + 'M'} · Cap ${rd.duckRaw?.memory_limit || rd.duckSqlLimitMB + 'M'} · ${report.parquetCache.fileCount} VFS`
+                    : (rd.duckProbeError ? `PRAGMA err: ${rd.duckProbeError}` : `${report.parquetCache.fileCount} VFS files (${report.parquetCache.totalMB}M)`)));
 
         const idbTxt = st && st.ok ? `IDB ${st.indexedDbMB}M` : 'IDB —';
 
@@ -141,7 +144,7 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
                     <span style="font-size:11px;font-weight:700;color:var(--fr-fg);">
                         Measurable via Web APIs: ${report.measurableTotalMB} MB
-                        <span style="font-weight:500;color:var(--fr-mut);">(V8 Committed ${commHeap}${rd.duckProbeExact ? ` + DuckDB SQL ${rd.duckSqlUsedMB}M` : ''} + Canvas ${report.canvasDom.canvasRgbaMB}M)</span>
+                        <span style="font-weight:500;color:var(--fr-mut);">(V8 ${commHeap}${rd.workerProbeOk ? ` + DuckDB WASM ${rd.wasmLinearMB}M + Worker ${rd.workerTotalMB}M` : ''}${rd.duckProbeExact && rd.duckSqlUsedMB ? ` + SQL ${rd.duckSqlUsedMB}M` : ''} + Canvas ${report.canvasDom.canvasRgbaMB}M)</span>
                     </span>
                     <label style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:var(--fr-fg);">
                         Brave Tooltip MB:
@@ -169,8 +172,8 @@
 
         const nativeRows = `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;border-bottom:1px solid var(--fr-bd);font-size:11px;">
-                <div><div style="font-weight:700;">DuckDB-WASM (PRAGMA database_size + VFS)</div><div style="font-size:10px;color:var(--fr-mut);">${esc(duckCardSub)}</div></div>
-                <span style="font-weight:800;font-variant-numeric:tabular-nums;">${rd.duckBooted ? (rd.duckProbeExact ? `${rd.duckSqlUsedMB} MB` : `${report.parquetCache.totalMB} MB VFS`) : '0 MB'}</span>
+                <div><div style="font-weight:700;">DuckDB-WASM Worker (WebAssembly.Memory + Worker V8 + SQL)</div><div style="font-size:10px;color:var(--fr-mut);">${esc(duckCardSub)}${rd.wasmResMB ? ` · Download ${rd.wasmResMB}M` : ''}</div></div>
+                <span style="font-weight:800;font-variant-numeric:tabular-nums;">${rd.duckBooted ? (rd.workerProbeOk || rd.duckProbeExact ? `${workerSumMB} MB` : `${report.parquetCache.totalMB} MB VFS`) : '0 MB'}</span>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 9px;border-bottom:1px solid var(--fr-bd);font-size:11px;">
                 <div><div style="font-weight:700;">&lt;canvas&gt; RGBA Pixel Surfaces</div><div style="font-size:10px;color:var(--fr-mut);">${report.canvasDom.canvases} canvases · ${(report.canvasDom.canvasPixels / 1e6).toFixed(2)}M px (w×h×4 bytes)</div></div>
@@ -278,7 +281,7 @@
             ${growthBoxHtml}
             ${uaHtml}
             <details open style="margin:6px 0;border:1px solid var(--fr-bd);border-radius:7px;background:var(--fr-bg);overflow:hidden;">
-                <summary style="cursor:pointer;padding:6px 9px;font-size:11px;font-weight:700;color:var(--fr-fg);background:var(--fr-sub);">Initial Page-Load Memory Waterfall (${diffData.waterfall.length} phases captured)</summary>
+                <summary style="cursor:pointer;padding:6px 9px;font-size:11px;font-weight:700;color:var(--fr-fg);background:var(--fr-sub);">Initial Page-Load Memory Waterfall (${diffData.waterfall.length} phases captured${diffData.peak ? ` · Peak V8: ${diffData.peak.usedMB}M used / ${diffData.peak.totalMB}M comm${diffData.peak.atSec != null ? ` @ ${diffData.peak.atSec}s` : ''}` : ''})</summary>
                 <div>${wfRowsHtml}</div>
             </details>
             <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.3px;">Findings</div>

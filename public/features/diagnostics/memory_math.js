@@ -434,14 +434,30 @@
             duckSqlLimitMB: bytesToMB(liveDuckProbe?.sqlLimitBytes || 0),
             duckDbSizeBytes: Number(liveDuckProbe?.dbSizeBytes || 0),
             duckDbSizeMB: bytesToMB(liveDuckProbe?.dbSizeBytes || 0),
+            workerProbeOk: Boolean(liveDuckProbe?.workerProbeOk),
+            wasmLinearMB: bytesToMB(liveDuckProbe?.wasmLinearBytes || 0),
+            wasmResMB: bytesToMB(liveDuckProbe?.wasmResBytes || 0),
+            workerUsedMB: bytesToMB(liveDuckProbe?.workerUsedBytes || 0),
+            workerTotalMB: bytesToMB(liveDuckProbe?.workerTotalBytes || 0),
             duckRaw: liveDuckProbe?.raw || null
         };
     }
 
     async function probeDuckDbMemoryAsync(env = g) {
+        let workerStats = null;
+        try {
+            if (typeof env?._tvQueryDuckWorkerMem === 'function') workerStats = await env._tvQueryDuckWorkerMem(500);
+        } catch (_) {}
+        const wFields = {
+            workerProbeOk: Boolean(workerStats),
+            wasmLinearBytes: Number(workerStats?.wasmLinearBytes || 0),
+            wasmResBytes: Number(workerStats?.wasmResBytes || 0),
+            workerUsedBytes: Number(workerStats?.workerUsedBytes || 0),
+            workerTotalBytes: Number(workerStats?.workerTotalBytes || 0)
+        };
         const db = env && env.db;
         if (!db || typeof db.connect !== 'function') {
-            return { ok: false, booted: false };
+            return { ok: false, booted: false, ...wFields };
         }
         let vfsFiles = [];
         try {
@@ -468,30 +484,13 @@
             const dbSizeBytes = parseDuckSizeToBytes(row?.database_size);
             const walSizeBytes = parseDuckSizeToBytes(row?.wal_size);
             return {
-                ok: true,
-                booted: true,
-                sqlMemoryBytes,
-                sqlMemoryMB: bytesToMB(sqlMemoryBytes),
-                sqlLimitBytes,
-                sqlLimitMB: bytesToMB(sqlLimitBytes),
-                dbSizeBytes,
-                dbSizeMB: bytesToMB(dbSizeBytes),
-                walSizeBytes,
-                vfsFiles,
-                raw: row ? {
-                    memory_usage: String(row.memory_usage ?? ''),
-                    memory_limit: String(row.memory_limit ?? ''),
-                    database_size: String(row.database_size ?? ''),
-                    wal_size: String(row.wal_size ?? '')
-                } : null
+                ok: true, booted: true, sqlMemoryBytes, sqlMemoryMB: bytesToMB(sqlMemoryBytes),
+                sqlLimitBytes, sqlLimitMB: bytesToMB(sqlLimitBytes), dbSizeBytes, dbSizeMB: bytesToMB(dbSizeBytes),
+                walSizeBytes, vfsFiles, ...wFields,
+                raw: row ? { memory_usage: String(row.memory_usage ?? ''), memory_limit: String(row.memory_limit ?? ''), database_size: String(row.database_size ?? ''), wal_size: String(row.wal_size ?? '') } : null
             };
         } catch (err) {
-            return {
-                ok: false,
-                booted: true,
-                error: String(err?.message || err || 'query_failed'),
-                vfsFiles
-            };
+            return { ok: false, booted: true, error: String(err?.message || err || 'query_failed'), vfsFiles, ...wFields };
         } finally {
             if (conn && typeof conn.close === 'function') {
                 try { await conn.close(); } catch (_) {}
@@ -577,6 +576,27 @@
             });
         }
 
+        if (rd.duckBooted) {
+            const duckLiveMB = round1((rd.wasmLinearMB || 0) + (rd.workerTotalMB || rd.workerUsedMB || 0) + (rd.duckProbeExact ? rd.duckSqlUsedMB : 0));
+            reasons.push({
+                id: 'duckdb_wasm_worker',
+                severity: duckLiveMB >= 80 || !rd.workerProbeOk ? 'high' : 'warn',
+                title: rd.workerProbeOk
+                    ? `DuckDB-WASM Worker active (${rd.wasmLinearMB} MB WASM heap · ${rd.workerTotalMB} MB Worker V8 · ${rd.wasmResMB} MB WASM download)`
+                    : 'DuckDB-WASM Worker booted (WASM linear heap + JIT runtime live in Dedicated Worker)',
+                detail: `Boots unconditionally 50ms after chartReady even when SQL=${rd.duckProbeExact ? rd.duckSqlUsedMB + 'M' : '0M'} (adds OS Worker V8 + WebAssembly native code + linear memory beyond main-thread performance.memory).`,
+                fixHint: 'Lazy-boot DuckDB only when opening Replay / Parquet symbols to save ~150 MB OS footprint.'
+            });
+        }
+        if (ce.monacoLoaded) {
+            reasons.push({
+                id: 'monaco_eager_preload',
+                severity: 'warn',
+                title: 'Monaco Code Editor loaded on chart tab (3.2 MB bundle + tokenizer/workers)',
+                detail: 'custom_indicators_ui.js preloads Monaco 3s after headerReady even before opening the Pine Script dialog (~32 MB OS footprint measured).',
+                fixHint: 'Load Monaco only on demand when Pine Script Editor opens.'
+            });
+        }
         if (reasons.length === 0) {
             reasons.push({
                 id: 'measured_healthy',
@@ -632,6 +652,8 @@
         // Exact measurable off-heap / browser-API values (ZERO invented constants)
         const measurableTotalMB = round1(
             (sharedCommittedMB || sharedUsedMB)
+            + (replayDuck.workerTotalMB || replayDuck.workerUsedMB || 0)
+            + (replayDuck.wasmLinearMB || 0)
             + (replayDuck.duckProbeExact ? replayDuck.duckSqlUsedMB : 0)
             + parquetCache.vfsOnlyBytes / MB
             + canvasDom.canvasRgbaMB
