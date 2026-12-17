@@ -3633,14 +3633,22 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         this._markLineNonPersistent(line);
                         data.posLine = line;
+                        data._groupVisKey = null;
                         this.applyPositionLineProperties(line, data.pos || pos, data);
                         this._refreshOrderGroupHighlight();
+                        this._forceLineRedraw(line);
                         this._scheduleLayoutOverlappingLines(40);
                     }).catch(err => {
                         data.creatingPos = false;
                         const isNullErr = err && (err.message === 'Value is null' || String(err).includes('Value is null'));
                         if (!isNullErr) {
                             console.error("[TradeUI] Error creating position line:", err);
+                        }
+                        if (!data.destroyed && !data.posLine && !this._tvMissingLineRetryTimer) {
+                            this._tvMissingLineRetryTimer = setTimeout(() => {
+                                this._tvMissingLineRetryTimer = null;
+                                this.syncNativeChartLines();
+                            }, 180);
                         }
                     });
                 } else if (data.posLine) {
@@ -4004,6 +4012,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                         this._markLineNonPersistent(line);
                         data.line = line;
+                        data._groupVisKey = null;
                         const activeOrd = data.ord || ord;
                         this.applyPendingOrderLineProperties(line, activeOrd, data);
                         if (activeOrd && activeOrd.isDraft && activeOrd._autoOpenEditor) {
@@ -4020,12 +4029,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             if (bar) this._positionTargetConfirmBar(bar, this._pendingTargetConfirm);
                         }
                         this._refreshOrderGroupHighlight();
+                        this._forceLineRedraw(line);
                         this._scheduleLayoutOverlappingLines(40);
                     }).catch(err => {
                         data.creating = false;
                         const isNullErr = err && (err.message === 'Value is null' || String(err).includes('Value is null'));
                         if (!isNullErr) {
                             console.error("[TradeUI] Error creating pending order line:", err);
+                        }
+                        if (!data.destroyed && !data.line && !this._tvMissingLineRetryTimer) {
+                            this._tvMissingLineRetryTimer = setTimeout(() => {
+                                this._tvMissingLineRetryTimer = null;
+                                this.syncNativeChartLines();
+                            }, 180);
                         }
                     });
                 } else if (data.line) {

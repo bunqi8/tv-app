@@ -7288,9 +7288,12 @@
                     }
                     ui._armedQuickPlace = null;
                 }
-                if (!ui._pendingTargetConfirm && !ui._tvChartScrolling && _isYBandClearOfOrders(ui, iframeDoc, localY)) {
-                    if (showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
-                        return { action: 'mob_empty_tap' };
+                if (!ui._pendingTargetConfirm && !ui._tvChartScrolling) {
+                    const xhTap = _getMainPaneCrosshairState(ui);
+                    if (xhTap.available ? xhTap.visible : false) {
+                        if (_isYBandClearOfOrders(ui, iframeDoc, localY, 24) && showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
+                            return { action: 'mob_empty_tap' };
+                        }
                     }
                 }
                 return null;
@@ -7906,177 +7909,35 @@
         } catch (_) {}
     }
 
-    function _isYBandClearOfOrders(ui, docRef, localY) {
-        try {
-            if (!ui || !Number.isFinite(localY)) return false;
-            if (typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return true;
-            for (const [, d] of ui._getAllChartGroupEntries()) {
-                if (!d || d.destroyed) continue;
-                for (const ad of [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine, d.tpArmLine, d.slArmLine]) {
-                    if (!ad || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
-                    const m = ui._getLineCanvasHitMetrics(ad);
-                    if (!m) continue;
-                    if (Number.isFinite(m.y) && Math.abs(localY - m.y) <= 22) return false;
-                    const c = m.cache;
-                    if (c && Number.isFinite(c.top) && Number.isFinite(c.bottom) && localY >= c.top - 10 && localY <= c.bottom + 10) return false;
-                }
-            }
-        } catch (_) {}
-        return true;
-    }
-
-    function _computeQuickAxisActionsAtPrice(ui, rawPrice) {
-        if (!ui) return null;
-        const sym = ui.currentSymbol || '';
-        const cleanSym = String(sym).split(':').pop().toUpperCase().trim();
-        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(sym) : 2;
-        const roundPx = (p) => (typeof ui._roundTargetPrice === 'function' && p > 0)
-            ? ui._roundTargetPrice(p, sym)
-            : Number(Number(p || 0).toFixed(dec));
-        const price = roundPx(Number(rawPrice || 0));
-        if (!(price > 0)) return null;
-        if (typeof ui.syncPricesWithChart === 'function') {
-            try { ui.syncPricesWithChart(); } catch (_) {}
-        }
-        const ask = Number(ui.currentAsk || 0);
-        const bid = Number(ui.currentBid || 0);
-        const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter((p) => {
-            if (!p || Number(p.lots || 0) <= 1e-6) return false;
-            return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cleanSym;
-        });
-        let buyLots = 0;
-        let sellLots = 0;
-        let openPxSum = 0;
-        for (const p of symPos) {
-            const l = Number(p.lots || 0);
-            const op = Number(p.open_price || p.price_open || 0);
-            if (op > 0) openPxSum += op * l;
-            if (String(p.type || 'BUY').toUpperCase().includes('SELL')) sellLots += l;
-            else buyLots += l;
-        }
-        const totalOpenLots = Math.round((buyLots + sellLots) * 1e6) / 1e6;
-        const avgEntryPx = (openPxSum > 0 && totalOpenLots > 1e-6) ? (openPxSum / totalOpenLots) : 0;
-        const chartLastPx = Number((typeof ui.getChartPrice === 'function' ? ui.getChartPrice() : 0) || ui.lastLiveCandlePrice || 0);
-        const mid = (ask > 0 && bid > 0) ? (ask + bid) / 2 : (ask || bid || chartLastPx || avgEntryPx || price);
-        const fmtQ = (v) => {
-            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
-            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
-        };
-        const isHybrid = Boolean(window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(sym));
-        const isNet = Boolean(!isHybrid && window.TradingEngine && typeof window.TradingEngine.isNettingMode === 'function' && window.TradingEngine.isNettingMode(sym));
-        const mode = isHybrid ? 'hybrid' : (isNet ? 'net' : 'hedge');
-        const actions = [];
-
-        if (isHybrid) {
-            const dirLock = buyLots > 1e-6 ? 'BUY' : (sellLots > 1e-6 ? 'SELL' : null);
-            if (totalOpenLots > 1e-6 && symPos[0]) {
-                let sum = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
-                    ? window.TradingEngine.getExitPoolSummary(sym, symPos[0].account_id)
-                    : null;
-                if (!sum || !(Number(sum.totalOpenLots || 0) > 1e-6)) {
-                    const sumClean = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
-                        ? window.TradingEngine.getExitPoolSummary(cleanSym)
-                        : null;
-                    if (sumClean && Number(sumClean.totalOpenLots || 0) > 1e-6) sum = sumClean;
-                }
-                if (!sum || !(Number(sum.totalOpenLots || 0) > 1e-6)) {
-                    const fallbackMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
-                        ? (window.TradingEngine.getMergedTargets(cleanSym) || [])
-                        : [];
-                    const buildFb = (roleName) => {
-                        const ents = fallbackMts.filter(m => m && (m.role === 'sl' ? 'sl' : 'tp') === roleName);
-                        const pLots = ents.reduce((s, m) => s + Number(m.lots || 0), 0);
-                        const iLots = symPos.filter(p => !ents.some(m => !m.isPoolExit && (m.tickets || []).map(Number).includes(Number(p.ticket))) && Number(roleName === 'tp' ? (p.tp || 0) : (p.sl || 0)) > 0)
-                            .reduce((s, p) => s + Number(p.lots || 0), 0);
-                        return { remainingFreeLots: Math.max(0, Math.round((totalOpenLots - pLots - iLots) * 1e6) / 1e6), entries: ents };
-                    };
-                    sum = { side: dirLock || 'BUY', totalOpenLots, tp: buildFb('tp'), sl: buildFb('sl') };
-                }
-                const posSide = (sum && sum.side) || dirLock || 'BUY';
-                const isTpZone = posSide === 'BUY' ? (price > mid) : (price < mid);
-                const isSlZone = posSide === 'BUY' ? (price < mid) : (price > mid);
-                const freeTp = Number(sum?.tp?.remainingFreeLots || 0);
-                const freeSl = Number(sum?.sl?.remainingFreeLots || 0);
-                const tpEntries = Array.isArray(sum?.tp?.entries) ? sum.tp.entries : [];
-                const slEntries = Array.isArray(sum?.sl?.entries) ? sum.sl.entries : [];
-                const boltSvg = (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '<svg viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true" style="flex-shrink:0;"><path d="M13 2 4 14h6.5l-1.5 8L20 10h-6.5L13 2Z"/></svg>';
-                if (isTpZone) {
-                    if (freeTp > 1e-6) {
-                        actions.push({ id: 'pool_tp', kind: 'pool', role: 'tp', lots: freeTp, label: `+${fmtQ(freeTp)}`, title: `Add Pool TP (${fmtQ(freeTp)}) @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
-                    } else if (tpEntries.length > 0 && Number(tpEntries[0].lots || 0) > 1e-6) {
-                        actions.push({ id: 'pool_split_tp', kind: 'pool_split', role: 'tp', poolEntry: tpEntries[0], label: '÷TP', title: `Split TP Pool to @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: symPos[0] });
-                    }
-                }
-                if (isSlZone) {
-                    if (freeSl > 1e-6) {
-                        actions.push({ id: 'pool_sl', kind: 'pool', role: 'sl', lots: freeSl, label: `+${fmtQ(freeSl)}`, title: `Add Pool SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
-                        actions.push({ id: 'pool_dyn', kind: 'pool', role: 'dyn_sl', lots: freeSl, useDyn: true, iconHtml: boltSvg, label: `${fmtQ(freeSl)}`, title: `Add Pool Dyn SL (${fmtQ(freeSl)}) @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: symPos[0] });
-                    } else if (slEntries.length > 0 && Number(slEntries[0].lots || 0) > 1e-6) {
-                        actions.push({ id: 'pool_split_sl', kind: 'pool_split', role: 'sl', poolEntry: slEntries[0], label: '÷SL', title: `Split SL Pool to @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: symPos[0] });
-                    }
-                }
-            }
-            if (!dirLock || dirLock === 'BUY') {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY ${price < mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#2962ff' });
-            }
-            if (!dirLock || dirLock === 'SELL') {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL ${price > mid ? 'Limit' : 'Stop'} @ ${price.toFixed(dec)}`, color: '#f23645' });
-            }
-        } else if (isNet) {
-            if (symPos.length > 0) {
-                const netPos = symPos[0];
-                const posSide = String(netPos.type || 'BUY').toUpperCase().includes('SELL') ? 'SELL' : 'BUY';
-                const isTpZone = posSide === 'BUY' ? (price > mid) : (price < mid);
-                const isSlZone = posSide === 'BUY' ? (price < mid) : (price > mid);
-                const hasTp = Number(netPos.tp || 0) > 0;
-                const hasSl = Number(netPos.sl || 0) > 0;
-                if (isTpZone) {
-                    if (!hasTp) {
-                        actions.push({ id: 'net_tp', kind: 'target', role: 'tp', label: '+', title: `Set TP @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
-                    } else if (Number(netPos.lots || 0) >= 2) {
-                        actions.push({ id: 'net_split_tp', kind: 'split', role: 'tp', label: '÷TP', title: `Add Split TP leg @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: netPos });
-                    }
-                }
-                if (isSlZone) {
-                    if (!hasSl) {
-                        actions.push({ id: 'net_sl', kind: 'target', role: 'sl', label: '+', title: `Set SL @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
-                    } else if (Number(netPos.lots || 0) >= 2) {
-                        actions.push({ id: 'net_split_sl', kind: 'split', role: 'sl', label: '÷SL', title: `Add Split SL leg @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: netPos });
-                    }
-                    actions.push({ id: 'net_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '<svg viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true" style="flex-shrink:0;"><path d="M13 2 4 14h6.5l-1.5 8L20 10h-6.5L13 2Z"/></svg>', label: '', title: `Set Dynamic SL @ ${price.toFixed(dec)}`, color: '#8b5cf6', subjectPos: netPos });
-                }
-            }
-            if (price <= mid) {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
-            } else {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
-            }
-        } else {
-            // Hedge mode: both sides open freely + offer TP/SL if open positions share one side and one lacks a target
-            if (symPos.length > 0 && ((buyLots > 1e-6 && sellLots <= 1e-6) || (sellLots > 1e-6 && buyLots <= 1e-6))) {
-                const oneSide = buyLots > 1e-6 ? 'BUY' : 'SELL';
-                const isTpZone = oneSide === 'BUY' ? (price > mid) : (price < mid);
-                const isSlZone = oneSide === 'BUY' ? (price < mid) : (price > mid);
-                const missTp = symPos.find(p => !(Number(p.tp || 0) > 0));
-                const missSl = symPos.find(p => !(Number(p.sl || 0) > 0));
-                if (isTpZone && missTp) actions.push({ id: 'hedge_tp', kind: 'target', role: 'tp', label: '+', title: `Set TP for #${missTp.ticket} @ ${price.toFixed(dec)}`, color: '#089981', subjectPos: missTp });
-                if (isSlZone && missSl) {
-                    actions.push({ id: 'hedge_sl', kind: 'target', role: 'sl', label: '+', title: `Set SL for #${missSl.ticket} @ ${price.toFixed(dec)}`, color: '#f97316', subjectPos: missSl });
-                    actions.push({ id: 'hedge_dyn', kind: 'dyn', role: 'dyn_sl', useDyn: true, iconHtml: (window.TVOrderUI && window.TVOrderUI.svgSized && window.TVOrderUI.svgSized('bolt', 9)) || (window.TVOrderUI && window.TVOrderUI.ICONS && window.TVOrderUI.ICONS.bolt) || '<svg viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true" style="flex-shrink:0;"><path d="M13 2 4 14h6.5l-1.5 8L20 10h-6.5L13 2Z"/></svg>', label: '', title: `Set Dynamic SL for #${missSl.ticket}`, color: '#8b5cf6', subjectPos: missSl });
-                }
-            }
-            if (price <= mid) {
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Limit @ ${price.toFixed(dec)}`, color: '#2962ff' });
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Stop @ ${price.toFixed(dec)}`, color: '#f23645' });
-            } else {
-                actions.push({ id: 'draft_sell', kind: 'draft', side: 'SELL', label: 'S', title: `Draft SELL Limit @ ${price.toFixed(dec)}`, color: '#f23645' });
-                actions.push({ id: 'draft_buy', kind: 'draft', side: 'BUY', label: 'B', title: `Draft BUY Stop @ ${price.toFixed(dec)}`, color: '#2962ff' });
-            }
-        }
-        return { price, formattedPx: price.toFixed(dec), dec, mode, sym, cleanSym, ask, bid, mid, actions };
-    }
+    const _qrDeps = () => ({
+        getMobileViewportMetrics: _getMobileViewportMetrics,
+        ensureConfirmCardCss,
+        hideMobileOrderHud,
+        bindMobileVisualViewport: _bindMobileVisualViewport,
+        queueHybridPoolCreateConfirm: _queueHybridPoolCreateConfirm,
+        getChartPaneWidgets: _getChartPaneWidgets
+    });
+    const _isYBandClearOfOrders = (ui, docRef, localY, railH = 20) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.isYBandClearOfOrders(ui, docRef, localY, railH) : true
+    );
+    const _getMainPaneCrosshairState = (ui) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.getMainPaneCrosshairState(ui, _getChartPaneWidgets) : { available: false, visible: false }
+    );
+    const _computeQuickAxisActionsAtPrice = (ui, rawPrice) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.computeQuickAxisActionsAtPrice(ui, rawPrice) : null
+    );
+    const executeQuickAxisAction = (ui, ctx, act) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.executeQuickAxisAction(ui, ctx, act, _qrDeps()) : false
+    );
+    const hideCrosshairQuickRail = (ui) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.hideCrosshairQuickRail(ui) : undefined
+    );
+    const syncCrosshairQuickRail = (ui, e, iframeDoc, targetCanvas, opts) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.syncCrosshairQuickRail(ui, e, iframeDoc, targetCanvas, opts, _qrDeps()) : false
+    );
+    const showMobileEmptyTapHud = (ui, targetCanvas, clientY, iframeDoc) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.showMobileEmptyTapHud(ui, targetCanvas, clientY, iframeDoc, _qrDeps()) : false
+    );
 
     function isOpenDraftConfirmPending(ui) {
         const p = ui && ui._pendingTargetConfirm;
@@ -8119,285 +7980,6 @@
             ui._dismissTargetConfirmBar({ revert: false });
         }
         return true;
-    }
-
-    function executeQuickAxisAction(ui, ctx, act) {
-        if (!ui || !ctx || !act) return false;
-        hideCrosshairQuickRail(ui);
-        if (ui._mobTapQuickCtx) {
-            ui._mobTapQuickCtx = null;
-            hideMobileOrderHud(ui);
-        }
-        if (act.kind === 'draft') {
-            if (typeof ui.openDraftOrderLine === 'function') {
-                ui.openDraftOrderLine(act.side, ctx.price, { forcePending: true });
-                return true;
-            }
-            return false;
-        }
-        const pos = act.subjectPos;
-        if (!pos) return false;
-        const entryPair = typeof ui._getAllChartGroupEntries === 'function'
-            ? ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(pos.ticket))
-            : null;
-        const entryData = entryPair ? entryPair[1] : null;
-        if (act.kind === 'pool_split' && act.poolEntry) {
-            if (window.TVDraftOrderModes && typeof window.TVDraftOrderModes.openHybridManageMergedTarget === 'function') {
-                window.TVDraftOrderModes.openHybridManageMergedTarget(ui, act.poolEntry, null, {
-                    explicit: true,
-                    openSplit: true,
-                    seedSplitPrice: ctx.price
-                });
-                return true;
-            }
-            return false;
-        }
-        if (act.kind === 'pool') {
-            return _queueHybridPoolCreateConfirm(ui, pos, entryData, act.useDyn ? 'sl' : act.role, ctx.price, { useDyn: Boolean(act.useDyn) });
-        }
-        if (act.kind === 'dyn' && typeof ui._queueDynSlConfirm === 'function') {
-            ui._queueDynSlConfirm(entryData, pos, ctx.price, entryData ? entryData.dynSlLine : null);
-            return true;
-        }
-        if ((act.kind === 'target' || act.kind === 'split') && typeof ui._queueTargetConfirm === 'function') {
-            const lineObj = act.kind === 'target' && entryData ? (act.role === 'tp' ? entryData.tpLine : entryData.slLine) : null;
-            ui._queueTargetConfirm(entryData, pos, { [act.role]: ctx.price }, lineObj);
-            if (act.kind === 'split' && ui._pendingTargetConfirm) {
-                ui._pendingTargetConfirm.netSplitMode = true;
-                const halfL = Math.max(1, Math.round((Number(pos.lots || 2) / 2) * 1e6) / 1e6);
-                ui._pendingTargetConfirm.netSplitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(halfL, pos.symbol) : halfL;
-                if (typeof ui._renderTargetConfirmBar === 'function') ui._renderTargetConfirmBar();
-            }
-            return true;
-        }
-        return false;
-    }
-
-    function hideCrosshairQuickRail(ui) {
-        const rail = typeof document !== 'undefined' ? document.getElementById('tv-crosshair-quick-rail') : null;
-        if (rail) {
-            rail.style.display = 'none';
-            rail._tvActSig = null;
-            rail._tvTouchTapMode = false;
-        }
-        if (ui) {
-            ui._crosshairQuickCtx = null;
-            ui._isPointerInCrosshairRail = false;
-        }
-    }
-
-    function syncCrosshairQuickRail(ui, e, iframeDoc, targetCanvas, opts) {
-        try {
-            if (!ui || !e || typeof document === 'undefined') return false;
-            const m = _getMobileViewportMetrics(ui);
-            const isTouchTap = Boolean(opts && opts.touchTap);
-            if (ui._tvChartScrolling || (!isTouchTap && (m.isMobileLayout || m.isTouchMode))) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            const railExisting = document.getElementById('tv-crosshair-quick-rail');
-            const fromParent = Boolean(opts && opts.fromParentDoc);
-            const inRail = Boolean(fromParent || ui._isPointerInCrosshairRail || (railExisting && railExisting.style.display !== 'none' && railExisting.matches && railExisting.matches(':hover')));
-            if (!isTouchTap && !fromParent && inRail && ui._isPointerInCrosshairRail) {
-                return true;
-            }
-            if (ui._mouseIsDownInChart || ui._pendingTargetConfirm || ui._isDraggingTargetLine || (ui._posDragSession && ui._posDragSession.activated) || ui._hoveredOrderTicket != null || ui._hoveredClusterKey != null) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            const pk = document.getElementById('tv-cluster-picker');
-            const hm = document.getElementById('tv-hybrid-merge-popover');
-            if ((pk && pk.style.display !== 'none') || (hm && hm.style.display !== 'none')) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            if (window.TVDraftOrderModes && ((typeof window.TVDraftOrderModes.isCleanChartMode === 'function' && window.TVDraftOrderModes.isCleanChartMode())
-                || (typeof window.TVDraftOrderModes.isPointerBlockedByDrawingTool === 'function' && window.TVDraftOrderModes.isPointerBlockedByDrawingTool(e)))) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-            const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
-            const docRef = iframeDoc || ui._crosshairQuickIframeDoc || (iframeEl && iframeEl.contentDocument) || (typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null);
-            const cv = (targetCanvas && targetCanvas.getBoundingClientRect ? targetCanvas : null)
-                || ui._crosshairQuickCanvas
-                || (docRef && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(docRef) : null);
-            const cvRect = cv && cv.getBoundingClientRect ? cv.getBoundingClientRect() : null;
-            if (!cvRect || cvRect.width < 120 || cvRect.height < 80) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            ui._crosshairQuickIframeDoc = docRef || null;
-            ui._crosshairQuickCanvas = cv;
-
-            const iframeClientX = fromParent ? (e.clientX - ifRect.left) : (Number.isFinite(e.clientX) ? e.clientX : cvRect.left + cvRect.width * 0.5);
-            const iframeClientY = fromParent ? (e.clientY - ifRect.top) : e.clientY;
-            const localX = iframeClientX - cvRect.left;
-            const localY = iframeClientY - cvRect.top;
-            const maxRightSlack = inRail ? 12 : 0;
-            if (localX < 0 || localX > cvRect.width + maxRightSlack || localY < 24 || localY > cvRect.height - 24) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            if (!inRail && !_isYBandClearOfOrders(ui, docRef, localY)) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-
-            if (!isTouchTap && fromParent && cv && typeof cv.dispatchEvent === 'function' && !(e.buttons)) {
-                const docWin = (docRef && docRef.defaultView) || (cv.ownerDocument && cv.ownerDocument.defaultView);
-                if (docWin && typeof docWin.MouseEvent === 'function') {
-                    ui._tvRailForwardingMove = true;
-                    try {
-                        cv.dispatchEvent(new docWin.MouseEvent('mousemove', {
-                            clientX: iframeClientX,
-                            clientY: iframeClientY,
-                            bubbles: true,
-                            cancelable: false,
-                            view: docWin
-                        }));
-                    } catch (_) {} finally {
-                        ui._tvRailForwardingMove = false;
-                    }
-                }
-            }
-
-            const px = typeof ui._getMainChartPriceAtClientY === 'function' ? ui._getMainChartPriceAtClientY(cv, iframeClientY) : null;
-            const ctx = px > 0 ? _computeQuickAxisActionsAtPrice(ui, px) : null;
-            if (!ctx || !ctx.actions || ctx.actions.length === 0) {
-                hideCrosshairQuickRail(ui);
-                return false;
-            }
-            ensureConfirmCardCss();
-            const vw = m.vw || window.innerWidth || 1280;
-            const vh = m.vh || window.innerHeight || 800;
-            const railH = isTouchTap ? 24 : 20;
-            const rightPx = Math.max(isTouchTap ? 6 : 8, Math.round(vw - (ifRect.left + cvRect.right) + 4));
-            const rawTop = Math.round(ifRect.top + cvRect.top + localY - Math.round(railH / 2));
-            const minTop = Math.round(ifRect.top + cvRect.top + 24);
-            const maxTop = Math.max(minTop, Math.round(vh - (isTouchTap ? (m.bottomOffset + railH + 4) : (railH + 24))));
-            const topPx = Math.max(minTop, Math.min(maxTop, rawTop));
-
-            let rail = railExisting;
-            if (!rail) {
-                rail = document.createElement('div');
-                rail.id = 'tv-crosshair-quick-rail';
-                rail.setAttribute('role', 'toolbar');
-                rail.setAttribute('aria-label', 'Crosshair quick trade & pool actions');
-                document.body.appendChild(rail);
-            }
-            const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
-            const bgCol = isDark ? 'rgba(26,30,40,0.95)' : 'rgba(255,255,255,0.97)';
-            const textCol = isDark ? '#d1d4dc' : '#131722';
-            const mutedCol = isDark ? '#94a3b8' : '#64748b';
-            const hairCol = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.11)';
-            const fontStack = (window.TVOrderUI && window.TVOrderUI.FONT_STACK) || "-apple-system,BlinkMacSystemFont,'SF Pro Text','Inter','Trebuchet MS',Roboto,sans-serif";
-            const themeKey = isDark ? 'dark' : 'light';
-            const actSig = `${themeKey}:${isTouchTap ? 'mob' : 'desk'}::${ctx.actions.map(a => `${a.id}:${a.label}:${a.color}`).join('|')}`;
-            rail.setAttribute('data-theme', themeKey);
-            rail._tvTouchTapMode = isTouchTap;
-            const btnH = isTouchTap ? 18 : 15;
-            const btnFs = isTouchTap ? 10 : 9.5;
-            rail.style.cssText = `position:fixed;right:${rightPx}px;top:${topPx}px;max-width:calc(100vw - 12px);z-index:${isTouchTap ? 10045 : 23};height:${railH}px;padding:0 3px;display:inline-flex;align-items:center;gap:3px;border:1px solid ${hairCol};border-radius:4px;background:${bgCol};color:${textCol};font-family:${fontStack};font-size:${btnFs}px;font-weight:700;box-shadow:${isDark ? '0 2px 10px rgba(0,0,0,0.44)' : '0 2px 8px rgba(15,23,42,0.13)'};backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);user-select:none;box-sizing:border-box;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;white-space:nowrap;touch-action:manipulation;`;
-            ui._crosshairQuickCtx = ctx;
-            if (isTouchTap) {
-                ui._mobTapQuickCtx = ctx;
-                ui._mobileClusterKey = null;
-                ui._touchHoverPinned = false;
-                hideMobileOrderHud(ui, { keepTapQuickCtx: true });
-            }
-
-            if (rail._tvActSig !== actSig || !rail.querySelector('.tv-cqr-btns')) {
-                rail._tvActSig = actSig;
-                const dismissHtml = isTouchTap
-                    ? `<button type="button" class="tv-cqr-x" aria-label="Dismiss" style="width:${btnH}px;height:${btnH}px;padding:0;border:none;border-radius:3px;background:${isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)'};color:${mutedCol};font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;">&#10005;</button>`
-                    : '';
-                rail.innerHTML = `<span class="tv-cqr-px" style="color:${mutedCol};font-variant-numeric:tabular-nums;font-size:${btnFs}px;font-weight:700;padding:0 3px 0 1px;border-right:1px solid ${hairCol};line-height:${btnH - 2}px;flex-shrink:0;">${ctx.formattedPx}</span><span class="tv-cqr-btns" style="display:inline-flex;align-items:center;gap:2.5px;flex-shrink:0;">${ctx.actions.map((a, idx) =>
-                    `<button type="button" class="tv-cqr-btn" data-idx="${idx}" data-id="${a.id}" aria-label="${a.title || a.label}" style="--tv-cqr-fg:${a.color};--tv-cqr-bg:${a.color}16;--tv-cqr-brd:${a.color}55;height:${btnH}px;min-width:${isTouchTap ? 20 : 17}px;padding:0 ${a.label ? (isTouchTap ? '5px' : '4.5px') : '3.5px'};border-radius:3px;font-size:${btnFs}px;font-weight:800;line-height:1;display:inline-flex;align-items:center;justify-content:center;gap:2px;cursor:pointer;white-space:nowrap;touch-action:manipulation;">${a.iconHtml ? `<span style="display:inline-flex;align-items:center;">${a.iconHtml}</span>` : ''}${a.label ? `<span>${a.label}</span>` : ''}</button>`
-                ).join('')}${dismissHtml}</span>`;
-                rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
-                    btn.onmousedown = (ev) => {
-                        if (ev) ev.stopPropagation();
-                    };
-                    btn.onclick = (ev) => {
-                        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-                        const idx = Number(btn.getAttribute('data-idx'));
-                        const actId = btn.getAttribute('data-id');
-                        let liveCtx = ui._crosshairQuickCtx;
-                        try {
-                            if (!rail._tvTouchTapMode && ev && Number.isFinite(ev.clientY) && ev.clientY > 0) {
-                                const curIfEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
-                                const curDoc = ui._crosshairQuickIframeDoc || (curIfEl && curIfEl.contentDocument);
-                                const curCv = ui._crosshairQuickCanvas || (curDoc && typeof ui._getMainChartPaneCanvas === 'function' ? ui._getMainChartPaneCanvas(curDoc) : null);
-                                if (curCv && typeof ui._getMainChartPriceAtClientY === 'function') {
-                                    const curIfR = curIfEl && typeof curIfEl.getBoundingClientRect === 'function' ? curIfEl.getBoundingClientRect() : { left: 0, top: 0 };
-                                    const livePx = ui._getMainChartPriceAtClientY(curCv, ev.clientY - curIfR.top);
-                                    const freshCtx = livePx > 0 ? _computeQuickAxisActionsAtPrice(ui, livePx) : null;
-                                    if (freshCtx && Array.isArray(freshCtx.actions) && freshCtx.actions.some(a => a.id === actId)) {
-                                        liveCtx = freshCtx;
-                                    }
-                                }
-                            }
-                        } catch (_) {}
-                        const act = (liveCtx && Array.isArray(liveCtx.actions))
-                            ? (liveCtx.actions.find(a => a.id === actId) || liveCtx.actions[idx])
-                            : null;
-                        if (act) executeQuickAxisAction(ui, liveCtx, act);
-                    };
-                });
-                const xBtn = rail.querySelector('.tv-cqr-x');
-                if (xBtn) {
-                    xBtn.onclick = (ev) => {
-                        if (ev) { ev.preventDefault(); ev.stopPropagation(); }
-                        if (ui) ui._mobTapQuickCtx = null;
-                        hideCrosshairQuickRail(ui);
-                    };
-                }
-            } else {
-                const pxSpan = rail.querySelector('.tv-cqr-px');
-                if (pxSpan) pxSpan.textContent = ctx.formattedPx;
-                rail.querySelectorAll('.tv-cqr-btn').forEach((btn) => {
-                    const idx = Number(btn.getAttribute('data-idx'));
-                    const act = ctx.actions[idx];
-                    if (act) btn.setAttribute('aria-label', act.title || act.label);
-                    if (btn.hasAttribute && btn.hasAttribute('title')) btn.removeAttribute('title');
-                });
-            }
-            if (!rail._tvRailBound) {
-                rail._tvRailBound = true;
-                rail.onmouseenter = () => {
-                    if (!rail._tvTouchTapMode) ui._isPointerInCrosshairRail = true;
-                };
-                rail.onmousemove = (ev) => {
-                    if (rail._tvTouchTapMode) return;
-                    ui._isPointerInCrosshairRail = true;
-                    if (ev && !ev._tvRailHandled) {
-                        ev._tvRailHandled = true;
-                        syncCrosshairQuickRail(ui, ev, ui._crosshairQuickIframeDoc, ui._crosshairQuickCanvas, { fromParentDoc: true });
-                    }
-                };
-                rail.onmouseleave = (ev) => {
-                    ui._isPointerInCrosshairRail = false;
-                    if (rail._tvTouchTapMode) return;
-                    const rel = ev && ev.relatedTarget;
-                    const intoIframe = Boolean(rel && (rel.tagName === 'IFRAME' || (ui._crosshairQuickIframeDoc && rel.ownerDocument === ui._crosshairQuickIframeDoc)));
-                    if (!intoIframe) hideCrosshairQuickRail(ui);
-                };
-            }
-            return true;
-        } catch (_) {
-            return false;
-        }
-    }
-
-    function showMobileEmptyTapHud(ui, targetCanvas, clientY, iframeDoc) {
-        try {
-            if (!ui || typeof document === 'undefined' || ui._tvChartScrolling) return false;
-            _bindMobileVisualViewport(ui);
-            return syncCrosshairQuickRail(ui, { target: targetCanvas, clientY }, iframeDoc, targetCanvas, { touchTap: true });
-        } catch (_) {
-            return false;
-        }
     }
 
     function hideMobileOrderHud(ui, opts = null) {
@@ -11771,7 +11353,7 @@
             const dynGlowMode = data.dynSlLine ? ((dynClusterL && aggClusterGlow(dynClusterL, 'dyn')) || _resolveTargetGlowMode(ui, posLike, data, 'dyn')) : null;
             const glowSig = `${tpGlowMode || ''}:${slGlowMode || ''}:${dynGlowMode || ''}`;
             const netExitSig = (data.ord && data.ord.reduceOnly && data.ord.netExitRole) ? String(data.ord.netExitRole) : '';
-            const linePresSig = `${data.tpLine ? 1 : 0}${data.slLine ? 1 : 0}${data.dynSlLine ? 1 : 0}`;
+            const linePresSig = `${data.posLine ? 1 : 0}${data.line ? 1 : 0}${data.tpLine ? 1 : 0}${data.slLine ? 1 : 0}${data.dynSlLine ? 1 : 0}`;
             const visKey = `${width}:${opacity}:${isHovered ? 1 : 0}:${isDragActive ? 1 : 0}:${isEditingThis ? `1:${editRoleSig}:${editOverlapMask}` : '0'}:${tpNear ? 1 : 0}:${slNear ? 1 : 0}:${dynNear ? 1 : 0}:${tpNext ? 1 : 0}:${slNext ? 1 : 0}:${dynNext ? 1 : 0}:${isPend ? 1 : 0}:${netExitSig}:${isDark ? 1 : 0}:${clusterSig}:${tgtClusterSig}:${expSig}:${glowSig}:${linePresSig}`;
 
             if (data._groupVisKey !== visKey) {
@@ -13751,6 +13333,11 @@
             }
         }, { passive: true, capture: true });
         iframeDoc.addEventListener('touchmove', () => {
+            const xhMove = _getMainPaneCrosshairState(ui);
+            if (xhMove.available && xhMove.visible && xhMove.trackingActive) {
+                syncCrosshairQuickRail(ui, null, iframeDoc, null, { fromCrosshair: true, touchCrosshair: true });
+                return;
+            }
             if (!shouldBlockTouchScroll(ui)) notifyChartScroll(ui, true);
         }, { passive: true });
         iframeDoc.addEventListener('mousedown', (e) => {
@@ -13897,6 +13484,7 @@
             const triggerPaint = () => {
                 if (!alive()) return;
                 try {
+                    if (data && data._groupVisKey !== undefined) data._groupVisKey = null;
                     if (typeof applyFn === 'function') applyFn();
                     if (typeof ui._forceLineRedraw === 'function') ui._forceLineRedraw(line);
                     if (typeof ui._refreshOrderGroupHighlight === 'function') ui._refreshOrderGroupHighlight();
@@ -13904,7 +13492,12 @@
                     const m = raw._model || (typeof raw.model === 'function' && raw.model());
                     if (m) {
                         m.updateSource && m.updateSource(raw);
-                        m.lightUpdate && m.lightUpdate();
+                        if (!line._tvFullUpdatedOnMount && typeof m.fullUpdate === 'function') {
+                            line._tvFullUpdatedOnMount = true;
+                            m.fullUpdate();
+                        } else {
+                            m.lightUpdate && m.lightUpdate();
+                        }
                     }
                 } catch (_) {}
             };
@@ -13981,6 +13574,29 @@
                     msE._tvExecDataSub = true;
                     try { evE.completed?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 40)); } catch (_) {}
                     try { evE.updated?.().subscribe?.(null, () => scheduleExecCandleMarkersSync(ui, iframeDoc)); } catch (_) {}
+                }
+                const csE = mdlE && typeof mdlE.crosshairSource === 'function' ? mdlE.crosshairSource() : null;
+                if (csE && typeof csE.moved === 'function' && !csE._tvQuickRailSub) {
+                    csE._tvQuickRailSub = true;
+                    try {
+                        csE.moved().subscribe(null, () => {
+                            try {
+                                const xhNow = _getMainPaneCrosshairState(ui);
+                                if (!xhNow.available) return;
+                                if (!xhNow.visible) {
+                                    ui._mobCrosshairRailDismissed = null;
+                                    if (ui._isPointerInCrosshairRail && xhNow.areLinesVisible !== false && !_getMobileViewportMetrics(ui).isMobileLayout) return;
+                                    hideCrosshairQuickRail(ui);
+                                    return;
+                                }
+                                const mMob = _getMobileViewportMetrics(ui);
+                                syncCrosshairQuickRail(ui, null, iframeDoc, null, {
+                                    fromCrosshair: true,
+                                    touchCrosshair: Boolean(mMob.isMobileLayout || mMob.isTouchMode)
+                                });
+                            } catch (_) {}
+                        });
+                    } catch (_) {}
                 }
             } catch (_) {}
             if (!ch._tvExecChartSub) {
@@ -14974,32 +14590,36 @@
                         for (let i = 0; i < ordered.length; i++) {
                             const src = ordered[i];
                             if (!src || typeof src.paneViews !== 'function') continue;
-                            const pvs = src.paneViews(st);
-                            if (!Array.isArray(pvs)) continue;
-                            for (let j = 0; j < pvs.length; j++) {
-                                const pv = pvs[j];
-                                const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
-                                if (rnd && typeof rnd.drawBackground === 'function') {
-                                    ctx.save();
-                                    rnd.drawBackground(ctx, meta);
-                                    ctx.restore();
+                            try {
+                                const pvs = src.paneViews(st);
+                                if (!Array.isArray(pvs)) continue;
+                                for (let j = 0; j < pvs.length; j++) {
+                                    const pv = pvs[j];
+                                    const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
+                                    if (rnd && typeof rnd.drawBackground === 'function') {
+                                        ctx.save();
+                                        rnd.drawBackground(ctx, meta);
+                                        ctx.restore();
+                                    }
                                 }
-                            }
+                            } catch (_) {}
                         }
                         for (let i = 0; i < ordered.length; i++) {
                             const src = ordered[i];
                             if (!src || skip.has(src) || typeof src.paneViews !== 'function') continue;
-                            const pvs = src.paneViews(st);
-                            if (!Array.isArray(pvs)) continue;
-                            for (let j = 0; j < pvs.length; j++) {
-                                const pv = pvs[j];
-                                const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
-                                if (rnd && typeof rnd.draw === 'function') {
-                                    ctx.save();
-                                    rnd.draw(ctx, meta);
-                                    ctx.restore();
+                            try {
+                                const pvs = src.paneViews(st);
+                                if (!Array.isArray(pvs)) continue;
+                                for (let j = 0; j < pvs.length; j++) {
+                                    const pv = pvs[j];
+                                    const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
+                                    if (rnd && typeof rnd.draw === 'function') {
+                                        ctx.save();
+                                        rnd.draw(ctx, meta);
+                                        ctx.restore();
+                                    }
                                 }
-                            }
+                            } catch (_) {}
                         }
                     }
                 };
@@ -15080,7 +14700,22 @@
             if (typeof orig !== 'function') return;
             ui[methodName] = function (line, item, data) {
                 const res = orig.apply(this, arguments);
-                if (kind === 'sl' || kind === 'tp') {
+                if (kind === 'pos' || kind === 'ord') {
+                    const entryItem = item || (data && (kind === 'pos' ? data.pos : data.ord));
+                    const expectedEntryPx = Number(entryItem && (kind === 'pos' ? (entryItem.open_price || entryItem.price_open || entryItem.price) : entryItem.price));
+                    let curEntryPx = NaN;
+                    try {
+                        curEntryPx = (line && typeof line.getPrice === 'function' && line._line && !line._line._isDestroyed) ? Number(line.getPrice()) : NaN;
+                    } catch (_) { curEntryPx = NaN; }
+                    if (line && line._line && !line._line._isDestroyed && expectedEntryPx > 0 && (!(curEntryPx > 0) || Math.abs(curEntryPx - expectedEntryPx) > 1e-6)) {
+                        try { line.setPrice(expectedEntryPx); } catch (_) {}
+                        if (data) {
+                            if (kind === 'pos') data.lastPrice = expectedEntryPx;
+                            else data.lastOrderPrice = expectedEntryPx;
+                        }
+                        if (typeof this._forceLineRedraw === 'function') this._forceLineRedraw(line);
+                    }
+                } else if (kind === 'sl' || kind === 'tp') {
                     const pos = item || (data && data.pos);
                     const effLive = (pos && typeof this._getEffectiveTargetPrice === 'function') ? this._getEffectiveTargetPrice(pos, kind) : 0;
                     const expectedPx = kind === 'sl'

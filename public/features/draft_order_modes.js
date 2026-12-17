@@ -3138,6 +3138,7 @@
         syncSelectedTool();
 
         window.TVDraftOrderModes.isCleanChartMode = () => Boolean(state.active);
+        window.TVDraftOrderModes.isDrawingToolCleanMode = () => Boolean(state.toolActive || state.toolPlacing || state.toolEditing);
         window.TVDraftOrderModes.isPointerBlockedByDrawingTool = (evOpt) => {
             try {
                 if (state.toolActive || state.toolPlacing || state.toolEditing) return true;
