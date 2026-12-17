@@ -45,8 +45,8 @@ test('flight_recorder.js, hover_price_scale.js, and paper_accounts.js bound long
     const fr = fs.readFileSync(path.join(REPO, 'public/flight_recorder.js'), 'utf8');
     assert.match(fr, /TIMELINE_MAX_ITEMS\s*=\s*360/);
     assert.match(fr, /usedMB\s*>=\s*950/);
-    const hps = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
-    assert.match(hps, /_tvUopBodyObs\.disconnect\(\)/);
+    const hpsUop = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale/universal_pill.js'), 'utf8');
+    assert.match(hpsUop, /_tvUopBodyObs\.disconnect\(\)/);
     const pa = fs.readFileSync(path.join(REPO, 'public/features/paper_accounts.js'), 'utf8');
     assert.match(pa, /document\.hidden\s*&&\s*!engine\.isTabPaperMode\(\)/);
 });

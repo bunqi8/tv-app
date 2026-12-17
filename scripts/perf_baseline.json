@@ -6,9 +6,9 @@
   "max_new_module_lines": 800,
   "max_new_test_lines": 800,
   "legacy_monolith_line_caps": {
-    "public/trade_ui.js": 17930,
+    "public/trade_ui.js": 17550,
     "public/features/broker_panel.js": 12270,
-    "public/features/hover_price_scale.js": 15400,
+    "public/features/hover_price_scale.js": 13100,
     "public/mt5_ui.js": 8440,
     "public/mt5_api.js": 8360,
     "public/features/paper_accounts.js": 9125,

@@ -2748,6 +2748,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         _getMainChartPriceAtClientY(targetCanvas, clientY) {
+            if (window.TVChartBridge && typeof window.TVChartBridge.coordinateToChartPrice === 'function') {
+                return window.TVChartBridge.coordinateToChartPrice(targetCanvas, clientY, this);
+            }
             try {
                 if (!window.tvWidget || !targetCanvas || typeof targetCanvas.getBoundingClientRect !== 'function') return null;
                 const chart = window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart();
@@ -2904,13 +2907,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (!e || e.button !== 0 || !e.target || String(e.target.tagName).toUpperCase() !== 'CANVAS') return;
                 if (!this.nativeLines || this.nativeLines.size === 0) return;
 
-                const chart = window.tvWidget
-                    ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart())
-                    : null;
-                const paneWidgets = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+                const cb = window.TVChartBridge;
+                const chart = cb ? cb.getChart(this) : (window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null);
+                const paneWidgets = cb ? cb.getPaneWidgets(chart) : (chart && chart._chartWidget && chart._chartWidget._paneWidgets);
                 let targetPaneState = null;
                 if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
-                    const matchedPane = paneWidgets.find(pw => pw && (
+                    const matchedPane = cb ? cb.findPaneWidgetForCanvas(chart, e.target) : paneWidgets.find(pw => pw && (
                         typeof pw.hasCanvas === 'function'
                             ? pw.hasCanvas(e.target)
                             : ((pw._canvas === e.target)
@@ -2919,7 +2921,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 || (pw._canvasBinding && pw._canvasBinding.canvasElement === e.target))
                     ));
                     if (!matchedPane) return;
-                    targetPaneState = matchedPane._state || null;
+                    targetPaneState = (typeof matchedPane.state === 'function' ? matchedPane.state() : matchedPane._state) || null;
                 }
 
                 const rect = e.target.getBoundingClientRect();
@@ -6256,14 +6258,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _isMainChartCanvasTarget(target) {
             if (!target || String(target.tagName).toUpperCase() !== 'CANVAS') return false;
             try {
-                const chart = window.tvWidget
-                    ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart())
-                    : null;
-                const paneWidgets = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+                const cb = window.TVChartBridge;
+                const chart = cb ? cb.getChart(this) : (window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null);
+                const paneWidgets = cb ? cb.getPaneWidgets(chart) : (chart && chart._chartWidget && chart._chartWidget._paneWidgets);
                 if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
                     const mainPw = paneWidgets[0];
-                    // TradingView dispatches mouse events on _topCanvasBinding.canvasElement while pw.canvas() returns bottom canvas;
-                    // pw.hasCanvas(target) checks both.
+                    if (cb && typeof cb.paneHasCanvas === 'function') return cb.paneHasCanvas(mainPw, target);
                     if (typeof mainPw.hasCanvas === 'function') return mainPw.hasCanvas(target);
                     return mainPw._canvas === target
                         || (typeof mainPw.canvas === 'function' && mainPw.canvas() === target)
@@ -6420,15 +6420,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _getMainChartPaneCanvas(iframeDoc, metrics = null) {
             try {
-                const chart = window.tvWidget
-                    ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart())
-                    : null;
-                const paneWidgets = chart && chart._chartWidget && chart._chartWidget._paneWidgets;
+                const cb = window.TVChartBridge;
+                const chart = cb ? cb.getChart(this) : (window.tvWidget ? (window.tvWidget.activeChart ? window.tvWidget.activeChart() : window.tvWidget.chart()) : null);
+                const paneWidgets = cb ? cb.getPaneWidgets(chart) : (chart && chart._chartWidget && chart._chartWidget._paneWidgets);
                 if (Array.isArray(paneWidgets) && paneWidgets.length > 0) {
                     const pw = (metrics && metrics.pane)
-                        ? paneWidgets.find(p => p._state === metrics.pane)
+                        ? paneWidgets.find(p => (typeof p.state === 'function' ? p.state() : p._state) === metrics.pane)
                         : paneWidgets[0];
-                    const canvas = pw && (typeof pw.canvas === 'function' ? pw.canvas() : pw._canvas);
+                    const canvas = cb ? cb.getPaneCanvas(pw) : (pw && (typeof pw.canvas === 'function' ? pw.canvas() : pw._canvas));
                     if (canvas) return canvas;
                 }
             } catch (_) {}

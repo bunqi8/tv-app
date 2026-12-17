@@ -35,6 +35,9 @@
     }
 
     function getMainPaneCrosshairState(ui, getPaneWidgetsFn = null) {
+        if (globalScope.TVChartBridge && typeof globalScope.TVChartBridge.getMainPaneCrosshairState === 'function') {
+            return globalScope.TVChartBridge.getMainPaneCrosshairState(ui);
+        }
         try {
             const w = (ui && ui.widget) || globalScope.tvWidget;
             const ch = w && (typeof w.activeChart === 'function' ? w.activeChart() : (typeof w.chart === 'function' ? w.chart() : null));

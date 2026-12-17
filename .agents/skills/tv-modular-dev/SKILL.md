@@ -18,17 +18,17 @@ Because `scripts/generate_asset_manifest.py` walks subdirectories and `app_loade
 - **Orchestrator/loader (`public/features/<domain>.js` or `<domain>/index.js`)**: Thin bootstrapper that preserves the existing `TVLazyLoadFeature('features/...')` entry point in `main.js` and loads sub-modules via sequential/parallel `window.TVLazyLoadFeature(...)` calls.
 
 ## 2. Shared Primitives Before New Boilerplate
-Before writing custom modal HTML, popover positioning, toast formatting, theme listeners, or IndexedDB/localStorage wrappers, check `public/features/order_ui_kit.js` and sibling shared utilities.
+Before writing custom modal HTML, popover positioning, toast formatting, theme listeners, or IndexedDB/localStorage wrappers, check `public/features/order_ui_kit.js`, `public/features/tv_chart_bridge.js` (`window.TVChartBridge` for TradingView internal chart/pane/crosshair/redraw access), and sibling shared utilities instead of searching minified `chart_engine` bundles.
 
 ## 3. Refactoring Existing Monoliths (Strangler-Fig)
 When tasked with modifying an oversized file (`trade_ui.js`, `hover_price_scale.js`, `broker_panel.js`, `paper_accounts.js`, `bar_replay.js`, etc.):
-1. **Locate, don't sweep-read**: Use `grep -n` first; read only the target function (`<= 120` lines).
-2. **Extract seams**: Move self-contained popovers, calculations, or persistence into `public/features/<domain>/<subpart>.js` rather than growing the monolith.
+1. **Locate via `research` subagent or `grep -n` (no sweep-reads)**: For bugs spanning 3+ files or minified bundles, delegate initial tracing to `research`; read only the target function (`<= 120` lines).
+2. **Extract seams first (`boot.js` pattern)**: Move self-contained popovers, calculations, CSS, or persistence into `public/features/<domain>/<subpart>.js` wired via `<domain>/boot.js` *before* writing >30 lines into a monolith.
 
 ## 4. Fast Verification Pyramid & Modular E2E Layout (Cut Debug Time & Tokens by ~80%)
 Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.test.mjs`, `tests/e2e/specs/*.spec.mjs`) `<= 400` lines (hard ceiling `800` lines enforced by `scripts/perf_guard.py`):
 1. **Syntax (< 1s)**: `node --check <changed_files>`
-2. **Pure unit tests (< 1s)**: Run `node --test tests/*.test.mjs` on extracted math/state/helper modules before launching a browser.
+2. **Pure unit tests (< 1s)**: Iterate on the single relevant file (`node --test tests/<domain>.test.mjs`) instead of booting slow monolith VM suites on every edit.
 3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
 4. **Full E2E + Guards (1× before commit)**: Run `node tests/e2e/run.mjs` (or CI Playwright gate), followed by `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged`.
 5. **Storage Hygiene (Mandatory Self-Cleanup)**: Never create Brave/Chromium `--user-data-dir` profiles or copied `public/` `site_*` directories inside `scratch/`. Always put ephemeral browser/test profiles in OS `/tmp/` (`os.tmpdir()`), remove them in `finally` / signal handlers, and delete one-off diagnostic scripts/screenshots after verification.
