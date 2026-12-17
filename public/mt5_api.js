@@ -2121,7 +2121,7 @@
         }
 
         async refreshActiveChart(forceReset = false) {
-            if (typeof window !== 'undefined' && window.__tvChartReady === false) return;
+            if (typeof window !== 'undefined' && (window.__tvChartReady === false || window.TVBarReplay?.isActive?.())) return;
             let chart = null;
             let currentSymbol = null;
             if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
@@ -2262,7 +2262,7 @@
         }
 
         recoverEmptyChartSeries(chartArg = null, symArg = null, resArg = null) {
-            if (typeof window === 'undefined' || !window.tvWidget || window.__tvChartReady === false) return;
+            if (typeof window === 'undefined' || !window.tvWidget || window.__tvChartReady === false || window.TVBarReplay?.isActive?.()) return;
             let chart = chartArg;
             try {
                 if (!chart && typeof window.tvWidget.activeChart === 'function') chart = window.tvWidget.activeChart();

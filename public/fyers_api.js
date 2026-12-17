@@ -1852,81 +1852,36 @@ class FyersEngine {
         return s;
     }
 
+    isSymbolHistoryInvalid(s){const n=this.normalizeSymbol(s);return(n&&this._invalidSymbols?.get(n))||null;}
+    _markSymbolInvalid(s,d,st){const m=String(d?.message||`HTTP ${st||422}`);if(!s||(Number(d?.code)!==-300&&!/invalid symbol/i.test(m)))return false;this._invalidSymbols||=new Map();if(!this._invalidSymbols.has(s)){this._invalidSymbols.set(s,{invalid:true,code:Number(d?.code||-300),at:Date.now(),msg:`${m} (expired contract — historical options API not configured)`});console.warn(`[FyersEngine] Skipping repeat history calls for ${s}: ${m}`);}return true;}
     async getHistory(symbol, resolution, from, to) {
-        // Fyers history API: resolution is '1', '5', '1D', etc.
-        // Fyers format: Exchange:Symbol
         symbol = this.normalizeSymbol(symbol);
-        if (!symbol) return [];
-        
-        // Check local cache for today's requests
-        const cacheKey = `${symbol}_${resolution}_${from}_${to}`;
-        const db = await this.dbPromise;
-        const cached = await new Promise(resolve => {
-            const tx = db.transaction('history', 'readonly');
-            const req = tx.objectStore('history').get(cacheKey);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => resolve(null);
-        });
-        
-        if (cached && Date.now() - cached.timestamp < 60000) {
-            // cache valid for 1 minute for historical requests touching today
-            return cached.data;
-        }
-
-        const datef = new Date(from * 1000).toISOString().split('T')[0];
-        const datet = new Date(to * 1000).toISOString().split('T')[0];
-        
-        const url = `https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${datef}&range_to=${datet}`;
-        
+        if (!symbol || this._invalidSymbols?.has(symbol)) return [];
+        const mx=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400;
+        if(to-from>mx)from=to-mx;
+        const cacheKey=`${symbol}_${resolution}_${from}_${to}`,db=await this.dbPromise;
+        const cached=await new Promise(r=>{const q=db.transaction('history','readonly').objectStore('history').get(cacheKey);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null);});
+        if(cached&&Date.now()-cached.timestamp<60000)return cached.data;
+        const url=`https://api-t1.fyers.in/data/history?symbol=${encodeURIComponent(symbol)}&resolution=${encodeURIComponent(resolution)}&date_format=1&range_from=${new Date(from*1000).toISOString().split('T')[0]}&range_to=${new Date(to*1000).toISOString().split('T')[0]}`;
+        const saveBars=c=>{const b=c.map(x=>({time:x[0]*1000,open:x[1],high:x[2],low:x[3],close:x[4],volume:x[5]}));db.transaction('history','readwrite').objectStore('history').put({cacheKey,data:b,timestamp:Date.now()});return b;};
         try {
-            const res = await fetch(url, {
-                headers: { 'Authorization': this.token }
-            });
+            const res = await fetch(url, { headers: { 'Authorization': this.token } });
             const data = await res.json();
-            if (data.s === 'ok') {
-                const bars = data.candles.map(c => ({
-                    time: c[0] * 1000,
-                    open: c[1],
-                    high: c[2],
-                    low: c[3],
-                    close: c[4],
-                    volume: c[5]
-                }));
-                
-                // Save to cache
-                const tx = db.transaction('history', 'readwrite');
-                tx.objectStore('history').put({ cacheKey, data: bars, timestamp: Date.now() });
-                
-                return bars;
-            } else if (res.status === 401 || (data && data.message && /(token|expired|unauthori)/i.test(data.message))) {
-                // Attempt automatic reactive refresh if account has refresh token
+            if (data.s === 'ok') return saveBars(data.candles);
+            if (res.status === 401 || (data && data.message && /(token|expired|unauthori)/i.test(data.message))) {
                 const active = this.getActiveAccount();
                 if (active && active.webuiRefreshToken && !this.isRefreshExpired(active)) {
-                    console.log("[FyersEngine] Token expired during getHistory, attempting reactive refresh...");
                     const refreshed = await this.refreshAccountToken(active.id, false);
                     if (refreshed.success) {
                         try {
                             const retryRes = await fetch(url, { headers: { 'Authorization': this.token } });
                             const retryData = await retryRes.json();
-                            if (retryData.s === 'ok' && retryData.candles) {
-                                const bars = retryData.candles.map(c => ({
-                                    time: c[0] * 1000,
-                                    open: c[1],
-                                    high: c[2],
-                                    low: c[3],
-                                    close: c[4],
-                                    volume: c[5]
-                                }));
-                                const tx = db.transaction('history', 'readwrite');
-                                tx.objectStore('history').put({ cacheKey, data: bars, timestamp: Date.now() });
-                                return bars;
-                            }
+                            if (retryData.s === 'ok' && retryData.candles) return saveBars(retryData.candles);
                         } catch (_) {}
                     }
                 }
-                // Token expired
                 this.markActiveAccountExpired('Token Expired');
-            }
+            } else { this._markSymbolInvalid(symbol, data, res.status); }
             return [];
         } catch (e) {
             console.error("Fyers history error:", e);
@@ -1940,21 +1895,9 @@ class FyersEngine {
         if (!this.token) return { data: [], isEnd: false };
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };
-        
-        let maxDays = 100;
-        if (resolution === '1D' || resolution === 'D') maxDays = 366;
-        else if (resolution.includes('S')) maxDays = 30;
-        
-        const maxRangeSec = maxDays * 24 * 60 * 60;
-        const symbol_res = `${symbol}_${resolution}`;
-        const db = await this.dbPromise;
-        
-        let currentTo = to;
-        let globalIsEnd = false;
-        let hadError = false;
-        let lastErrorMsg = '';
-        
-        while (currentTo > from) {
+        const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
+        let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'';
+        while (!inv && currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
             if (currentTo - currentFrom < maxRangeSec) {
                 currentFrom = currentTo - maxRangeSec;
@@ -2005,6 +1948,12 @@ class FyersEngine {
                             break;
                         }
                         lastErrorMsg = data?.message || `HTTP ${res.status || 0}`;
+                        if (this._markSymbolInvalid(symbol, data, res.status)) {
+                            lastErrorMsg = this._invalidSymbols.get(symbol)?.msg || lastErrorMsg;
+                            globalIsEnd = true;
+                            chunkIsEnd = true;
+                            break;
+                        }
                         if ((res.status === 429 || res.status >= 500 || !data) && attempt < 2) {
                             await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
                             continue;
@@ -2055,7 +2004,7 @@ class FyersEngine {
             req.onerror = () => resolve([]);
         });
         
-        return { data: resultBars, isEnd: globalIsEnd, hadError, errorMsg: lastErrorMsg };
+        return { data: resultBars, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg };
     }
 
     

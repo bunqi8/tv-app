@@ -543,6 +543,24 @@
             };
         }
 
+        _getMainPriceScaleApi(chart = null) {
+            try {
+                const c = chart || this._getChartAndIframe().chart;
+                if (!c || typeof c.getPanes !== 'function') return null;
+                const pane = (c.getPanes() || [])[0];
+                if (!pane) return null;
+                const psApi = (typeof pane.getMainSourcePriceScale === 'function' && pane.getMainSourcePriceScale())
+                    || (typeof pane.getRightPriceScales === 'function' && pane.getRightPriceScales()[0])
+                    || null;
+                if (!psApi || typeof psApi.getVisiblePriceRange !== 'function' || typeof psApi.setVisiblePriceRange !== 'function') return null;
+                const mode = typeof psApi.getMode === 'function' ? psApi.getMode() : 0;
+                if (mode === 2 || mode === 3) return null; // % / indexed modes ignore price range
+                return psApi;
+            } catch (_) {
+                return null;
+            }
+        }
+
         _captureViewportSnapshot(chart = null) {
             const c = chart || this._getChartAndIframe().chart;
             if (!c || typeof c.getVisibleRange !== 'function') return null;
@@ -552,17 +570,92 @@
                 const from = Number(vr.from);
                 const to = Number(vr.to);
                 if (!Number.isFinite(from) || !Number.isFinite(to) || !(to > from)) return null;
-                return { from, to };
+                const snap = { from, to };
+                const psApi = this._getMainPriceScaleApi(c);
+                if (psApi) {
+                    try {
+                        const isAuto = typeof psApi.isAutoScale === 'function' ? Boolean(psApi.isAutoScale()) : true;
+                        const pVr = psApi.getVisiblePriceRange();
+                        snap.psAuto = isAuto;
+                        if (pVr && Number.isFinite(Number(pVr.from)) && Number.isFinite(Number(pVr.to)) && Number(pVr.to) > Number(pVr.from)) {
+                            snap.psFrom = Number(pVr.from);
+                            snap.psTo = Number(pVr.to);
+                        }
+                    } catch (_) {}
+                }
+                return snap;
             } catch (_) {
                 return null;
             }
+        }
+
+        _bindViewportSessionSync() {
+            if (!this._unloadViewportSyncBound) {
+                this._unloadViewportSyncBound = true;
+                const flushNow = () => {
+                    if (this.active && !this._restoringTabSession && !(this._pendingPreservedViewport && !this._userMovedViewport)) {
+                        this._persistTabReplaySession();
+                    }
+                };
+                window.addEventListener('pagehide', flushNow);
+                window.addEventListener('beforeunload', flushNow);
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'hidden') flushNow();
+                });
+            }
+            const scheduleDebouncedPersist = () => {
+                if (!this.active || this._restoringTabSession || (this._pendingPreservedViewport && !this._userMovedViewport)) return;
+                if (this._vpPersistTimer) clearTimeout(this._vpPersistTimer);
+                this._vpPersistTimer = setTimeout(() => {
+                    this._vpPersistTimer = null;
+                    if (this.active && !this._restoringTabSession && !(this._pendingPreservedViewport && !this._userMovedViewport)) {
+                        this._persistTabReplaySession();
+                    }
+                }, 180);
+            };
+            try {
+                const { chart, doc } = this._getChartAndIframe();
+                if (chart && typeof chart.onVisibleRangeChanged === 'function' && !chart._tvRpVpSyncBound) {
+                    chart._tvRpVpSyncBound = true;
+                    chart.onVisibleRangeChanged().subscribe(null, scheduleDebouncedPersist);
+                }
+                if (doc && !doc._tvRpVpSyncBound) {
+                    doc._tvRpVpSyncBound = true;
+                    doc.addEventListener('wheel', scheduleDebouncedPersist, { passive: true, capture: true });
+                    doc.addEventListener('pointerup', scheduleDebouncedPersist, { passive: true, capture: true });
+                    doc.addEventListener('touchend', scheduleDebouncedPersist, { passive: true, capture: true });
+                }
+            } catch (_) {}
         }
 
         _persistTabReplaySession() {
             if (!this.active || !(this.cutoffSec > 0) || !this.symbol) return;
             try {
                 const pt = window.PaperTrading;
-                const curVr = this.keepViewport ? this._captureViewportSnapshot() : null;
+                let prevSaved = null;
+                try {
+                    const rawPrev = sessionStorage.getItem(TAB_REPLAY_SESSION_KEY);
+                    prevSaved = rawPrev ? JSON.parse(rawPrev) : null;
+                } catch (_) { prevSaved = null; }
+                const vpLocked = Boolean(this._restoringTabSession || (this._pendingPreservedViewport && !this._userMovedViewport));
+                const pendingVp = (this._pendingPreservedViewport && Number(this._pendingPreservedViewport.to) > Number(this._pendingPreservedViewport.from))
+                    ? this._pendingPreservedViewport
+                    : null;
+                const hasSeries = !vpLocked && this._getLiveSeriesBarState().size > 0;
+                const curVr = vpLocked
+                    ? pendingVp
+                    : (hasSeries ? this._captureViewportSnapshot() : null);
+                const useFrom = curVr ? Number(curVr.from) : (prevSaved && Number(prevSaved.viewFrom) > 0 ? Number(prevSaved.viewFrom) : 0);
+                const useTo = curVr ? Number(curVr.to) : (prevSaved && Number(prevSaved.viewTo) > 0 ? Number(prevSaved.viewTo) : 0);
+                const usePsAuto = curVr && curVr.psAuto !== undefined
+                    ? Boolean(curVr.psAuto)
+                    : (prevSaved && prevSaved.psAuto !== undefined ? Boolean(prevSaved.psAuto) : true);
+                const usePsFrom = (curVr && Number(curVr.psFrom) > 0)
+                    ? Number(curVr.psFrom)
+                    : (prevSaved && Number(prevSaved.psFrom) > 0 ? Number(prevSaved.psFrom) : 0);
+                const usePsTo = (curVr && Number(curVr.psTo) > 0)
+                    ? Number(curVr.psTo)
+                    : (prevSaved && Number(prevSaved.psTo) > 0 ? Number(prevSaved.psTo) : 0);
                 sessionStorage.setItem(TAB_REPLAY_SESSION_KEY, JSON.stringify({
                     active: true,
                     symbol: String(this.symbol || ''),
@@ -577,8 +670,11 @@
                     paceAnchorRate: Number(this.paceAnchorRate || 1),
                     keepViewport: Boolean(this.keepViewport),
                     pauseOnScroll: Boolean(this.pauseOnScroll),
-                    viewFrom: curVr ? Number(curVr.from) : 0,
-                    viewTo: curVr ? Number(curVr.to) : 0,
+                    viewFrom: useFrom,
+                    viewTo: useTo,
+                    psAuto: usePsAuto,
+                    psFrom: usePsFrom,
+                    psTo: usePsTo,
                     speedIdx: Number(this._speedIdx),
                     customSpeed: this.customSpeed > 0 ? Number(this.customSpeed) : null,
                     paperAccountId: (pt && typeof pt.isTabPaperMode === 'function' && pt.isTabPaperMode() && typeof pt.getTabAccountId === 'function')
@@ -672,8 +768,14 @@
                     });
                 }
                 this._restoringTabSession = true;
-                const savedVr = (this.keepViewport && Number(saved.viewFrom) > 0 && Number(saved.viewTo) > Number(saved.viewFrom) && Number(saved.viewFrom) < Number(saved.cutoffSec))
-                    ? { from: Number(saved.viewFrom), to: Number(saved.viewTo) }
+                const savedVr = (Number(saved.viewFrom) > 0 && Number(saved.viewTo) > Number(saved.viewFrom) && Number(saved.viewFrom) <= Number(saved.cutoffSec))
+                    ? {
+                        from: Number(saved.viewFrom),
+                        to: Number(saved.viewTo),
+                        psAuto: saved.psAuto !== undefined ? Boolean(saved.psAuto) : true,
+                        psFrom: Number(saved.psFrom || 0),
+                        psTo: Number(saved.psTo || 0)
+                    }
                     : null;
                 try {
                     await this.jumpToTimestamp(Number(saved.cutoffSec), !savedVr, undefined, {
@@ -682,6 +784,9 @@
                     });
                 } finally {
                     this._restoringTabSession = false;
+                    if (!this._pendingPreservedViewport) {
+                        this._persistTabReplaySession();
+                    }
                 }
             } finally {
                 this._tabRestoreFinished = true;
@@ -740,6 +845,9 @@
                 },
                 onCutBarsDelivered(symbolInfo, resolution, bars) {
                     self._onCutDeliveredInternal(symbolInfo, resolution, bars);
+                },
+                onGetBarsSettled() {
+                    self._onGetBarsSettled();
                 },
                 onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) {
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
@@ -1511,6 +1619,10 @@
             if (isIndian && window.FyersAPI?.token && typeof window.FyersAPI.getDeepHistory === 'function') {
                 try {
                     const fySym = sym.includes(':') ? sym : (window.FyersAPI.normalizeSymbol?.(sym) || sym);
+                    const invInfo = window.FyersAPI.isSymbolHistoryInvalid?.(fySym);
+                    if (invInfo?.invalid) {
+                        return { bars: [], hadError: true, invalidSymbol: true, errorMsg: invInfo.msg };
+                    }
                     const r = await Promise.race([
                         window.FyersAPI.getDeepHistory(fySym, res, fSec, tSec),
                         new Promise(resolve => setTimeout(() => resolve({ data: [], hadError: true, errorMsg: 'History request timeout' }), 7000))
@@ -1575,11 +1687,10 @@
                 );
                 const fallbackSec = this._pickAnchorInAvailableBars(local.bars, true, Number(local.earliestRenderedSec || 0));
                 if (fallbackSec > 0) {
-                    return await this.jumpToTimestamp(fallbackSec, true, undefined, {
-                        preserveViewport: false,
+                    return await this.jumpToTimestamp(fallbackSec, true, undefined, this._buildJumpOptions(fallbackSec, {
                         skipRecovery: true,
                         autoKeepFuture: true
-                    });
+                    }));
                 }
             } else {
                 window.FyersAPI?.showToast?.(
@@ -1878,6 +1989,7 @@
 
         _onCutDeliveredInternal(symbolInfo, resolution, bars) {
             if (!Array.isArray(bars) || !bars.length) return;
+            this._pendingChartReset = null;
             const last = bars[bars.length - 1];
             const clean = cleanSymName(symbolInfo?.name || this.symbol);
             const key = `${clean}_${resolution}`;
@@ -1885,10 +1997,13 @@
             if (this._pendingPreservedViewport && String(resolution || '') === String(this.chartRes || '')) {
                 const vr = this._pendingPreservedViewport;
                 const cutGen = this._cutViewportGen;
-                setTimeout(() => {
-                    if (!this.active || cutGen !== this._cutViewportGen || this._userMovedViewport) return;
-                    this._applyPreservedViewportRange(vr);
-                }, 25);
+                for (const d of [25, 160, 420]) {
+                    const tid = setTimeout(() => {
+                        if (!this.active || cutGen !== this._cutViewportGen || this._userMovedViewport) return;
+                        this._applyPreservedViewportRange(vr);
+                    }, d);
+                    this._cutViewportTimers.push(tid);
+                }
             } else if (this._pendingScrollSec > 0 && String(resolution || '') === String(this.chartRes || '')) {
                 const targetCut = this._pendingScrollSec;
                 this._pendingScrollSec = 0;
@@ -1996,10 +2111,75 @@
             const toSec = anchorSec + barSec * 12;
             try {
                 this._markProgrammaticChartScroll(450);
-                Promise.resolve(chart.setVisibleRange({ from: fromSec, to: toSec })).catch(() => {});
+                Promise.resolve(chart.setVisibleRange({ from: fromSec, to: toSec })).then(() => {
+                    if (this.active && !this._userMovedViewport) {
+                        this._applyPriceScaleForViewport(chart, { from: fromSec, to: toSec, psAuto: true });
+                    }
+                }).catch(() => {});
+                this._applyPriceScaleForViewport(chart, { from: fromSec, to: toSec, psAuto: true });
                 this._didInitialCutScroll = true;
             } catch (_) {}
             return false;
+        }
+
+        _applyPriceScaleForViewport(chart, vr) {
+            const psApi = this._getMainPriceScaleApi(chart);
+            if (!psApi) return;
+            try {
+                if (vr && vr.psAuto === false && Number.isFinite(Number(vr.psFrom)) && Number.isFinite(Number(vr.psTo)) && Number(vr.psTo) > Number(vr.psFrom)) {
+                    if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(false);
+                    psApi.setVisiblePriceRange({ from: Number(vr.psFrom), to: Number(vr.psTo) });
+                    return;
+                }
+                if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
+                const ui = window.TradeUIInstance;
+                const bl = ui && ui._getChartActiveBarsCollection ? ui._getChartActiveBarsCollection(chart)?.barsList : null;
+                if (!bl || !Array.isArray(bl._items) || bl._end <= bl._start) return;
+                let lo = Infinity;
+                let hi = -Infinity;
+                const vFrom = Number(vr?.from || 0);
+                const vTo = Number(vr?.to || 0);
+                for (let idx = bl._start; idx < bl._end; idx++) {
+                    const v = bl._items[idx]?.value;
+                    if (!Array.isArray(v) || v.length < 5) continue;
+                    const tRaw = Number(v[0]);
+                    const tSec = tRaw > 1e12 ? Math.floor(tRaw / 1000) : Math.floor(tRaw);
+                    if (vTo > vFrom && (tSec < vFrom || tSec > vTo)) continue;
+                    const bLow = Number(v[3]);
+                    const bHigh = Number(v[2]);
+                    if (Number.isFinite(bLow) && bLow < lo) lo = bLow;
+                    if (Number.isFinite(bHigh) && bHigh > hi) hi = bHigh;
+                }
+                if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+                const curPs = psApi.getVisiblePriceRange();
+                if (curPs && (Number(curPs.to) < lo || Number(curPs.from) > hi)) {
+                    const pad = Math.max(0.05, (hi - lo) * 0.12);
+                    psApi.setVisiblePriceRange({ from: lo - pad, to: hi + pad });
+                    if (typeof psApi.setAutoScale === 'function') psApi.setAutoScale(true);
+                }
+            } catch (_) {}
+        }
+
+        _isViewportAligned(chart, vr) {
+            if (!chart || !vr || typeof chart.getVisibleRange !== 'function') return false;
+            try {
+                const cur = chart.getVisibleRange();
+                if (!cur || !Number.isFinite(Number(cur.from)) || !Number.isFinite(Number(cur.to))) return false;
+                const span = Math.max(1, Number(vr.to) - Number(vr.from));
+                const tol = Math.max(60, span * 0.08);
+                if (Math.abs(Number(cur.from) - Number(vr.from)) > tol || Math.abs(Number(cur.to) - Number(vr.to)) > tol) return false;
+                const psApi = this._getMainPriceScaleApi(chart);
+                if (psApi && vr.psAuto === false && Number.isFinite(Number(vr.psFrom)) && Number.isFinite(Number(vr.psTo)) && Number(vr.psTo) > Number(vr.psFrom)) {
+                    const pCur = psApi.getVisiblePriceRange();
+                    const pSpan = Math.max(0.0001, Number(vr.psTo) - Number(vr.psFrom));
+                    if (!pCur || Math.abs(Number(pCur.from) - Number(vr.psFrom)) > pSpan * 0.15 || Math.abs(Number(pCur.to) - Number(vr.psTo)) > pSpan * 0.15) {
+                        return false;
+                    }
+                }
+                return true;
+            } catch (_) {
+                return false;
+            }
         }
 
         _applyPreservedViewportRange(vr) {
@@ -2010,7 +2190,12 @@
             if (!(st.size > 0)) return false;
             try {
                 this._markProgrammaticChartScroll(450);
-                Promise.resolve(chart.setVisibleRange({ from: Number(vr.from), to: Number(vr.to) })).catch(() => {});
+                Promise.resolve(chart.setVisibleRange({ from: Number(vr.from), to: Number(vr.to) })).then(() => {
+                    if (this.active && !this._userMovedViewport) {
+                        this._applyPriceScaleForViewport(chart, vr);
+                    }
+                }).catch(() => {});
+                this._applyPriceScaleForViewport(chart, vr);
                 this._didInitialCutScroll = true;
                 return true;
             } catch (_) {
@@ -2023,7 +2208,7 @@
             this._cutViewportGen = (this._cutViewportGen || 0) + 1;
             const gen = this._cutViewportGen;
             this._userMovedViewport = false;
-            this._pendingPreservedViewport = vr ? { from: Number(vr.from), to: Number(vr.to) } : null;
+            this._pendingPreservedViewport = vr ? { ...vr, from: Number(vr.from), to: Number(vr.to) } : null;
             if (!this._pendingPreservedViewport) return;
 
             const { doc } = this._getChartAndIframe();
@@ -2031,6 +2216,7 @@
                 const cancelRestore = () => {
                     this._userMovedViewport = true;
                     this._pendingPreservedViewport = null;
+                    this._persistTabReplaySession();
                 };
                 doc.addEventListener('wheel', cancelRestore, { passive: true, once: true, capture: true });
                 doc.addEventListener('pointerdown', cancelRestore, { passive: true, once: true, capture: true });
@@ -2040,17 +2226,34 @@
                 };
             }
 
-            const delays = [60, 180, 420, 820];
-            for (const d of delays) {
-                const tid = setTimeout(() => {
-                    if (!this.active || gen !== this._cutViewportGen || this._userMovedViewport) return;
-                    if (this._pendingPreservedViewport) {
-                        this._applyPreservedViewportRange(this._pendingPreservedViewport);
-                    }
-                    if (this._tradeReplayCtx) this._syncTradeReplayVisuals();
-                }, d);
-                this._cutViewportTimers.push(tid);
-            }
+            const startedAt = Date.now();
+            let settledCount = 0;
+            const tickRestore = () => {
+                if (!this.active || gen !== this._cutViewportGen || this._userMovedViewport || !this._pendingPreservedViewport) return;
+                const { chart } = this._getChartAndIframe();
+                const applied = this._applyPreservedViewportRange(this._pendingPreservedViewport);
+                if (applied && this._isViewportAligned(chart, this._pendingPreservedViewport)) {
+                    settledCount++;
+                } else {
+                    settledCount = 0;
+                }
+                if (this._tradeReplayCtx) this._syncTradeReplayVisuals();
+                const elapsed = Date.now() - startedAt;
+                if (settledCount >= 2 && elapsed >= 600) {
+                    this._pendingPreservedViewport = null;
+                    this._persistTabReplaySession();
+                    return;
+                }
+                if (elapsed < 6000) {
+                    const tid = setTimeout(tickRestore, elapsed < 1000 ? 120 : 220);
+                    this._cutViewportTimers.push(tid);
+                } else {
+                    this._pendingPreservedViewport = null;
+                    this._persistTabReplaySession();
+                }
+            };
+            const firstTid = setTimeout(tickRestore, 60);
+            this._cutViewportTimers.push(firstTid);
         }
 
         _scheduleCutViewportAlign(targetCut) {
@@ -2347,7 +2550,7 @@
             if (wantPreserveVp) {
                 const candVr = (opts && opts.preservedViewportRange) ? opts.preservedViewportRange : this._captureViewportSnapshot(chart);
                 if (candVr && Number.isFinite(Number(candVr.from)) && Number.isFinite(Number(candVr.to)) && Number(candVr.to) > Number(candVr.from) && Number(candVr.from) <= cutSec) {
-                    preservedVr = { from: Number(candVr.from), to: Number(candVr.to) };
+                    preservedVr = { ...candVr, from: Number(candVr.from), to: Number(candVr.to) };
                 }
             }
 
@@ -2396,12 +2599,68 @@
 
             // Kick off prefetch immediately unless deferred during rapid backward hold
             if (!opts?.deferPrefetch) this._prefetchQueue();
+            this._bindViewportSessionSync();
             this._updateHeaderBtnState();
             this._renderBar();
             return true;
         }
 
+        _syncChartContextFromWidget() {
+            const { chart } = this._getChartAndIframe();
+            if (!chart) return;
+            try {
+                const s = typeof chart.symbol === 'function' ? String(chart.symbol() || '') : '';
+                const r = typeof chart.resolution === 'function' ? String(chart.resolution() || '') : '';
+                if (s) this.symbol = s;
+                if (r) this.chartRes = r;
+            } catch (_) {}
+        }
+
+        _buildJumpOptions(targetSec, extraOpts = {}) {
+            if (!this.keepViewport) return { ...extraOpts, preserveViewport: false };
+            let curVp = this._captureViewportSnapshot();
+            if ((!curVp || !(curVp.to > curVp.from)) && this._pendingPreservedViewport && this._pendingPreservedViewport.to > this._pendingPreservedViewport.from) {
+                curVp = this._pendingPreservedViewport;
+            }
+            if (!curVp || !(curVp.to > curVp.from)) {
+                return { ...extraOpts, preserveViewport: false };
+            }
+            const tSec = Math.floor(Number(targetSec || 0));
+            const span = Math.max(60, curVp.to - curVp.from);
+            // Keep exact viewport when jumping inside the right/middle viewing window (preserving plenty of left context bars);
+            // if targetSec sits too close to the left edge (<18% into viewport) or outside it, shift the window while preserving exact zoom span & price scale!
+            if (tSec >= (curVp.from + span * 0.18) && tSec <= curVp.to) {
+                return { ...extraOpts, preserveViewport: true, preservedViewportRange: { ...curVp } };
+            }
+            const curCut = Number(this.cutoffSec || 0);
+            const rawRightRatio = (this.active && curCut >= curVp.from && curCut <= curVp.to)
+                ? (curVp.to - curCut) / span
+                : 0.22;
+            const rightRatio = Math.min(0.4, Math.max(0.12, rawRightRatio));
+            let from = Math.max(0, Math.round(tSec - span * (1 - rightRatio)));
+            const firstLocal = Array.isArray(this._preloadedAllChartBars) && this._preloadedAllChartBars.length > 0
+                ? Math.floor(Number(this._preloadedAllChartBars[0].time || 0) / 1000)
+                : 0;
+            if (firstLocal > 0 && from < firstLocal && tSec >= firstLocal) {
+                from = firstLocal;
+            }
+            const to = Math.max(Math.round(from + span), Math.round(tSec + span * 0.12));
+            return {
+                ...extraOpts,
+                preserveViewport: true,
+                preservedViewportRange: {
+                    from,
+                    to,
+                    psAuto: curVp.psAuto,
+                    psFrom: curVp.psFrom,
+                    psTo: curVp.psTo
+                }
+            };
+        }
+
         async jumpToFirstAvailable() {
+            this.stopSelectBar();
+            this._syncChartContextFromWidget();
             this.startMode = 'first';
             this.clearTradeReplayContext(true);
             const local = this._collectLocalAvailableBars();
@@ -2442,7 +2701,7 @@
                         );
                     }
                     const anchor = this._pickAnchorInAvailableBars(probe.bars, true);
-                    await this.jumpToTimestamp(anchor, true, undefined, { preserveViewport: false });
+                    await this.jumpToTimestamp(anchor, true, undefined, this._buildJumpOptions(anchor));
                     return;
                 }
                 await this._fallbackToAvailableBars(probe.errorMsg || 'Earliest API range returned no data', 'First available date', local, candidateSec);
@@ -2458,7 +2717,7 @@
                     return;
                 }
                 const targetSec = this._pickAnchorInAvailableBars(merged.bars, true, Number(merged.earliestRenderedSec || 0));
-                await this.jumpToTimestamp(targetSec, true, undefined, { preserveViewport: false });
+                await this.jumpToTimestamp(targetSec, true, undefined, this._buildJumpOptions(targetSec));
                 return;
             }
 
@@ -2471,7 +2730,8 @@
                         'warning'
                     );
                 }
-                await this.jumpToTimestamp(this._pickAnchorInAvailableBars(initProbe.bars, true), true, undefined, { preserveViewport: false });
+                const initAnchor = this._pickAnchorInAvailableBars(initProbe.bars, true);
+                await this.jumpToTimestamp(initAnchor, true, undefined, this._buildJumpOptions(initAnchor));
                 return;
             }
             await this._fallbackToAvailableBars(initProbe.errorMsg || 'No historical bars available', 'First available date', this._collectLocalAvailableBars(), initFrom);
@@ -2480,6 +2740,8 @@
         async _jumpToRequestedDate(targetSec) {
             const sec = Math.floor(Number(targetSec || 0));
             if (!(sec > 0)) return false;
+            this.stopSelectBar();
+            this._syncChartContextFromWidget();
             this.startMode = 'date';
             this.clearTradeReplayContext(true);
             const barSec = Math.max(1, resolutionToSec(this.chartRes));
@@ -2489,7 +2751,7 @@
             // Fast-path if the target date already has local bars on-hand up to & including sec
             const hasLocalAtOrBefore = local.bars.length > 0 && Math.floor(local.bars[0].time / 1000) <= sec;
             if (hasLocalAtOrBefore && sec <= (local.latestSec + barSec * 5)) {
-                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+                return await this.jumpToTimestamp(sec, true, undefined, this._buildJumpOptions(sec));
             }
 
             const probeFrom = Math.max(0, sec - Math.max(barSec * 220, 86400 * 7));
@@ -2498,14 +2760,14 @@
             local = this._collectLocalAvailableBars();
             const hasBarsForDate = local.bars.some(b => Math.floor(Number(b.time) / 1000) <= sec);
             if (hasBarsForDate && !probe.hadError) {
-                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+                return await this.jumpToTimestamp(sec, true, undefined, this._buildJumpOptions(sec));
             }
             if (hasBarsForDate && probe.hadError) {
                 window.FyersAPI?.showToast?.(
                     `Date jump: ${probe.errorMsg || 'partial history'} — showing available bars near ${fmtIstClock(sec * 1000)}.`,
                     'warning'
                 );
-                return await this.jumpToTimestamp(sec, true, undefined, { preserveViewport: false });
+                return await this.jumpToTimestamp(sec, true, undefined, this._buildJumpOptions(sec));
             }
             return await this._fallbackToAvailableBars(
                 probe.errorMsg || 'No data returned for selected date',
@@ -2516,13 +2778,17 @@
         }
 
         async jumpToRandomBar() {
+            this.stopSelectBar();
+            this._syncChartContextFromWidget();
             this.startMode = 'random';
             this.clearTradeReplayContext(true);
             let local = this._collectLocalAvailableBars();
             const nowSec = Math.floor(Date.now() / 1000);
             const barSec = Math.max(1, resolutionToSec(this.chartRes));
+            const fySym = String(this.symbol || '').includes(':') ? String(this.symbol) : (window.FyersAPI?.normalizeSymbol?.(this.symbol) || this.symbol);
+            const fyInvalid = Boolean(window.FyersAPI?.isSymbolHistoryInvalid?.(fySym)?.invalid);
 
-            if (local.bars.length < 30) {
+            if (local.bars.length < 30 && !fyInvalid) {
                 const probeTo = local.earliestSec > 0 ? local.earliestSec : nowSec;
                 const probeFrom = Math.max(0, probeTo - Math.max(86400 * 30, barSec * 250));
                 const probe = await this._probeHistoryWindow(probeFrom, probeTo, this.chartRes);
@@ -2544,14 +2810,20 @@
             const list = renderedList.length >= 15 ? renderedList : local.bars;
             if (list.length > 0) {
                 const lo = list.length > 30
-                    ? Math.min(list.length - 10, Math.max(20, Math.floor(list.length * 0.15)))
-                    : Math.min(list.length - 1, Math.max(0, Math.floor(list.length * 0.15)));
+                    ? Math.min(list.length - 10, Math.max(5, Math.floor(list.length * 0.1)))
+                    : Math.min(list.length - 1, Math.max(0, Math.floor(list.length * 0.1)));
                 const hi = list.length > 30
-                    ? Math.max(lo + 1, Math.floor(list.length * 0.85))
+                    ? Math.max(lo + 1, Math.floor(list.length * 0.92))
                     : Math.max(lo + 1, list.length);
-                const pick = list[lo + Math.floor(Math.random() * Math.max(1, hi - lo))] || list[Math.min(list.length - 1, lo)];
+                let pool = list.slice(lo, hi);
+                if (this.active && this.cutoffSec > 0 && pool.length > 1) {
+                    const diffPool = pool.filter(b => Math.floor(Number(b.time) / 1000) !== Number(this.cutoffSec));
+                    if (diffPool.length > 0) pool = diffPool;
+                }
+                const pick = pool[Math.floor(Math.random() * pool.length)] || list[Math.min(list.length - 1, lo)];
                 if (pick && pick.time > 0) {
-                    await this.jumpToTimestamp(Math.floor(pick.time / 1000), true, undefined, { preserveViewport: false });
+                    const pickSec = Math.floor(pick.time / 1000);
+                    await this.jumpToTimestamp(pickSec, true, undefined, this._buildJumpOptions(pickSec));
                     return;
                 }
             }
@@ -2720,23 +2992,72 @@
             }
         }
 
+        _onGetBarsSettled() {
+            const pend = this._pendingChartReset;
+            if (!pend || Number(window._tvGetBarsInFlight || 0) > 0) return;
+            const { chart, guardSym, isReplay } = pend;
+            if (Boolean(isReplay) !== Boolean(this.active)) {
+                this._pendingChartReset = null;
+                return;
+            }
+            if (this.active && this._getLiveSeriesBarState().size > 0 && Number(pend.cutSec || 0) === Number(this.cutoffSec || 0)) {
+                this._pendingChartReset = null;
+                return;
+            }
+            this._pendingChartReset = null;
+            if (this._resetChartTimer) {
+                clearTimeout(this._resetChartTimer);
+                this._resetChartTimer = null;
+            }
+            this._resetChartTimer = setTimeout(() => {
+                this._resetChartTimer = null;
+                if (Boolean(isReplay) !== Boolean(this.active)) return;
+                if (isReplay && Number(pend.cutSec || 0) !== Number(this.cutoffSec || 0)) return;
+                try {
+                    if (guardSym && typeof chart?.symbol === 'function' && cleanSymName(chart.symbol()) !== guardSym) return;
+                    if (window.tvWidget && typeof window.tvWidget.resetCache === 'function') window.tvWidget.resetCache();
+                    else if (typeof window._tvResetCache === 'function' && window._tvResetCacheUid) window._tvResetCache();
+                    if (chart && typeof chart.resetData === 'function') chart.resetData();
+                } catch (_) {}
+            }, 15);
+        }
+
         _resetChartForReplay(chart, scrollRange = false, expectedSym = '', preservedVr = null) {
-            this._pendingPreservedViewport = preservedVr ? { from: Number(preservedVr.from), to: Number(preservedVr.to) } : null;
+            this._pendingPreservedViewport = preservedVr ? { ...preservedVr, from: Number(preservedVr.from), to: Number(preservedVr.to) } : null;
             this._pendingScrollSec = (!preservedVr && scrollRange && this.cutoffSec > 0) ? this.cutoffSec : 0;
             const guardSym = cleanSymName(expectedSym || this.symbol || '');
-            // 1. Call onResetCacheNeededCallback (_tvResetCache) to purge TradingView's internal chartApi bar cache
-            // 2. Call chart.resetData() so mainSeries clears future candles & immediately re-requests getBars + subscribeBars cleanly
-            try {
-                if (typeof window._tvResetCache === "function") window._tvResetCache();
-                if (chart && typeof chart.resetData === "function") {
-                    setTimeout(() => {
-                        try {
-                            if (guardSym && typeof chart.symbol === 'function' && cleanSymName(chart.symbol()) !== guardSym) return;
-                            chart.resetData();
-                        } catch(_) {}
-                    }, 20);
-                }
-            } catch (_) {}
+            if (this._resetChartTimer) {
+                clearTimeout(this._resetChartTimer);
+                this._resetChartTimer = null;
+            }
+            const resetReq = {
+                chart,
+                guardSym,
+                isReplay: Boolean(this.active),
+                cutSec: Number(this.cutoffSec || 0)
+            };
+            if (Number(window._tvGetBarsInFlight || 0) > 0) {
+                // Defer clean reset until in-flight getBars settles so TradingView does not drop resetData()
+                this._pendingChartReset = resetReq;
+            } else {
+                this._pendingChartReset = null;
+                try {
+                    if (window.tvWidget && typeof window.tvWidget.resetCache === 'function') {
+                        window.tvWidget.resetCache();
+                    } else if (typeof window._tvResetCache === 'function' && window._tvResetCacheUid) {
+                        window._tvResetCache();
+                    }
+                    if (chart && typeof chart.resetData === 'function') {
+                        this._resetChartTimer = setTimeout(() => {
+                            this._resetChartTimer = null;
+                            try {
+                                if (guardSym && typeof chart.symbol === 'function' && cleanSymName(chart.symbol()) !== guardSym) return;
+                                chart.resetData();
+                            } catch(_) {}
+                        }, 20);
+                    }
+                } catch (_) {}
+            }
             if (preservedVr) {
                 this._schedulePreservedViewportRestore(preservedVr);
             } else if (scrollRange && this.cutoffSec > 0) {
@@ -3399,8 +3720,8 @@
                             this._drainRawSourceToQueue(drainCap);
                             if (this._queue.length > 0) break;
                             startSec = Math.max(startSec + 60, this._queueFetchedToSec);
-                        } else if (this._lastFetchHadError) {
-                            // Server/rate-limit error: NEVER skip forward over potential missing candles
+                        } else if (this._lastFetchHadError || window.FyersAPI?.isSymbolHistoryInvalid?.(this.symbol)?.invalid) {
+                            // Server/rate-limit error or expired/invalid symbol: NEVER skip forward or spam hops
                             break;
                         } else {
                             startSec = Math.min(nowSec, startSec + Math.max(86400, chartStep * 60));
@@ -3460,6 +3781,7 @@
                 ]);
                 if (!res.hadError || res.bars.length > 0) return res;
                 lastErr = res.errMsg || 'Server error';
+                if (/invalid symbol|expired contract|not configured|token/i.test(lastErr)) break;
                 if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
             }
             return { bars: [], hadError: true, errMsg: lastErr };
@@ -3592,14 +3914,22 @@
                 }
             }
 
-            // 4. Fallback to captured future chart bars ONLY when API didn't error out (prevents masking server errors)
-            if (!this._lastFetchHadError && !firstErrMsg && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
+            // 4. Fallback to captured future chart bars when API didn't error OR when Fyers regular history says invalid/expired symbol (-300)
+            const symHistoryInvalid = Boolean(isIndian && window.FyersAPI?.isSymbolHistoryInvalid?.(this.symbol)?.invalid);
+            if ((!this._lastFetchHadError && !firstErrMsg || symHistoryInvalid) && this._preloadedFutureChartBars && this._preloadedFutureChartBars.length > 0) {
                 const spanMs = Math.max(1000, chartSec * 1000);
                 const rem = this._preloadedFutureChartBars.filter(b => (Number(b.time) + spanMs) > fromSec * 1000);
                 if (rem.length > 0) {
+                    this._lastFetchHadError = false;
+                    this._lastFetchErrMsg = '';
                     this.sourceRes = String(this.chartRes);
                     return rem;
                 }
+            }
+            if (symHistoryInvalid) {
+                this._lastFetchHadError = false;
+                this._lastFetchErrMsg = '';
+                return [];
             }
 
             if (window.Datafeed && typeof window.Datafeed.getBars === 'function') {
@@ -3853,9 +4183,10 @@
             return Boolean(ok);
         }
 
-        async stepOneChartBar(barsCount = 1) {
+        async stepOneChartBar(barsCount = 1, opts = {}) {
             if (!this.active) { this.startSelectBar(); return false; }
-            this.pause();
+            const fromHold = Boolean(opts && opts.fromHold);
+            if (this.playing) this.pause();
             if (this.subscribers.size === 0) await this._waitForSubscriber(2000);
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
@@ -3865,35 +4196,58 @@
                 );
                 return false;
             }
-            const targetMoves = Math.max(1, Math.min(12, Math.floor(Number(barsCount || 1))));
-            const beforeState = this._getLiveSeriesBarState();
-            const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
-            // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least N visible bars render
-            for (let attempt = 0; attempt < 96 && this._queue.length > 0; attempt++) {
-                const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
-                let lastTargetBkt = null;
-                let distinctBkts = 0;
-                let count = 0;
-                while (count < this._queue.length) {
-                    const bkt = bucketStartMs(this._queue[count].time, this.chartRes, off);
-                    if (lastTargetBkt === null) {
-                        if (bkt > curBucket) {
+            const targetMoves = Math.max(1, Math.min(80, Math.floor(Number(barsCount || 1))));
+            if (!fromHold || targetMoves === 1) {
+                const beforeState = this._getLiveSeriesBarState();
+                const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
+                // Step across closed-session gaps (e.g., Fri close -> Sun open) until at least N visible bars render
+                for (let attempt = 0; attempt < 96 && this._queue.length > 0; attempt++) {
+                    const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
+                    let lastTargetBkt = null;
+                    let distinctBkts = 0;
+                    let count = 0;
+                    while (count < this._queue.length) {
+                        const bkt = bucketStartMs(this._queue[count].time, this.chartRes, off);
+                        if (lastTargetBkt === null) {
+                            if (bkt > curBucket) {
+                                lastTargetBkt = bkt;
+                                distinctBkts = 1;
+                            }
+                        } else if (bkt > lastTargetBkt) {
+                            if (distinctBkts >= targetMoves) break;
                             lastTargetBkt = bkt;
-                            distinctBkts = 1;
+                            distinctBkts++;
                         }
-                    } else if (bkt > lastTargetBkt) {
-                        if (distinctBkts >= targetMoves) break;
-                        lastTargetBkt = bkt;
-                        distinctBkts++;
+                        count++;
                     }
-                    count++;
+                    await this.advanceSteps(Math.max(1, count), { fromHold });
+                    if (!fromHold && targetMoves === 1) await new Promise(r => setTimeout(r, 8));
+                    const afterState = this._getLiveSeriesBarState();
+                    if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
+                    if (this._queue.length === 0) await this._prefetchQueue();
                 }
-                await this.advanceSteps(Math.max(1, count));
-                if (targetMoves === 1) await new Promise(r => setTimeout(r, 8));
-                const afterState = this._getLiveSeriesBarState();
-                if (!beforeState.size || afterState.size > beforeState.size || afterState.lastSec > beforeState.lastSec) break;
-                if (this._queue.length === 0) await this._prefetchQueue();
+                return true;
             }
+            const off = this._getAnchorOffsetMs(cleanSymName(this.symbol), this.chartRes);
+            const curBucket = bucketStartMs(this.cutoffSec * 1000, this.chartRes, off);
+            let lastTargetBkt = null;
+            let distinctBkts = 0;
+            let count = 0;
+            while (count < this._queue.length) {
+                const bkt = bucketStartMs(this._queue[count].time, this.chartRes, off);
+                if (lastTargetBkt === null) {
+                    if (bkt > curBucket) {
+                        lastTargetBkt = bkt;
+                        distinctBkts = 1;
+                    }
+                } else if (bkt > lastTargetBkt) {
+                    if (distinctBkts >= targetMoves) break;
+                    lastTargetBkt = bkt;
+                    distinctBkts++;
+                }
+                count++;
+            }
+            await this.advanceSteps(Math.max(1, count), { fromHold: true });
             return true;
         }
 
@@ -3920,6 +4274,15 @@
                 clearTimeout(this._stepHoldTimer);
                 this._stepHoldTimer = null;
             }
+            if (this._holdPointerCapture) {
+                try {
+                    const { btn, id } = this._holdPointerCapture;
+                    if (btn && id != null && typeof btn.releasePointerCapture === 'function' && btn.hasPointerCapture?.(id)) {
+                        btn.releasePointerCapture(id);
+                    }
+                } catch (_) {}
+                this._holdPointerCapture = null;
+            }
             if (this._stepHoldSkipClickDir) {
                 this._stepHoldSkipClickUntil = Date.now() + 260;
             }
@@ -3927,12 +4290,19 @@
                 this._barEl.querySelector('#tv-rp-step-back')?.classList.remove('tv-rp-hold');
                 this._barEl.querySelector('#tv-rp-step')?.classList.remove('tv-rp-hold');
             }
-            if (wasDir === 'back' && this.active && this.cutoffSec > 0) {
+            if (wasDir && this.active && this.cutoffSec > 0) {
                 if (window.PaperTrading && typeof window.PaperTrading.saveReplayCursor === 'function') {
                     window.PaperTrading.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
                 }
                 this._persistTabReplaySession();
-                if (this._queue.length === 0) this._prefetchQueue();
+                if (wasDir === 'back' && this._queue.length === 0) this._prefetchQueue();
+                if (window.PaperTrading?.isTimeTravelling?.(this.symbol)) {
+                    window.TradeUIInstance?.renderOnChartWidget?.();
+                    if (window.TVBrokerPanel?.activeBroker === 'paper') {
+                        window.TVBrokerPanel.renderOrPatch?.('paper', false);
+                    }
+                }
+                this._renderBar();
             }
         }
 
@@ -3964,7 +4334,7 @@
                 try {
                     if (!this.active) return false;
                     if (dir === 'fwd') {
-                        return await this.stepOneChartBar(barsCount);
+                        return await this.stepOneChartBar(barsCount, { fromHold });
                     }
                     const ok = await this.stepBackOneChartBar({ fromHold, barsCount });
                     if (!ok) return false;
@@ -3979,10 +4349,13 @@
                     return true;
                 } finally {
                     this._stepHoldInFlight = false;
+                    if (!this._stepHoldDir && this.active) {
+                        this._renderBar();
+                    }
                 }
             };
 
-            runOne(false, 1);
+            runOne(true, 1);
 
             let repeatOriginMs = 0;
             let lastFrameMs = 0;
@@ -3993,46 +4366,54 @@
                     this._stopStepHold();
                     return;
                 }
-                const iterStart = Date.now();
+                const iterStart = performance.now();
                 if (!repeatOriginMs) {
                     repeatOriginMs = iterStart;
                     lastFrameMs = iterStart;
                 }
                 while (this._stepHoldInFlight && this._stepHoldGen === gen) {
-                    await new Promise(r => setTimeout(r, 12));
+                    await new Promise(r => setTimeout(r, 10));
                 }
                 if (this._stepHoldGen !== gen || !this.active) return;
 
-                const elapsed = iterStart - repeatOriginMs;
+                const frameNow = performance.now();
+                const elapsed = frameNow - repeatOriginMs;
                 const targetRate = this._getStepHoldPaceRate(dir, elapsed);
                 const rawTargetGap = Math.round(1000 / Math.max(1, targetRate));
                 let barsCount = 1;
                 if (rawTargetGap < 45) {
-                    const dtMs = Math.min(120, Math.max(16, iterStart - lastFrameMs));
+                    const dtMs = Math.min(180, Math.max(12, frameNow - lastFrameMs));
                     holdAccum += (dtMs * targetRate) / 1000;
-                    barsCount = Math.max(1, Math.min(dir === 'back' ? 3 : 6, Math.floor(holdAccum)));
+                    barsCount = Math.max(1, Math.min(dir === 'back' ? 8 : 48, Math.floor(holdAccum)));
                     holdAccum = Math.max(0, holdAccum - barsCount);
                 } else {
                     holdAccum = 0;
                 }
-                lastFrameMs = iterStart;
+                lastFrameMs = frameNow;
+
+                if (dir === 'fwd' && this._queue.length < Math.max(240, Math.ceil(targetRate * 2)) && !this._lastFetchHadError && !this._prefetchPromise) {
+                    this._prefetchQueue();
+                }
 
                 const ok = await runOne(true, barsCount);
                 if (this._stepHoldGen !== gen || ok === false) {
                     this._stopStepHold();
                     return;
                 }
-                const targetGap = rawTargetGap < 45 ? 33 : rawTargetGap;
-                const spent = Date.now() - iterStart;
-                const nextDelay = Math.max(12, targetGap - spent);
+                if (dir === 'fwd' && this._queue.length < Math.max(240, Math.ceil(targetRate * 2)) && !this._lastFetchHadError && !this._prefetchPromise) {
+                    this._prefetchQueue();
+                }
+                const targetGap = rawTargetGap < 45 ? 25 : rawTargetGap;
+                const spent = performance.now() - iterStart;
+                const nextDelay = Math.max(10, Math.round(targetGap - spent));
                 this._stepHoldTimer = setTimeout(tickRepeat, nextDelay);
             };
 
-            // Initial press pause (~320ms) ensures short single-clicks move exact 1 bar cleanly before accelerating at 1 b/s
-            this._stepHoldTimer = setTimeout(tickRepeat, 320);
+            // Initial press pause (~280ms) ensures short single-clicks move exact 1 bar cleanly before accelerating at 1 b/s
+            this._stepHoldTimer = setTimeout(tickRepeat, 280);
         }
 
-        async advanceSteps(n = 1) {
+        async advanceSteps(n = 1, opts = {}) {
             if (!this.active) return;
             if (this._queue.length === 0) await this._prefetchQueue();
             if (!this._queue.length) {
@@ -4083,7 +4464,8 @@
 
             const nowMs = Date.now();
             const isPlaying = Boolean(this.playing);
-            if (!isPlaying || (nowMs - (this._lastPlayPersistAt || 0)) >= 400) {
+            const isFastStream = isPlaying || Boolean(opts && opts.fromHold);
+            if (!isFastStream || (nowMs - (this._lastPlayPersistAt || 0)) >= 400) {
                 this._lastPlayPersistAt = nowMs;
                 if (pt && typeof pt.saveReplayCursor === 'function') {
                     pt.saveReplayCursor(this.cutoffSec, this.symbol, this.chartRes);
@@ -4100,7 +4482,7 @@
                     return;
                 }
             }
-            if (isPlaying) {
+            if (isFastStream) {
                 this._syncPlayingTickUi();
             } else {
                 if (pt?.isTimeTravelling?.(this.symbol)) {
@@ -4425,6 +4807,8 @@
                 ui.onLivePriceUpdate(c, this.symbol, c, Number((c + spread).toFixed(dec)), { _fromReplay: true });
             }
 
+            if (this._pendingChartReset || this._resetChartTimer) return;
+            const liveSerState = this._getLiveSeriesBarState();
             for (const sub of this.subscribers.values()) {
                 if (!sub || typeof sub.onRealtimeCallback !== 'function') continue;
                 const clean = cleanSymName(sub.symbolInfo?.name || this.symbol);
@@ -4432,7 +4816,9 @@
                 const key = `${clean}_${res}`;
                 const off = this._getAnchorOffsetMs(clean, res);
                 const bTime = bucketStartMs(barMs, res, off);
+                if (liveSerState.lastSec > 0 && Math.floor(bTime / 1000) < liveSerState.lastSec) continue;
                 const prev = this._lastDeliveredBarByRes.get(key);
+                if (prev && bTime < prev.time) continue;
                 const bucketChanged = Boolean(prev && prev.time !== bTime);
                 let outBar;
                 if (prev && prev.time === bTime) {
@@ -5630,6 +6016,12 @@
                 btn.addEventListener('pointerdown', (e) => {
                     if (e.pointerType === 'mouse' && e.button !== 0) return;
                     if (!this.active) return;
+                    try {
+                        if (e.pointerId != null && typeof btn.setPointerCapture === 'function') {
+                            btn.setPointerCapture(e.pointerId);
+                            this._holdPointerCapture = { btn, id: e.pointerId };
+                        }
+                    } catch (_) {}
                     this._stepHoldSkipClickDir = dir;
                     this._stepHoldSkipClickUntil = Date.now() + 8000;
                     this._startStepHold(dir, 'btn', btn);
@@ -5639,7 +6031,6 @@
                 };
                 btn.addEventListener('pointerup', stopHold);
                 btn.addEventListener('pointercancel', stopHold);
-                btn.addEventListener('pointerleave', stopHold);
                 btn.onclick = () => {
                     if (this._stepHoldSkipClickDir === dir && Date.now() < this._stepHoldSkipClickUntil) {
                         this._stepHoldSkipClickDir = '';

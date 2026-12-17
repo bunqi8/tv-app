@@ -1731,6 +1731,11 @@ const Datafeed = {
     },
 
     getBars: async (symbolInfo, resolution, periodParams, onHistoryCallback, onErrorCallback) => {
+        if (!periodParams?._tvReplayBypass) window._tvGetBarsInFlight = (window._tvGetBarsInFlight || 0) + 1;
+        let _gs = 0; const _done = () => { if (!_gs && !periodParams?._tvReplayBypass) { _gs = 1; window._tvGetBarsInFlight = Math.max(0, (window._tvGetBarsInFlight || 1) - 1); window.TVBarReplayBridge?.onGetBarsSettled?.(); } };
+        const _oh = onHistoryCallback, _oe = onErrorCallback;
+        onHistoryCallback = (b, m) => { _done(); return _oh(b, m); };
+        if (typeof _oe === 'function') onErrorCallback = (e) => { _done(); return _oe(e); };
         let { from, to, countBack, firstDataRequest } = periodParams;
         const _rb = window.TVBarReplayBridge;
         const _rByp = Boolean(periodParams._tvReplayBypass);
@@ -1947,9 +1952,9 @@ const Datafeed = {
             const earliestParquetSec = (parquetRes && parquetRes.earliestSec) ? parquetRes.earliestSec : 0;
 
             if (!targetAcc && parquetBars.length === 0) {
-                if (_isReplaying && firstDataRequest && window.TVBarReplay?._preloadedAllChartBars?.length && _rb?.convertBarsForChartTf) {
-                    const conv = _rb.convertBarsForChartTf(window.TVBarReplay._preloadedAllChartBars, resolution, _rb.getCutoffSec());
-                    if (conv.length > 0) return safeHistoryCallback(conv, onHistoryCallback, resolution, symbolInfo);
+                if (_isReplaying) {
+                    const conv = (firstDataRequest && window.TVBarReplay?._preloadedAllChartBars?.length && _rb?.convertBarsForChartTf) ? _rb.convertBarsForChartTf(window.TVBarReplay._preloadedAllChartBars, resolution, _rb.getCutoffSec()) : [];
+                    return conv.length > 0 ? safeHistoryCallback(conv, onHistoryCallback, resolution, symbolInfo) : onHistoryCallback([], { noData: true });
                 }
                 console.warn(`[datafeed] No viable MT5 account added or connected for ${cleanSym}.`);
                 if (firstDataRequest && typeof onErrorCallback === 'function') {
@@ -2542,6 +2547,7 @@ const Datafeed = {
     subscribeBars: (symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) => {
         DFLog.info('subscribeBars', `UID: ${subscriberUID}`);
         window._tvResetCache = onResetCacheNeededCallback;
+        window._tvResetCacheUid = subscriberUID;
         if (window.TVBarReplayBridge?.onSubscribe?.(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback)) return;
 
         // MT5 Live Real-Time Subscription Hook
@@ -3021,6 +3027,10 @@ const Datafeed = {
 
     unsubscribeBars: (subscriberUID) => {
         DFLog.info('unsubscribeBars', `UID: ${subscriberUID}`);
+        if (window._tvResetCacheUid === subscriberUID) {
+            window._tvResetCache = null;
+            window._tvResetCacheUid = null;
+        }
         window.TVBarReplayBridge?.onUnsubscribe?.(subscriberUID);
         if (window._mt5Subscribers && window._mt5Subscribers.has(subscriberUID)) {
             const sub = window._mt5Subscribers.get(subscriberUID);
