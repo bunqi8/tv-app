@@ -524,6 +524,14 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 requestAnimationFrame(() => this.syncPosition());
                 const cdn = getActiveCdn();
                 const hasPat = this._hasAnyGitHubToken();
+                if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function') {
+                    window.TVBranchSwitcher.fetchPreviews(true).then(() => {
+                        if (this.isPopoverOpen) {
+                            this.render();
+                            this.syncPosition();
+                        }
+                    }).catch(() => {});
+                }
                 this.refresh({ checkRemote: true, force: cdn === 'hf' || hasPat });
                 if (window.TVBranchSwitcher && typeof window.TVBranchSwitcher.refreshHfSpacesVisibility === 'function') {
                     window.TVBranchSwitcher.refreshHfSpacesVisibility(false).then(() => {
@@ -541,6 +549,9 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             if (this.isChecking && !force) return;
             this.isChecking = true;
             this.render();
+            const previewsP = ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.fetchPreviews === 'function')
+                ? window.TVBranchSwitcher.fetchPreviews(Boolean(force)).then(() => { if (this.isPopoverOpen) this.render(); }).catch(() => null)
+                : Promise.resolve(null);
             try {
                 // 1. Always fetch live build_info.json with cache bypass
                 const appBase = (typeof window !== 'undefined' && window.TV_APP_BASE) ? String(window.TV_APP_BASE) : '';
@@ -608,9 +619,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
                 if (this.isPopoverOpen || (checkRemote && !this.tvReleaseInfo)) {
                     await this._fetchTvReleaseInfo(Boolean(force));
                 }
-                if ((this.isPopoverOpen || checkRemote) && window.TVBranchSwitcher) {
-                    await window.TVBranchSwitcher.fetchPreviews(Boolean(force));
-                }
+                await previewsP;
             } finally {
                 this.lastCheckedAt = Date.now();
                 this.isChecking = false;
@@ -1040,7 +1049,17 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
         }
 
         renderPopover(st) {
-            if (this.popover && typeof document !== 'undefined' && document.activeElement && this.popover.contains(document.activeElement) && (document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'INPUT')) {
+            const act = (this.popover && typeof document !== 'undefined') ? document.activeElement : null;
+            if (act && this.popover.contains(act) && (act.tagName === 'SELECT' || act.tagName === 'INPUT')) {
+                const hdrChk = this.popover.querySelector('#tv-commit-hdr-checking');
+                if (hdrChk) hdrChk.style.display = this.isChecking ? 'inline' : 'none';
+                if (!act._tvDeferredRenderBound) {
+                    act._tvDeferredRenderBound = true;
+                    act.addEventListener('blur', () => {
+                        act._tvDeferredRenderBound = false;
+                        if (this.isPopoverOpen) this.render();
+                    }, { once: true });
+                }
                 return;
             }
             const loaded = this.loadedBuild || {};
