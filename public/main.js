@@ -586,6 +586,23 @@ function bootWidget() {
                     return origRemove.call(this, id, options);
                 };
             }
+            if (!chart._tvDisableUndoGuarded) {
+                chart._tvDisableUndoGuarded = true;
+                if (typeof chart.createShape === 'function') {
+                    const origCS = chart.createShape;
+                    chart.createShape = function(pt, opts, ...rest) {
+                        const o = (opts && opts.disableUndo !== undefined) ? opts : Object.assign({ disableUndo: true }, opts || {});
+                        return origCS.call(this, pt, o, ...rest);
+                    };
+                }
+                if (typeof chart.createMultipointShape === 'function') {
+                    const origCM = chart.createMultipointShape;
+                    chart.createMultipointShape = function(pts, opts, ...rest) {
+                        const o = (opts && opts.disableUndo !== undefined) ? opts : Object.assign({ disableUndo: true }, opts || {});
+                        return origCM.call(this, pts, o, ...rest);
+                    };
+                }
+            }
         };
 
         try {
@@ -699,10 +716,14 @@ function bootWidget() {
             widget.saveChartToServer({ chartName: 'Unnamed' });
         }
 
-        // GUARANTEED AUTOSAVE: Explicitly hook the library's internal dirty state to force the save immediately!
+        // Debounced auto-save: batch rapid chart/study mutations without stalling ticks or forcing hidden full-chart clones
+        let _autoSaveTimer = null;
         widget.subscribe('onAutoSaveNeeded', () => {
-            console.log("[App] Engine detected changes. Forcing auto-save...");
-            widget.saveChartToServer();
+            if (_autoSaveTimer) clearTimeout(_autoSaveTimer);
+            _autoSaveTimer = setTimeout(() => {
+                _autoSaveTimer = null;
+                try { if (!document.hidden) widget.saveChartToServer(); } catch (_) {}
+            }, 4000);
         });
 
         const activeChart = widget.activeChart();

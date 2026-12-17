@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('custom_indicators.js wraps all study renderDrawings/destroy to stop hidden churn and timer leaks', () => {
+    const src = fs.readFileSync(path.join(REPO, 'public/custom_indicators.js'), 'utf8');
+    assert.match(src, /_tvRenderGuarded/);
+    assert.match(src, /clearInterval\(instance\._heartbeatInterval\)/);
+    assert.match(src, /document\.hidden/);
+});
+
+test('main.js enforces disableUndo defaults on programmatic shapes and debounces onAutoSaveNeeded', () => {
+    const src = fs.readFileSync(path.join(REPO, 'public/main.js'), 'utf8');
+    assert.match(src, /_tvDisableUndoGuarded/);
+    assert.match(src, /disableUndo:\s*true/);
+    assert.match(src, /_autoSaveTimer\s*=\s*setTimeout/);
+    assert.doesNotMatch(src, /widget\.subscribe\('onAutoSaveNeeded',\s*\(\)\s*=>\s*\{\s*console\.log/);
+});
+
+test('datafeed.js window._tvPruneBarsCache evicts oldest keys and caps oversized bar series', () => {
+    const dfSrc = fs.readFileSync(path.join(REPO, 'public/datafeed.js'), 'utf8');
+    assert.match(dfSrc, /function pruneBarsCache/);
+    // Evaluate pruneBarsCache snippet directly in Node VM without booting full Datafeed
+    const match = dfSrc.match(/const _barsCacheOrder = \[\];[\s\S]*?function pruneBarsCache[\s\S]*?\n\}/);
+    assert.ok(match, 'pruneBarsCache helper present');
+    const win = { _barsCache: {} };
+    vm.runInNewContext(`${match[0]}\nwindow._tvPruneBarsCache = pruneBarsCache;`, { window: win });
+    for (let i = 1; i <= 10; i++) {
+        const k = `SYM${i}_5`;
+        win._barsCache[k] = new Array(i === 10 ? 300 : 10).fill({ time: i });
+        win._tvPruneBarsCache(k, 8, 50);
+    }
+    assert.equal(Object.keys(win._barsCache).length, 8);
+    assert.equal(win._barsCache['SYM1_5'], undefined);
+    assert.equal(win._barsCache['SYM2_5'], undefined);
+    assert.equal(win._barsCache['SYM10_5'].length, 50);
+});
+
+test('flight_recorder.js, hover_price_scale.js, and paper_accounts.js bound long-running background churn', () => {
+    const fr = fs.readFileSync(path.join(REPO, 'public/flight_recorder.js'), 'utf8');
+    assert.match(fr, /TIMELINE_MAX_ITEMS\s*=\s*360/);
+    assert.match(fr, /usedMB\s*>=\s*950/);
+    const hps = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
+    assert.match(hps, /_tvUopBodyObs\.disconnect\(\)/);
+    const pa = fs.readFileSync(path.join(REPO, 'public/features/paper_accounts.js'), 'utf8');
+    assert.match(pa, /document\.hidden\s*&&\s*!engine\.isTabPaperMode\(\)/);
+});

@@ -437,7 +437,29 @@ const DFLog = {
 // Each URL is downloaded exactly ONCE, then all queries run locally.
 // -----------------------------------------------------------------------
 const parquetCache = {};
+const _barsCacheOrder = [];
+function pruneBarsCache(activeKey, maxKeys = 8, maxBarsPerKey = 25000) {
+    if (typeof window === 'undefined' || !window._barsCache) return;
+    if (activeKey) {
+        const idx = _barsCacheOrder.indexOf(activeKey);
+        if (idx >= 0) _barsCacheOrder.splice(idx, 1);
+        _barsCacheOrder.push(activeKey);
+        const arr = window._barsCache[activeKey];
+        if (Array.isArray(arr) && arr.length > maxBarsPerKey) {
+            window._barsCache[activeKey] = arr.slice(arr.length - maxBarsPerKey);
+        }
+    }
+    const keys = Object.keys(window._barsCache);
+    if (keys.length <= maxKeys) return;
+    for (const k of _barsCacheOrder.slice()) {
+        if (Object.keys(window._barsCache).length <= maxKeys) break;
+        if (k !== activeKey && Object.prototype.hasOwnProperty.call(window._barsCache, k)) {
+            delete window._barsCache[k];
+        }
+    }
+}
 if (typeof window !== 'undefined') {
+    window._tvPruneBarsCache = pruneBarsCache;
     window._tvParquetCache = parquetCache;
     window.addEventListener('DuckDBTerminated', () => {
         for (const k of Object.keys(parquetCache)) delete parquetCache[k];
@@ -767,6 +789,7 @@ function safeHistoryCallback(bars, cb, resolution, symbolInfo = null) {
             for (const b of curCache) bMap.set(b.time, b);
             for (const b of returnBars) bMap.set(b.time, b);
             window._barsCache[genKey] = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
+            pruneBarsCache(genKey);
 
             if (returnBars.length > 0) {
                 const oldestSec = Math.floor(returnBars[0].time / 1000);
@@ -2220,6 +2243,7 @@ const Datafeed = {
                             for (const b of returnBars) bMap.set(b.time, b);
                             const merged = Array.from(bMap.values()).sort((a, b) => a.time - b.time);
                             window._barsCache[generalCacheKey] = merged;
+                            pruneBarsCache(generalCacheKey);
 
                             window.BarLimitManager.setBarCount(generalCacheKey, merged.length);
                             if (merged.length > 0) {

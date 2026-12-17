@@ -34,7 +34,7 @@
     const SLOW_BOOT_SAFETY_CHECK_MS = 12000;
 
     const HEARTBEAT_INTERVAL_MS = 5000;         // 5 seconds
-    const TIMELINE_MAX_ITEMS = 1440;             // 2 hours at 5s interval
+    const TIMELINE_MAX_ITEMS = 360;              // Rolling 30m timeline (keeps JSON light)
     const ERRORS_MAX_ITEMS = 250;                // Last 250 grouped console/network errors & warnings
     const DEFAULT_AUTO_DL_INTERVAL_MS = 3600000; // 1 hour
 
@@ -656,8 +656,9 @@
                         this.timeline.shift();
                     }
 
-                    // Synchronously update localStorage
-                    localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
+                    // Persist rolling timeline every 6th beat (~30s) to avoid continuous stringify churn
+                    this._tlBeat = (this._tlBeat || 0) + 1;
+                    if (this._tlBeat % 6 === 0) localStorage.setItem(STORAGE_KEY_TIMELINE, JSON.stringify(this.timeline));
 
                     // Update session record
                     const sessionData = {
@@ -687,6 +688,8 @@
                             this.triggerStage2DeepPurge(snapshot.mem);
                         } else if (snapshot.mem.pctOfLimit >= 52 || snapshot.mem.usedMB >= 2200) {
                             this.triggerStage1DefensivePurge(snapshot.mem);
+                        } else if (snapshot.mem.usedMB >= 950 && window.TVMemoryDiagMath?.runSafeMemoryRelief) {
+                            window.TVMemoryDiagMath.runSafeMemoryRelief('purge_all', window);
                         }
                     }
                 } catch (_) {}

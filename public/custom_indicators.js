@@ -1018,7 +1018,7 @@ window.getCustomIndicators = function (PineJS) {
             }
         });
 
-        // Wrap ONLY true strategies with StrategyEngine context (leave normal indicators untouched!)
+        // Wrap study constructors: StrategyEngine for strategies + shape/timer churn guard for ALL custom studies
         allList.forEach(ind => {
             if (!ind || !ind.constructor) return;
             const fnStr = ind.constructor.toString();
@@ -1027,20 +1027,56 @@ window.getCustomIndicators = function (PineJS) {
                             (ind.name && ind.name.toLowerCase().includes('strategy')) ||
                             (window.isStrategyScript && window.isStrategyScript(fnStr));
 
-            if (!isStrat) {
-                // NORMAL INDICATOR: Keep original constructor untouched! Do not register into StrategyEngine!
-                return;
-            }
-
             const origConstructor = ind.constructor;
             ind.constructor = function() {
                 const instance = new origConstructor();
-                if (window.StrategyEngine) {
+                if (typeof instance.renderDrawings === 'function' && !instance._tvRenderGuarded) {
+                    instance._tvRenderGuarded = true;
+                    const origRender = instance.renderDrawings.bind(instance);
+                    let lastBarN = -1, lastRenderAt = 0, visBound = false, pendingVis = false;
+                    instance.renderDrawings = function(...rArgs) {
+                        if (instance._isDestroyed) {
+                            if (instance._heartbeatInterval) { clearInterval(instance._heartbeatInterval); instance._heartbeatInterval = null; }
+                            return;
+                        }
+                        if (typeof document !== 'undefined' && document.hidden) {
+                            if (!pendingVis) {
+                                pendingVis = true;
+                                if (!visBound && typeof window !== 'undefined') {
+                                    visBound = true;
+                                    const onVis = () => {
+                                        if (document.hidden) return;
+                                        window.removeEventListener('visibilitychange', onVis);
+                                        visBound = false;
+                                        if (pendingVis && !instance._isDestroyed) { pendingVis = false; origRender(...rArgs); }
+                                    };
+                                    window.addEventListener('visibilitychange', onVis);
+                                }
+                            }
+                            return;
+                        }
+                        const curBarN = (instance.barTimes?.length || instance.times?.length || instance.bars?.length || 0);
+                        const now = Date.now();
+                        if (curBarN === lastBarN && lastRenderAt && (now - lastRenderAt) < 1500) return;
+                        lastBarN = curBarN;
+                        lastRenderAt = now;
+                        return origRender(...rArgs);
+                    };
+                }
+                const origDestroy = typeof instance.destroy === 'function' ? instance.destroy.bind(instance) : null;
+                instance.destroy = function(...dArgs) {
+                    instance._isDestroyed = true;
+                    try { if (instance._heartbeatInterval) { clearInterval(instance._heartbeatInterval); instance._heartbeatInterval = null; } } catch (_) {}
+                    try { if (instance._renderTimer) { clearTimeout(instance._renderTimer); instance._renderTimer = null; } } catch (_) {}
+                    if (origDestroy) { try { origDestroy(...dArgs); } catch (_) {} }
+                    try { instance.bars = []; instance.barTimes = []; instance.times = []; instance._drawnShapeIds = []; } catch (_) {}
+                };
+                if (isStrat && window.StrategyEngine) {
                     const strategyContext = window.StrategyEngine.getOrCreateContext(ind.name);
                     strategyContext.indicatorMeta = ind.metainfo;
                     instance.strategy = strategyContext;
                     let barCount = 0;
-                    
+
                     const origInit = instance.init;
                     instance.init = function(ctx, get_input) {
                         barCount = 0;

@@ -1328,7 +1328,10 @@
     if (typeof window !== 'undefined') {
         engine.publishTabPresence(false);
         if (!engine._presenceTimer) {
-            engine._presenceTimer = setInterval(() => engine.publishTabPresence(true), 8000);
+            engine._presenceTimer = setInterval(() => {
+                if (typeof document !== 'undefined' && document.hidden && !engine.isTabPaperMode()) return;
+                engine.publishTabPresence(true);
+            }, 15000);
         }
         window.addEventListener('pagehide', () => engine._clearOwnTabPresence());
         window.addEventListener('beforeunload', () => engine._clearOwnTabPresence());

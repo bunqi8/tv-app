@@ -8877,6 +8877,10 @@
                 const ovRoot = docRef.getElementById('overlap-manager-root');
                 if (ovRoot && !ovRoot._tvUopWatched) {
                     ovRoot._tvUopWatched = true;
+                    if (docRef.body._tvUopBodyObs) {
+                        try { docRef.body._tvUopBodyObs.disconnect(); } catch (_) {}
+                        docRef.body._tvUopBodyObs = null;
+                    }
                     new MutationObserver(() => scheduleSync(true)).observe(ovRoot, {
                         childList: true,
                         subtree: true,
@@ -8885,7 +8889,8 @@
                     });
                 } else if (!ovRoot && !docRef.body._tvUopBodyWatched) {
                     docRef.body._tvUopBodyWatched = true;
-                    new MutationObserver(() => _bindUniversalPillOverlayWatchers(ui, docRef)).observe(docRef.body, {
+                    docRef.body._tvUopBodyObs = new MutationObserver(() => _bindUniversalPillOverlayWatchers(ui, docRef));
+                    docRef.body._tvUopBodyObs.observe(docRef.body, {
                         childList: true,
                         subtree: false
                     });
