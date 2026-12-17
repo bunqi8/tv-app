@@ -191,21 +191,52 @@ def sync_source_branches_to_hf(remote_url, env):
         subprocess.check_call(["git", "push", "--force", remote_url, *refspecs], cwd=REPO_ROOT, env=env)
 
 
+def resolve_hf_token(token_path="~/.cache/huggingface/token"):
+    """Resolve Hugging Face write token across machines without storing secrets in git."""
+    candidates = []
+    if token_path and token_path != "~/.cache/huggingface/token":
+        candidates.append(os.path.expanduser(token_path))
+    env_hf = os.environ.get("HF_TOKEN", "").strip() or os.environ.get("HUGGINGFACE_HUB_TOKEN", "").strip()
+    if env_hf:
+        return env_hf
+    try:
+        from git_credential_env import resolve_tokens
+        toks = resolve_tokens(REPO_ROOT)
+        env_tok = toks.get("HF_TOKEN") or toks.get("HUGGINGFACE_HUB_TOKEN") or ""
+        if env_tok and not env_tok.lower().startswith(("your_", "example")):
+            return env_tok
+    except Exception:
+        pass
+    candidates.append(os.path.expanduser("~/.cache/huggingface/token"))
+    for p in candidates:
+        if os.path.isfile(p):
+            tok = open(p, "r", encoding="utf-8", errors="replace").read().strip()
+            if tok:
+                return tok
+    raise FileNotFoundError(
+        "HF token not found. Add `HF_TOKEN=...` to gitignored `.env` (workspace/repo root) "
+        "or save it to ~/.cache/huggingface/token."
+    )
+
+
 def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/huggingface/token"):
-    tok_file = os.path.expanduser(token_path)
-    if not os.path.isfile(tok_file):
-        raise FileNotFoundError(f"HF token file not found: {tok_file}")
+    tok_value = resolve_hf_token(token_path)
     user = space_id.split("/")[0]
     remote_url = f"https://huggingface.co/spaces/{space_id}"
 
     with tempfile.TemporaryDirectory() as helper_dir:
+        tok_tmp = os.path.join(helper_dir, ".hf_tok")
+        with open(tok_tmp, "w", encoding="utf-8") as tf:
+            tf.write(tok_value)
+        os.chmod(tok_tmp, stat.S_IRUSR | stat.S_IWUSR)
+
         askpass = os.path.join(helper_dir, "askpass.sh")
         with open(askpass, "w", encoding="utf-8") as af:
             af.write(
                 "#!/bin/sh\n"
                 "case \"$1\" in\n"
                 f"  *Username*) printf '%s' '{user}' ;;\n"
-                f"  *) cat '{tok_file}' | tr -d '\\r\\n' ;;\n"
+                f"  *) cat '{tok_tmp}' | tr -d '\\r\\n' ;;\n"
                 "esac\n"
             )
         os.chmod(askpass, stat.S_IRWXU)
