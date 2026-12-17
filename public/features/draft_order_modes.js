@@ -295,10 +295,10 @@
         } catch (_) {}
     }
 
-    const ICON_MKT_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
-    const ICON_CANDLE_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><line x1="8" y1="3" x2="8" y2="21"/><rect x="5" y="7" width="6" height="8" rx="1" fill="currentColor" fill-opacity="0.25"/><line x1="17" y1="5" x2="17" y2="20"/><rect x="14" y="9" width="6" height="6" rx="1"/></svg>';
-    const ICON_PIN_SVG = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>';
-    const ICON_CHECK_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polyline points="20 6 9 17 4 12"/></svg>';
+    const ICON_MKT_SVG = (window.TVOrderUI && window.TVOrderUI.ICONS.market) || '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>';
+    const ICON_CANDLE_SVG = (window.TVOrderUI && window.TVOrderUI.ICONS.candle) || '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><line x1="8" y1="3" x2="8" y2="21"/><rect x="5" y="7" width="6" height="8" rx="1" fill="currentColor" fill-opacity="0.25"/><line x1="17" y1="5" x2="17" y2="20"/><rect x="14" y="9" width="6" height="6" rx="1"/></svg>';
+    const ICON_PIN_SVG = (window.TVOrderUI && window.TVOrderUI.ICONS.pin) || '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>';
+    const ICON_CHECK_SVG = (window.TVOrderUI && window.TVOrderUI.ICONS.check) || '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><polyline points="20 6 9 17 4 12"/></svg>';
 
     function getDraftModeVisuals({ isDark, isDraftBuy, draftInfo, dividerColor, mutedColor, isErr }) {
         const isLastClose = Boolean(draftInfo && draftInfo.isLastClose);
@@ -451,7 +451,42 @@
         const title = info.isFavored
             ? `Favored Market (${info.exitRef.toFixed(dec)} vs Last Close ${pxStr}): click to close instantly at discount/favored Market`
             : `Exit via Limit TP at Last Close (${pxStr})`;
-        return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-left:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
+        return `<button id="tv-target-confirm-close-last-close" type="button" data-card-tone="${info.isFavored ? 'amber' : 'sky'}" title="${title}" style="cursor:pointer;border:none;border-right:1px solid ${dividerColor};height:100%;padding:0 7px;background:${bg};color:${fg};font-size:10px;font-weight:700;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">${label}</button>`;
+    }
+
+    function _hideConfirmOverlaysForEntryDrag(ui, line) {
+        if (line) line._tvIsEntryDragging = true;
+        if (ui && !ui._isDraggingTargetLine) ui._isDraggingTargetLine = true;
+        if (typeof document === 'undefined') return;
+        const bar = document.getElementById('tv-target-confirm-bar');
+        const actionsEl = document.getElementById('tv-target-confirm-actions');
+        if (actionsEl && actionsEl.style.display !== 'none') actionsEl.style.display = 'none';
+        if (bar && bar.style.display !== 'none') {
+            try {
+                if (document.activeElement && bar.contains(document.activeElement)) {
+                    document.activeElement.blur();
+                }
+            } catch (_) {}
+            bar.style.display = 'none';
+        }
+        if (ui && typeof ui._forceLineRedraw === 'function' && line) {
+            ui._forceLineRedraw(line);
+        }
+    }
+
+    function _restoreConfirmOverlaysAfterEntryDrag(ui, line, ticket) {
+        if (line) line._tvIsEntryDragging = false;
+        const p = ui && ui._pendingTargetConfirm;
+        if (!p || p.status !== 'idle' || String(p.ticket) !== String(ticket)) {
+            if (ui && typeof ui._forceLineRedraw === 'function' && line) ui._forceLineRedraw(line);
+            return;
+        }
+        if (p.actionType === 'edit_pending_order' || p.actionType === 'modify_pending_target' || p.actionType === 'modify_target' || p.actionType === 'modify_dyn_sl') {
+            if (ui && ui._isDraggingTargetLine) ui._isDraggingTargetLine = false;
+            if (typeof ui._renderTargetConfirmBar === 'function') {
+                ui._renderTargetConfirmBar({ skipFocus: true });
+            }
+        }
     }
 
     function syncDraftEntryLine(ui, data, line, fallbackOrd, commitMove = false) {
@@ -460,6 +495,12 @@
         const newPrice = line.getPrice();
         if (!(newPrice > 0)) return;
         data._isDraftDragging = !commitMove;
+        if (!commitMove) {
+            _hideConfirmOverlaysForEntryDrag(ui, line);
+        } else {
+            line._tvIsEntryDragging = false;
+            if (ui && ui._isDraggingTargetLine) ui._isDraggingTargetLine = false;
+        }
         const isDarkDrag = Boolean(ui.getTheme && ui.getTheme().isDark);
         const d = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         let p = ui._roundTargetPrice(newPrice, curOrd.symbol || ui.currentSymbol) || Number(newPrice.toFixed(d));
@@ -514,6 +555,7 @@
         }
         if (commitMove) {
             ui.syncNativeChartLines();
+            _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
         }
     }
 
@@ -533,6 +575,7 @@
         ui._isDraggingTargetLine = true;
         ui._draggingTargetTicket = curOrd.ticket;
         ui._activeEntryDragRef = { data, ord: curOrd, line };
+        _hideConfirmOverlaysForEntryDrag(ui, line);
 
         const dec = ui._getSymbolDecimals(curOrd.symbol || ui.currentSymbol);
         const p = ui._roundTargetPrice(np, curOrd.symbol || ui.currentSymbol) || Number(np.toFixed(dec));
@@ -606,6 +649,7 @@
         const newPrice = explicitNewPrice > 0 ? explicitNewPrice : line.getPrice();
         data._isEntryDragging = false;
         data._dragCrossesMkt = false;
+        line._tvIsEntryDragging = false;
         if (ui._isDraggingTargetLine && String(ui._draggingTargetTicket) === String(curOrd.ticket)) {
             ui._isDraggingTargetLine = false;
             ui._draggingTargetTicket = null;
@@ -634,6 +678,7 @@
                 } else {
                     try { line.setPrice(prevOrdPx); } catch (_) {}
                     ui.syncNativeChartLines();
+                    _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
                 }
                 return;
             }
@@ -698,19 +743,27 @@
                 ui.syncNativeChartLines();
             } else if (window.TradingEngine) {
                 data.lastPrice = p;
+                if (curOrd && !curOrd.isDraft) {
+                    try { curOrd.price = p; } catch (_) {}
+                }
                 if (data.ord) data.ord = { ...curOrd, price: p };
+                try { line.setPrice(p); } catch (_) {}
                 const res = await window.TradingEngine.modifyOrder({ ticket: curOrd.ticket, price: p, accountId: curOrd.account_id });
                 if (res && res.success === false) {
                     if (window.FyersAPI && window.FyersAPI.showToast) {
                         window.FyersAPI.showToast(`Modify order #${curOrd.ticket} failed: ${res.error || 'Rejected'}`, 'error');
                     }
                     data.lastPrice = prevOrdPx;
+                    if (curOrd && !curOrd.isDraft && prevOrdPx > 0) {
+                        try { curOrd.price = prevOrdPx; } catch (_) {}
+                    }
                     if (data.ord) data.ord = { ...curOrd, price: prevOrdPx };
                     try { line.setPrice(prevOrdPx); } catch (_) {}
                     ui.syncNativeChartLines();
                 } else {
                     data.lastPrice = p;
                     if (data.ord) data.ord = { ...curOrd, price: p };
+                    try { line.setPrice(p); } catch (_) {}
                     const activePend = ui._pendingTargetConfirm;
                     if (activePend && activePend.actionType === 'edit_pending_order' && String(activePend.ticket) === String(curOrd.ticket)) {
                         activePend.nextPrice = p;
@@ -723,11 +776,16 @@
             } else if (window.PaperTrading) {
                 window.PaperTrading.modifyOrder({ ticket: curOrd.ticket, price: p });
                 data.lastPrice = p;
+                if (curOrd && !curOrd.isDraft) {
+                    try { curOrd.price = p; } catch (_) {}
+                }
                 if (data.ord) data.ord = { ...curOrd, price: p };
+                try { line.setPrice(p); } catch (_) {}
                 if (typeof ui.logActivity === 'function') ui.logActivity('Order Modified', `Pending #${curOrd.ticket} @ ${p.toFixed(dec)}`);
                 ui.syncNativeChartLines();
             }
             if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
+            _restoreConfirmOverlaysAfterEntryDrag(ui, line, curOrd.ticket);
         }
     }
 
@@ -3277,7 +3335,7 @@
 
         const findTipOwner = (node) => {
             if (!node || !node.closest) return null;
-            if (node.closest('#tv-bar-replay-toolbar, #tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
+            if (node.closest('#tv-crosshair-quick-rail, #tv-bar-replay-toolbar, #tv-native-btn-ask-sell, #tv-native-btn-ask-buy, #tv-native-btn-bid-sell, #tv-native-btn-bid-buy, #tv-native-btn-mkt-sell, #tv-native-btn-mkt-buy, #tv-native-btn-sell, #tv-native-btn-buy')) {
                 return null;
             }
             if (node.closest('.tv-legend-lot-wrap')) {
@@ -4108,10 +4166,2942 @@
         window.TVDraftOrderModes.playOrderBeep = playOrderBeep;
     }
 
+    function isNettingPosition(ui, pos) {
+        if (!pos) return false;
+        const pMode = String(pos.executionMode || '').toLowerCase();
+        if (pMode === 'fyers' || pMode === 'hybrid') return true;
+        const brokerKey = window.TradingEngine ? window.TradingEngine.getActiveBrokerKey(pos.symbol || (ui && ui.currentSymbol)) : 'paper';
+        if (brokerKey === 'paper' && window.PaperTrading && typeof window.PaperTrading.getExecutionMode === 'function') {
+            const accMode = window.PaperTrading.getExecutionMode(pos.account_id);
+            return accMode === 'fyers' || accMode === 'hybrid';
+        }
+        if (window.TradingEngine && typeof window.TradingEngine.getExecutionMode === 'function') {
+            const teMode = window.TradingEngine.getExecutionMode(pos.symbol || (ui && ui.currentSymbol));
+            return teMode === 'fyers' || teMode === 'hybrid';
+        }
+        return false;
+    }
+
+    function buildNetSplitChipHtml(ui, pending, curPos, opts) {
+        if (!ui || !pending || !curPos || !opts) return '';
+        const { isClosePos, isCancelOrder, isEditBoth, isDynActive, isDynLineEdit, badgeColor, textColor, pillInStyle } = opts;
+        if (!isClosePos && !isCancelOrder && !isEditBoth && pending.hybridPoolCreate && pending.nextPrice > 0) {
+            const sym = (curPos && curPos.symbol) || ui.currentSymbol;
+            const minStep = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(sym) || 0.01) : 0.01;
+            const maxLots = Math.max(minStep, Math.round(Number(pending.hybridPoolMaxLots || pending.hybridPoolLots || (curPos && curPos.lots) || minStep) * 1e6) / 1e6);
+            const curLots = Math.min(maxLots, Math.max(minStep, Math.round(Number(pending.hybridPoolLots || maxLots) * 1e6) / 1e6));
+            pending.hybridPoolLots = curLots;
+            const fmtQ = (v) => {
+                const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+                return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+            };
+            if (maxLots <= minStep + 1e-6) {
+                return `<span style="padding:0 5px;height:18px;display:inline-flex;align-items:center;font-size:10px;font-weight:800;color:${badgeColor};">×${fmtQ(curLots)}</span>`;
+            }
+            return `<span id="tv-pool-qty-group" style="display:inline-flex;align-items:center;gap:0;height:18px;border:none;"><button id="tv-pool-qty-dec" type="button" title="Decrease pool qty (-${fmtQ(minStep)})" style="width:15px;height:100%;border:none;background:transparent;color:${textColor};font-weight:800;font-size:11px;padding:0;cursor:pointer;">&minus;</button><input id="tv-pool-qty" type="number" min="${minStep}" max="${maxLots}" step="${minStep}" inputmode="decimal" value="${fmtQ(curLots)}" title="Pool qty (${fmtQ(minStep)}–${fmtQ(maxLots)})" style="${pillInStyle(badgeColor, 34)}text-align:center;" /><button id="tv-pool-qty-inc" type="button" title="Increase pool qty (+${fmtQ(minStep)})" style="width:15px;height:100%;border:none;background:transparent;color:${textColor};font-weight:800;font-size:11px;padding:0;cursor:pointer;">+</button></span>`;
+        }
+        const isEligible = Boolean(
+            !isClosePos && !isCancelOrder && !isEditBoth && !isDynActive && !isDynLineEdit &&
+            !pending.clusterBundle && pending.actionType === 'modify_target' && pending.nextPrice > 0 &&
+            isNettingPosition(ui, curPos)
+        );
+        if (!isEligible) return '';
+        const minLots = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(curPos.symbol) || 0.01) : 0.01;
+        if (!(Number(curPos.lots || 0) > minLots + 1e-6)) return '';
+        if (!(pending.netSplitLots > 0)) {
+            const halfLots = Math.max(minLots, Number((Number(curPos.lots) / 2).toFixed(4)));
+            pending.netSplitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(halfLots, curPos.symbol) : halfLots;
+        }
+        return `<button id="tv-net-split-toggle" type="button" class="tv-seg-btn tv-seg-mode${pending.netSplitMode ? ' is-on' : ''}" title="${pending.netSplitMode ? 'Split Leg ON: Adds partial TP/SL order without replacing full-position target' : 'Click to set a partial TP/SL leg at this price (Split Target)'}" style="cursor:pointer;color:${pending.netSplitMode ? badgeColor : textColor};display:inline-flex;align-items:center;">${pending.netSplitMode ? 'Split' : 'All'}</button>${pending.netSplitMode ? `<input id="tv-net-split-qty" type="number" min="${minLots}" max="${Number(curPos.lots)}" step="${minLots}" value="${Number(pending.netSplitLots || minLots)}" title="Partial qty to close at this ${pending.isTpEdit ? 'TP' : 'SL'}" style="${pillInStyle(badgeColor, 40)}" />` : ''}`;
+    }
+
+    function bindNetSplitControls(ui, bar, pending, curPos, syncTypedPrice) {
+        if (!ui || !bar || !pending) return;
+        const poolQtyIn = bar.querySelector('#tv-pool-qty');
+        const poolDec = bar.querySelector('#tv-pool-qty-dec');
+        const poolInc = bar.querySelector('#tv-pool-qty-inc');
+        if (pending.hybridPoolCreate && (poolQtyIn || poolDec || poolInc)) {
+            const sym = (curPos && curPos.symbol) || ui.currentSymbol;
+            const minStep = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(sym) || 0.01) : 0.01;
+            const maxLots = Math.max(minStep, Math.round(Number(pending.hybridPoolMaxLots || pending.hybridPoolLots || (curPos && curPos.lots) || minStep) * 1e6) / 1e6);
+            const fmtQ = (v) => {
+                const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+                return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+            };
+            const applyPoolLots = (rawVal, updateInput) => {
+                if (typeof syncTypedPrice === 'function') syncTypedPrice();
+                const snapped = typeof ui._snapLotsToSpec === 'function' ? Number(ui._snapLotsToSpec(rawVal, sym) || 0) : Number(rawVal || 0);
+                const next = Math.min(maxLots, Math.max(minStep, Math.round((snapped > 0 ? snapped : minStep) * 1e6) / 1e6));
+                pending.hybridPoolLots = next;
+                pending.statusText = '';
+                if (updateInput && poolQtyIn) poolQtyIn.value = fmtQ(next);
+                if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            };
+            if (poolDec) {
+                poolDec.onclick = () => {
+                    const cur = Number(poolQtyIn ? poolQtyIn.value : pending.hybridPoolLots) || maxLots;
+                    applyPoolLots(cur - minStep, true);
+                };
+            }
+            if (poolInc) {
+                poolInc.onclick = () => {
+                    const cur = Number(poolQtyIn ? poolQtyIn.value : pending.hybridPoolLots) || minStep;
+                    applyPoolLots(cur + minStep, true);
+                };
+            }
+            if (poolQtyIn) {
+                poolQtyIn.oninput = () => {
+                    const qv = Number(poolQtyIn.value || 0);
+                    if (Number.isFinite(qv) && qv > 0) applyPoolLots(qv, false);
+                };
+                poolQtyIn.onkeydown = (ev) => {
+                    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); ui._confirmPendingTarget(); }
+                    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ui._dismissTargetConfirmBar({ revert: true }); }
+                };
+            }
+        }
+        const btnSplit = bar.querySelector('#tv-net-split-toggle');
+        if (btnSplit) {
+            btnSplit.onclick = () => {
+                if (typeof syncTypedPrice === 'function') syncTypedPrice();
+                pending.netSplitMode = !pending.netSplitMode;
+                pending.statusText = '';
+                ui._renderTargetConfirmBar();
+            };
+        }
+        const splitQtyIn = bar.querySelector('#tv-net-split-qty');
+        if (splitQtyIn) {
+            splitQtyIn.oninput = () => {
+                const qv = Number(splitQtyIn.value || 0);
+                if (Number.isFinite(qv) && qv > 0) {
+                    pending.netSplitLots = curPos ? Math.min(Number(curPos.lots || qv), qv) : qv;
+                }
+            };
+            splitQtyIn.onkeydown = (ev) => {
+                if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); ui._confirmPendingTarget(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ui._dismissTargetConfirmBar({ revert: true }); }
+            };
+        }
+    }
+
+    function confirmNetSplitOrder(ui, pending, curPos, isTpEdit, nextPrice) {
+        if (!ui || !pending || !(nextPrice > 0) || !curPos) return null;
+        if (pending.hybridPoolCreate) {
+            if (!window.TradingEngine || typeof window.TradingEngine.createPoolExit !== 'function') return null;
+            const role = isTpEdit ? 'tp' : 'sl';
+            const sym = curPos.symbol || ui.currentSymbol;
+            const sum = typeof window.TradingEngine.getExitPoolSummary === 'function'
+                ? window.TradingEngine.getExitPoolSummary(sym, curPos.account_id)
+                : null;
+            const roleSum = sum && sum[role] ? sum[role] : null;
+            const freeLots = roleSum ? Number(roleSum.remainingFreeLots || 0) : Number(curPos.lots || 0);
+            if (!(freeLots > 1e-6)) {
+                ui._dismissTargetConfirmBar?.({ revert: true });
+                const firstEntry = roleSum && Array.isArray(roleSum.entries) && roleSum.entries[0] ? roleSum.entries[0] : null;
+                if (firstEntry) {
+                    window.FyersAPI?.showToast?.(`All ${role.toUpperCase()} qty allocated (${sum.totalOpenLots}). Split or adjust an existing exit.`, 'info');
+                    openHybridManageMergedTarget(ui, firstEntry, null, { openSplit: true, seedSplitPrice: nextPrice });
+                } else {
+                    window.FyersAPI?.showToast?.(`All ${role.toUpperCase()} qty already allocated.`, 'warning');
+                }
+                return Promise.resolve(false);
+            }
+            const reqRaw = pending.hybridPoolLots != null ? Number(pending.hybridPoolLots) : freeLots;
+            const reqSnapped = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(reqRaw, sym) : reqRaw;
+            const allocLots = Math.min(freeLots, Math.max(1e-6, Number(reqSnapped || freeLots)));
+            const dynRule = (!isTpEdit && pending.slMode === 'dyn')
+                ? {
+                    trigger_price: nextPrice,
+                    timeframe: pending.dynTf || ui._getDefaultDynamicSlTimeframe?.(curPos)?.timeframe || '15',
+                    fallback_timeframe: ui._getActiveChartResolution?.() || '15',
+                    exit_mode: pending.dynExitMode || 'market',
+                    exit_preset: pending.dynExitMode === 'specific_price' ? (pending.dynExitPreset || 'last_candle_close') : 'market',
+                    exit_price: (pending.dynExitMode === 'specific_price' && pending.dynExitPreset === 'custom') ? Number(pending.dynExitPrice || 0) : 0,
+                    hard_sl: Number(pending.dynHardSl || 0),
+                    wick_trail: pending.dynWickTrail !== false,
+                    hide_sl: Boolean(pending.dynStealth || pending.hideTarget)
+                }
+                : null;
+            pending.status = 'sending';
+            pending.statusText = `Adding Pool ${role.toUpperCase()} (${allocLots})…`;
+            ui._renderTargetConfirmBar();
+            return Promise.resolve(window.TradingEngine.createPoolExit({
+                symbol: sym,
+                accountId: curPos.account_id,
+                role,
+                price: nextPrice,
+                lots: allocLots,
+                pinnedTickets: Array.isArray(pending.pinnedTickets) ? pending.pinnedTickets : [],
+                dynSl: dynRule,
+                hideTarget: Boolean(pending.hideTarget)
+            })).then((res) => {
+                if (res && res.success === false) {
+                    if (res.code === 'POOL_QTY_EXCEEDED') {
+                        ui._dismissTargetConfirmBar?.({ revert: true });
+                        const existing = roleSum && Array.isArray(roleSum.entries) && roleSum.entries[0] ? roleSum.entries[0] : null;
+                        if (existing) openHybridManageMergedTarget(ui, existing, null, { openSplit: true, seedSplitPrice: nextPrice });
+                        window.FyersAPI?.showToast?.(res.error || 'Exit quantity exceeded.', 'info');
+                        return false;
+                    }
+                    throw new Error(res.error || 'Pool exit creation failed');
+                }
+                ui.logActivity?.(`Pool ${role.toUpperCase()} Added`, `${allocLots} @ ${nextPrice.toFixed(pending.decimals || 2)}`);
+                ui._dismissTargetConfirmBar?.({ revert: true });
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                if (res && res.mergedTarget && res.mergedTarget.id) {
+                    maybePromptHybridProximityMerge(ui, { poolId: res.mergedTarget.id, role, targetPrice: nextPrice, symbol: sym });
+                }
+                return true;
+            }).catch((err) => {
+                pending.status = 'error';
+                pending.statusText = String((err && err.message) || err);
+                ui._renderTargetConfirmBar?.();
+                return false;
+            });
+        }
+        if (!pending.netSplitMode) return null;
+        if (!window.TradingEngine || typeof window.TradingEngine.placeOrder !== 'function') return null;
+        const maxLots = Number(curPos.lots || 0);
+        const splitLotsRaw = Math.min(maxLots, Number(pending.netSplitLots || 0));
+        const splitLots = typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(splitLotsRaw, curPos.symbol) : splitLotsRaw;
+        if (!(splitLots > 0 && splitLots < maxLots - 1e-6)) return null;
+        const oppSide = String(curPos.type || 'BUY').toUpperCase() === 'BUY' ? 'SELL' : 'BUY';
+        const splitType = isTpEdit ? 'limit' : 'stop';
+        pending.status = 'sending';
+        pending.statusText = `Adding Split ${isTpEdit ? 'TP' : 'SL'} (${splitLots})…`;
+        ui._renderTargetConfirmBar();
+        return window.TradingEngine.placeOrder({
+            symbol: curPos.symbol || ui.currentSymbol,
+            accountId: curPos.account_id,
+            type: oppSide,
+            orderType: splitType,
+            lots: splitLots,
+            price: nextPrice,
+            hideTp: isTpEdit && Boolean(pending.hideTarget),
+            hideSl: !isTpEdit && Boolean(pending.hideTarget),
+            reduceOnly: true,
+            netExitRole: isTpEdit ? 'tp' : 'sl',
+            netParentTicket: curPos.ticket,
+            comment: `Split ${isTpEdit ? 'TP' : 'SL'} (${splitLots})`
+        }).then((res) => {
+            if (res && res.success === false) {
+                throw new Error(res.error || 'Split target failed');
+            }
+            ui.logActivity(`Split ${isTpEdit ? 'TP' : 'SL'} Added`, `${splitLots} @ ${nextPrice.toFixed(pending.decimals || 2)}`);
+            ui._dismissTargetConfirmBar({ revert: true });
+            ui.syncNativeChartLines();
+            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel();
+        }).catch((err) => {
+            pending.status = 'error';
+            pending.statusText = String((err && err.message) || err);
+            ui._renderTargetConfirmBar();
+        });
+    }
+
+    function formatNetSplitOrderText(ui, ord, ordLike, ordPrice) {
+        const netRole = ord.netExitRole;
+        const ordSym = String(ord.symbol || '').split(':').pop().toUpperCase();
+        const posList = Array.isArray(ui.positions) ? ui.positions : [];
+        const parentPos = (ord.netParentTicket != null && posList.find(p => p && Number(p.ticket) === Number(ord.netParentTicket)))
+            || posList.find(p => p && String(p.symbol || '').split(':').pop().toUpperCase() === ordSym)
+            || null;
+        const refPos = parentPos ? { ...parentPos, lots: Number(ord.lots || 0) } : ordLike;
+        const netPnl = ui._estimatePositionPnlAtPrice(refPos, ordPrice);
+        const cSym = ui._getCurrencySymbol();
+        const netSign = netRole === 'tp' ? (netPnl >= 0 ? '+' : '-') : (netPnl > 0.004 ? '+' : '-');
+        const isSt = Boolean(netRole === 'tp' ? ord.hide_tp : ord.hide_sl);
+        return `${netRole.toUpperCase()} ${isSt ? '🥷 ' : ''}${netSign}${cSym}${Math.abs(netPnl).toFixed(2)}`;
+    }
+
+    // ======================== HYBRID 1-WAY MODE & MERGED TP/SL UI ========================
+    function _getPriceToCoordFn(ui) {
+        try {
+            const chart = ui && ui.widget && typeof ui.widget.activeChart === 'function' ? ui.widget.activeChart() : null;
+            const panes = chart && chart._chartWidget && typeof chart._chartWidget.paneWidgets === 'function'
+                ? chart._chartWidget.paneWidgets() : null;
+            const pw = Array.isArray(panes) ? panes[0] : null;
+            const ps = pw && typeof pw.defaultPriceScale === 'function' ? pw.defaultPriceScale() : null;
+            const mainSrc = chart && chart._chartWidget?.model?.()?.mainSeries?.();
+            if (ps && typeof ps.priceToCoordinate === 'function' && mainSrc && typeof mainSrc.firstValue === 'function') {
+                const firstVal = mainSrc.firstValue();
+                if (firstVal != null) return (p) => ps.priceToCoordinate(Number(p), firstVal);
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function syncHybridDomDirectionLocks(ui) {
+        if (!ui || !window.TradingEngine) return;
+        const sym = ui.currentSymbol || '';
+        const isHybrid = Boolean(window.TradingEngine.isHybridMode && window.TradingEngine.isHybridMode(sym));
+        const lock = isHybrid && window.TradingEngine.getHybridDirectionalLock
+            ? window.TradingEngine.getHybridDirectionalLock(sym)
+            : { lockedSide: null, reason: '' };
+        const lockedSide = lock && lock.lockedSide ? String(lock.lockedSide).toUpperCase() : null;
+        const lockReason = (lock && lock.reason) || '';
+        const tradeAvail = typeof ui._getTradeAvailability === 'function' ? ui._getTradeAvailability(sym) : { enabled: true };
+
+        const applyLockStateToDoc = (doc) => {
+            if (!doc) return;
+            doc.querySelectorAll('.tv-dom-action-btn[data-side], #tv-dom-btn-buy-mkt, #tv-dom-btn-sell-mkt').forEach((btn) => {
+                const side = String(btn.getAttribute('data-side') || (btn.id === 'tv-dom-btn-sell-mkt' ? 'SELL' : 'BUY')).toUpperCase();
+                const isSideLocked = Boolean(lockedSide && (side === lockedSide || lockedSide === 'BOTH'));
+                btn.dataset.tvHybridLocked = isSideLocked ? '1' : '0';
+                if (isSideLocked) {
+                    btn.disabled = true;
+                    btn.setAttribute('aria-disabled', 'true');
+                    btn.classList.add('tv-dom-btn-disabled');
+                    btn.style.opacity = '0.35';
+                    btn.style.cursor = 'not-allowed';
+                    btn.style.filter = 'grayscale(0.75)';
+                    btn.title = lockReason;
+                } else {
+                    const baseDisabled = !tradeAvail.enabled;
+                    btn.disabled = baseDisabled;
+                    if (baseDisabled) {
+                        btn.setAttribute('aria-disabled', 'true');
+                        btn.classList.add('tv-dom-btn-disabled');
+                        btn.style.opacity = '0.42';
+                        btn.style.cursor = 'not-allowed';
+                        btn.style.filter = 'grayscale(0.8)';
+                    } else {
+                        btn.removeAttribute('aria-disabled');
+                        btn.classList.remove('tv-dom-btn-disabled');
+                        btn.style.opacity = '';
+                        btn.style.cursor = '';
+                        btn.style.filter = '';
+                        if (btn.title === lockReason || String(btn.title || '').startsWith('Hybrid 1-Way Mode:')) {
+                            btn.title = '';
+                        }
+                    }
+                }
+            });
+            const revBtn = doc.getElementById('tv-dom-btn-reverse');
+            if (revBtn) {
+                if (isHybrid) {
+                    revBtn.disabled = true;
+                    revBtn.style.opacity = '0.35';
+                    revBtn.style.cursor = 'not-allowed';
+                    revBtn.title = 'Reverse is disabled in Hybrid 1-Way Mode';
+                } else {
+                    const hasPos = Array.isArray(ui.positions) && ui.positions.some(p =>
+                        p && String(p.symbol || '').split(':').pop().toUpperCase().trim() === String(sym || '').split(':').pop().toUpperCase().trim()
+                    );
+                    revBtn.disabled = !hasPos;
+                    revBtn.style.opacity = hasPos ? '1' : '0.5';
+                    revBtn.style.cursor = hasPos ? 'pointer' : 'not-allowed';
+                }
+            }
+        };
+
+        try {
+            const iframe = document.querySelector('#tv_chart_container iframe') || document.querySelector('iframe');
+            const iframeDoc = iframe && (iframe.contentDocument || iframe.contentWindow?.document);
+            if (iframeDoc) applyLockStateToDoc(iframeDoc);
+        } catch (_) {}
+        applyLockStateToDoc(document);
+    }
+
+    function findHybridProximityMergeCandidates(ui, { ticket = null, poolId = null, role, targetPrice, symbol } = {}) {
+        if (!ui || !window.TradingEngine || !window.TradingEngine.isHybridMode || !window.TradingEngine.isHybridMode(symbol)) return null;
+        const cleanRole = String(role || '').toLowerCase();
+        if (cleanRole !== 'tp' && cleanRole !== 'sl') return null;
+        const refPx = Number(targetPrice || 0);
+        if (!(refPx > 0)) return null;
+        const cleanSymName = (s) => String(s || '').split(':').pop().toUpperCase().trim();
+        const cSym = cleanSymName(symbol || ui.currentSymbol);
+        const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter(p => p && cleanSymName(p.symbol) === cSym && Number(p.lots || 0) > 1e-6);
+        if (symPos.length === 0) return null;
+
+        const priceToY = _getPriceToCoordFn(ui);
+        const refY = priceToY ? priceToY(refPx) : null;
+        const isNear = (px) => {
+            if (!(px > 0)) return false;
+            const relDiff = Math.abs(px - refPx) / refPx;
+            if (relDiff <= 0.0015) return true; // <= 0.15%
+            if (priceToY && Number.isFinite(refY)) {
+                const y2 = priceToY(px);
+                if (Number.isFinite(y2) && Math.abs(y2 - refY) <= 14) return true;
+            }
+            return false;
+        };
+
+        const refSide = (() => {
+            const rp = ticket != null ? symPos.find(p => String(p.ticket) === String(ticket)) : null;
+            return rp ? String(rp.type || 'BUY').toUpperCase() : String(symPos[0].type || 'BUY').toUpperCase();
+        })();
+        const existingMts = typeof window.TradingEngine.getMergedTargets === 'function'
+            ? (window.TradingEngine.getMergedTargets(cSym) || []).filter(m => m && m.role === cleanRole)
+            : [];
+        const mtByTicket = new Map();
+        for (const mt of existingMts) {
+            if (mt.isPoolExit) continue;
+            for (const t of (mt.tickets || [])) mtByTicket.set(String(t), mt);
+        }
+
+        const matchedPoolIds = new Set();
+        const matchedTickets = new Set();
+        const candidates = [];
+        let matchedExistingMtId = null;
+        let hasPoolCandidates = Boolean(poolId);
+
+        const trigMt = poolId ? existingMts.find(m => String(m.id) === String(poolId)) : null;
+        if (trigMt) {
+            hasPoolCandidates = true;
+            matchedPoolIds.add(String(trigMt.id));
+            candidates.push({
+                isPool: Boolean(trigMt.isPoolExit),
+                poolId: trigMt.id,
+                ticket: trigMt.id,
+                label: trigMt.isPoolExit ? `POOL · ${trigMt.lots}` : `MT ×${(trigMt.tickets || []).length}`,
+                lots: Number(trigMt.lots || 0),
+                openPrice: 0,
+                targetPrice: refPx,
+                dynSl: cleanRole === 'sl' ? (trigMt.dynSl || null) : null,
+                isTriggerTicket: true
+            });
+        } else if (ticket != null) {
+            const refPos = symPos.find(p => String(p.ticket) === String(ticket));
+            if (refPos) {
+                const refDyn = cleanRole === 'sl' && typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(refPos) : null;
+                matchedTickets.add(String(refPos.ticket));
+                candidates.push({
+                    pos: refPos,
+                    isPool: false,
+                    ticket: refPos.ticket,
+                    label: `#${refPos.ticket}`,
+                    lots: Number(refPos.lots || 0),
+                    openPrice: Number(refPos.open_price || 0),
+                    targetPrice: refPx,
+                    dynSl: refDyn || null,
+                    isTriggerTicket: true
+                });
+            }
+        }
+
+        for (const mt of existingMts) {
+            if (matchedPoolIds.has(String(mt.id))) continue;
+            if (!mt.isPoolExit && ticket != null && (mt.tickets || []).some(t => String(t) === String(ticket))) continue;
+            const mtPx = Number(mt.price || 0);
+            if (!(mtPx > 0) || !isNear(mtPx)) continue;
+            hasPoolCandidates = hasPoolCandidates || Boolean(mt.isPoolExit);
+            if (!mt.isPoolExit && !matchedExistingMtId) matchedExistingMtId = mt.id;
+            matchedPoolIds.add(String(mt.id));
+            if (!mt.isPoolExit) {
+                for (const p of symPos) {
+                    if (!(mt.tickets || []).some(t => String(t) === String(p.ticket))) continue;
+                    matchedTickets.add(String(p.ticket));
+                }
+            }
+            candidates.push({
+                isPool: true,
+                poolId: mt.id,
+                ticket: mt.id,
+                label: mt.isPoolExit ? `POOL · ${mt.lots}` : `MT ×${(mt.tickets || []).length}`,
+                lots: Number(mt.lots || 0),
+                openPrice: 0,
+                targetPrice: mtPx,
+                dynSl: cleanRole === 'sl' ? (mt.dynSl || null) : null,
+                isTriggerTicket: false
+            });
+        }
+
+        for (const p of symPos) {
+            if (ticket != null && String(p.ticket) === String(ticket)) continue;
+            if (String(p.type || '').toUpperCase() !== refSide) continue;
+            if (matchedTickets.has(String(p.ticket))) continue;
+            const existingMt = mtByTicket.get(String(p.ticket));
+            if (existingMt && matchedPoolIds.has(String(existingMt.id))) continue;
+            const pTarget = existingMt
+                ? Number(existingMt.price || 0)
+                : (typeof ui._getEffectiveTargetPrice === 'function'
+                    ? ui._getEffectiveTargetPrice(p, cleanRole)
+                    : Number(cleanRole === 'tp' ? (p.tp || 0) : (p.sl || 0)));
+            if (!(pTarget > 0) || !isNear(pTarget)) continue;
+            if (existingMt && !matchedExistingMtId) matchedExistingMtId = existingMt.id;
+            const pDyn = cleanRole === 'sl' ? (existingMt?.dynSl || (typeof ui._getDynamicSlRuleForPos === 'function' ? ui._getDynamicSlRuleForPos(p) : null)) : null;
+            matchedTickets.add(String(p.ticket));
+            candidates.push({
+                pos: p,
+                isPool: false,
+                ticket: p.ticket,
+                label: `#${p.ticket}`,
+                lots: Number(p.lots || 0),
+                openPrice: Number(p.open_price || 0),
+                targetPrice: pTarget,
+                dynSl: pDyn || null,
+                isTriggerTicket: false
+            });
+        }
+
+        if (candidates.length < 2) return null;
+        return _buildHybridMergePayload(ui, {
+            role: cleanRole,
+            side: refSide,
+            symbol: cSym,
+            candidates,
+            existingMtId: hasPoolCandidates ? null : matchedExistingMtId,
+            hasPoolCandidates
+        });
+    }
+
+    function _buildHybridMergePayload(ui, { role, side, symbol, candidates, existingMtId = null, hasPoolCandidates = false }) {
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(symbol) : 2;
+        const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
+            ? ui._roundTargetPrice(px, symbol)
+            : Number(Number(px || 0).toFixed(dec));
+        let sumLots = 0;
+        let sumWeighted = 0;
+        const uniquePrices = [];
+        const seenPx = new Set();
+        const dynRules = [];
+        const dynSigs = new Set();
+        for (const c of candidates) {
+            const w = Math.max(1e-6, Number(c.lots || 0));
+            const px = Number(c.targetPrice || 0);
+            if (!(px > 0)) continue;
+            sumLots += w;
+            sumWeighted += w * px;
+            const pxKey = roundPx(px).toFixed(dec);
+            if (!seenPx.has(pxKey)) {
+                seenPx.add(pxKey);
+                uniquePrices.push({ ticket: c.label || `#${c.ticket}`, price: roundPx(px) });
+            }
+            if (role === 'sl' && c.dynSl && Number(c.dynSl.trigger_price || 0) > 0) {
+                const dSig = `${Number(c.dynSl.trigger_price || 0)}:${String(c.dynSl.timeframe || '')}:${String(c.dynSl.exit_mode || '')}`;
+                if (!dynSigs.has(dSig)) {
+                    dynSigs.add(dSig);
+                    dynRules.push(c.dynSl);
+                }
+            }
+        }
+        const weightedAvgPrice = sumLots > 0 ? roundPx(sumWeighted / sumLots) : roundPx(candidates[0]?.targetPrice || 0);
+        let feeLabel = `${candidates.length} exits → 1 exit order`;
+        try {
+            const acc = window.PaperTrading && window.PaperTrading.getAccountById ? window.PaperTrading.getAccountById() : null;
+            const feeMode = String(acc?.feeMode || '');
+            if (feeMode === 'fyers_standard' || feeMode === 'fyers_prime') {
+                const brokCap = feeMode === 'fyers_prime' ? 15 : 20;
+                const savedTotal = Math.round((candidates.length - 1) * brokCap * 1.18 * 100) / 100;
+                feeLabel = `Save ~₹${savedTotal.toFixed(2)} exit brokerage+GST`;
+            }
+        } catch (_) {}
+        return {
+            role,
+            side,
+            symbol,
+            decimals: dec,
+            candidates,
+            existingMtId,
+            hasPoolCandidates,
+            dynRules,
+            hasDynSl: dynRules.length > 0,
+            weightedAvgPrice,
+            uniquePrices,
+            feeLabel
+        };
+    }
+
+    function hideHybridMergePopover(ui, opts = {}) {
+        const pop = document.getElementById('tv-hybrid-merge-popover') || document.getElementById('tv-hybrid-merge-modal');
+        if (pop) {
+            pop._tvManageMode = false;
+            pop._tvPoolAddMode = false;
+            pop._tvPoolAddMtId = null;
+            pop._tvExplicitOpen = false;
+            pop._tvFromClusterKey = null;
+            pop._tvKeepClusterPicker = false;
+            pop._tvReturnLabel = null;
+            pop._tvClusterRect = null;
+            pop.remove();
+        }
+        if (ui) {
+            ui._isPointerInHybridMergePopover = false;
+            ui._activeHybridMergeMtId = null;
+            if (!opts || !opts.preserveClusterReturn) {
+                ui._returnClusterSnapshot = null;
+            }
+            if (ui._hybridHoverExitTimer) {
+                clearTimeout(ui._hybridHoverExitTimer);
+                ui._hybridHoverExitTimer = null;
+            }
+        }
+        if (window._tvHybridPopDismissBound) {
+            const b = window._tvHybridPopDismissBound;
+            try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('touchstart', b.down, true); } catch (_) {}
+            try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
+            if (b.ifDoc) {
+                try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('touchstart', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
+            }
+            window._tvHybridPopDismissBound = null;
+        }
+    }
+
+    function _getViewportRectForAdapter(ui, ad) {
+        if (!ui || !ad || typeof ui._getLineCanvasHitMetrics !== 'function') return null;
+        const m = ui._getLineCanvasHitMetrics(ad);
+        const c = m && m.cache;
+        if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right) || c.right <= c.left) return null;
+        const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+        const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
+            ? ui._getMainChartPaneCanvas(docRef)
+            : (docRef ? docRef.querySelector('canvas') : null);
+        const cvRect = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+        const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+        const ifRect = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+        if (!cvRect) return null;
+        const ox = ifRect.left + cvRect.left;
+        const oy = ifRect.top + cvRect.top;
+        return {
+            left: ox + c.left,
+            right: ox + c.right,
+            top: oy + c.top,
+            bottom: oy + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22)),
+            isLeft: Boolean(ad._tvBaseLineLoc && ad._tvBaseLineLoc.isLeft)
+        };
+    }
+
+    function _resolveHybridPopoverAnchorRect(ui, rawInput) {
+        if (rawInput && rawInput.anchorRect && Number.isFinite(rawInput.anchorRect.left)) return rawInput.anchorRect;
+        if (!ui) return null;
+        const mtId = rawInput && (rawInput.manageMt?.id || rawInput.existingMtId);
+        if (mtId && ui._mergedTargetLines) {
+            const mtData = ui._mergedTargetLines.get(`mt_${mtId}`);
+            const r = _getViewportRectForAdapter(ui, mtData && (mtData.tpLine || mtData.slLine));
+            if (r) return r;
+        }
+        const candList = Array.isArray(rawInput?.candidates) ? rawInput.candidates : [];
+        const prefCand = candList.find(c => c && c.isTriggerTicket) || candList[0];
+        if (prefCand && typeof ui._getAllChartGroupEntries === 'function') {
+            const found = ui._getAllChartGroupEntries().find(([t, d]) => d && !d.destroyed && String(t) === String(prefCand.ticket));
+            const ent = found && found[1];
+            const ad = ent && (rawInput?.role === 'tp' ? ent.tpLine : (rawInput?.role === 'sl' ? ent.slLine : null)) || (ent && (ent.posLine || ent.line));
+            const r = _getViewportRectForAdapter(ui, ad);
+            if (r) return r;
+        }
+        const bar = document.getElementById('tv-target-confirm-bar');
+        if (bar && bar.style.display !== 'none') {
+            const br = bar.getBoundingClientRect();
+            if (br && br.width > 0) return { left: br.left, right: br.right, top: br.top, bottom: br.bottom, isLeft: false };
+        }
+        const cp = document.getElementById('tv-cluster-picker');
+        if (cp && cp.style.display !== 'none') {
+            const cr = cp.getBoundingClientRect();
+            if (cr && cr.width > 0) return { left: cr.left, right: cr.right, top: cr.top, bottom: cr.bottom, isLeft: false };
+        }
+        return null;
+    }
+
+    function _getReplayToolbarAvoidRect() {
+        try {
+            const rb = typeof document !== 'undefined' ? document.getElementById('tv-bar-replay-toolbar') : null;
+            if (!rb || (rb.style && rb.style.display === 'none')) return null;
+            const r = rb.getBoundingClientRect ? rb.getBoundingClientRect() : null;
+            if (r && r.width > 0 && r.height > 0 && r.top > 0) {
+                return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function _collectHybridAvoidRects(ui, skipMtId = null) {
+        const rects = [];
+        const rbRect = _getReplayToolbarAvoidRect();
+        if (rbRect) rects.push(rbRect);
+        if (!ui || typeof ui._getAllChartGroupEntries !== 'function' || typeof ui._getLineCanvasHitMetrics !== 'function') return rects;
+        const docRef = typeof ui._resolveIframeDoc === 'function' ? ui._resolveIframeDoc() : null;
+        const cv0 = (docRef && typeof ui._getMainChartPaneCanvas === 'function')
+            ? ui._getMainChartPaneCanvas(docRef)
+            : (docRef ? docRef.querySelector('canvas') : null);
+        const cvR = cv0 && typeof cv0.getBoundingClientRect === 'function' ? cv0.getBoundingClientRect() : null;
+        const iframeEl = (ui.widget && ui.widget._iFrame) || (window.tvWidget && window.tvWidget._iFrame) || document.querySelector('iframe[id^="tradingview_"]');
+        const ifR = iframeEl && typeof iframeEl.getBoundingClientRect === 'function' ? iframeEl.getBoundingClientRect() : { left: 0, top: 0 };
+        if (!cvR) return rects;
+        const ox = ifR.left + cvR.left;
+        const oy = ifR.top + cvR.top;
+        for (const [t, d] of ui._getAllChartGroupEntries()) {
+            if (!d || d.destroyed) continue;
+            if (skipMtId != null && String(t) === `mt_${skipMtId}`) continue;
+            for (const ad of [d.posLine, d.line, d.tpLine, d.slLine, d.dynSlLine]) {
+                if (!ad || ad._tvClusterHiddenPeer || (Number.isFinite(ad._tvGroupOpacity) && ad._tvGroupOpacity <= 0.01)) continue;
+                const hm = ui._getLineCanvasHitMetrics(ad);
+                const c = hm && hm.cache;
+                if (!c || !Number.isFinite(c.left) || !Number.isFinite(c.right) || c.right <= c.left) continue;
+                rects.push({ left: ox + c.left, right: ox + c.right, top: oy + c.top, bottom: oy + (Number.isFinite(c.bottom) ? c.bottom : (c.top + 22)) });
+            }
+        }
+        return rects;
+    }
+
+    function _getMobileKeyboardInset() {
+        try {
+            const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+            const vh = window.innerHeight || 800;
+            if (!vv) return 0;
+            return Math.max(0, Math.round(vh - (vv.offsetTop + vv.height)));
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    function _buildQuickQtyValues(stepVal, maxVal, includeMax = true) {
+        const step = Number(stepVal) > 1e-6 ? Number(stepVal) : 1;
+        const max = Math.round(Number(maxVal || 0) * 1e6) / 1e6;
+        if (!(max > 1e-6)) return [];
+        const snap = (v) => {
+            const k = Math.max(1, Math.round(v / step));
+            return Math.min(max, Math.round(k * step * 1e6) / 1e6);
+        };
+        const out = [];
+        const pushUnique = (v) => {
+            const r = Math.round(Number(v || 0) * 1e6) / 1e6;
+            if (r > 1e-6 && r <= max + 1e-6 && !out.some(x => Math.abs(x - r) < 1e-6)) out.push(r);
+        };
+        pushUnique(snap(step));
+        if (max >= step * 2 - 1e-6) pushUnique(snap(step * 2));
+        if (max >= step * 3 - 1e-6) pushUnique(snap(max / 2));
+        if (max >= step * 5 - 1e-6 && out.length < 3) pushUnique(snap(max * 0.75));
+        if (includeMax) pushUnique(max);
+        return out.sort((a, b) => a - b).slice(0, 4);
+    }
+
+    function _positionHybridPopover(pop, anchorRect, avoidRects = null, opts = {}) {
+        if (!pop) return;
+        const vw = window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const kbInset = _getMobileKeyboardInset();
+        const rbRect = _getReplayToolbarAvoidRect();
+        const effMaxBot = (l, w) => {
+            const base = kbInset > 60 ? Math.max(120, vh - kbInset - 8) : (vh - 12);
+            if (!rbRect) return base;
+            const hOver = (l + w > rbRect.left - 8) && (l < rbRect.right + 8);
+            return hOver ? Math.min(base, Math.max(80, Math.round(rbRect.top - 8))) : base;
+        };
+        const pr = pop.getBoundingClientRect();
+        const pw = (pr && pr.width > 0) ? Math.round(pr.width) : (pop.offsetWidth || 260);
+        const ph = (pr && pr.height > 0) ? Math.round(pr.height) : (pop.offsetHeight || 150);
+        const cr = (opts && opts.keepClusterPicker && opts.clusterRect && Number.isFinite(opts.clusterRect.left))
+            ? opts.clusterRect
+            : null;
+        const isCoarseMob = Boolean(typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        const isNarrowMob = vw <= 680 && !cr && (isCoarseMob || kbInset > 60 || !(anchorRect && Number.isFinite(anchorRect.left)));
+        if (isNarrowMob) {
+            const left = Math.max(6, Math.round((vw - pw) / 2));
+            const maxBotMob = effMaxBot(left, pw);
+            const botMargin = kbInset > 60 ? 0 : (rbRect ? 0 : 44);
+            const top = Math.max(44, Math.round(maxBotMob - ph - botMargin));
+            pop.style.left = `${left}px`;
+            pop.style.top = `${top}px`;
+            return { crOverlap: 0 };
+        }
+        if (anchorRect && Number.isFinite(anchorRect.left)) {
+            const clampL = (l) => Math.max(8, Math.min(vw - pw - 8, Math.round(l)));
+            const clampT = (t, l = 8) => Math.max(8, Math.min(effMaxBot(l, pw) - ph, Math.round(t)));
+            const cands = [];
+            if (cr) {
+                const cBelow = Math.round(cr.bottom);
+                const hPrefLeft = clampL(anchorRect.isLeft ? cr.left : (cr.right - pw));
+                if (cBelow + ph <= effMaxBot(hPrefLeft, pw)) {
+                    pop.style.left = `${hPrefLeft}px`;
+                    pop.style.top = `${cBelow}px`;
+                    return { crOverlap: 0 };
+                }
+                const swapTop = clampT(anchorRect.top - 40, hPrefLeft);
+                pop.style.left = `${hPrefLeft}px`;
+                pop.style.top = `${swapTop}px`;
+                const ix = Math.max(0, Math.min(hPrefLeft + pw, cr.right) - Math.max(hPrefLeft, cr.left));
+                const iy = Math.max(0, Math.min(swapTop + ph, cr.bottom) - Math.max(swapTop, cr.top));
+                return { crOverlap: Math.max(1, ix * iy) };
+            } else {
+                const prefLeft = clampL(anchorRect.isLeft ? anchorRect.left : (anchorRect.right - pw));
+                const maxBotPref = effMaxBot(prefLeft, pw);
+                const belowTop = Math.round(anchorRect.bottom + 6);
+                const aboveTop = Math.round(anchorRect.top - ph - 6);
+                const sideLeft = Math.round(anchorRect.left - pw - 6);
+                const sideRight = Math.round(anchorRect.right + 6);
+                if (belowTop + ph <= maxBotPref) cands.push({ left: prefLeft, top: belowTop, prio: 0 });
+                if (aboveTop >= 8) cands.push({ left: prefLeft, top: aboveTop, prio: 1 });
+                if (sideLeft >= 8) cands.push({ left: sideLeft, top: clampT(anchorRect.top - 4, sideLeft), prio: 2 });
+                if (sideRight + pw <= vw - 8) cands.push({ left: sideRight, top: clampT(anchorRect.top - 4, sideRight), prio: 3 });
+                if (!cands.length) {
+                    const spaceBelow = maxBotPref - anchorRect.bottom;
+                    const spaceAbove = anchorRect.top - 8;
+                    cands.push({ left: prefLeft, top: clampT(spaceBelow >= spaceAbove ? belowTop : aboveTop, prefLeft), prio: 4 });
+                }
+            }
+            const obs = Array.isArray(avoidRects) ? [...avoidRects] : [];
+            if (rbRect && !obs.some(o => Math.abs(o.left - rbRect.left) < 2 && Math.abs(o.top - rbRect.top) < 2)) obs.push(rbRect);
+            if (cr) obs.push(cr);
+            const overlapArea = (cand) => {
+                let area = 0;
+                for (const r of obs) {
+                    const pad = r === cr ? 0 : 4;
+                    const ix = Math.max(0, Math.min(cand.left + pw + pad, r.right + pad) - Math.max(cand.left - pad, r.left - pad));
+                    const iy = Math.max(0, Math.min(cand.top + ph + pad, r.bottom + pad) - Math.max(cand.top - pad, r.top - pad));
+                    area += ix * iy;
+                }
+                return area;
+            };
+            cands.sort((a, b) => {
+                const oa = overlapArea(a);
+                const ob = overlapArea(b);
+                if (oa !== ob) return oa - ob;
+                return a.prio - b.prio;
+            });
+            const chosen = cands[0];
+            pop.style.left = `${chosen.left}px`;
+            pop.style.top = `${chosen.top}px`;
+            let crOverlap = 0;
+            if (cr) {
+                const ix = Math.max(0, Math.min(chosen.left + pw, cr.right) - Math.max(chosen.left, cr.left));
+                const iy = Math.max(0, Math.min(chosen.top + ph, cr.bottom) - Math.max(chosen.top, cr.top));
+                if (ix > 1 && iy > 1) crOverlap = ix * iy;
+            }
+            return { crOverlap };
+        } else {
+            const left = Math.max(8, Math.round((vw - pw) / 2));
+            const top = Math.max(8, vh - ph - 64);
+            pop.style.left = `${left}px`;
+            pop.style.top = `${top}px`;
+            return { crOverlap: 0 };
+        }
+    }
+
+    function _installHybridPopoverGlobalGuards(ui, pop) {
+        if (window._tvHybridPopDismissBound) {
+            const b = window._tvHybridPopDismissBound;
+            try { document.removeEventListener('mousedown', b.down, true); } catch (_) {}
+            try { document.removeEventListener('touchstart', b.down, true); } catch (_) {}
+            try { document.removeEventListener('keydown', b.key, true); } catch (_) {}
+            if (b.ifDoc) {
+                try { b.ifDoc.removeEventListener('mousedown', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('touchstart', b.ifDown, true); } catch (_) {}
+                try { b.ifDoc.removeEventListener('keydown', b.key, true); } catch (_) {}
+            }
+        }
+        const onDown = (ev) => {
+            const tgt = ev && ev.target;
+            if (tgt && tgt.closest && tgt.closest('#tv-hybrid-merge-popover, #tv-cp-merge, #tv-target-confirm-bar, #tv-target-confirm-actions')) return;
+            if (pop && pop._tvKeepClusterPicker && tgt && tgt.closest && tgt.closest('#tv-cluster-picker')) return;
+            hideHybridMergePopover(ui);
+        };
+        const ifDown = (ev) => {
+            if (pop && (pop._tvPoolAddMode || pop._tvExplicitOpen) && window.TVHoverPriceScale && typeof window.TVHoverPriceScale.findCardChipHit === 'function') {
+                const chip = window.TVHoverPriceScale.findCardChipHit(ui, ev);
+                if (chip && (chip.field === 'pool_add' || chip.field === 'pool_manage') && String(chip.mtId || '') === String(ui?._activeHybridMergeMtId || '')) return;
+            }
+            hideHybridMergePopover(ui);
+        };
+        const onKey = (ev) => {
+            if (ev && ev.key === 'Escape') hideHybridMergePopover(ui);
+        };
+        const ifDoc = (ui && typeof ui._resolveIframeDoc === 'function') ? ui._resolveIframeDoc() : null;
+        document.addEventListener('mousedown', onDown, true);
+        document.addEventListener('touchstart', onDown, { passive: true, capture: true });
+        document.addEventListener('keydown', onKey, true);
+        if (ifDoc && typeof ifDoc.addEventListener === 'function') {
+            ifDoc.addEventListener('mousedown', ifDown, true);
+            ifDoc.addEventListener('touchstart', ifDown, { passive: true, capture: true });
+            ifDoc.addEventListener('keydown', onKey, true);
+        }
+        window._tvHybridPopDismissBound = { down: onDown, ifDown, key: onKey, ifDoc };
+
+        pop.onmouseenter = () => {
+            if (ui) {
+                ui._isPointerInHybridMergePopover = true;
+                if (typeof ui._clearOrderHoverExit === 'function') ui._clearOrderHoverExit();
+                if (ui._clusterHoverExitTimer) { clearTimeout(ui._clusterHoverExitTimer); ui._clusterHoverExitTimer = null; }
+                if (ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+                if (ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+                if (ui._poolRowHoverDwellTimer) { clearTimeout(ui._poolRowHoverDwellTimer); ui._poolRowHoverDwellTimer = null; }
+            }
+        };
+        pop.onfocusin = () => {
+            pop._tvExplicitOpen = true;
+            if (ui && ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+            if (ui && ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+        };
+        pop.onmouseleave = (ev) => {
+            if (ui) ui._isPointerInHybridMergePopover = false;
+            const rel = ev && ev.relatedTarget;
+            if (rel && rel.closest && rel.closest('#tv-hybrid-merge-popover, #tv-cluster-picker')) return;
+            if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui && !ui._pendingTargetConfirm && !ui._isDraggingTargetLine) {
+                if (ui._hybridHoverExitTimer) clearTimeout(ui._hybridHoverExitTimer);
+                ui._hybridHoverExitTimer = setTimeout(() => {
+                    ui._hybridHoverExitTimer = null;
+                    if (ui._isPointerInHybridMergePopover || ui._isPointerInClusterPicker) return;
+                    if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.shouldKeepHoverAlive === 'function' && window.TVHoverPriceScale.shouldKeepHoverAlive(ui)) return;
+                    if (pop._tvManageMode && !pop._tvPoolAddMode && !pop._tvExplicitOpen && ui._activeHybridMergeMtId && !ui._hoveredOrderTicket) {
+                        hideHybridMergePopover(ui, { preserveClusterReturn: Boolean(ui._hoveredClusterKey) });
+                    }
+                }, 320);
+            }
+        };
+        pop.onmousedown = (ev) => {
+            pop._tvExplicitOpen = true;
+            if (ui && ui._hybridHoverExitTimer) { clearTimeout(ui._hybridHoverExitTimer); ui._hybridHoverExitTimer = null; }
+            if (ui && ui._poolCloseHoverTimer) { clearTimeout(ui._poolCloseHoverTimer); ui._poolCloseHoverTimer = null; }
+            if (ev) ev.stopPropagation();
+        };
+    }
+
+    function repositionHybridPopover(ui) {
+        const pop = typeof document !== 'undefined' ? document.getElementById('tv-hybrid-merge-popover') : null;
+        if (!pop || pop.style.display === 'none') return;
+        const mtId = ui && ui._activeHybridMergeMtId ? ui._activeHybridMergeMtId : null;
+        _positionHybridPopover(pop, pop._tvLastAnchorRect || null, _collectHybridAvoidRects(ui, mtId), {
+            keepClusterPicker: Boolean(pop._tvKeepClusterPicker),
+            clusterRect: pop._tvClusterRect || null
+        });
+    }
+
+    function openPoolAddQtyPopover(ui, rawMt) {
+        if (!ui || !rawMt) return false;
+        const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
+        const latestMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(cSym) || [])
+            : [];
+        const mt = latestMts.find(m => m && String(m.id) === String(rawMt.id)) || rawMt;
+        const mtEntry = (ui._mergedTargetLines && ui._mergedTargetLines.get(`mt_${mt.id}`)) || null;
+        const ad = (mtEntry && (mt.role === 'tp' ? mtEntry.tpLine : mtEntry.slLine)) || null;
+        if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.openInlinePoolAddConfirm === 'function') {
+            return window.TVHoverPriceScale.openInlinePoolAddConfirm(ui, mt, ad, mtEntry);
+        }
+        return false;
+    }
+
+    function openHybridManageMergedTarget(ui, rawMt, anchorRect = null, opts = {}) {
+        if (!ui || !rawMt) return;
+        const cSym = String(rawMt.symbol || ui.currentSymbol || '').split(':').pop().toUpperCase().trim();
+        const latestMts = (window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(cSym) || [])
+            : [];
+        const mt = latestMts.find(m => m && String(m.id) === String(rawMt.id)) || rawMt;
+        if (!mt || !(Number(mt.lots || 0) > 1e-6 || (Array.isArray(mt.tickets) && mt.tickets.length > 0))) {
+            hideHybridMergePopover(ui);
+            return;
+        }
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const cardBg = isDark ? '#1e222d' : '#ffffff';
+        const wrapBg = isDark ? 'rgba(22,26,35,0.97)' : 'rgba(255,255,255,0.98)';
+        const text = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#787b86' : '#64748b';
+        const hair = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
+        const role = mt.role === 'sl' ? 'sl' : 'tp';
+        const roleCol = role === 'tp' ? '#089981' : '#f97316';
+        const roleTag = role.toUpperCase();
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(mt.symbol) : 2;
+        const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
+            ? ui._roundTargetPrice(px, mt.symbol)
+            : Number(Number(px || 0).toFixed(dec));
+        const snapLots = (v) => (typeof ui._snapLotsToSpec === 'function' ? ui._snapLotsToSpec(v, mt.symbol) : Math.max(0.01, Math.round(Number(v || 0) * 1e6) / 1e6));
+        const poolSummary = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+            ? window.TradingEngine.getExitPoolSummary(cSym)
+            : null;
+        const freeLots = poolSummary && poolSummary[role] ? Math.max(0, Number(poolSummary[role].remainingFreeLots || 0)) : 0;
+        const maxEditLots = Math.round((Number(mt.lots || 0) + freeLots) * 1e6) / 1e6;
+        const symPos = (Array.isArray(ui.positions) ? ui.positions : []).filter(p => {
+            if (!p || Number(p.lots || 0) <= 1e-6) return false;
+            return String(p.symbol || '').split(':').pop().toUpperCase().trim() === cSym;
+        }).sort((a, b) => Number(a.open_ts || 0) - Number(b.open_ts || 0) || Number(a.ticket || 0) - Number(b.ticket || 0));
+        const totalOpenLots = Math.round(symPos.reduce((s, p) => s + Number(p.lots || 0), 0) * 1e6) / 1e6;
+        const isPartialPool = Boolean(symPos.length > 1 && Number(mt.lots || 0) < totalOpenLots - 1e-6);
+
+        const allocMap = new Map((Array.isArray(mt.allocations) ? mt.allocations : []).map(a => [String(a.ticket), Number(a.lots || 0)]));
+        const pinnedSet = new Set((Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets : []).map(String));
+        const isPoolMode = Boolean(mt.isPoolExit);
+        const mergedSet = new Set((mt.tickets || []).map(String));
+        const otherRoleMts = latestMts.filter(m => m && m.role === role && String(m.id) !== String(mt.id));
+        const attachable = isPoolMode ? [] : symPos.filter(p => {
+            if (mergedSet.has(String(p.ticket))) return false;
+            if (mt.side && String(p.type || '').toUpperCase() !== String(mt.side).toUpperCase()) return false;
+            return !otherRoleMts.some(m => !m.isPoolExit && (m.tickets || []).some(t => String(t) === String(p.ticket)));
+        });
+
+        let pop = document.getElementById('tv-hybrid-merge-popover');
+        const oldModal = document.getElementById('tv-hybrid-merge-modal');
+        if (oldModal) oldModal.remove();
+        if (!pop) {
+            pop = document.createElement('div');
+            pop.id = 'tv-hybrid-merge-popover';
+            pop.setAttribute('role', 'region');
+            pop.setAttribute('aria-label', 'Manage pool exit');
+            document.body.appendChild(pop);
+        }
+        pop._tvManageMode = true;
+        pop._tvPoolAddMode = false;
+        pop._tvPoolAddMtId = null;
+        pop._tvExplicitOpen = Boolean(opts && opts.explicit !== false);
+        pop._tvKeepClusterPicker = Boolean(opts && opts.keepClusterPicker);
+        pop._tvFromClusterKey = (opts && opts.fromClusterKey) ? String(opts.fromClusterKey) : null;
+        pop._tvReturnLabel = (opts && opts.returnLabel) ? String(opts.returnLabel) : (ui._returnClusterSnapshot && ui._returnClusterSnapshot.label ? String(ui._returnClusterSnapshot.label) : null);
+        pop._tvClusterRect = (opts && opts.clusterRect) || null;
+        ui._activeHybridMergeMtId = String(mt.id);
+        const cpEl = document.getElementById('tv-cluster-picker');
+        if (!pop._tvKeepClusterPicker && cpEl && cpEl.style.display !== 'none') cpEl.style.display = 'none';
+        const showBackToCluster = Boolean(ui._returnClusterSnapshot);
+        const backLbl = pop._tvReturnLabel || (ui._returnClusterSnapshot && ui._returnClusterSnapshot.label) || 'Cluster';
+        const structSig = `M2:${mt.id}:${mt.price}:${mt.lots}:${(mt.tickets || []).join(',')}:${Array.from(pinnedSet).join(',')}:${otherRoleMts.map(x => `${x.id}:${x.lots}`).join(',')}:${mt.dynSl ? mt.dynSl.trigger_price : 0}:${mt.hideTarget ? 1 : 0}:${opts.openSplit ? 1 : 0}:${showBackToCluster ? backLbl : ''}:${pop._tvKeepClusterPicker ? 1 : 0}:${isDark ? 1 : 0}`;
+        const effAnchor = anchorRect || _resolveHybridPopoverAnchorRect(ui, { manageMt: mt });
+        pop._tvLastAnchorRect = effAnchor || null;
+        if (pop.style.display !== 'none' && pop._tvStructSig === structSig) {
+            const posCached = _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+            if (pop._tvKeepClusterPicker && posCached && posCached.crOverlap > 0 && cpEl) {
+                pop._tvKeepClusterPicker = false;
+                pop._tvExplicitOpen = true;
+                cpEl.style.display = 'none';
+                if (ui) ui._isPointerInClusterPicker = false;
+            }
+            return;
+        }
+        pop._tvStructSig = structSig;
+        const vwNow = window.innerWidth || 1280;
+        const isMobPop = Boolean(vwNow <= 680 || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches));
+        const lotSpec = typeof ui._getSymbolLotSpec === 'function' ? ui._getSymbolLotSpec(mt.symbol) : null;
+        const lotStep = (lotSpec && Number(lotSpec.step) > 1e-6) ? Number(lotSpec.step) : (Number.isInteger(Number(mt.lots || 0)) ? 1 : snapLots(0));
+        const canSplitQty = Number(mt.lots || 0) > lotStep + 1e-6;
+        const defSplitQty = snapLots(Number(mt.lots || 0) / 2);
+        const defSplitPx = roundPx(Number(opts.seedSplitPrice || mt.price || 0));
+        const dynInfo = (role === 'sl' && mt.dynSl && Number(mt.dynSl.trigger_price || 0) > 0) ? mt.dynSl : null;
+        const quickMainLots = _buildQuickQtyValues(lotStep, maxEditLots, true);
+        const maxSplitLots = Math.max(lotStep, Math.round((Number(mt.lots || 0) - lotStep) * 1e6) / 1e6);
+        const quickSplitLots = canSplitQty ? _buildQuickQtyValues(lotStep, maxSplitLots, true) : [];
+        const fmtQtyLabel = (v) => {
+            const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+            return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+        };
+        const ctrlH = isMobPop ? 34 : 22;
+        const chipH = isMobPop ? 26 : 18;
+        const btnSmallH = isMobPop ? 28 : 18;
+        const inFont = isMobPop ? 15 : 11.5;
+        const popWCss = vwNow <= 680 ? 'width:min(430px,calc(100vw - 12px));' : 'width:max-content;min-width:294px;max-width:min(380px,calc(100vw - 16px));';
+        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;${popWCss}box-sizing:border-box;display:flex;flex-direction:column;gap:${isMobPop ? 6 : 4}px;padding:${isMobPop ? '8px 9px' : '6px 7px'};background:${wrapBg};border:1px solid ${roleCol};border-radius:${isMobPop ? 10 : 5}px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);touch-action:manipulation;`;
+        pop.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${hair};font-size:${isMobPop ? 12 : 10.5}px;">
+                <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                    ${showBackToCluster ? `<button id="tv-hm-back" type="button" title="Back to earlier cluster popup (${backLbl})" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 6}px;border:1px solid #2962ff55;border-radius:4px;background:rgba(41,98,255,0.10);color:#2962ff;font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:2px;">&#8592; ${backLbl}</button>` : ''}
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:${isMobPop ? 11 : 10}px;font-weight:800;">${isPoolMode ? `${roleTag} · ${mt.lots}${isPartialPool ? ` / ${totalOpenLots}` : ''}` : `Pool ${roleTag} ×${mergedSet.size}`}</span>
+                    <span style="color:${muted};font-weight:600;font-size:${isMobPop ? 11 : 10}px;">${freeLots > 1e-6 ? `${freeLots} free` : (isPartialPool ? `${otherRoleMts.length + 1} ${roleTag} splits` : (symPos.length > 1 ? `Covers all ${symPos.length} orders` : 'Full qty'))}</span>
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:4px;">
+                    ${freeLots > 1e-6 ? `<button id="tv-hm-addnew" type="button" title="Add new ${roleTag} exit for ${freeLots} unallocated lots" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 5}px;border:1px solid ${roleCol}55;border-radius:4px;background:${roleCol}14;color:${roleCol};font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;">+ New (${freeLots})</button>` : ''}
+                    ${canSplitQty ? `<button id="tv-hm-togglesplit" type="button" title="Split part of this ${roleTag} to a second price level" style="height:${btnSmallH}px;padding:0 ${isMobPop ? 8 : 6}px;border:1px solid #7c3aed66;border-radius:4px;background:rgba(124,58,237,0.10);color:#7c3aed;font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;">Split</button>` : ''}
+                    ${(!isPoolMode && mergedSet.size >= 2) ? `<button id="tv-hm-split" type="button" title="Detach all tickets into individual ${roleTag} lines" style="height:${btnSmallH}px;padding:0 6px;border:1px solid rgba(242,54,69,0.45);border-radius:4px;background:rgba(242,54,69,0.08);color:#f23645;font-size:${isMobPop ? 11 : 9.5}px;font-weight:700;cursor:pointer;">Unmerge</button>` : ''}
+                    <button id="tv-hm-x" type="button" title="Close" style="width:${btnSmallH}px;height:${btnSmallH}px;padding:0;border:none;background:transparent;color:${muted};font-size:${isMobPop ? 14 : 11}px;font-weight:700;cursor:pointer;">&#10005;</button>
+                </span>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+                <input id="tv-hm-price" type="number" inputmode="decimal" step="any" value="${Number(mt.price).toFixed(dec)}" title="Exit Price" style="flex:1;min-width:86px;height:${ctrlH}px;padding:0 6px;border:1px solid ${hair};border-radius:5px;background:${cardBg};color:${text};font-size:${inFont}px;font-weight:700;outline:none;font-variant-numeric:tabular-nums;" />
+                <div style="display:inline-flex;align-items:stretch;height:${ctrlH}px;border:1px solid ${hair};border-radius:5px;background:${cardBg};overflow:hidden;">
+                    <button id="tv-hm-lots-dec" type="button" title="Decrease qty (-${fmtQtyLabel(lotStep)})" style="width:${isMobPop ? 28 : 20}px;height:100%;padding:0;border:none;border-right:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 15 : 12}px;font-weight:800;cursor:pointer;">&#8722;</button>
+                    <input id="tv-hm-lots" type="number" inputmode="decimal" step="any" min="0" max="${maxEditLots}" value="${Number(mt.lots)}" title="Exit Qty (max ${maxEditLots} · Scroll or +/-)" style="width:${isMobPop ? 46 : 38}px;height:100%;padding:0 3px;border:none;background:transparent;color:${text};font-size:${inFont}px;font-weight:700;text-align:center;outline:none;font-variant-numeric:tabular-nums;" />
+                    <button id="tv-hm-lots-inc" type="button" title="Increase qty (+${fmtQtyLabel(lotStep)})" style="width:${isMobPop ? 28 : 20}px;height:100%;padding:0;border:none;border-left:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 15 : 12}px;font-weight:800;cursor:pointer;">+</button>
+                </div>
+                <button id="tv-hm-stealth" type="button" title="Toggle Stealth Hide" style="height:${ctrlH}px;padding:0 ${isMobPop ? 8 : 5}px;border:1px solid ${mt.hideTarget ? '#0d9488' : hair};border-radius:5px;background:${mt.hideTarget ? 'rgba(13,148,136,0.16)' : cardBg};color:${mt.hideTarget ? '#0d9488' : muted};font-size:${isMobPop ? 14 : 10.5}px;cursor:pointer;">🥷</button>
+                <button id="tv-hm-setpx" type="button" style="height:${ctrlH}px;padding:0 ${isMobPop ? 12 : 8}px;border:none;border-radius:5px;background:#7c3aed;color:#fff;font-size:${isMobPop ? 12.5 : 10.5}px;font-weight:700;cursor:pointer;">Save</button>
+            </div>
+            ${quickMainLots.length > 1 ? `
+                <div id="tv-hm-qty-pills" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                    <span style="font-size:${isMobPop ? 10.5 : 9.5}px;font-weight:700;color:${muted};">Qty:</span>
+                    ${quickMainLots.map((qv) => {
+                        const isMaxQ = Math.abs(qv - maxEditLots) < 1e-6;
+                        const onQ = Math.abs(qv - Number(mt.lots || 0)) < 1e-6;
+                        const lbl = isMaxQ ? `All ${fmtQtyLabel(qv)}` : fmtQtyLabel(qv);
+                        return `<button type="button" class="tv-hm-qty-chip" data-qty="${qv}" style="height:${chipH}px;padding:0 ${isMobPop ? 9 : 6}px;border:1px solid ${onQ ? '#7c3aed' : hair};border-radius:4px;background:${onQ ? 'rgba(124,58,237,0.15)' : cardBg};color:${onQ ? '#7c3aed' : text};font-size:${isMobPop ? 11 : 9.5}px;font-weight:800;cursor:pointer;font-variant-numeric:tabular-nums;">${lbl}</button>`;
+                    }).join('')}
+                </div>
+            ` : ''}
+            <div id="tv-hm-split-box" style="display:${opts.openSplit && canSplitQty ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:5px;border:1px dashed #7c3aed66;border-radius:5px;background:rgba(124,58,237,0.06);">
+                <div style="display:flex;align-items:center;gap:4px;">
+                    <span style="font-size:${isMobPop ? 11 : 10}px;font-weight:700;color:#7c3aed;white-space:nowrap;">Split</span>
+                    <div style="display:inline-flex;align-items:stretch;height:${isMobPop ? 30 : 20}px;border:1px solid ${hair};border-radius:4px;background:${cardBg};overflow:hidden;">
+                        <button id="tv-hm-sq-dec" type="button" style="width:${isMobPop ? 24 : 18}px;height:100%;padding:0;border:none;border-right:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 13 : 11}px;font-weight:800;cursor:pointer;">&#8722;</button>
+                        <input id="tv-hm-split-qty" type="number" inputmode="decimal" step="any" min="0" max="${Number(mt.lots)}" value="${defSplitQty}" style="width:${isMobPop ? 42 : 36}px;height:100%;padding:0 3px;border:none;background:transparent;color:${text};font-size:${isMobPop ? 14 : 10.5}px;font-weight:700;text-align:center;outline:none;" />
+                        <button id="tv-hm-sq-inc" type="button" style="width:${isMobPop ? 24 : 18}px;height:100%;padding:0;border:none;border-left:1px solid ${hair};background:transparent;color:${text};font-size:${isMobPop ? 13 : 11}px;font-weight:800;cursor:pointer;">+</button>
+                    </div>
+                    <span style="font-size:${isMobPop ? 11 : 10}px;color:${muted};">@</span>
+                    <input id="tv-hm-split-px" type="number" inputmode="decimal" step="any" value="${defSplitPx.toFixed(dec)}" style="flex:1;min-width:74px;height:${isMobPop ? 30 : 20}px;padding:0 5px;border:1px solid ${hair};border-radius:4px;background:${cardBg};color:${text};font-size:${isMobPop ? 14 : 10.5}px;font-weight:700;" />
+                    <button id="tv-hm-split-go" type="button" style="height:${isMobPop ? 30 : 20}px;padding:0 ${isMobPop ? 10 : 7}px;border:none;border-radius:4px;background:#7c3aed;color:#fff;font-size:${isMobPop ? 11.5 : 10}px;font-weight:800;cursor:pointer;">Split</button>
+                </div>
+                ${quickSplitLots.length > 1 ? `
+                    <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                        ${quickSplitLots.map((sq) => {
+                            const onS = Math.abs(sq - defSplitQty) < 1e-6;
+                            return `<button type="button" class="tv-hm-sq-chip" data-qty="${sq}" style="height:${isMobPop ? 24 : 17}px;padding:0 6px;border:1px solid ${onS ? '#7c3aed' : hair};border-radius:3px;background:${onS ? 'rgba(124,58,237,0.16)' : cardBg};color:${onS ? '#7c3aed' : text};font-size:${isMobPop ? 10.5 : 9}px;font-weight:800;cursor:pointer;">${fmtQtyLabel(sq)}</button>`;
+                        }).join('')}
+                    </div>
+                ` : ''}
+            </div>
+            ${dynInfo ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 5px;border-radius:4px;border:1px solid rgba(139,92,246,0.35);background:rgba(139,92,246,0.08);font-size:10px;">
+                    <span style="color:#8b5cf6;font-weight:700;">⚡ DynSL ${ui._formatDynTfLabel?.(dynInfo.timeframe) || dynInfo.timeframe} @ ${Number(dynInfo.trigger_price).toFixed(dec)}</span>
+                    <button id="tv-hm-dyndrop" type="button" style="height:17px;padding:0 5px;border:1px solid rgba(242,54,69,0.4);border-radius:3px;background:transparent;color:#f23645;font-size:9.5px;font-weight:700;cursor:pointer;">Discard DynSL</button>
+                </div>
+            ` : ''}
+            ${isPartialPool ? `
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:9.5px;color:${muted};padding-top:1px;">
+                    <span>Close order: <strong style="color:${pinnedSet.size ? '#7c3aed' : text};">${pinnedSet.size ? 'Pinned 1st → Oldest' : 'Oldest first (FIFO)'}</strong></span>
+                    ${pinnedSet.size ? `<button id="tv-hm-fifo-reset" type="button" style="border:none;background:transparent;color:#7c3aed;font-size:9.5px;font-weight:700;cursor:pointer;padding:0;">Use FIFO</button>` : ''}
+                </div>
+            ` : ''}
+            <div style="display:flex;flex-direction:column;gap:2px;max-height:140px;overflow-y:auto;">
+                ${symPos.map(p => {
+                    const tStr = String(p.ticket);
+                    const covered = allocMap.get(tStr) || 0;
+                    const isPinned = pinnedSet.has(tStr);
+                    return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px solid ${covered > 0 ? roleCol + '55' : hair};background:${cardBg};font-size:10.5px;">
+                            <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                                <span style="padding:0 4px;border-radius:3px;background:${mt.side === 'SELL' ? '#f23645' : '#2962ff'};color:#fff;font-size:9.5px;font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${p.lots}</span>
+                                <strong>#${p.ticket}</strong>
+                                <span style="color:${muted};font-variant-numeric:tabular-nums;">@ ${Number(p.open_price || 0).toFixed(dec)}</span>
+                                ${(isPartialPool && covered > 0) ? `<span style="color:${roleCol};font-weight:800;font-size:9.5px;">(${covered})</span>` : ''}
+                            </span>
+                            <span style="display:inline-flex;align-items:center;gap:3px;">
+                                ${isPartialPool ? `<button type="button" class="tv-hm-pin" data-ticket="${p.ticket}" title="${isPinned ? 'Closes 1st (click to reset to oldest-first)' : 'Close this order 1st when triggered'}" style="height:18px;padding:0 6px;border:1px solid ${isPinned ? '#7c3aed' : hair};border-radius:3px;background:${isPinned ? 'rgba(124,58,237,0.16)' : 'transparent'};color:${isPinned ? '#7c3aed' : muted};font-size:9.5px;font-weight:800;cursor:pointer;">${isPinned ? '1st' : 'Pick 1st'}</button>` : ''}
+                                ${(!isPoolMode && mergedSet.has(tStr)) ? `<button type="button" class="tv-hm-detach" data-ticket="${p.ticket}" style="height:18px;padding:0 5px;border:1px solid ${roleCol}66;border-radius:3px;background:${roleCol}14;color:${roleCol};font-size:9.5px;font-weight:800;cursor:pointer;">Detach</button>` : ''}
+                            </span>
+                        </div>
+                    `;
+                }).join('')}
+                ${otherRoleMts.map(om => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px dashed #7c3aed55;background:transparent;font-size:10.5px;">
+                        <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                            <span style="padding:0 4px;border-radius:3px;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:9.5px;font-weight:800;">POOL ${om.lots}</span>
+                            <span style="color:${text};font-variant-numeric:tabular-nums;">@ ${Number(om.price).toFixed(dec)}</span>
+                            ${om.dynSl ? `<span style="color:#8b5cf6;font-size:9.5px;">⚡</span>` : ''}
+                        </span>
+                        <button type="button" class="tv-hm-mergepool" data-poolid="${om.id}" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">+ Merge</button>
+                    </div>
+                `).join('')}
+                ${attachable.map(p => {
+                    const pTgt = typeof ui._getEffectiveTargetPrice === 'function' ? ui._getEffectiveTargetPrice(p, role) : Number(p[role] || 0);
+                    return `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:2px 4px;border-radius:4px;border:1px dashed ${hair};background:transparent;font-size:10.5px;opacity:0.9;">
+                            <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                                <span style="padding:0 4px;border-radius:3px;background:${muted}33;color:${text};font-size:9.5px;font-weight:700;">${mt.side === 'SELL' ? '-' : '+'}${p.lots}</span>
+                                <strong>#${p.ticket}</strong>
+                                <span style="color:${muted};font-variant-numeric:tabular-nums;">${pTgt > 0 ? `${roleTag} ${Number(pTgt).toFixed(dec)}` : `No ${roleTag}`}</span>
+                            </span>
+                            <button type="button" class="tv-hm-attach" data-ticket="${p.ticket}" title="Merge #${p.ticket} into this ${roleTag}" style="height:18px;padding:0 6px;border:1px solid #7c3aed66;border-radius:3px;background:rgba(124,58,237,0.12);color:#7c3aed;font-size:9.5px;font-weight:800;cursor:pointer;">+ Merge</button>
+                        </div>
+                    `;
+                }).join('')}
+            </div>
+        `;
+        const posRes = _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+        if (pop._tvKeepClusterPicker && posRes && posRes.crOverlap > 0 && cpEl) {
+            // No non-overlapping side room around #tv-cluster-picker: swap cleanly in-place under cursor with Back button
+            pop._tvKeepClusterPicker = false;
+            pop._tvExplicitOpen = true;
+            cpEl.style.display = 'none';
+            if (ui) ui._isPointerInClusterPicker = false;
+            const vw2 = window.innerWidth || 1280;
+            const vh2 = window.innerHeight || 800;
+            const pR2 = pop.getBoundingClientRect ? pop.getBoundingClientRect() : null;
+            const pw2 = (pR2 && pR2.width > 0) ? Math.round(pR2.width) : (pop.offsetWidth || 280);
+            const ph2 = (pR2 && pR2.height > 0) ? Math.round(pR2.height) : (pop.offsetHeight || 220);
+            const cr2 = pop._tvClusterRect || effAnchor;
+            const prefL2 = cr2 && Number.isFinite(cr2.right) ? (effAnchor?.isLeft ? cr2.left : cr2.right - pw2) : effAnchor.left;
+            const clampL2 = Math.max(8, Math.min(vw2 - pw2 - 8, Math.round(prefL2)));
+            const rb2 = _getReplayToolbarAvoidRect();
+            const maxBot2 = (rb2 && (clampL2 + pw2 > rb2.left - 8) && (clampL2 < rb2.right + 8))
+                ? Math.min(vh2 - 12, Math.max(80, Math.round(rb2.top - 8)))
+                : (vh2 - 12);
+            const prefT2 = effAnchor && Number.isFinite(effAnchor.top) ? (effAnchor.top - 40) : (cr2 ? cr2.top : 100);
+            pop.style.left = `${clampL2}px`;
+            pop.style.top = `${Math.max(8, Math.min(maxBot2 - ph2, Math.round(prefT2)))}px`;
+        }
+        _installHybridPopoverGlobalGuards(ui, pop);
+
+        const contOpts = {
+            explicit: true,
+            keepClusterPicker: Boolean(pop._tvKeepClusterPicker),
+            fromClusterKey: pop._tvFromClusterKey || null,
+            returnLabel: pop._tvReturnLabel || null,
+            clusterRect: pop._tvClusterRect || null
+        };
+        const backBtn = pop.querySelector('#tv-hm-back');
+        if (backBtn) {
+            backBtn.onclick = () => {
+                hideHybridMergePopover(ui, { preserveClusterReturn: true });
+                if (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.restoreLastClusterPicker === 'function') {
+                    window.TVHoverPriceScale.restoreLastClusterPicker(ui);
+                }
+            };
+        }
+        const priceIn = pop.querySelector('#tv-hm-price');
+        const lotsIn = pop.querySelector('#tv-hm-lots');
+        const stealthBtn = pop.querySelector('#tv-hm-stealth');
+        const splitBox = pop.querySelector('#tv-hm-split-box');
+        let stealthState = Boolean(mt.hideTarget);
+        const bindQtyControls = (inputEl, decId, incId, chipSel, maxCap) => {
+            if (!inputEl) return;
+            const refreshChips = () => {
+                const v = Number(inputEl.value || 0);
+                pop.querySelectorAll(chipSel).forEach((ch) => {
+                    const q = Number(ch.getAttribute('data-qty') || 0);
+                    const on = Math.abs(v - q) < 1e-6;
+                    ch.style.borderColor = on ? '#7c3aed' : hair;
+                    ch.style.background = on ? 'rgba(124,58,237,0.16)' : cardBg;
+                    ch.style.color = on ? '#7c3aed' : text;
+                });
+            };
+            const applyStepVal = (nextVal) => {
+                const clamped = Math.min(maxCap, Math.max(lotStep, Math.round(nextVal * 1e6) / 1e6));
+                const snapped = snapLots(clamped);
+                inputEl.value = String(Math.min(maxCap, snapped));
+                refreshChips();
+            };
+            const decEl = decId ? pop.querySelector(decId) : null;
+            const incEl = incId ? pop.querySelector(incId) : null;
+            if (decEl) decEl.onclick = () => applyStepVal(Number(inputEl.value || lotStep) - lotStep);
+            if (incEl) incEl.onclick = () => applyStepVal(Number(inputEl.value || 0) + lotStep);
+            pop.querySelectorAll(chipSel).forEach((ch) => {
+                ch.onclick = () => applyStepVal(Number(ch.getAttribute('data-qty') || lotStep));
+            });
+            inputEl.oninput = refreshChips;
+            inputEl.onwheel = (ev) => {
+                if (!ev) return;
+                ev.preventDefault();
+                applyStepVal(Number(inputEl.value || 0) + (ev.deltaY < 0 ? lotStep : -lotStep));
+            };
+        };
+        bindQtyControls(lotsIn, '#tv-hm-lots-dec', '#tv-hm-lots-inc', '.tv-hm-qty-chip', maxEditLots);
+        bindQtyControls(pop.querySelector('#tv-hm-split-qty'), '#tv-hm-sq-dec', '#tv-hm-sq-inc', '.tv-hm-sq-chip', maxSplitLots);
+        [priceIn, lotsIn].forEach((inp) => {
+            if (!inp) return;
+            inp.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') { ev.preventDefault(); pop.querySelector('#tv-hm-setpx')?.click(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); hideHybridMergePopover(ui); }
+            };
+        });
+        [pop.querySelector('#tv-hm-split-qty'), pop.querySelector('#tv-hm-split-px')].forEach((inp) => {
+            if (!inp) return;
+            inp.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') { ev.preventDefault(); pop.querySelector('#tv-hm-split-go')?.click(); }
+                else if (ev.key === 'Escape') { ev.preventDefault(); hideHybridMergePopover(ui); }
+            };
+        });
+        pop.querySelector('#tv-hm-x').onclick = () => hideHybridMergePopover(ui);
+        if (stealthBtn) {
+            stealthBtn.onclick = () => {
+                stealthState = !stealthState;
+                stealthBtn.style.borderColor = stealthState ? '#0d9488' : hair;
+                stealthBtn.style.background = stealthState ? 'rgba(13,148,136,0.16)' : cardBg;
+                stealthBtn.style.color = stealthState ? '#0d9488' : muted;
+            };
+        }
+        const splitToggleBtn = pop.querySelector('#tv-hm-togglesplit');
+        if (splitToggleBtn && splitBox) {
+            splitToggleBtn.onclick = () => {
+                splitBox.style.display = splitBox.style.display === 'none' ? 'flex' : 'none';
+                _positionHybridPopover(pop, effAnchor, _collectHybridAvoidRects(ui, mt.id), { keepClusterPicker: pop._tvKeepClusterPicker, clusterRect: pop._tvClusterRect });
+            };
+        }
+        const splitGoBtn = pop.querySelector('#tv-hm-split-go');
+        if (splitGoBtn) {
+            splitGoBtn.onclick = async () => {
+                const sQty = snapLots(Number(pop.querySelector('#tv-hm-split-qty')?.value || 0));
+                const sPx = roundPx(Number(pop.querySelector('#tv-hm-split-px')?.value || 0));
+                if (!(sQty > 0 && sPx > 0)) return;
+                const res = await window.TradingEngine?.splitPoolExit?.({ id: mt.id, splitLots: sQty, newPrice: sPx, symbol: mt.symbol });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Split failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Split ${sQty} lots to ${roleTag} @ ${sPx.toFixed(dec)}`, 'success');
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
+                else hideHybridMergePopover(ui);
+            };
+        }
+        const addNewBtn = pop.querySelector('#tv-hm-addnew');
+        if (addNewBtn) {
+            addNewBtn.onclick = async () => {
+                const basePx = Number(mt.price || 0);
+                const offPx = roundPx(role === 'tp' ? basePx * (mt.side === 'SELL' ? 0.998 : 1.002) : basePx * (mt.side === 'SELL' ? 1.002 : 0.998));
+                const res = await window.TradingEngine?.createPoolExit?.({ symbol: mt.symbol, role, price: offPx > 0 ? offPx : basePx, lots: freeLots });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Add failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Added ${roleTag} · ${freeLots} @ ${(offPx || basePx).toFixed(dec)}`, 'success');
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
+            };
+        }
+        const dynDropBtn = pop.querySelector('#tv-hm-dyndrop');
+        if (dynDropBtn) {
+            dynDropBtn.onclick = async () => {
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, dynSl: null, symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
+            };
+        }
+        const fifoResetBtn = pop.querySelector('#tv-hm-fifo-reset');
+        if (fifoResetBtn) {
+            fifoResetBtn.onclick = async () => {
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: [], symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
+            };
+        }
+        const unmergeBtn = pop.querySelector('#tv-hm-split');
+        if (unmergeBtn) {
+            unmergeBtn.onclick = async () => {
+                const res = await window.TradingEngine?.splitMergedTarget?.({ id: mt.id, keepTarget: true, symbol: mt.symbol });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Split failed'), 'error');
+                    return;
+                }
+                hideHybridMergePopover(ui);
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Split ${mt.tickets.length} ${roleTag} orders back to individual lines`, 'success');
+            };
+        }
+        pop.querySelector('#tv-hm-setpx').onclick = async () => {
+            const val = roundPx(Number(priceIn && priceIn.value ? priceIn.value : 0));
+            const nextLots = lotsIn ? snapLots(Math.min(maxEditLots, Math.max(0, Number(lotsIn.value || 0)))) : undefined;
+            if (!(val > 0)) return;
+            const res = await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: val, lots: nextLots, hideTarget: stealthState, symbol: mt.symbol });
+            if (res && res.success === false) {
+                window.FyersAPI?.showToast?.(String(res.error || 'Update failed'), 'error');
+                return;
+            }
+            ui.syncNativeChartLines?.();
+            if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+            window.FyersAPI?.showToast?.(`Updated ${roleTag} · ${nextLots ?? mt.lots} @ ${val.toFixed(dec)}`, 'success');
+            const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+            if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
+        };
+        pop.querySelectorAll('.tv-hm-pin').forEach((btn) => {
+            btn.onclick = async () => {
+                const t = Number(btn.getAttribute('data-ticket'));
+                const curPins = Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets.map(Number) : [];
+                const nextPins = curPins.includes(t) ? curPins.filter(x => x !== t) : [t, ...curPins];
+                await window.TradingEngine?.modifyMergedTarget?.({ id: mt.id, price: mt.price, pinnedTickets: nextPins, symbol: mt.symbol });
+                ui.syncNativeChartLines?.();
+                const latest = (window.TradingEngine?.getMergedTargets?.(cSym) || []).find(m => String(m.id) === String(mt.id));
+                if (latest) openHybridManageMergedTarget(ui, latest, effAnchor, contOpts);
+            };
+        });
+        pop.querySelectorAll('.tv-hm-mergepool').forEach((btn) => {
+            btn.onclick = async () => {
+                const otherId = btn.getAttribute('data-poolid');
+                const other = otherRoleMts.find(x => String(x.id) === String(otherId));
+                if (!other) return;
+                const candList = [mt, other].map((m, i) => ({
+                    isPool: true,
+                    poolId: m.id,
+                    ticket: m.id,
+                    label: m.isPoolExit ? `POOL · ${m.lots}` : `MT ×${(m.tickets || []).length}`,
+                    lots: Number(m.lots || 0),
+                    openPrice: 0,
+                    targetPrice: Number(m.price || 0),
+                    dynSl: role === 'sl' ? (m.dynSl || null) : null,
+                    isTriggerTicket: i === 0
+                }));
+                openHybridMergePrompt(ui, _buildHybridMergePayload(ui, {
+                    role,
+                    side: mt.side,
+                    symbol: cSym,
+                    candidates: candList,
+                    hasPoolCandidates: true
+                }));
+            };
+        });
+        pop.querySelectorAll('.tv-hm-detach').forEach((btn) => {
+            btn.onclick = async () => {
+                const t = btn.getAttribute('data-ticket');
+                const res = await window.TradingEngine?.detachFromMergedTarget?.({ id: mt.id, ticket: t, keepTarget: true, symbol: mt.symbol });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Detach failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Detached #${t} to its own ${roleTag} @ ${Number(mt.price).toFixed(dec)}`, 'success');
+                if (res && !res.unmerged && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
+                else hideHybridMergePopover(ui);
+            };
+        });
+        pop.querySelectorAll('.tv-hm-attach').forEach((btn) => {
+            btn.onclick = async () => {
+                const t = Number(btn.getAttribute('data-ticket'));
+                const pxNow = roundPx(Number(priceIn && priceIn.value ? priceIn.value : mt.price));
+                const nextTickets = Array.from(new Set([...(mt.tickets || []).map(Number), t]));
+                const res = await window.TradingEngine?.setMergedTarget?.({
+                    id: mt.id,
+                    symbol: mt.symbol,
+                    role: mt.role,
+                    price: pxNow > 0 ? pxNow : mt.price,
+                    tickets: nextTickets,
+                    avgSuggestedPrice: mt.avgSuggestedPrice
+                });
+                if (res && res.success === false) {
+                    window.FyersAPI?.showToast?.(String(res.error || 'Attach failed'), 'error');
+                    return;
+                }
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                window.FyersAPI?.showToast?.(`Merged #${t} into MT ${roleTag}`, 'success');
+                if (res && res.mergedTarget) openHybridManageMergedTarget(ui, res.mergedTarget, effAnchor, contOpts);
+            };
+        });
+    }
+
+    function openHybridMergePrompt(ui, rawInput) {
+        if (!ui || !rawInput || !Array.isArray(rawInput.candidates) || rawInput.candidates.length < 2) return;
+        const payload = rawInput.weightedAvgPrice
+            ? rawInput
+            : _buildHybridMergePayload(ui, rawInput);
+        const oldModal = document.getElementById('tv-hybrid-merge-modal');
+        if (oldModal) oldModal.remove();
+        let pop = document.getElementById('tv-hybrid-merge-popover');
+        if (!pop) {
+            pop = document.createElement('div');
+            pop.id = 'tv-hybrid-merge-popover';
+            pop.setAttribute('role', 'region');
+            pop.setAttribute('aria-label', 'Merge close targets');
+            document.body.appendChild(pop);
+        }
+        pop._tvManageMode = false;
+        pop._tvStructSig = '';
+        ui._activeHybridMergeMtId = payload.existingMtId ? String(payload.existingMtId) : null;
+
+        const isDark = Boolean(ui.getTheme && ui.getTheme().isDark);
+        const wrapBg = isDark ? 'rgba(22,26,35,0.97)' : 'rgba(255,255,255,0.98)';
+        const cardBg = isDark ? '#1e222d' : '#ffffff';
+        const text = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#787b86' : '#64748b';
+        const border = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(19,23,34,0.10)';
+        const roleCol = payload.role === 'tp' ? '#089981' : '#f97316';
+        const dec = payload.decimals || 2;
+        const roundPx = (px) => (typeof ui._roundTargetPrice === 'function' && px > 0)
+            ? ui._roundTargetPrice(px, payload.symbol)
+            : Number(Number(px || 0).toFixed(dec));
+
+        const dynRulesList = Array.isArray(payload.dynRules) ? payload.dynRules : [];
+        let dynChoice = dynRulesList.length > 1 ? 'modify' : 'keep';
+        pop.style.cssText = `position:fixed;left:-9999px;top:-9999px;z-index:10048;width:max-content;min-width:268px;max-width:min(344px,calc(100vw - 16px));box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:5px 6px;background:${wrapBg};border:1px solid ${roleCol};border-radius:5px;box-shadow:${isDark ? '0 4px 16px rgba(0,0,0,0.48)' : '0 3px 12px rgba(19,23,34,0.14)'};color:${text};font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;backdrop-filter:blur(8px);`;
+        pop.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding-bottom:3px;border-bottom:1px solid ${border};font-size:10.5px;">
+                <span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap;">
+                    <span style="padding:1px 5px;border-radius:3px;background:${roleCol}1f;color:${roleCol};border:1px solid ${roleCol}55;font-size:10px;font-weight:800;">MERGE ${payload.role.toUpperCase()}</span>
+                    <strong style="color:#089981;font-size:10.5px;">${payload.feeLabel}</strong>
+                </span>
+                <button id="tv-hm-x" type="button" title="Close" style="width:18px;height:18px;padding:0;border:none;background:transparent;color:${muted};font-size:11px;font-weight:700;cursor:pointer;">&#10005;</button>
+            </div>
+            <div id="tv-hm-list" style="display:flex;flex-direction:column;gap:2px;max-height:132px;overflow-y:auto;">
+                ${payload.candidates.map((c, idx) => `
+                    <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;cursor:pointer;padding:2px 4px;border-radius:4px;border:1px solid ${border};background:${cardBg};">
+                        <span style="display:inline-flex;align-items:center;gap:5px;">
+                            <input type="checkbox" class="tv-hm-chk" data-idx="${idx}" checked style="accent-color:#7c3aed;cursor:pointer;margin:0;">
+                            <strong>${c.label || `#${c.ticket}`}</strong>
+                            <span style="color:${muted};">${payload.side === 'BUY' ? '+' : '-'}${c.lots}</span>
+                            ${c.dynSl ? `<span style="color:#8b5cf6;font-size:9.5px;font-weight:700;">⚡${Number(c.dynSl.trigger_price || 0).toFixed(dec)}</span>` : ''}
+                        </span>
+                        <span style="font-variant-numeric:tabular-nums;font-weight:700;color:${roleCol};">${Number(c.targetPrice).toFixed(dec)}</span>
+                    </label>
+                `).join('')}
+            </div>
+            ${(payload.role === 'sl' && dynRulesList.length > 0) ? `
+                <div style="display:flex;flex-direction:column;gap:3px;padding:4px 5px;border-radius:4px;border:1px solid rgba(139,92,246,0.35);background:rgba(139,92,246,0.07);font-size:10px;">
+                    <span style="color:#8b5cf6;font-weight:700;">⚡ Dynamic SL detected (${dynRulesList.length} rule${dynRulesList.length > 1 ? 's' : ''})</span>
+                    <div style="display:flex;gap:4px;">
+                        <button type="button" class="tv-hm-dynact" data-act="keep" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'keep' ? '#8b5cf6' : border};background:${dynChoice === 'keep' ? '#8b5cf6' : cardBg};color:${dynChoice === 'keep' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Keep</button>
+                        <button type="button" class="tv-hm-dynact" data-act="modify" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'modify' ? '#8b5cf6' : border};background:${dynChoice === 'modify' ? '#8b5cf6' : cardBg};color:${dynChoice === 'modify' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Align Px</button>
+                        <button type="button" class="tv-hm-dynact" data-act="discard" style="flex:1;height:19px;border-radius:3px;border:1px solid ${dynChoice === 'discard' ? '#f23645' : border};background:${dynChoice === 'discard' ? '#f23645' : cardBg};color:${dynChoice === 'discard' ? '#fff' : text};font-size:9.5px;font-weight:700;cursor:pointer;">Discard</button>
+                    </div>
+                </div>
+            ` : ''}
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                <button type="button" class="tv-hm-pick is-active" data-px="${payload.weightedAvgPrice}" style="height:20px;padding:0 6px;border-radius:3px;border:1px solid #7c3aed;background:rgba(124,58,237,0.14);color:#7c3aed;font-size:10px;font-weight:800;cursor:pointer;">Avg ${payload.weightedAvgPrice.toFixed(dec)}</button>
+                ${payload.uniquePrices.map(up => `
+                    <button type="button" class="tv-hm-pick" data-px="${up.price}" style="height:20px;padding:0 6px;border-radius:3px;border:1px solid ${border};background:${cardBg};color:${text};font-size:10px;font-weight:700;cursor:pointer;">${up.ticket} &middot; ${up.price.toFixed(dec)}</button>
+                `).join('')}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;padding-top:2px;">
+                <input id="tv-hm-price" type="number" step="any" value="${payload.weightedAvgPrice}" style="flex:1;min-width:92px;height:22px;padding:0 6px;border:1px solid ${border};border-radius:4px;background:${cardBg};color:${text};font-size:11.5px;font-weight:700;box-sizing:border-box;outline:none;font-variant-numeric:tabular-nums;">
+                <button id="tv-hm-cancel" type="button" style="height:22px;padding:0 8px;border-radius:4px;border:1px solid ${border};background:transparent;color:${text};font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap;">Separate</button>
+                <button id="tv-hm-confirm" type="button" style="height:22px;padding:0 9px;border-radius:4px;border:none;background:#7c3aed;color:#ffffff;font-size:10.5px;font-weight:800;cursor:pointer;white-space:nowrap;">Merge ${payload.candidates.length}</button>
+            </div>
+        `;
+        _positionHybridPopover(pop, _resolveHybridPopoverAnchorRect(ui, rawInput));
+        _installHybridPopoverGlobalGuards(ui, pop);
+        pop.querySelectorAll('.tv-hm-dynact').forEach((db) => {
+            db.onclick = () => {
+                dynChoice = db.getAttribute('data-act') || 'keep';
+                pop.querySelectorAll('.tv-hm-dynact').forEach((b) => {
+                    const act = b.getAttribute('data-act');
+                    const on = act === dynChoice;
+                    const c = act === 'discard' ? '#f23645' : '#8b5cf6';
+                    b.style.borderColor = on ? c : border;
+                    b.style.background = on ? c : cardBg;
+                    b.style.color = on ? '#fff' : text;
+                });
+            };
+        });
+
+        const priceIn = pop.querySelector('#tv-hm-price');
+        const btnOk = pop.querySelector('#tv-hm-confirm');
+        const btnCancel = pop.querySelector('#tv-hm-cancel');
+        const btnX = pop.querySelector('#tv-hm-x');
+        const pickBtns = Array.from(pop.querySelectorAll('.tv-hm-pick'));
+        const closePopover = () => hideHybridMergePopover(ui);
+        let userEditedPrice = false;
+
+        const setPicked = (pxVal, activeBtn = null) => {
+            if (priceIn) priceIn.value = String(pxVal);
+            pickBtns.forEach((b) => {
+                const on = activeBtn ? (b === activeBtn) : (Number(b.getAttribute('data-px')) === Number(pxVal));
+                b.style.borderColor = on ? '#7c3aed' : border;
+                b.style.background = on ? 'rgba(124,58,237,0.14)' : cardBg;
+                b.style.color = on ? '#7c3aed' : text;
+            });
+        };
+
+        if (priceIn) {
+            priceIn.oninput = () => {
+                userEditedPrice = true;
+                pickBtns.forEach((b) => {
+                    const match = Number(b.getAttribute('data-px')) === Number(priceIn.value);
+                    b.style.borderColor = match ? '#7c3aed' : border;
+                    b.style.background = match ? 'rgba(124,58,237,0.14)' : cardBg;
+                    b.style.color = match ? '#7c3aed' : text;
+                });
+            };
+            priceIn.onkeydown = (ev) => {
+                if (!ev) return;
+                ev.stopPropagation();
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    btnOk?.click?.();
+                } else if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    closePopover();
+                }
+            };
+        }
+        pop.onkeydown = (ev) => { if (ev) ev.stopPropagation(); };
+
+        pickBtns.forEach((b) => {
+            b.onclick = () => {
+                userEditedPrice = false;
+                setPicked(Number(b.getAttribute('data-px')), b);
+            };
+        });
+
+        pop.querySelectorAll('.tv-hm-chk').forEach((chk) => {
+            chk.onchange = () => {
+                const selected = payload.candidates.filter((_, idx) => pop.querySelector(`.tv-hm-chk[data-idx="${idx}"]`)?.checked);
+                if (btnOk) {
+                    btnOk.disabled = selected.length < 2;
+                    btnOk.style.opacity = selected.length < 2 ? '0.45' : '1';
+                    btnOk.textContent = selected.length >= 2 ? `Merge ${selected.length}` : 'Pick 2+';
+                }
+                if (selected.length > 0) {
+                    const lotsSum = selected.reduce((s, c) => s + Math.max(1e-6, c.lots), 0);
+                    const avgPx = roundPx(selected.reduce((s, c) => s + Math.max(1e-6, c.lots) * c.targetPrice, 0) / lotsSum);
+                    const avgBtn = pickBtns[0];
+                    if (avgBtn) {
+                        avgBtn.setAttribute('data-px', String(avgPx));
+                        avgBtn.textContent = `Avg ${avgPx.toFixed(dec)}`;
+                    }
+                    if (!userEditedPrice) {
+                        setPicked(avgPx, avgBtn);
+                    }
+                }
+            };
+        });
+
+        btnX.onclick = closePopover;
+        btnCancel.onclick = closePopover;
+        btnOk.onclick = async () => {
+            const selected = payload.candidates.filter((_, idx) => pop.querySelector(`.tv-hm-chk[data-idx="${idx}"]`)?.checked);
+            const chosenPx = Number(priceIn && priceIn.value ? priceIn.value : payload.weightedAvgPrice);
+            if (selected.length < 2 || !(chosenPx > 0)) return;
+            btnOk.disabled = true;
+            btnOk.textContent = 'Merging…';
+            try {
+                const poolIds = selected.filter(c => c.isPool && c.poolId).map(c => c.poolId);
+                const rawTickets = selected.filter(c => !c.isPool).map(c => c.ticket);
+                let res;
+                if ((poolIds.length > 0 || payload.hasDynSl) && typeof window.TradingEngine.mergePoolExits === 'function') {
+                    const selDyn = selected.find(c => c.dynSl)?.dynSl || dynRulesList[0] || null;
+                    res = await window.TradingEngine.mergePoolExits({
+                        symbol: payload.symbol,
+                        role: payload.role,
+                        ids: poolIds,
+                        sourceTickets: rawTickets,
+                        price: chosenPx,
+                        dynAction: payload.role === 'sl' ? dynChoice : 'discard',
+                        dynRule: selDyn,
+                        avgSuggestedPrice: payload.weightedAvgPrice
+                    });
+                } else {
+                    res = await window.TradingEngine.setMergedTarget({
+                        id: payload.existingMtId,
+                        symbol: payload.symbol,
+                        role: payload.role,
+                        price: chosenPx,
+                        tickets: selected.map(c => c.ticket),
+                        avgSuggestedPrice: payload.weightedAvgPrice
+                    });
+                }
+                if (res && res.success === false) throw new Error(res.error || 'Merge failed');
+                closePopover();
+                ui.syncNativeChartLines?.();
+                if (ui.isBottomPanelOpen) ui.renderBottomTradingPanel?.();
+                ui.logActivity?.(`Merged ${payload.role.toUpperCase()}`, `${selected.length} exits @ ${chosenPx.toFixed(dec)} (${payload.feeLabel})`);
+                window.FyersAPI?.showToast?.(`Merged ${selected.length} ${payload.role.toUpperCase()} orders into 1 exit @ ${chosenPx.toFixed(dec)}`, 'success');
+            } catch (err) {
+                btnOk.disabled = false;
+                btnOk.textContent = `Merge ${selected.length}`;
+                window.FyersAPI?.showToast?.(String(err?.message || err), 'error');
+            }
+        };
+    }
+
+    function maybePromptHybridProximityMerge(ui, { ticket = null, poolId = null, role, targetPrice, symbol } = {}) {
+        const match = findHybridProximityMergeCandidates(ui, { ticket, poolId, role, targetPrice, symbol });
+        if (!match) return false;
+        openHybridMergePrompt(ui, match);
+        return true;
+    }
+
+    function _formatMergedTargetCardText(ui, mt, symPositions) {
+        const roleTag = mt.role === 'sl' ? 'SL' : 'TP';
+        const posByTicket = new Map((symPositions || []).map(p => [String(p.ticket), p]));
+        const tSet = new Set((mt.tickets || []).map(String));
+        let estPnl = 0;
+        let fullTicketLots = 0;
+        if (Array.isArray(mt.allocations) && mt.allocations.length > 0) {
+            for (const al of mt.allocations) {
+                const p = posByTicket.get(String(al.ticket));
+                if (!p) continue;
+                fullTicketLots += Number(p.lots || 0);
+                if (typeof ui._estimatePositionPnlAtPrice === 'function') {
+                    estPnl += Number(ui._estimatePositionPnlAtPrice({ ...p, lots: Number(al.lots || p.lots || 0) }, mt.price) || 0);
+                }
+            }
+        } else {
+            for (const p of (symPositions || [])) {
+                if (!tSet.has(String(p.ticket))) continue;
+                fullTicketLots += Number(p.lots || 0);
+                if (typeof ui._estimatePositionPnlAtPrice === 'function') {
+                    estPnl += Number(ui._estimatePositionPnlAtPrice(p, mt.price) || 0);
+                }
+            }
+        }
+        const cSym = typeof ui._getCurrencySymbol === 'function' ? ui._getCurrencySymbol() : '$';
+        const sign = estPnl >= 0 ? '+' : '-';
+        const dynBadge = (mt.role === 'sl' && mt.dynSl && Number(mt.dynSl.trigger_price || 0) > 0) ? ' ⚡' : '';
+        const stealthBadge = mt.hideTarget ? ' 🥷' : '';
+        const headLabel = mt.isPoolExit
+            ? `POOL ${roleTag} · ${Number(mt.lots || 0)}`
+            : `MT ${roleTag} ×${tSet.size}`;
+        return `${headLabel}${dynBadge}${stealthBadge} (${sign}${cSym}${Math.abs(estPnl).toFixed(2)})`;
+    }
+
+    function syncMergedTargetChartLines(ui, chart, epoch, symClean) {
+        if (!ui) return;
+        if (!ui._mergedTargetLines) ui._mergedTargetLines = new Map();
+        const isHybrid = Boolean(window.TradingEngine && window.TradingEngine.isHybridMode && window.TradingEngine.isHybridMode(ui.currentSymbol));
+        const activeMts = (isHybrid && window.TradingEngine && typeof window.TradingEngine.getMergedTargets === 'function')
+            ? (window.TradingEngine.getMergedTargets(ui.currentSymbol) || [])
+            : [];
+        const activeKeys = new Set(activeMts.map(mt => `mt_${mt.id}`));
+
+        for (const [k, data] of ui._mergedTargetLines.entries()) {
+            if (!activeKeys.has(k) || !chart) {
+                data.destroyed = true;
+                try { if (data.tpLine) data.tpLine.remove(); } catch (_) {}
+                try { if (data.slLine) data.slLine.remove(); } catch (_) {}
+                ui._mergedTargetLines.delete(k);
+            }
+        }
+        if (!chart || activeMts.length === 0) return;
+
+        const engineSymPos = (window.TradingEngine && window.TradingEngine.getActiveBrokerKey?.(ui.currentSymbol) === 'paper' && window.PaperTrading)
+            ? (typeof window.PaperTrading.getPositionsForChart === 'function' ? window.PaperTrading.getPositionsForChart(ui.currentSymbol) : window.PaperTrading.getPositions())
+            : (Array.isArray(ui.positions) ? ui.positions : []);
+        const symPos = (Array.isArray(engineSymPos) && engineSymPos.length) ? engineSymPos : (Array.isArray(ui.positions) ? ui.positions : []);
+        for (const mt of activeMts) {
+            const mtKey = `mt_${mt.id}`;
+            const isTp = mt.role !== 'sl';
+            const lineRoleProp = isTp ? 'tpLine' : 'slLine';
+            const repPos = symPos.find(p => (mt.tickets || []).map(String).includes(String(p.ticket))) || {};
+            const synthPos = {
+                ...repPos,
+                ticket: mtKey,
+                symbol: mt.symbol || ui.currentSymbol,
+                type: mt.side || repPos.type || 'BUY',
+                lots: Number(mt.lots || 0),
+                tp: isTp ? Number(mt.price) : 0,
+                sl: isTp ? 0 : Number(mt.price),
+                _mergedTarget: mt
+            };
+            let data = ui._mergedTargetLines.get(mtKey);
+            if (!data) {
+                data = {
+                    isMergedTargetEntry: true,
+                    mergedTarget: mt,
+                    pos: synthPos,
+                    posLine: null,
+                    tpLine: null,
+                    slLine: null,
+                    dynSlLine: null,
+                    destroyed: false,
+                    creating: false,
+                    configured: false
+                };
+                ui._mergedTargetLines.set(mtKey, data);
+            } else {
+                data.mergedTarget = mt;
+                data.pos = synthPos;
+            }
+
+            const applyMtProps = (lineObj) => {
+                if (!lineObj || data.destroyed) return;
+                const col = isTp ? '#089981' : '#f97316';
+                const qtyStr = typeof ui._formatPositionQuantityLabel === 'function'
+                    ? ui._formatPositionQuantityLabel(synthPos)
+                    : `${mt.side === 'SELL' ? '-' : '+'}${mt.lots}`;
+                const txt = _formatMergedTargetCardText(ui, mt, symPos);
+                const matchLabel = (Array.isArray(mt.pinnedTickets) && mt.pinnedTickets.length > 0) ? 'Pinned → FIFO' : 'FIFO';
+                const tip = `${mt.isPoolExit ? 'Pool' : 'Merged'} ${mt.role.toUpperCase()} (${mt.lots} lots · ${matchLabel})${mt.dynSl ? ' ⚡ DynSL' : ''} — Drag to move · Click to split/pin`;
+                if (!data.configured) {
+                    data.configured = true;
+                    if (isTp) data.tpConfigured = true;
+                    else data.slConfigured = true;
+                    lineObj
+                        .setDirection(mt.side === 'BUY' ? 'sell' : 'buy')
+                        .setLineStyle(1)
+                        .setLineWidth(1)
+                        .setExtendLeft(true);
+                    try { if (typeof lineObj.setLineLength === 'function') lineObj.setLineLength(16, 'pixel'); } catch (_) {}
+                    lineObj
+                        .setCancelTooltip('')
+                        .setModifyTooltip(tip)
+                        .setCancellable(true)
+                        .setEditable(true)
+                        .onMove(() => {
+                            const np = Number(lineObj.getPrice() || 0);
+                            if (np > 0 && window.TradingEngine?.modifyMergedTarget) {
+                                window.TradingEngine.modifyMergedTarget({ id: mt.id, price: np, symbol: mt.symbol });
+                                ui.syncNativeChartLines?.();
+                                maybePromptHybridProximityMerge(ui, { poolId: mt.id, role: mt.role, targetPrice: np, symbol: mt.symbol });
+                            }
+                        })
+                        .onCancel(() => {
+                            openMergedTargetEditor(ui, data, lineObj, { isDelete: true });
+                        });
+                    ui._styleOrderTargetLine?.(lineObj, col, 1);
+                }
+                const mtSum = (window.TradingEngine && typeof window.TradingEngine.getExitPoolSummary === 'function')
+                    ? window.TradingEngine.getExitPoolSummary(mt.symbol)
+                    : null;
+                const freeLotsNow = mtSum && mtSum[mt.role] ? Math.max(0, Math.round(Number(mtSum[mt.role].remainingFreeLots || 0) * 1e6) / 1e6) : 0;
+                const freeHint = freeLotsNow > 1e-6 ? ` · Click +${freeLotsNow} to add free qty` : '';
+                const tipWithFree = `${tip}${freeHint}`;
+                try {
+                    lineObj._tvMergedTargetId = mt.id;
+                    let dirtyMt = false;
+                    if (data.lastPx !== mt.price) { lineObj.setPrice(mt.price); data.lastPx = mt.price; dirtyMt = true; }
+                    if (data.lastTxt !== txt) { lineObj.setText(txt); data.lastTxt = txt; dirtyMt = true; }
+                    if (data.lastQty !== qtyStr) { lineObj.setQuantity(qtyStr); data.lastQty = qtyStr; dirtyMt = true; }
+                    if (data.lastFreeLots !== freeLotsNow) {
+                        data.lastFreeLots = freeLotsNow;
+                        try { lineObj.setModifyTooltip(tipWithFree); } catch (_) {}
+                        dirtyMt = true;
+                    }
+                    if (dirtyMt) ui._forceLineRedraw?.(lineObj);
+                } catch (_) {}
+                if (!lineObj._tvOrderRendererPatched || String(lineObj._tvGroupTicket) !== mtKey) {
+                    ui._patchLineOrderIdCanvasRenderer?.(lineObj, mtKey, null, mt.role);
+                }
+            };
+            data._applyMergedTargetProps = () => applyMtProps(data[lineRoleProp]);
+
+            const existingLine = data[lineRoleProp];
+            if (!existingLine && !data.creating) {
+                data.creating = true;
+                chart.createOrderLine().then((lineObj) => {
+                    data.creating = false;
+                    if (!lineObj) return;
+                    if (data.destroyed || epoch !== ui._lineEpoch || ui._mergedTargetLines.get(mtKey) !== data) {
+                        try { lineObj.remove(); } catch (_) {}
+                        return;
+                    }
+                    ui._markLineNonPersistent?.(lineObj);
+                    data[lineRoleProp] = lineObj;
+                    data.configured = false;
+                    if (isTp) data.tpConfigured = false;
+                    else data.slConfigured = false;
+                    data.lastPx = null;
+                    data.lastTxt = null;
+                    data.lastQty = null;
+                    data.lastFreeLots = null;
+                    applyMtProps(lineObj);
+                    ui._refreshOrderGroupHighlight?.();
+                    ui._scheduleLayoutOverlappingLines?.(40);
+                }).catch(() => { data.creating = false; });
+            } else if (existingLine) {
+                applyMtProps(existingLine);
+            }
+        }
+    }
+
+    function openMergedTargetEditor(ui, data, lineObj, opts = {}) {
+        if (!ui || !data || !data.mergedTarget) return;
+        const mt = data.mergedTarget;
+        const dec = typeof ui._getSymbolDecimals === 'function' ? ui._getSymbolDecimals(mt.symbol) : 2;
+        const isDel = Boolean(opts.isDelete);
+        ui._pendingTargetConfirm = {
+            actionType: isDel ? 'delete_merged_target' : 'modify_merged_target',
+            _openedAt: Date.now(),
+            key: `mt:${mt.id}:${isDel ? 'del' : 'edit'}`,
+            ticket: `mt_${mt.id}`,
+            mergedTargetId: mt.id,
+            mergedTarget: mt,
+            data,
+            fallbackPos: data.pos,
+            lineObj: lineObj || data.tpLine || data.slLine,
+            field: mt.role,
+            isTpEdit: mt.role !== 'sl',
+            isDelete: isDel,
+            prevPrice: Number(mt.price || 0),
+            nextPrice: isDel ? 0 : Number(mt.price || 0),
+            mode: 'edit',
+            status: 'idle',
+            statusText: '',
+            decimals: dec
+        };
+        ui._renderTargetConfirmBar?.();
+    }
+
+    async function executeMergedTargetConfirmAction(ui, pending) {
+        if (!ui || !pending || !pending.mergedTargetId || !window.TradingEngine) return false;
+        pending.status = 'sending';
+        pending.statusText = pending.isDelete || pending.nextPrice === 0 ? 'Clearing…' : 'Updating…';
+        ui._renderTargetConfirmBar?.();
+        try {
+            if (pending.isDelete || pending.nextPrice === 0) {
+                await window.TradingEngine.deleteMergedTarget({ id: pending.mergedTargetId, symbol: pending.mergedTarget?.symbol });
+                pending.status = 'done';
+                pending.statusText = 'Cleared';
+            } else {
+                const sym = pending.mergedTarget?.symbol || ui.currentSymbol;
+                const rounded = ui._roundTargetPrice?.(pending.nextPrice, sym) || Number(pending.nextPrice);
+                await window.TradingEngine.modifyMergedTarget({ id: pending.mergedTargetId, price: rounded, symbol: sym });
+                pending.status = 'done';
+                pending.statusText = 'Updated';
+            }
+            ui.syncNativeChartLines?.();
+            ui._renderTargetConfirmBar?.();
+            setTimeout(() => {
+                if (ui._pendingTargetConfirm === pending) ui._dismissTargetConfirmBar?.({ revert: false });
+            }, 900);
+            return true;
+        } catch (err) {
+            pending.status = 'error';
+            pending.statusText = String(err?.message || err);
+            ui._renderTargetConfirmBar?.();
+            return false;
+        }
+    }
+
+    function openProtectionModalImpl(ui, pos, opts = {}) {
+        let modal = document.getElementById(ui.settingsModalId);
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = ui.settingsModalId;
+            document.body.appendChild(modal);
+        }
+
+        const theme = ui.getTheme();
+        const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+        const decimals = ui._getSymbolDecimals(pos.symbol);
+        const curRule = ui._getDynamicSlRuleForPos(pos);
+        const defTfInfo = ui._getDefaultDynamicSlTimeframe(pos);
+        const selectedTf = (curRule && curRule.timeframe) ? ui._normalizeDynTf(curRule.timeframe) : defTfInfo.timeframe;
+        const dynEnabledInit = Boolean(curRule || opts.focusDynSl);
+        let exitMode = (curRule && curRule.exit_mode === 'specific_price') ? 'specific_price' : 'market';
+        let exitPreset = (curRule && curRule.exit_preset && curRule.exit_preset !== 'market') ? curRule.exit_preset : 'last_candle_close';
+        let wickTrailInit = curRule ? (curRule.wick_trail !== false) : true;
+        if (!wickTrailInit && exitPreset === 'final_trigger') exitPreset = 'initial_trigger';
+        const initTriggerVal = (curRule && Number(curRule.trigger_price) > 0)
+            ? Number(curRule.trigger_price).toFixed(decimals)
+            : (Number(pos.sl) > 0 ? Number(pos.sl).toFixed(decimals) : '');
+        const c2cPrice = ui._estimateCostToCostPrice(pos);
+        const openPriceRounded = ui._roundTargetPrice(Number(pos.open_price || 0), pos.symbol);
+        const initExitCustomVal = (curRule && Number(curRule.exit_price) > 0)
+            ? Number(curRule.exit_price).toFixed(decimals)
+            : (openPriceRounded > 0 ? openPriceRounded.toFixed(decimals) : '');
+
+        const tfList = [
+            ['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'],
+            ['60', '1H'], ['240', '4H'], ['D', '1D']
+        ];
+        if (!tfList.some(([v]) => v === selectedTf)) tfList.unshift([selectedTf, ui._formatDynTfLabel(selectedTf)]);
+        const tfSourceHint = defTfInfo.source === 'entry'
+            ? `Default: Entry TF (${ui._formatDynTfLabel(defTfInfo.timeframe)})`
+            : `Default: Chart TF (${ui._formatDynTfLabel(defTfInfo.timeframe)})`;
+
+        modal.style.cssText = `
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100000;
+            font-family: -apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif;
+        `;
+
+        modal.innerHTML = `
+            <div style="
+                background: ${theme.panelBg};
+                border: 1px solid ${theme.border};
+                border-radius: 10px;
+                width: 390px;
+                max-width: calc(100vw - 24px);
+                box-shadow: 0 12px 32px rgba(0,0,0,0.3);
+                overflow: hidden;
+            ">
+                <div style="padding: 12px 16px; border-bottom: 1px solid ${theme.border}; display: flex; justify-content: space-between; align-items: center;">
+                    <strong style="color: ${theme.text}; font-size: 13.5px;">Modify Position Protection</strong>
+                    <button id="tv-prot-close" style="background: transparent; border: none; font-size: 14px; color: ${theme.textMuted}; cursor: pointer;">✕</button>
+                </div>
+                <div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; max-height: 82vh; overflow-y: auto;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span style="color: ${theme.textMuted};">Ticket #${pos.ticket} · Entry ${openPriceRounded.toFixed(decimals)}</span>
+                        <strong style="color: ${isBuy ? '#2962ff' : '#f23645'};">${pos.type} ${pos.lots} ${pos.symbol}</strong>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                        <div>
+                            <label style="display: block; margin-bottom: 4px; color: ${theme.textMuted}; font-weight: 600;">Take Profit</label>
+                            <input type="number" id="tv-prot-tp-in" step="any" value="${ui._getEffectiveTargetPrice(pos, 'tp') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                            <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
+                                <input type="checkbox" id="tv-prot-hide-tp" ${(() => { const sr = ui._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_tp) : ui._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
+                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide TP from broker</span>
+                            </label>
+                        </div>
+                        <div>
+                            <label id="tv-prot-sl-label" style="display: block; margin-bottom: 4px; color: #f97316; font-weight: 600;">Hard MT5 SL</label>
+                            <input type="number" id="tv-prot-sl-in" step="any" value="${ui._getEffectiveTargetPrice(pos, 'sl') || ''}" placeholder="0.00 (None)" style="width: 100%; box-sizing: border-box; border: 1px solid #f97316; border-radius: 4px; padding: 6px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                            <label style="display: inline-flex; align-items: center; gap: 5px; margin-top: 5px; cursor: pointer; font-size: 11px; color: #0d9488; font-weight: 600;">
+                                <input type="checkbox" id="tv-prot-hide-sl" ${(() => { const sr = ui._getStealthRuleForPos(pos); return (sr ? Boolean(sr.hide_sl) : ui._isGlobalStealthEnabled()) ? 'checked' : ''; })()} style="accent-color: #0d9488; width: 13px; height: 13px; cursor: pointer;" />
+                                ${(window.TVOrderUI && window.TVOrderUI.ICONS.stealth) || ''}<span>Hide SL from broker</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 2px; padding: 10px; border: 1px solid rgba(139,92,246,0.4); border-radius: 6px; background: rgba(139,92,246,0.06);">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 700; color: ${theme.text};">
+                                <input type="checkbox" id="tv-prot-dyn-enable" ${dynEnabledInit ? 'checked' : ''} style="accent-color: #8b5cf6; width: 14px; height: 14px; cursor: pointer;" />
+                                <span>Dynamic SL (Candle Close)</span>
+                            </label>
+                            ${curRule ? `<span style="font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 3px; background: rgba(139,92,246,0.18); color: #8b5cf6;">${curRule.state === 'awaiting_exit_price' ? 'Awaiting Exit' : 'Armed'}</span>` : ''}
+                        </div>
+                        <div id="tv-prot-dyn-body" style="display: ${dynEnabledInit ? 'flex' : 'none'}; flex-direction: column; gap: 8px; margin-top: 9px;">
+                            <div style="display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 8px;">
+                                <div>
+                                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">Close ${isBuy ? 'Below' : 'Above'} Trigger Price</label>
+                                    <input type="number" id="tv-prot-dyn-trigger" step="any" value="${initTriggerVal}" placeholder="Trigger price" style="width: 100%; box-sizing: border-box; border: 1px solid #8b5cf6; border-radius: 4px; padding: 5px 8px; font-size: 12px; font-weight: 600; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                </div>
+                                <div>
+                                    <label style="display: block; margin-bottom: 3px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">Timeframe</label>
+                                    <select id="tv-prot-dyn-tf" style="width: 100%; box-sizing: border-box; border: 1px solid ${theme.border}; border-radius: 4px; padding: 5px 6px; font-size: 12px; font-weight: 600; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                        ${tfList.map(([v, l]) => `<option value="${v}"${v === selectedTf ? ' selected' : ''}>${l}</option>`).join('')}
+                                    </select>
+                                </div>
+                            </div>
+                            <div style="font-size: 10.5px; color: ${theme.textMuted}; margin-top: -4px;">${tfSourceHint}</div>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11px; font-weight: 600; color: ${theme.text};" title="If a candle wicks past trigger without closing beyond it, shift next trigger to that candle's low (BUY) / high (SELL) and adjust 1x Safety SL automatically">
+                                <input type="checkbox" id="tv-prot-dyn-wick" ${wickTrailInit ? 'checked' : ''} style="accent-color: #8b5cf6; width: 13px; height: 13px; cursor: pointer;" />
+                                <span>Follow Wick (shift trigger to lowest low / highest high until closed beyond)</span>
+                            </label>
+                            <div>
+                                <label style="display: block; margin-bottom: 4px; font-size: 11px; color: ${theme.textMuted}; font-weight: 600;">When Candle Closes Beyond Trigger</label>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+                                    <button type="button" id="tv-prot-mode-mkt" style="padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${exitMode === 'market' ? '#8b5cf6' : theme.border}; background: ${exitMode === 'market' ? '#8b5cf6' : 'transparent'}; color: ${exitMode === 'market' ? '#fff' : theme.text};">Execute at Market</button>
+                                    <button type="button" id="tv-prot-mode-px" style="padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid ${exitMode === 'specific_price' ? '#8b5cf6' : theme.border}; background: ${exitMode === 'specific_price' ? '#8b5cf6' : 'transparent'}; color: ${exitMode === 'specific_price' ? '#fff' : theme.text};">Specific Exit Price</button>
+                                </div>
+                            </div>
+                            <div id="tv-prot-dyn-px-wrap" style="display: ${exitMode === 'specific_price' ? 'flex' : 'none'}; flex-direction: column; gap: 6px;">
+                                <div id="tv-prot-dyn-presets" style="display: flex; flex-wrap: wrap; gap: 4px;">
+                                    ${[
+                                        ['last_candle_close', 'Last Close'],
+                                        ...(wickTrailInit ? [['initial_trigger', 'Init Trig'], ['final_trigger', 'Final Trig']] : [['initial_trigger', 'Trigger Price']]),
+                                        ['cost_to_cost', `Cost2Cost (${c2cPrice.toFixed(decimals)})`],
+                                        ['initial_entry', `Entry (${openPriceRounded.toFixed(decimals)})`],
+                                        ['custom', 'Custom']
+                                    ].map(([pKey, pLbl]) => `<button type="button" class="tv-prot-preset-btn" data-preset="${pKey}" style="padding: 3px 7px; border-radius: 3px; font-size: 10.5px; font-weight: 600; cursor: pointer; border: 1px solid ${exitPreset === pKey ? '#8b5cf6' : theme.border}; background: ${exitPreset === pKey ? 'rgba(139,92,246,0.2)' : 'transparent'}; color: ${exitPreset === pKey ? '#8b5cf6' : theme.text};">${pLbl}</button>`).join('')}
+                                </div>
+                                <div id="tv-prot-dyn-exit-custom-wrap" style="display: ${exitPreset === 'custom' ? 'block' : 'none'};">
+                                    <input type="number" id="tv-prot-dyn-exit-in" step="any" value="${initExitCustomVal}" placeholder="Custom exit price" style="width: 100%; box-sizing: border-box; border: 1px solid #8b5cf6; border-radius: 4px; padding: 5px 8px; font-size: 12px; outline: none; background: ${theme.inputBg}; color: ${theme.text};">
+                                </div>
+                                <div id="tv-prot-hardsl-note" style="font-size: 10.5px; color: #f59e0b; font-weight: 600;">Requires Safety Hard MT5 SL in "Hard MT5 SL" field above before saving.</div>
+                            </div>
+                            <div id="tv-prot-dyn-err" style="display: none; font-size: 11px; color: #f23645; font-weight: 600;"></div>
+                        </div>
+                    </div>
+
+                    <div id="tv-prot-stealth-logs-wrap" style="margin-top: 2px; padding: 8px 10px; border: 1px solid rgba(13,148,136,0.35); border-radius: 6px; background: rgba(13,148,136,0.05);">
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px;">
+                            <span style="font-size: 11px; font-weight: 700; color: #0d9488;">🥷 Stealth Arm / Disarm History (#${pos.ticket})</span>
+                            <span id="tv-prot-stealth-vol" style="font-size: 10px; color: ${theme.textMuted};"></span>
+                        </div>
+                        <div id="tv-prot-stealth-logs" style="max-height: 110px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-size: 10.5px;"></div>
+                    </div>
+
+                    <div style="display: flex; gap: 8px; margin-top: 4px;">
+                        <button type="button" id="tv-prot-cancel" style="flex: 1; padding: 7px; background: transparent; border: 1px solid ${theme.border}; border-radius: 4px; color: ${theme.text}; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.undo) || ''}<span>Cancel</span></button>
+                        <button type="button" id="tv-prot-save" style="flex: 1.3; padding: 7px; background: #2962ff; border: none; border-radius: 4px; color: #fff; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 5px;">${(window.TVOrderUI && window.TVOrderUI.ICONS.check) || ''}<span>Save Protection</span></button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const close = () => { modal.style.display = 'none'; };
+        const dynCheck = modal.querySelector('#tv-prot-dyn-enable');
+        const dynBody = modal.querySelector('#tv-prot-dyn-body');
+        const btnMkt = modal.querySelector('#tv-prot-mode-mkt');
+        const btnPx = modal.querySelector('#tv-prot-mode-px');
+        const pxWrap = modal.querySelector('#tv-prot-dyn-px-wrap');
+        const customExitWrap = modal.querySelector('#tv-prot-dyn-exit-custom-wrap');
+        const slLabel = modal.querySelector('#tv-prot-sl-label');
+        const dynErrEl = modal.querySelector('#tv-prot-dyn-err');
+        const wickCheck = modal.querySelector('#tv-prot-dyn-wick');
+        const presetsWrap = modal.querySelector('#tv-prot-dyn-presets');
+
+        const rebuildDynPresetButtons = () => {
+            if (!presetsWrap) return;
+            const wickOn = Boolean(wickCheck && wickCheck.checked);
+            if (!wickOn && exitPreset === 'final_trigger') exitPreset = 'initial_trigger';
+            const items = [
+                ['last_candle_close', 'Last Close'],
+                ...(wickOn ? [['initial_trigger', 'Init Trig'], ['final_trigger', 'Final Trig']] : [['initial_trigger', 'Trigger Price']]),
+                ['cost_to_cost', `Cost2Cost (${c2cPrice.toFixed(decimals)})`],
+                ['initial_entry', `Entry (${openPriceRounded.toFixed(decimals)})`],
+                ['custom', 'Custom']
+            ];
+            presetsWrap.innerHTML = items.map(([pKey, pLbl]) => `<button type="button" class="tv-prot-preset-btn" data-preset="${pKey}" style="padding: 3px 7px; border-radius: 3px; font-size: 10.5px; font-weight: 600; cursor: pointer; border: 1px solid ${exitPreset === pKey ? '#8b5cf6' : theme.border}; background: ${exitPreset === pKey ? 'rgba(139,92,246,0.2)' : 'transparent'}; color: ${exitPreset === pKey ? '#8b5cf6' : theme.text};">${pLbl}</button>`).join('');
+            presetsWrap.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+                btn.onclick = () => {
+                    exitPreset = btn.getAttribute('data-preset') || 'custom';
+                    refreshDynModalState();
+                };
+            });
+        };
+
+        const refreshDynModalState = () => {
+            const enabled = Boolean(dynCheck && dynCheck.checked);
+            if (dynBody) dynBody.style.display = enabled ? 'flex' : 'none';
+            if (btnMkt) {
+                btnMkt.style.borderColor = exitMode === 'market' ? '#8b5cf6' : theme.border;
+                btnMkt.style.background = exitMode === 'market' ? '#8b5cf6' : 'transparent';
+                btnMkt.style.color = exitMode === 'market' ? '#fff' : theme.text;
+            }
+            if (btnPx) {
+                btnPx.style.borderColor = exitMode === 'specific_price' ? '#8b5cf6' : theme.border;
+                btnPx.style.background = exitMode === 'specific_price' ? '#8b5cf6' : 'transparent';
+                btnPx.style.color = exitMode === 'specific_price' ? '#fff' : theme.text;
+            }
+            if (pxWrap) pxWrap.style.display = exitMode === 'specific_price' ? 'flex' : 'none';
+            if (customExitWrap) customExitWrap.style.display = (exitMode === 'specific_price' && exitPreset === 'custom') ? 'block' : 'none';
+            if (slLabel) {
+                slLabel.textContent = (enabled && exitMode === 'specific_price') ? 'Safety Hard MT5 SL *' : 'Hard MT5 SL';
+                slLabel.style.color = (enabled && exitMode === 'specific_price') ? '#f23645' : theme.textMuted;
+            }
+            modal.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+                const active = btn.getAttribute('data-preset') === exitPreset;
+                btn.style.borderColor = active ? '#8b5cf6' : theme.border;
+                btn.style.background = active ? 'rgba(139,92,246,0.2)' : 'transparent';
+                btn.style.color = active ? '#8b5cf6' : theme.text;
+            });
+        };
+
+        const slIn = modal.querySelector('#tv-prot-sl-in');
+        const dynTrigIn = modal.querySelector('#tv-prot-dyn-trigger');
+        let slUserEdited = ui._isCustomHardSlLocked(pos);
+        const maybeAutofillSafetyHardSl = () => {
+            if (slUserEdited || !(dynCheck && dynCheck.checked)) return;
+            const curTrig = parseFloat((dynTrigIn || {}).value) || 0;
+            const defHard = ui._computeDefaultSafetyHardSl(pos, curTrig);
+            if (defHard > 0 && slIn) {
+                slIn.value = defHard.toFixed(decimals);
+            }
+        };
+        if (slIn) {
+            slIn.oninput = () => {
+                const v = parseFloat(slIn.value) || 0;
+                slUserEdited = v > 0;
+            };
+        }
+        if (dynTrigIn) dynTrigIn.oninput = () => maybeAutofillSafetyHardSl();
+
+        if (dynCheck) dynCheck.onchange = () => { maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        if (wickCheck) wickCheck.onchange = () => { rebuildDynPresetButtons(); refreshDynModalState(); };
+        if (btnMkt) btnMkt.onclick = () => { exitMode = 'market'; maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        if (btnPx) btnPx.onclick = () => { exitMode = 'specific_price'; maybeAutofillSafetyHardSl(); refreshDynModalState(); };
+        modal.querySelectorAll('.tv-prot-preset-btn').forEach(btn => {
+            btn.onclick = () => {
+                exitPreset = btn.getAttribute('data-preset') || 'custom';
+                refreshDynModalState();
+            };
+        });
+        refreshDynModalState();
+
+        modal.querySelector('#tv-prot-close').onclick = close;
+        modal.querySelector('#tv-prot-cancel').onclick = close;
+
+        const renderModalStealthLogs = (logs) => {
+            const logsBox = modal.querySelector('#tv-prot-stealth-logs');
+            const volTag = modal.querySelector('#tv-prot-stealth-vol');
+            const wrap = modal.querySelector('#tv-prot-stealth-logs-wrap');
+            const sRuleCur = ui._getStealthRuleForPos(pos);
+            if (volTag) {
+                volTag.textContent = (sRuleCur && sRuleCur.arm_dist)
+                    ? `buf ±${sRuleCur.arm_dist} (${sRuleCur.vol_source || 'hybrid'})`
+                    : '';
+            }
+            const list = Array.isArray(logs) ? [...logs].reverse() : [];
+            if (wrap && !sRuleCur && list.length === 0) {
+                wrap.style.display = 'none';
+                return;
+            }
+            if (wrap) wrap.style.display = 'block';
+            if (!logsBox) return;
+            if (list.length === 0) {
+                logsBox.innerHTML = `<span style="color:${theme.textMuted};">No arm/disarm transitions recorded yet for #${pos.ticket}.</span>`;
+                return;
+            }
+            logsBox.innerHTML = list.slice(0, 30).map(ev => {
+                const tsMs = Number(ev.ts || 0) * 1000;
+                const tStr = tsMs > 0 ? new Date(tsMs).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--:--';
+                const eName = String(ev.event || '');
+                const col = eName.includes('armed') ? '#089981' : (eName.includes('rehidden') ? '#8b5cf6' : (eName.includes('fail') || eName.includes('gap') ? '#f23645' : theme.textMuted));
+                return `<div style="display:flex;gap:6px;align-items:flex-start;line-height:1.3;border-bottom:1px solid ${theme.border};padding-bottom:2px;">
+                    <span style="color:${theme.textMuted};font-variant-numeric:tabular-nums;flex-shrink:0;">${ui._escHtml(tStr)}</span>
+                    <span style="color:${col};font-weight:700;flex-shrink:0;">[${ui._escHtml(ev.leg || 'RULE')}]</span>
+                    <span style="color:${theme.text};word-break:break-word;">${ui._escHtml(ev.message || eName)}</span>
+                </div>`;
+            }).join('');
+        };
+        renderModalStealthLogs(window.MT5API && typeof window.MT5API.getStealthLogs === 'function' ? window.MT5API.getStealthLogs(pos.ticket) : []);
+        if (window.MT5API && typeof window.MT5API.fetchStealthLogs === 'function') {
+            window.MT5API.fetchStealthLogs({ ticket: pos.ticket, accountId: pos.account_id, limit: 80 })
+                .then(res => { if (modal.style.display !== 'none') renderModalStealthLogs(res && res.logs); })
+                .catch(() => {});
+        }
+        modal.querySelector('#tv-prot-save').onclick = async () => {
+            const saveBtn = modal.querySelector('#tv-prot-save');
+            const newTp = parseFloat(modal.querySelector('#tv-prot-tp-in').value) || 0;
+            const newSl = parseFloat(modal.querySelector('#tv-prot-sl-in').value) || 0;
+            const hideTpCheck = modal.querySelector('#tv-prot-hide-tp');
+            const hideSlCheck = modal.querySelector('#tv-prot-hide-sl');
+            const wantHideTp = newTp > 0 && Boolean(hideTpCheck && hideTpCheck.checked);
+            const wantHideSl = newSl > 0 && Boolean(hideSlCheck && hideSlCheck.checked);
+            const dynOn = Boolean(dynCheck && dynCheck.checked);
+            const dynTrig = parseFloat((modal.querySelector('#tv-prot-dyn-trigger') || {}).value) || 0;
+            const dynTf = (modal.querySelector('#tv-prot-dyn-tf') || {}).value || selectedTf;
+            const dynCustomExit = parseFloat((modal.querySelector('#tv-prot-dyn-exit-in') || {}).value) || 0;
+
+            if (dynErrEl) { dynErrEl.style.display = 'none'; dynErrEl.textContent = ''; }
+            if (dynOn) {
+                if (!(dynTrig > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Enter a valid Dynamic SL trigger price.'; }
+                    return;
+                }
+                if (exitMode === 'specific_price' && !(newSl > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Safety Hard MT5 SL is required when exiting at a specific price.'; }
+                    return;
+                }
+                if (exitMode === 'specific_price' && exitPreset === 'custom' && !(dynCustomExit > 0)) {
+                    if (dynErrEl) { dynErrEl.style.display = 'block'; dynErrEl.textContent = 'Enter a valid custom exit price.'; }
+                    return;
+                }
+            }
+
+            if (saveBtn) {
+                saveBtn.disabled = true;
+                saveBtn.textContent = 'Updating...';
+            }
+            let didSave = false;
+            try {
+                if (window.TradingEngine) {
+                    const prevEffTp = ui._getEffectiveTargetPrice(pos, 'tp');
+                    const prevEffSl = ui._getEffectiveTargetPrice(pos, 'sl');
+                    const sRule = ui._getStealthRuleForPos(pos);
+                    const tpChanged = Math.abs(newTp - prevEffTp) > 1e-9 || (wantHideTp !== Boolean(sRule && sRule.hide_tp));
+                    const slChanged = Math.abs(newSl - prevEffSl) > 1e-9 || (wantHideSl !== Boolean(sRule && sRule.hide_sl));
+                    if (tpChanged || slChanged || (!dynOn && !curRule)) {
+                        const res = await window.TradingEngine.modifyPosition({
+                            ticket: pos.ticket,
+                            tp: newTp,
+                            sl: newSl,
+                            hideTp: wantHideTp,
+                            hideSl: wantHideSl,
+                            accountId: pos.account_id
+                        });
+                        if (!res || res.success === false) {
+                            throw new Error((res && res.error) ? res.error : 'Broker rejected SL/TP update');
+                        }
+                        const via = res.transport === 'websocket' ? `WS · ${res.latencyMs || 0}ms` : 'HTTP';
+                        ui.logActivity('Position Modified', `Ticket #${pos.ticket} TP: ${newTp || 'None'}${wantHideTp ? ' (🥷)' : ''}, SL: ${newSl || 'None'}${wantHideSl ? ' (🥷)' : ''} (${via})`);
+                        if (!dynOn && slChanged) {
+                            if (newSl > 0) ui._setCustomHardSlLocked(pos.ticket, true);
+                            else ui._setCustomHardSlLocked(pos.ticket, false);
+                        }
+                    }
+
+                    if (dynOn) {
+                        const dynRes = await window.TradingEngine.setDynamicSlRule({
+                            accountId: pos.account_id,
+                            ticket: pos.ticket,
+                            symbol: pos.symbol,
+                            triggerPrice: ui._roundTargetPrice(dynTrig, pos.symbol),
+                            timeframe: dynTf,
+                            fallbackTimeframe: ui._getActiveChartResolution(),
+                            exitMode,
+                            exitPreset: exitMode === 'specific_price' ? exitPreset : 'market',
+                            exitPrice: (exitMode === 'specific_price' && exitPreset === 'custom')
+                                ? ui._roundTargetPrice(dynCustomExit, pos.symbol)
+                                : 0,
+                            hardSl: newSl > 0 ? ui._roundTargetPrice(newSl, pos.symbol) : 0,
+                            digits: decimals,
+                            wickTrail: wickCheck ? Boolean(wickCheck.checked) : true,
+                            hardSlLocked: Boolean(slUserEdited && newSl > 0),
+                            hideSl: wantHideSl,
+                            hideTp: wantHideTp
+                        });
+                        if (!dynRes || !dynRes.success) {
+                            throw new Error((dynRes && (dynRes.error || dynRes.detail)) ? (dynRes.error || dynRes.detail) : 'Dynamic SL save failed');
+                        }
+                        if (slUserEdited && newSl > 0) ui._setCustomHardSlLocked(pos.ticket, true);
+                        else if (!(newSl > 0)) ui._setCustomHardSlLocked(pos.ticket, false);
+                        ui.logActivity('Dynamic SL', `Ticket #${pos.ticket} Armed ${ui._formatDynTfLabel(dynTf)} @ ${dynTrig}`);
+                    } else if (curRule) {
+                        const delRes = await window.TradingEngine.deleteDynamicSlRule(pos.ticket, pos.account_id, pos.symbol);
+                        if (delRes && !delRes.success) {
+                            throw new Error(delRes.error || delRes.detail || 'Dynamic SL remove failed');
+                        }
+                        ui.logActivity('Dynamic SL', `Ticket #${pos.ticket} Removed`);
+                    }
+
+                    ui.syncNativeChartLines();
+                    if (newTp > 0) {
+                        const didTpPrompt = maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'tp', targetPrice: newTp, symbol: pos.symbol });
+                        if (!didTpPrompt && newSl > 0) maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'sl', targetPrice: newSl, symbol: pos.symbol });
+                    } else if (newSl > 0) {
+                        maybePromptHybridProximityMerge(ui, { ticket: pos.ticket, role: 'sl', targetPrice: newSl, symbol: pos.symbol });
+                    }
+                    if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                        window.FyersAPI.showToast(`✓ Protection updated`, 'success');
+                    }
+                }
+                didSave = true;
+                close();
+            } catch (err) {
+                if (dynErrEl) {
+                    dynErrEl.style.display = 'block';
+                    dynErrEl.textContent = err.message || String(err);
+                }
+                if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
+                    window.FyersAPI.showToast(`SL/TP update failed: ${err.message || err}`, 'error');
+                }
+            } finally {
+                if (saveBtn) {
+                    saveBtn.disabled = false;
+                    saveBtn.textContent = didSave ? 'Save Protection' : 'Retry Save';
+                }
+            }
+        };
+    }
+
+    const liveMergedTargets = {
+        _roundLots(v) {
+            return Math.round(Number(v || 0) * 1e6) / 1e6;
+        },
+        _load(key) {
+            try { const r = localStorage.getItem(`tv_merged_targets_${key}`); return r ? (JSON.parse(r) || {}) : {}; } catch (_) { return {}; }
+        },
+        _save(key, map) {
+            try { localStorage.setItem(`tv_merged_targets_${key}`, JSON.stringify(map || {})); } catch (_) {}
+        },
+        _cleanSym(sym = '') {
+            return String(sym || '').trim().toUpperCase().replace(/^(?:NSE|BSE|MCX|NFO|BFO|CDS):/, '');
+        },
+        _symPositions(symbol) {
+            const cSym = symbol ? this._cleanSym(symbol) : null;
+            const ui = window.TradeUIInstance || window.TradeUI;
+            return ((ui && ui.positions) || [])
+                .filter(p => p && Number(p.lots || 0) > 1e-6 && (!cSym || this._cleanSym(p.symbol) === cSym))
+                .sort((a, b) => Number(a.open_ts || a.time || 0) - Number(b.open_ts || b.time || 0) || Number(a.ticket || 0) - Number(b.ticket || 0));
+        },
+        _resolveAllocations(mt, symPos) {
+            if (!mt || !Array.isArray(symPos) || symPos.length === 0) return [];
+            const sideU = mt.side ? String(mt.side).toUpperCase() : null;
+            const eligible = symPos.filter(p => !sideU || String(p.type || '').toUpperCase() === sideU);
+            const byT = new Map(eligible.map(p => [Number(p.ticket), p]));
+            const ordered = [];
+            const seen = new Set();
+            for (const pt of (Array.isArray(mt.pinnedTickets) ? mt.pinnedTickets : [])) {
+                const n = Number(pt);
+                if (!seen.has(n) && byT.has(n)) { ordered.push(byT.get(n)); seen.add(n); }
+            }
+            if (mt.isPoolExit) {
+                for (const p of eligible) {
+                    const n = Number(p.ticket);
+                    if (!seen.has(n)) { ordered.push(p); seen.add(n); }
+                }
+            } else {
+                for (const t of (mt.tickets || [])) {
+                    const n = Number(t);
+                    if (!seen.has(n) && byT.has(n)) { ordered.push(byT.get(n)); seen.add(n); }
+                }
+            }
+            const out = [];
+            let need = mt.isPoolExit ? this._roundLots(mt.lots || 0) : Number.POSITIVE_INFINITY;
+            for (const p of ordered) {
+                if (!(need > 1e-6)) break;
+                const avail = this._roundLots(p.lots || 0);
+                const take = mt.isPoolExit ? this._roundLots(Math.min(avail, need)) : avail;
+                if (!(take > 1e-6)) continue;
+                out.push({ ticket: Number(p.ticket), lots: take, openPrice: Number(p.open_price || 0) });
+                if (mt.isPoolExit) need = this._roundLots(need - take);
+            }
+            return out;
+        },
+        getMergedTargets(key, symbol) {
+            const cSym = symbol ? this._cleanSym(symbol) : null;
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const hasLivePos = Boolean(ui && Array.isArray(ui.positions));
+            const allPos = hasLivePos ? this._symPositions(null) : [];
+            const out = [];
+            const map = this._load(key);
+            let dirty = false;
+            for (const [id, mt] of Object.entries(map)) {
+                if (!mt || (cSym && this._cleanSym(mt.symbol) !== cSym)) continue;
+                const symPos = hasLivePos ? allPos.filter(p => this._cleanSym(p.symbol) === this._cleanSym(mt.symbol)) : [];
+                if (hasLivePos && mt.isPoolExit) {
+                    const totalOpen = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+                    if (!(totalOpen > 1e-6)) { delete map[id]; dirty = true; continue; }
+                    if (Number(mt.lots || 0) > totalOpen + 1e-6) { mt.lots = totalOpen; dirty = true; }
+                    const allocs = this._resolveAllocations(mt, symPos);
+                    const covered = this._roundLots(allocs.reduce((s, a) => s + a.lots, 0));
+                    if (!(covered > 1e-6)) { delete map[id]; dirty = true; continue; }
+                    out.push({ ...mt, tickets: allocs.map(a => a.ticket), allocations: allocs, lots: covered });
+                } else {
+                    const posByTicket = new Map(symPos.map(p => [String(p.ticket), p]));
+                    const validTickets = (mt.tickets || []).filter(t => !hasLivePos || posByTicket.has(String(t)));
+                    if (validTickets.length === 0) continue;
+                    const lots = hasLivePos
+                        ? this._roundLots(validTickets.reduce((s, t) => s + Number(posByTicket.get(String(t))?.lots || 0), 0))
+                        : Number(mt.lots || 0);
+                    out.push({ ...mt, tickets: validTickets, lots });
+                }
+            }
+            if (dirty) this._save(key, map);
+            return out;
+        },
+        getExitPoolSummary(key, symbol) {
+            const cSym = this._cleanSym(symbol || (window.TradeUIInstance && window.TradeUIInstance.currentSymbol) || '');
+            const symPos = this._symPositions(cSym);
+            const totalOpenLots = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+            const side = symPos[0] ? (String(symPos[0].type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY') : null;
+            const mts = this.getMergedTargets(key, cSym);
+            const buildRole = (role) => {
+                const entries = mts.filter(m => m && (m.role === 'sl' ? 'sl' : 'tp') === role);
+                const poolLots = this._roundLots(entries.reduce((s, m) => s + Number(m.lots || 0), 0));
+                let indLots = 0;
+                for (const p of symPos) {
+                    const inLegacy = entries.some(m => !m.isPoolExit && (m.tickets || []).map(Number).includes(Number(p.ticket)));
+                    if (inLegacy) continue;
+                    const px = Number(role === 'tp' ? (p.tp || 0) : (p.sl || 0));
+                    if (px > 0) indLots = this._roundLots(indLots + Number(p.lots || 0));
+                }
+                const allocatedLots = this._roundLots(poolLots + indLots);
+                return { allocatedLots, poolLots, individualLots: indLots, remainingFreeLots: Math.max(0, this._roundLots(totalOpenLots - allocatedLots)), entries };
+            };
+            return { symbol: cSym, side, totalOpenLots, tp: buildRole('tp'), sl: buildRole('sl') };
+        },
+        async createPoolExit(engine, key, params = {}) {
+            const cSym = this._cleanSym(params.symbol || window.TradeUIInstance?.currentSymbol || '');
+            const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(params.price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid exit price required' };
+            const summary = this.getExitPoolSummary(key, cSym);
+            if (!(summary.totalOpenLots > 1e-6)) return { success: false, error: 'No open position qty on symbol' };
+            const freeLots = summary[cleanRole].remainingFreeLots;
+            const reqLots = (params.lots != null && Number(params.lots) > 0) ? this._roundLots(params.lots) : freeLots;
+            if (!(freeLots > 1e-6) || reqLots > freeLots + 1e-6) {
+                return {
+                    success: false,
+                    code: 'POOL_QTY_EXCEEDED',
+                    remainingFreeLots: freeLots,
+                    totalOpenLots: summary.totalOpenLots,
+                    error: `Only ${freeLots} unallocated lot(s) free for ${cleanRole.toUpperCase()}.`
+                };
+            }
+            const symPos = this._symPositions(cSym);
+            const now = Date.now();
+            const id = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const map = this._load(key);
+            const mt = {
+                id,
+                symbol: cSym,
+                role: cleanRole,
+                side: summary.side || 'BUY',
+                price: px,
+                lots: reqLots,
+                isPoolExit: true,
+                pinnedTickets: Array.isArray(params.pinnedTickets) ? params.pinnedTickets.map(Number) : [],
+                tickets: [],
+                dynSl: (cleanRole === 'sl' && params.dynSl && typeof params.dynSl === 'object') ? { ...params.dynSl } : null,
+                avgSuggestedPrice: Number(params.avgSuggestedPrice || px),
+                hideTarget: Boolean(params.hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            const allocs = this._resolveAllocations(mt, symPos);
+            mt.allocations = allocs;
+            mt.tickets = allocs.map(a => a.ticket);
+            map[id] = mt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
+        splitPoolExit(key, { id, splitLots, newPrice, newDynSl = undefined, hideTarget = undefined } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Pool exit not found' };
+            const curLots = Number(mt.lots || 0);
+            const take = this._roundLots(splitLots);
+            const rem = this._roundLots(curLots - take);
+            const px = Number(newPrice || mt.price || 0);
+            if (!(take > 1e-6 && rem > 1e-6 && px > 0)) return { success: false, error: 'Invalid split quantity or price' };
+            mt.isPoolExit = true;
+            mt.lots = rem;
+            mt.updated_at = Date.now();
+            const now = Date.now();
+            const newId = `POOL_${String(mt.role || 'tp').toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const newMt = {
+                ...mt,
+                id: newId,
+                price: px,
+                lots: take,
+                isPoolExit: true,
+                dynSl: newDynSl !== undefined ? (newDynSl ? { ...newDynSl } : null) : (mt.dynSl ? { ...mt.dynSl } : null),
+                hideTarget: hideTarget !== undefined ? Boolean(hideTarget) : Boolean(mt.hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            const symPos = this._symPositions(mt.symbol);
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            newMt.allocations = this._resolveAllocations(newMt, symPos);
+            newMt.tickets = newMt.allocations.map(a => a.ticket);
+            map[newId] = newMt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt, splitTarget: newMt };
+        },
+        async mergePoolExits(engine, key, { symbol, role = 'tp', ids = [], sourceTickets = [], price, dynAction = null, dynRule = null, hideTarget = false, avgSuggestedPrice = null } = {}) {
+            const cSym = this._cleanSym(symbol || window.TradeUIInstance?.currentSymbol || '');
+            const cleanRole = String(role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid target price required' };
+            const map = this._load(key);
+            const idSet = new Set((ids || []).map(String));
+            const symPos = this._symPositions(cSym);
+            const adapter = engine.getActiveAdapter(cSym);
+            let combinedLots = 0;
+            const pinnedSet = new Set();
+            const dynList = [];
+            for (const [id, m] of Object.entries(map)) {
+                if (!m || !idSet.has(String(id)) || cleanSymCheck(m.symbol, cSym, this) || m.role !== cleanRole) continue;
+                combinedLots = this._roundLots(combinedLots + Number(m.lots || 0));
+                (m.pinnedTickets || []).forEach(t => pinnedSet.add(Number(t)));
+                if (cleanRole === 'sl' && m.dynSl) dynList.push(m.dynSl);
+                delete map[id];
+            }
+            function cleanSymCheck(a, b, self) { return self._cleanSym(a) !== b; }
+            for (const p of symPos) {
+                if (!(sourceTickets || []).map(Number).includes(Number(p.ticket))) continue;
+                combinedLots = this._roundLots(combinedLots + Number(p.lots || 0));
+                if (adapter && typeof adapter.modifyPosition === 'function') {
+                    await adapter.modifyPosition({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                }
+            }
+            if (!(combinedLots > 1e-6)) return { success: false, error: 'Select 2+ exits with quantity to merge' };
+            if (cleanRole === 'sl' && dynList.length > 0 && !dynAction) {
+                return { success: false, code: 'DYN_SL_CONFIRM_REQUIRED', dynRules: dynList, error: 'Choose Keep, Align, or Discard Dynamic SL before merging.' };
+            }
+            let mergedDyn = null;
+            if (cleanRole === 'sl' && (dynList.length > 0 || dynRule) && dynAction !== 'discard') {
+                const base = dynRule || dynList[0];
+                mergedDyn = { ...base, trigger_price: dynAction === 'modify' ? px : Number(base.trigger_price || px) };
+            }
+            const now = Date.now();
+            const newId = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const mt = {
+                id: newId,
+                symbol: cSym,
+                role: cleanRole,
+                side: String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px,
+                lots: combinedLots,
+                isPoolExit: true,
+                pinnedTickets: Array.from(pinnedSet),
+                tickets: [],
+                dynSl: mergedDyn,
+                avgSuggestedPrice: Number(avgSuggestedPrice || px),
+                hideTarget: Boolean(hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            map[newId] = mt;
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
+        async convertToPoolExit(engine, key, { symbol = null, role = 'sl', ticket = null, orderTicket = null, price = null, hideTarget = false, accountId = null } = {}) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const cSym = this._cleanSym(symbol || ui?.currentSymbol || '');
+            const cleanRole = String(role || 'sl').toLowerCase() === 'tp' ? 'tp' : 'sl';
+            const symPos = this._symPositions(cSym);
+            const adapter = engine.getActiveAdapter(cSym);
+            const pos = ticket != null ? symPos.find(p => String(p.ticket) === String(ticket)) : null;
+            const ord = (!pos && orderTicket != null && ui && Array.isArray(ui.orders)) ? ui.orders.find(o => o && String(o.ticket) === String(orderTicket)) : null;
+            const px = Number(price || (ord ? ord.price : (pos ? (cleanRole === 'sl' ? pos.sl : pos.tp) : 0)) || 0);
+            if (!(px > 0)) return { success: false, error: `Valid ${cleanRole.toUpperCase()} price required` };
+            const lots = Number((ord ? ord.lots : (pos ? pos.lots : 0)) || 0);
+            const summary = this.getExitPoolSummary(key, cSym);
+            const maxPoolAdd = Math.max(0, this._roundLots(Number(summary.totalOpenLots || 0) - Number(summary[cleanRole]?.poolLots || 0)));
+            const allocLots = this._roundLots(Math.min(lots > 1e-6 ? lots : maxPoolAdd, maxPoolAdd));
+            if (!(allocLots > 1e-6)) {
+                return { success: false, code: 'POOL_QTY_EXCEEDED', error: `No unallocated ${cleanRole.toUpperCase()} qty free to pool.` };
+            }
+            if (pos && adapter && typeof adapter.modifyPosition === 'function') {
+                await adapter.modifyPosition({ ticket: pos.ticket, sl: cleanRole === 'sl' ? 0 : (pos.sl || 0), tp: cleanRole === 'tp' ? 0 : (pos.tp || 0), accountId: pos.account_id || accountId }).catch(() => {});
+            } else if (ord && adapter && typeof adapter.cancelOrder === 'function') {
+                await adapter.cancelOrder({ ticket: ord.ticket, symbol: ord.symbol, accountId: ord.account_id || accountId }).catch(() => {});
+            }
+            const map = this._load(key);
+            const now = Date.now();
+            const newId = `POOL_${cleanRole.toUpperCase()}_${now}_${Math.floor(Math.random() * 1000)}`;
+            const mt = {
+                id: newId,
+                symbol: cSym,
+                role: cleanRole,
+                side: String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px,
+                lots: allocLots,
+                isPoolExit: true,
+                pinnedTickets: [],
+                tickets: [],
+                dynSl: null,
+                avgSuggestedPrice: px,
+                hideTarget: Boolean(hideTarget),
+                created_at: now,
+                updated_at: now
+            };
+            mt.allocations = this._resolveAllocations(mt, symPos);
+            mt.tickets = mt.allocations.map(a => a.ticket);
+            map[newId] = mt;
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
+        async convertAllOpenTargetsToPools(engine, key, extPositions = null) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const list = Array.isArray(extPositions) ? extPositions : ((ui && ui.positions) || []);
+            if (!list.length) return { success: true, converted: 0 };
+            const bySym = new Map();
+            for (const p of list) {
+                if (!p || !(Number(p.lots || 0) > 1e-6)) continue;
+                const s = this._cleanSym(p.symbol);
+                if (!bySym.has(s)) bySym.set(s, []);
+                bySym.get(s).push(p);
+            }
+            const map = this._load(key);
+            const now = Date.now();
+            let converted = 0;
+            let seq = 0;
+            for (const [cSym, symPos] of bySym.entries()) {
+                const totalOpen = this._roundLots(symPos.reduce((s, p) => s + Number(p.lots || 0), 0));
+                const adapter = engine.getActiveAdapter(cSym);
+                const symSide = String(symPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+                for (const role of ['tp', 'sl']) {
+                    let usedPoolLots = 0;
+                    for (const m of Object.values(map)) {
+                        if (m && m.isPoolExit && this._cleanSym(m.symbol) === cSym && (m.role === 'sl' ? 'sl' : 'tp') === role) {
+                            usedPoolLots = this._roundLots(usedPoolLots + Number(m.lots || 0));
+                        }
+                    }
+                    let freeLots = Math.max(0, this._roundLots(totalOpen - usedPoolLots));
+                    const buckets = new Map();
+                    for (const p of symPos) {
+                        const px = Number(role === 'sl' ? (p.sl || 0) : (p.tp || 0));
+                        if (!(px > 0)) continue;
+                        const bKey = String(px);
+                        if (!buckets.has(bKey)) buckets.set(bKey, { price: px, lots: 0, tickets: [], posList: [] });
+                        const b = buckets.get(bKey);
+                        b.lots = this._roundLots(b.lots + Number(p.lots || 0));
+                        b.tickets.push(Number(p.ticket));
+                        b.posList.push(p);
+                    }
+                    if (!buckets.size) continue;
+                    const bucketArr = Array.from(buckets.values());
+                    const isUniformFull = bucketArr.length === 1 && bucketArr[0].lots >= totalOpen - 1e-6;
+                    for (const b of bucketArr) {
+                        const allocLots = Math.min(b.lots, freeLots);
+                        if (!(allocLots > 1e-6)) continue;
+                        freeLots = Math.max(0, this._roundLots(freeLots - allocLots));
+                        for (const p of b.posList) {
+                            if (adapter && typeof adapter.modifyPosition === 'function') {
+                                await adapter.modifyPosition({ ticket: p.ticket, sl: role === 'sl' ? 0 : (p.sl || 0), tp: role === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                            }
+                            if (role === 'sl') p.sl = 0;
+                            else p.tp = 0;
+                        }
+                        seq++;
+                        const newId = `POOL_${role.toUpperCase()}_HEDGE_${now}_${seq}`;
+                        const mt = {
+                            id: newId,
+                            symbol: cSym,
+                            role,
+                            side: symSide,
+                            price: b.price,
+                            lots: allocLots,
+                            isPoolExit: true,
+                            pinnedTickets: isUniformFull ? [] : b.tickets.slice(),
+                            tickets: b.tickets.slice(),
+                            dynSl: null,
+                            avgSuggestedPrice: b.price,
+                            hideTarget: false,
+                            created_at: now,
+                            updated_at: now
+                        };
+                        mt.allocations = this._resolveAllocations(mt, symPos);
+                        mt.tickets = mt.allocations.map(a => a.ticket);
+                        map[newId] = mt;
+                        converted++;
+                    }
+                }
+            }
+            if (converted > 0) {
+                this._save(key, map);
+                try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            }
+            return { success: true, converted };
+        },
+        async unwrapAllToPositions(engine, key, extPositions = null) {
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const list = Array.isArray(extPositions) ? extPositions : ((ui && ui.positions) || []);
+            const map = this._load(key);
+            const entries = Object.entries(map);
+            if (!entries.length) return { success: true, unwrapped: 0 };
+            let unwrapped = 0;
+            for (const [id, mt] of entries) {
+                if (!mt) continue;
+                const cSym = this._cleanSym(mt.symbol);
+                const symPos = list.filter(p => p && this._cleanSym(p.symbol) === cSym && Number(p.lots || 0) > 1e-6);
+                const allocs = mt.isPoolExit ? this._resolveAllocations(mt, symPos) : (mt.tickets || []).map(t => ({ ticket: Number(t) }));
+                const adapter = engine.getActiveAdapter(cSym);
+                const px = Number(mt.price || 0);
+                if (px > 0) {
+                    for (const a of allocs) {
+                        const pos = symPos.find(p => Number(p.ticket) === Number(a.ticket));
+                        if (!pos) continue;
+                        if (mt.role === 'sl') pos.sl = px;
+                        else pos.tp = px;
+                        if (adapter && typeof adapter.modifyPosition === 'function') {
+                            await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? px : (pos.sl || 0), tp: mt.role === 'tp' ? px : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
+                        }
+                    }
+                }
+                delete map[id];
+                unwrapped++;
+            }
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, unwrapped };
+        },
+        async setMergedTarget(engine, key, params = {}) {
+            const cleanRole = String(params.role || 'tp').toLowerCase() === 'sl' ? 'sl' : 'tp';
+            const px = Number(params.price || 0);
+            if (!(px > 0)) return { success: false, error: 'Valid price required' };
+            if (params.isPoolExit || (params.lots != null && Number(params.lots) > 0 && (params.tickets || []).length <= 1)) {
+                if (params.id && this._load(key)[String(params.id)]) {
+                    return this.modifyMergedTarget(key, { id: params.id, price: px, lots: params.lots, pinnedTickets: params.pinnedTickets, dynSl: params.dynSl, hideTarget: params.hideTarget });
+                }
+                return this.createPoolExit(engine, key, params);
+            }
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const adapter = engine.getActiveAdapter(params.symbol);
+            const tSet = new Set((params.tickets || []).map(String));
+            const matchingPos = ((ui && ui.positions) || []).filter(p => tSet.has(String(p.ticket)));
+            for (const p of matchingPos) {
+                if (adapter && typeof adapter.modifyPosition === 'function') {
+                    await adapter.modifyPosition({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
+                }
+            }
+            const map = this._load(key);
+            const id = params.id ? String(params.id) : `MT_${cleanRole.toUpperCase()}_${Date.now()}`;
+            map[id] = {
+                id, symbol: this._cleanSym(params.symbol || ui?.currentSymbol || ''), role: cleanRole,
+                side: String(matchingPos[0]?.type || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY',
+                price: px, tickets: (params.tickets || []).map(Number),
+                lots: matchingPos.reduce((s, p) => s + Number(p.lots || 0), 0),
+                isPoolExit: false,
+                pinnedTickets: Array.isArray(params.pinnedTickets) ? params.pinnedTickets.map(Number) : [],
+                dynSl: params.dynSl || null,
+                avgSuggestedPrice: Number(params.avgSuggestedPrice || px),
+                hideTarget: Boolean(params.hideTarget), updated_at: Date.now()
+            };
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: map[id] };
+        },
+        modifyMergedTarget(key, { id, price, lots = undefined, pinnedTickets = undefined, dynSl = undefined, hideTarget = undefined } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            if (Number(price) > 0) mt.price = Number(price);
+            if (hideTarget !== undefined) mt.hideTarget = Boolean(hideTarget);
+            if (dynSl !== undefined) mt.dynSl = dynSl ? { ...dynSl } : null;
+            if (Array.isArray(pinnedTickets)) mt.pinnedTickets = pinnedTickets.map(Number);
+            if (lots != null && Number(lots) > 0) {
+                const reqLots = this._roundLots(lots);
+                const summary = this.getExitPoolSummary(key, mt.symbol);
+                const maxAllowed = this._roundLots(Number(mt.lots || 0) + Number(summary[mt.role]?.remainingFreeLots || 0));
+                if (reqLots > maxAllowed + 1e-6) return { success: false, code: 'POOL_QTY_EXCEEDED', error: `Max ${maxAllowed} lots allowed.` };
+                mt.isPoolExit = true;
+                mt.lots = reqLots;
+            }
+            const symPos = this._symPositions(mt.symbol);
+            if (mt.isPoolExit && symPos.length > 0) {
+                mt.allocations = this._resolveAllocations(mt, symPos);
+                mt.tickets = mt.allocations.map(a => a.ticket);
+            }
+            mt.updated_at = Date.now();
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, mergedTarget: mt };
+        },
+        deleteMergedTarget(key, { id } = {}) {
+            const map = this._load(key);
+            delete map[String(id)];
+            this._save(key, map);
+            try { window.TradeUIInstance?.syncNativeChartLines?.(); } catch (_) {}
+            return { success: true };
+        },
+        async detachTicketFromMergedTarget(engine, key, { id, ticket, keepTarget = true, symbol = null } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const adapter = engine.getActiveAdapter(mt.symbol || symbol);
+            const tNum = Number(ticket);
+            const restoreOne = async (t) => {
+                if (!keepTarget || !(Number(mt.price) > 0) || !adapter || typeof adapter.modifyPosition !== 'function') return;
+                const pos = ((ui && ui.positions) || []).find(p => Number(p.ticket) === Number(t));
+                if (pos) {
+                    await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? Number(mt.price) : (pos.sl || 0), tp: mt.role === 'tp' ? Number(mt.price) : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
+                }
+            };
+            await restoreOne(tNum);
+            const remaining = (mt.tickets || []).map(Number).filter(t => t !== tNum);
+            let unmerged = false;
+            if (remaining.length <= 1) {
+                unmerged = true;
+                if (remaining.length === 1) await restoreOne(remaining[0]);
+                delete map[String(id)];
+            } else {
+                mt.tickets = remaining;
+                mt.lots = ((ui && ui.positions) || []).filter(p => remaining.includes(Number(p.ticket))).reduce((s, p) => s + Number(p.lots || 0), 0);
+                mt.updated_at = Date.now();
+            }
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, unmerged, mergedTarget: unmerged ? null : map[String(id)] };
+        },
+        async splitMergedTarget(engine, key, { id, keepTarget = true, symbol = null } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            const ui = window.TradeUIInstance || window.TradeUI;
+            const adapter = engine.getActiveAdapter(mt.symbol || symbol);
+            if (keepTarget && Number(mt.price) > 0 && adapter && typeof adapter.modifyPosition === 'function') {
+                for (const t of (mt.tickets || [])) {
+                    const pos = ((ui && ui.positions) || []).find(p => Number(p.ticket) === Number(t));
+                    if (pos) {
+                        await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? Number(mt.price) : (pos.sl || 0), tp: mt.role === 'tp' ? Number(mt.price) : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
+                    }
+                }
+            }
+            delete map[String(id)];
+            this._save(key, map);
+            try { ui?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, unmerged: true };
+        },
+        async closeMergedTarget(engine, key, { id, symbol = null, accountId = null } = {}) {
+            const map = this._load(key);
+            const mt = map[String(id)];
+            if (!mt) return { success: false, error: 'Merged target not found' };
+            const adapter = engine.getActiveAdapter(mt.symbol || symbol);
+            const tickets = mt.tickets || [];
+            delete map[String(id)];
+            this._save(key, map);
+            if (adapter && typeof adapter.closePosition === 'function') {
+                await Promise.all(tickets.map(t => adapter.closePosition({ ticket: t, accountId }).catch(() => null)));
+            }
+            return { success: true, closedCount: tickets.length };
+        }
+    };
+
+    function detachFromMergedTarget({ id, ticket, keepTarget = true, symbol = null, accountId = null } = {}) {
+        const te = window.TradingEngine;
+        const key = te && typeof te.getActiveBrokerKey === 'function' ? te.getActiveBrokerKey(symbol) : 'paper';
+        if (key === 'paper' && window.PaperTrading && typeof window.PaperTrading.detachTicketFromMergedTarget === 'function') {
+            return Promise.resolve(window.PaperTrading.detachTicketFromMergedTarget({ id, ticket, keepTarget, accountId }));
+        }
+        return Promise.resolve(te ? liveMergedTargets.detachTicketFromMergedTarget(te, key, { id, ticket, keepTarget, symbol }) : { success: false });
+    }
+
+    function splitMergedTarget({ id, keepTarget = true, symbol = null, accountId = null } = {}) {
+        const te = window.TradingEngine;
+        const key = te && typeof te.getActiveBrokerKey === 'function' ? te.getActiveBrokerKey(symbol) : 'paper';
+        if (key === 'paper' && window.PaperTrading && typeof window.PaperTrading.splitMergedTarget === 'function') {
+            return Promise.resolve(window.PaperTrading.splitMergedTarget({ id, keepTarget, accountId }));
+        }
+        return Promise.resolve(te ? liveMergedTargets.splitMergedTarget(te, key, { id, keepTarget, symbol }) : { success: false });
+    }
+
+    function openDynSlSwitchConflictPrompt(res, onChoose) {
+        if (!res || typeof onChoose !== 'function') return;
+        const old = document.getElementById('tv-dynsl-conflict-pop');
+        if (old) old.remove();
+        const ui = window.TradeUIInstance || window.TradeUI;
+        const isDark = Boolean(ui?.getTheme?.().isDark);
+        const bg = isDark ? 'rgba(22,26,35,0.98)' : '#ffffff';
+        const txt = isDark ? '#d1d4dc' : '#131722';
+        const muted = isDark ? '#787b86' : '#64748b';
+        const border = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(19,23,34,0.12)';
+        const pop = document.createElement('div');
+        pop.id = 'tv-dynsl-conflict-pop';
+        pop.style.cssText = `position:fixed;right:18px;bottom:56px;z-index:10055;width:300px;max-width:calc(100vw - 24px);padding:10px 12px;border-radius:8px;border:1px solid #8b5cf6;background:${bg};color:${txt};box-shadow:0 8px 28px rgba(0,0,0,0.34);font-family:-apple-system,BlinkMacSystemFont,'Trebuchet MS',Roboto,sans-serif;font-size:11.5px;display:flex;flex-direction:column;gap:8px;`;
+        pop.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <strong style="color:#8b5cf6;">⚡ Dynamic SL Conflict on Netting Switch</strong>
+                <button type="button" id="tv-dsc-x" style="border:none;background:transparent;color:${muted};cursor:pointer;font-size:12px;">✕</button>
+            </div>
+            <div style="color:${muted};font-size:11px;line-height:1.35;">${String(res.error || 'Differing Dynamic SL rules found.')} Choose how to proceed:</div>
+            <div style="display:flex;gap:6px;">
+                <button type="button" id="tv-dsc-keep" style="flex:1;height:26px;border:none;border-radius:5px;background:#8b5cf6;color:#fff;font-size:11px;font-weight:700;cursor:pointer;">Align / Keep 1st</button>
+                <button type="button" id="tv-dsc-discard" style="flex:1;height:26px;border:1px solid rgba(242,54,69,0.5);border-radius:5px;background:rgba(242,54,69,0.09);color:#f23645;font-size:11px;font-weight:700;cursor:pointer;">Discard DynSL</button>
+            </div>
+        `;
+        document.body.appendChild(pop);
+        const close = () => { try { pop.remove(); } catch (_) {} };
+        pop.querySelector('#tv-dsc-x').onclick = close;
+        pop.querySelector('#tv-dsc-keep').onclick = async () => { close(); await onChoose('align'); };
+        pop.querySelector('#tv-dsc-discard').onclick = async () => { close(); await onChoose('discard'); };
+    }
+
+    (() => {
+        const uiInst = window.TradeUIInstance || window.TradeUI;
+        const targetObj = (uiInst && typeof uiInst._executeDynSlConfirm === 'function')
+            ? (Object.prototype.hasOwnProperty.call(uiInst, '_executeDynSlConfirm') ? uiInst : Object.getPrototypeOf(uiInst))
+            : null;
+        if (targetObj && typeof targetObj._executeDynSlConfirm === 'function' && !targetObj._tvHybridPoolDynWrapped) {
+            const origDynExec = targetObj._executeDynSlConfirm;
+            targetObj._tvHybridPoolDynWrapped = true;
+            targetObj._executeDynSlConfirm = function (pending) {
+                if (pending && pending.hybridPoolCreate) {
+                    const curPos = (pending.data && pending.data.pos) ? pending.data.pos : pending.fallbackPos;
+                    return confirmNetSplitOrder(this, pending, curPos, false, pending.nextPrice);
+                }
+                return origDynExec.apply(this, arguments);
+            };
+        }
+        const teInst = window.TradingEngine;
+        if (teInst && typeof teInst.setBrokerExecutionMode === 'function' && !teInst._tvLivePoolModeWrapped) {
+            const origSetExecMode = teInst.setBrokerExecutionMode.bind(teInst);
+            teInst._tvLivePoolModeWrapped = true;
+            teInst.setBrokerExecutionMode = async function (mode, brokerKey = null, accountId = null, opts = {}) {
+                const key = brokerKey || this.getActiveBrokerKey();
+                const res = await origSetExecMode(mode, brokerKey, accountId, opts);
+                if (res && res.success && key === 'mt5') {
+                    const next = this.normalizeExecutionMode(mode, 'mt5');
+                    const ad = this.adapters?.[key] || this.getActiveAdapter();
+                    const positions = (ad && typeof ad.getPositions === 'function')
+                        ? await ad.getPositions().catch(() => (window.TradeUIInstance?.positions || []))
+                        : (window.TradeUIInstance?.positions || []);
+                    if (next === 'hybrid') {
+                        await liveMergedTargets.convertAllOpenTargetsToPools(this, 'mt5', positions).catch(() => {});
+                    } else if (next === 'mt5') {
+                        await liveMergedTargets.unwrapAllToPositions(this, 'mt5', positions).catch(() => {});
+                    }
+                    try { window.TradeUI?.renderOnChartWidget?.(); window.TradeUI?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+                }
+                return res;
+            };
+        }
+    })();
+
+    if (window.TradingEngine) {
+        window.TradingEngine.detachFromMergedTarget = detachFromMergedTarget;
+        window.TradingEngine.splitMergedTarget = splitMergedTarget;
+    }
+
+    window.TVDraftOrderModes.openProtectionModalImpl = openProtectionModalImpl;
+    window.TVDraftOrderModes.detachFromMergedTarget = detachFromMergedTarget;
+    window.TVDraftOrderModes.splitMergedTarget = splitMergedTarget;
+    window.TVDraftOrderModes.liveMergedTargets = liveMergedTargets;
+    window.TVDraftOrderModes.openDynSlSwitchConflictPrompt = openDynSlSwitchConflictPrompt;
     window.TVDraftOrderModes.isBrokerHiddenFallbackEligible = isBrokerHiddenFallbackEligible;
     window.TVDraftOrderModes.buildHiddenFallbackActionHtml = buildHiddenFallbackActionHtml;
     window.TVDraftOrderModes.formatBrokerRejectAskText = formatBrokerRejectAskText;
     window.TVDraftOrderModes.bindHiddenFallbackAction = bindHiddenFallbackAction;
+    window.TVDraftOrderModes.isNettingPosition = isNettingPosition;
+    window.TVDraftOrderModes.buildNetSplitChipHtml = buildNetSplitChipHtml;
+    window.TVDraftOrderModes.bindNetSplitControls = bindNetSplitControls;
+    window.TVDraftOrderModes.confirmNetSplitOrder = confirmNetSplitOrder;
+    window.TVDraftOrderModes.formatNetSplitOrderText = formatNetSplitOrderText;
+    window.TVDraftOrderModes.syncHybridDomDirectionLocks = syncHybridDomDirectionLocks;
+    window.TVDraftOrderModes.findHybridProximityMergeCandidates = findHybridProximityMergeCandidates;
+    window.TVDraftOrderModes.openHybridMergePrompt = openHybridMergePrompt;
+    window.TVDraftOrderModes.openHybridManageMergedTarget = openHybridManageMergedTarget;
+    window.TVDraftOrderModes.repositionHybridPopover = repositionHybridPopover;
+    window.TVDraftOrderModes.openPoolAddQtyPopover = openPoolAddQtyPopover;
+    window.TVDraftOrderModes.hideHybridMergePopover = hideHybridMergePopover;
+    window.TVDraftOrderModes.maybePromptHybridProximityMerge = maybePromptHybridProximityMerge;
+    window.TVDraftOrderModes.syncMergedTargetChartLines = syncMergedTargetChartLines;
+    window.TVDraftOrderModes.openMergedTargetEditor = openMergedTargetEditor;
+    window.TVDraftOrderModes.executeMergedTargetConfirmAction = executeMergedTargetConfirmAction;
 
     installCleanChartMode();
     installGlobalFullTooltips();

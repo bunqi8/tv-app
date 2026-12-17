@@ -54,7 +54,7 @@
                 },
                 closePosition: async (params) => {
                     if (!window.PaperTrading) return { success: false };
-                    return window.PaperTrading.closePosition(params.ticket, params.lots);
+                    return window.PaperTrading.closePosition(params.ticket, params.lots, params);
                 },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
@@ -63,7 +63,7 @@
                 closePartial: async (position, percent = 50) => {
                     if (!position || !position.ticket) return { success: false };
                     const closeLots = Math.max(0.01, Math.round((position.lots * (percent / 100)) * 100) / 100);
-                    return window.PaperTrading.closePosition(position.ticket, closeLots);
+                    return window.PaperTrading.closePosition(position.ticket, closeLots, { reason: 'Partial Close', exitOrderType: 'MARKET CLOSE (Partial)' });
                 },
                 onPositionUpdate: (cb) => {
                     if (window.PaperTrading) {
@@ -329,6 +329,20 @@
             if (!replayActive && this.ensurePaperOnNoAccount) this.ensurePaperOnNoAccount(sym);
             const adapter = this.getActiveAdapter(sym);
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
+            const sideU = String(params?.type || params?.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+            if (this.isHybridMode(sym) && !(params && (params.reduceOnly || params._internalBypass))) {
+                const isRev = Boolean(params && (params.isReverse || params._isReverse || /^(?:TV Rev\b|DOM Reverse\b)/i.test(String(params.comment || ''))));
+                if (isRev) {
+                    const revErr = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                    try { window.TradeUIInstance?.showToast?.(revErr, 'error'); } catch (_) {}
+                    return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: revErr };
+                }
+                const lock = await this.getHybridDirectionalLockAsync(sym);
+                if (lock && (lock.lockedSide === sideU || lock.lockedSide === 'BOTH')) {
+                    try { window.TradeUIInstance?.showToast?.(lock.reason, 'error'); } catch (_) {}
+                    return { success: false, blocked: true, code: 'HYBRID_DIRECTION_LOCK', error: lock.reason };
+                }
+            }
             const enriched = (params && !params.entryTimeframe && window.MT5API && window.MT5API.activeResolution)
                 ? { ...params, entryTimeframe: window.MT5API.activeResolution }
                 : params;
@@ -472,6 +486,11 @@
 
         async reverse(symbol = null) {
             const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
+            if (this.isHybridMode(targetSymbol)) {
+                const err = 'Reverse is disabled in Hybrid 1-Way Mode — close all orders to 0 first.';
+                try { window.TradeUIInstance?.showToast?.(err, 'error'); } catch (_) {}
+                return { success: false, blocked: true, code: 'HYBRID_REVERSE_BLOCKED', error: err };
+            }
             const adapter = this.getActiveAdapter(targetSymbol);
             if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
             const positions = await adapter.getPositions();
@@ -487,6 +506,7 @@
                     side: oppositeSide,
                     orderType: 'market',
                     lots: pos.lots,
+                    isReverse: true,
                     comment: 'DOM Reverse'
                 });
             }
@@ -546,6 +566,136 @@
                 try { cb(positions || []); } catch (_) {}
             });
         }
+
+        normalizeExecutionMode(mode, fallback = 'hybrid') {
+            const m = String(mode || '').trim().toLowerCase();
+            if (m === 'fyers' || m === 'netting' || m === 'net') return 'fyers';
+            if (m === 'mt5' || m === 'hedging' || m === 'hedge') return 'mt5';
+            if (m === 'hybrid' || m === 'one_way' || m === 'oneway') return 'hybrid';
+            return fallback;
+        }
+
+        getBrokerExecutionMode(brokerKey = null, symbol = null) {
+            const key = brokerKey || this.getActiveBrokerKey(symbol);
+            if (key === 'paper' && window.PaperTrading && typeof window.PaperTrading.getExecutionMode === 'function') {
+                return this.normalizeExecutionMode(window.PaperTrading.getExecutionMode(), 'hybrid');
+            }
+            const def = key === 'fyers' ? 'fyers' : (key === 'mt5' ? 'mt5' : 'hybrid');
+            try {
+                const stored = localStorage.getItem(`tv_exec_mode_${key}`);
+                if (stored) return this.normalizeExecutionMode(stored, def);
+            } catch (_) {}
+            return def;
+        }
+
+        _mixedSidesFor(positions, orders, filterSym = null) {
+            const sidesBySym = new Map();
+            const add = (sym, isSell, isPend) => {
+                const c = this._cleanSymKey(sym);
+                if (!c || (filterSym && c !== filterSym)) return;
+                let s = sidesBySym.get(c);
+                if (!s) { s = { buy: false, sell: false, openCount: 0, pendingCount: 0 }; sidesBySym.set(c, s); }
+                if (isSell) s.sell = true; else s.buy = true;
+                if (isPend) s.pendingCount++; else s.openCount++;
+            };
+            for (const p of (positions || [])) if (p && Math.abs(Number(p.lots || p.netQty || 0)) > 1e-6) add(p.symbol, String(p.type || '').toUpperCase() === 'SELL', false);
+            for (const o of (orders || [])) if (o && !o.reduceOnly && Number(o.lots || 0) > 1e-6) add(o.symbol, String(o.type || '').toUpperCase().startsWith('SELL'), true);
+            return sidesBySym;
+        }
+
+        canSwitchExecutionMode(targetMode, brokerKey = null, accountId = null, liveArrays = null) {
+            const key = brokerKey || this.getActiveBrokerKey();
+            const def = key === 'fyers' ? 'fyers' : (key === 'mt5' ? 'mt5' : 'hybrid');
+            const next = this.normalizeExecutionMode(targetMode, def);
+            if (key === 'paper' && window.PaperTrading?.checkCanSwitchExecutionMode) {
+                return window.PaperTrading.checkCanSwitchExecutionMode(next, accountId);
+            }
+            if (key === 'fyers' && next !== 'fyers') {
+                return { ok: false, blocked: true, code: 'LIVE_SERVER_MODE_LOCKED', mixedSymbols: [], error: 'Live FYERS enforces Netting on server.' };
+            }
+            if (key === 'mt5') {
+                if (next === 'fyers') return { ok: false, blocked: true, code: 'LIVE_SERVER_MODE_LOCKED', mixedSymbols: [], error: 'Live MT5 uses ticket server execution; Netting unavailable.' };
+                if (next === 'hybrid' && this.getBrokerExecutionMode(key) !== 'hybrid') {
+                    const ui = window.TradeUIInstance || window.TradeUI;
+                    const map = this._mixedSidesFor(liveArrays?.positions ?? (window.MT5API?.positions || ui?.positions), liveArrays?.orders ?? (window.MT5API?.orders || ui?.orders));
+                    const mixedSymbols = Array.from(map.entries()).filter(([, s]) => s.buy && s.sell).map(([sym]) => sym);
+                    if (mixedSymbols.length) {
+                        return { ok: false, blocked: true, code: 'HYBRID_MIXED_CLEANUP_REQUIRED', mixedSymbols, error: `Clean up mixed BUY & SELL on ${mixedSymbols.join(', ')} before Hybrid Mode.` };
+                    }
+                }
+            }
+            return { ok: true, blocked: false, code: '', mixedSymbols: [], error: '' };
+        }
+
+        async setBrokerExecutionMode(mode, brokerKey = null, accountId = null, opts = {}) {
+            const key = brokerKey || this.getActiveBrokerKey();
+            const def = key === 'fyers' ? 'fyers' : (key === 'mt5' ? 'mt5' : 'hybrid');
+            const next = this.normalizeExecutionMode(mode, def);
+            if (key === 'paper' && window.PaperTrading?.setExecutionMode) {
+                const res = await window.PaperTrading.setExecutionMode(next, accountId, opts);
+                if (res && res.success === false) return res;
+            } else {
+                const ad = this.adapters[key] || this.getActiveAdapter(), ui = window.TradeUIInstance || window.TradeUI;
+                const [positions, orders] = await Promise.all([
+                    ad?.getPositions ? ad.getPositions().catch(() => ui?.positions || []) : (ui?.positions || []),
+                    ad?.getOrders ? ad.getOrders().catch(() => ui?.orders || []) : (ui?.orders || [])
+                ]);
+                const chk = this.canSwitchExecutionMode(next, key, accountId, { positions, orders });
+                if (!chk.ok) return { success: false, blocked: true, code: chk.code, mixedSymbols: chk.mixedSymbols, error: chk.error };
+                try { localStorage.setItem(`tv_exec_mode_${key}`, next); } catch (_) {}
+            }
+            this.notifyPositionListeners();
+            try { window.TradeUI?.renderOnChartWidget?.(); window.TradeUI?.syncNativeChartLines?.(); window.TVHoverPriceScale?.redrawVisibleOrderLines?.(); } catch (_) {}
+            return { success: true, executionMode: next };
+        }
+
+        getExecutionMode(symbol = null) { return this.getBrokerExecutionMode(null, symbol); }
+        isHybridMode(symbol = null) { return this.getExecutionMode(symbol) === 'hybrid'; }
+        _cleanSymKey(sym = '') { return String(sym || '').trim().toUpperCase().replace(/^(?:NSE|BSE|MCX|NFO|BFO|CDS):/, ''); }
+
+        _computeLockFromArrays(symbol, positions, orders) {
+            const cSym = this._cleanSymKey(symbol), s = this._mixedSidesFor(positions, orders, cSym).get(cSym);
+            if (!s) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
+            if (s.buy && s.sell) return { lockedSide: 'BOTH', activeSide: 'MIXED', openCount: s.openCount, pendingCount: s.pendingCount, reason: `Hybrid 1-Way: Clean up mixed BUY & SELL on ${cSym} to 0 first.` };
+            const activeSide = s.buy ? 'BUY' : 'SELL', lockedSide = activeSide === 'BUY' ? 'SELL' : 'BUY';
+            return { lockedSide, activeSide, openCount: s.openCount, pendingCount: s.pendingCount, reason: `Hybrid 1-Way: ${lockedSide} blocked while ${activeSide} ${s.openCount ? 'position' : 'order'} open on ${cSym}.` };
+        }
+        getHybridDirectionalLock(symbol = null, extPos = null, extOrd = null) {
+            const sym = symbol || window.TradeUIInstance?.currentSymbol || '';
+            if (!this.isHybridMode(sym)) return { lockedSide: null, activeSide: null, openCount: 0, pendingCount: 0, reason: '' };
+            if (this.getActiveBrokerKey(sym) === 'paper' && window.PaperTrading?.getDirectionalLock) return window.PaperTrading.getDirectionalLock(sym);
+            const ui = window.TradeUIInstance || window.TradeUI;
+            return this._computeLockFromArrays(sym, extPos || ui?.positions || [], extOrd || ui?.orders || []);
+        }
+        async getHybridDirectionalLockAsync(symbol = null) {
+            const sym = symbol || window.TradeUIInstance?.currentSymbol || '';
+            if (!this.isHybridMode(sym) || (this.getActiveBrokerKey(sym) === 'paper' && window.PaperTrading?.getDirectionalLock)) return this.getHybridDirectionalLock(sym);
+            const ad = this.getActiveAdapter(sym);
+            const [p, o] = await Promise.all([ad?.getPositions ? ad.getPositions().catch(() => []) : [], ad?.getOrders ? ad.getOrders().catch(() => []) : []]);
+            return this.getHybridDirectionalLock(sym, p, o);
+        }
+
+        _poolSync(fn, sym, accId, defVal) {
+            const k = this.getActiveBrokerKey(sym);
+            if (!this.isHybridMode(sym)) return defVal;
+            const pt = k === 'paper' ? window.PaperTrading : null;
+            if (pt && pt[fn]) return pt[fn].call(pt, sym, accId);
+            const live = window.TVDraftOrderModes?.liveMergedTargets;
+            return (live && live[fn]) ? live[fn].call(live, k, sym) : defVal;
+        }
+        getMergedTargets(symbol = null, accountId = null) { return this._poolSync('getMergedTargets', symbol, accountId, []); }
+        getExitPoolSummary(s = null, a = null) { return this._poolSync('getExitPoolSummary', s, a, { symbol: s || '', totalOpenLots: 0, tp: { allocatedLots: 0, remainingFreeLots: 0, entries: [] }, sl: { allocatedLots: 0, remainingFreeLots: 0, entries: [] } }); }
+        async _poolAsync(fn, p = {}, r = true) {
+            const k = this.getActiveBrokerKey(p.symbol);
+            if (r && !this.isHybridMode(p.symbol)) return { success: false, error: 'Hybrid mode required' };
+            const pt = k === 'paper' ? window.PaperTrading : null;
+            if (pt && pt[fn]) return pt[fn].call(pt, p);
+            const lv = window.TVDraftOrderModes?.liveMergedTargets;
+            return (lv && lv[fn]) ? (lv[fn].length >= 3 ? lv[fn].call(lv, this, k, p) : lv[fn].call(lv, k, p)) : { success: false, error: 'Loading' };
+        }
+    }
+    for (const [m, r] of [['createPoolExit',1],['splitPoolExit',0],['mergePoolExits',1],['convertToPoolExit',1],['setMergedTarget',1],['modifyMergedTarget',0],['deleteMergedTarget',0],['closeMergedTarget',0]]) {
+        TradingEngine.prototype[m] = function (p = {}) { return this._poolAsync(m, p, Boolean(r)); };
     }
 
     function roundPrice(price, symbol) {
