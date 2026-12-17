@@ -1063,13 +1063,33 @@ window.getCustomIndicators = function (PineJS) {
                         return origRender(...rArgs);
                     };
                 }
+                const _capStudyArrs = (inst, maxLen = 300) => {
+                    const keys = ['swingHighs','swingLows','breakouts','swingLabels','equalHighsLows','fairValueGaps','swingOrderBlocks','internalOrderBlocks','bu_ob_boxes','bu_bb_boxes','be_ob_boxes','be_bb_boxes','msbLines','msbLabels','zigzags','low_points','high_points','brokenChannels','signals','_volBars','upperPivots','lowerPivots','boxes','channels','pZigzagLines','pZigzagLabels'];
+                    for (let i = 0; i < keys.length; i++) {
+                        const a = inst[keys[i]];
+                        if (Array.isArray(a) && a.length > maxLen + 60) inst[keys[i]] = a.slice(a.length - maxLen);
+                    }
+                };
+                if (typeof instance.main === 'function' && !isStrat && !instance._tvMainCapped) {
+                    instance._tvMainCapped = true;
+                    const origStudyMain = instance.main;
+                    let _capTick = 0;
+                    instance.main = function(...mArgs) {
+                        const res = origStudyMain.apply(this, mArgs);
+                        if (((++_capTick) & 63) === 0) _capStudyArrs(this);
+                        return res;
+                    };
+                }
                 const origDestroy = typeof instance.destroy === 'function' ? instance.destroy.bind(instance) : null;
                 instance.destroy = function(...dArgs) {
                     instance._isDestroyed = true;
                     try { if (instance._heartbeatInterval) { clearInterval(instance._heartbeatInterval); instance._heartbeatInterval = null; } } catch (_) {}
                     try { if (instance._renderTimer) { clearTimeout(instance._renderTimer); instance._renderTimer = null; } } catch (_) {}
                     if (origDestroy) { try { origDestroy(...dArgs); } catch (_) {} }
-                    try { instance.bars = []; instance.barTimes = []; instance.times = []; instance._drawnShapeIds = []; } catch (_) {}
+                    try {
+                        instance.bars = []; instance.barTimes = []; instance.times = []; instance._drawnShapeIds = [];
+                        _capStudyArrs(instance, 0);
+                    } catch (_) {}
                 };
                 if (isStrat && window.StrategyEngine) {
                     const strategyContext = window.StrategyEngine.getOrCreateContext(ind.name);

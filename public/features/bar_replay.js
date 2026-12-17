@@ -779,12 +779,19 @@
                 onSubscribe(symbolInfo, resolution, onRealtimeCallback, subscriberUID, onResetCacheNeededCallback) {
                     self.subscribers.set(subscriberUID, { symbolInfo, resolution, onRealtimeCallback, onResetCacheNeededCallback });
                     if (self.active) {
+                        if (self._exitReleaseTimer) { clearTimeout(self._exitReleaseTimer); self._exitReleaseTimer = null; }
                         const newSym = String(symbolInfo?.name || self.symbol || '');
                         if (newSym && cleanSymName(newSym) !== cleanSymName(self.symbol)) {
                             self.symbol = newSym;
                             self._applySavedReplayPrefsForContext(false, newSym);
                             self._queue = [];
+                            self._rawForwardBars = [];
                             self._preloadedFutureChartBars = [];
+                            self._preloadedAllChartBars = [];
+                            self._preloadedAllRes = '';
+                            if (self._capturedBarsByRes) self._capturedBarsByRes.clear();
+                            if (self._capturedCacheEntries) self._capturedCacheEntries.clear();
+                            if (self._earliestRenderedMsByRes) self._earliestRenderedMsByRes.clear();
                             self._queueFetchedToSec = self.cutoffSec;
                             self._prefetchPromise = null;
                             self._prefetchGen = (self._prefetchGen || 0) + 1;
@@ -1445,7 +1452,13 @@
                     if (!this._capturedCacheEntries) this._capturedCacheEntries = new Map();
                     for (const [k, arr] of Object.entries(window._barsCache)) {
                         if (k.toUpperCase().includes(clean) && Array.isArray(arr) && arr.length >= 15) {
+                            this._capturedCacheEntries.delete(k);
                             this._capturedCacheEntries.set(k, arr.slice());
+                            while (this._capturedCacheEntries.size > 8) {
+                                const oldest = this._capturedCacheEntries.keys().next().value;
+                                if (oldest === undefined) break;
+                                this._capturedCacheEntries.delete(oldest);
+                            }
                             if (k.endsWith(`_${liveRes}`)) {
                                 for (const b of arr) {
                                     const bt = Number(b && b.time);
@@ -1463,7 +1476,13 @@
                     if (!this._capturedBarsByRes) this._capturedBarsByRes = new Map();
                     if (!this._earliestRenderedMsByRes) this._earliestRenderedMsByRes = new Map();
                     if (!this.active && sorted.length >= 15) {
+                        this._capturedBarsByRes.delete(liveRes);
                         this._capturedBarsByRes.set(liveRes, sorted);
+                        while (this._capturedBarsByRes.size > 4) {
+                            const oldestRes = this._capturedBarsByRes.keys().next().value;
+                            if (oldestRes === undefined) break;
+                            this._capturedBarsByRes.delete(oldestRes);
+                        }
                     }
                     if (barsOut.length >= 15 && Number.isFinite(firstRenderedMs) && firstRenderedMs < Infinity) {
                         const prevEarliest = this._earliestRenderedMsByRes.get(liveRes) || Infinity;
@@ -2882,7 +2901,22 @@
                         }
                     }
                 }
+                if (typeof window._tvPruneBarsCache === 'function') {
+                    window._tvPruneBarsCache(`${clean}_${wasRes}`);
+                }
             }
+            if (this._exitReleaseTimer) clearTimeout(this._exitReleaseTimer);
+            this._exitReleaseTimer = setTimeout(() => {
+                this._exitReleaseTimer = null;
+                if (this.active) return;
+                this._preloadedAllChartBars = [];
+                this._preloadedAllRes = '';
+                this._preloadedPastChartBars = [];
+                this._preloadedFutureChartBars = [];
+                if (this._capturedBarsByRes) this._capturedBarsByRes.clear();
+                if (this._capturedCacheEntries) this._capturedCacheEntries.clear();
+                if (this._earliestRenderedMsByRes) this._earliestRenderedMsByRes.clear();
+            }, 8000);
 
             if (this._barEl) this._barEl.style.display = 'none';
             this._unbindScrollPauseListeners();

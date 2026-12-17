@@ -415,9 +415,14 @@
             const loadScript = (rel) => (typeof window.TVLazyLoadFeature === 'function'
                 ? window.TVLazyLoadFeature(rel, { immediate: true })
                 : new Promise((res, rej) => { const s = document.createElement('script'); s.src = rel; s.onload = res; s.onerror = rej; document.head.appendChild(s); }));
-            if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel || !window.TVMemoryBootDiff) {
+            if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel || !window.TVMemoryBootDiff || !window.TVMemoryLiveTracker) {
                 modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading RAM Breakdown analyzer…</div>`;
-                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem4'), loadScript('features/diagnostics/boot_diff.js?v=20261217mem4'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem4')])
+                Promise.all([
+                    loadScript('features/diagnostics/memory_math.js?v=20261217mem5'),
+                    loadScript('features/diagnostics/boot_diff.js?v=20261217mem5'),
+                    loadScript('features/diagnostics/live_tracker.js?v=20261217mem5'),
+                    loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem5')
+                ])
                     .then(() => { if (document.body.contains(modal) && STATE.tab === 'ram') renderInspectorContents(fr, modal); })
                     .catch(() => { if (document.body.contains(modal)) modal.querySelector('.fr-log-list, div:last-child').textContent = 'Failed to load RAM analyzer modules.'; });
                 return;
@@ -426,11 +431,11 @@
                 crashHtml,
                 tabsRibbonHtml,
                 sizeBtnLabel,
-                onTabSwitch: (nextTab) => { STATE.tab = nextTab; renderInspectorContents(fr, modal); },
+                onTabSwitch: (nextTab) => { window.TVMemoryLiveTracker?.stopPolling?.(); STATE.tab = nextTab; renderInspectorContents(fr, modal); },
                 onRefresh: () => renderInspectorContents(fr, modal)
             });
             const closeBtnR = document.getElementById('tv-fr-btn-close-inspector');
-            if (closeBtnR) closeBtnR.onclick = () => fr.closeInspectorModal();
+            if (closeBtnR) closeBtnR.onclick = () => { window.TVMemoryLiveTracker?.stopPolling?.(); fr.closeInspectorModal(); };
             const sizeBtnR = document.getElementById('tv-fr-btn-size-mode');
             if (sizeBtnR) sizeBtnR.onclick = () => {
                 const order = ['auto', 'wide', 'compact'];
@@ -438,6 +443,8 @@
                 renderInspectorContents(fr, modal);
             };
             return;
+        } else {
+            window.TVMemoryLiveTracker?.stopPolling?.();
         }
 
         if (STATE.tab === 'orders') {

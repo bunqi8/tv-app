@@ -5281,13 +5281,31 @@
             const canonSym = typeof this.canonicalizeSymbol === 'function' ? this.canonicalizeSymbol(cleanSym) : cleanSym;
             const actId = this.activeAccountId ? String(this.activeAccountId) : '';
             if (!qRec.accountId || !actId || qRec.accountId === actId || !this._liveQuotesBySymbol.has(cleanSym)) {
+                this._liveQuotesBySymbol.delete(cleanSym);
                 this._liveQuotesBySymbol.set(cleanSym, qRec);
-                if (canonSym && canonSym !== cleanSym) this._liveQuotesBySymbol.set(canonSym, qRec);
+                if (canonSym && canonSym !== cleanSym) {
+                    this._liveQuotesBySymbol.delete(canonSym);
+                    this._liveQuotesBySymbol.set(canonSym, qRec);
+                }
+                while (this._liveQuotesBySymbol.size > 150) {
+                    const oldest = this._liveQuotesBySymbol.keys().next().value;
+                    if (oldest === undefined) break;
+                    this._liveQuotesBySymbol.delete(oldest);
+                }
             }
             if (qRec.accountId) {
-                this._liveQuotesByAccountSymbol.set(`${qRec.accountId}:${cleanSym}`, qRec);
+                const k1 = `${qRec.accountId}:${cleanSym}`;
+                this._liveQuotesByAccountSymbol.delete(k1);
+                this._liveQuotesByAccountSymbol.set(k1, qRec);
                 if (canonSym && canonSym !== cleanSym) {
-                    this._liveQuotesByAccountSymbol.set(`${qRec.accountId}:${canonSym}`, qRec);
+                    const k2 = `${qRec.accountId}:${canonSym}`;
+                    this._liveQuotesByAccountSymbol.delete(k2);
+                    this._liveQuotesByAccountSymbol.set(k2, qRec);
+                }
+                while (this._liveQuotesByAccountSymbol.size > 150) {
+                    const oldestAcc = this._liveQuotesByAccountSymbol.keys().next().value;
+                    if (oldestAcc === undefined) break;
+                    this._liveQuotesByAccountSymbol.delete(oldestAcc);
                 }
             }
         }

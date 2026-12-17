@@ -276,6 +276,16 @@ class FyersEngine {
         
         // Fyers Rate Limiting & Quotes Cache (200 req/min quota protection)
         this._quotesCache = new Map();
+        this._setQuotesCache = (k, v) => {
+            if (!this._quotesCache || !k) return;
+            this._quotesCache.delete(k);
+            this._quotesCache.set(k, v);
+            while (this._quotesCache.size > 150) {
+                const oldest = this._quotesCache.keys().next().value;
+                if (oldest === undefined) break;
+                this._quotesCache.delete(oldest);
+            }
+        };
         this._lastQuotesRequestTime = 0;
         this._rateLimitBackoffUntil = 0;
 
@@ -2243,10 +2253,11 @@ class FyersEngine {
             low: tick.low
         };
         if (this._quotesCache) {
-            this._quotesCache.set(cleanSym, { data: quoteObj, timestamp: Date.now() });
-            this._quotesCache.set(symbol, { data: quoteObj, timestamp: Date.now() });
+            const entry = { data: quoteObj, timestamp: Date.now() };
+            this._setQuotesCache(cleanSym, entry);
+            this._setQuotesCache(symbol, entry);
             if (cleanSym.endsWith('-INDEX')) {
-                this._quotesCache.set(cleanSym.replace('-INDEX', ''), { data: quoteObj, timestamp: Date.now() });
+                this._setQuotesCache(cleanSym.replace('-INDEX', ''), entry);
             }
         }
 
@@ -2891,11 +2902,12 @@ class FyersEngine {
 
                         // Store in persistent in-memory cache
                         if (this._quotesCache) {
-                            this._quotesCache.set(cleanSym, { data: quoteObj, timestamp: Date.now() });
-                            this._quotesCache.set(rawSym, { data: quoteObj, timestamp: Date.now() });
+                            const entry = { data: quoteObj, timestamp: Date.now() };
+                            this._setQuotesCache(cleanSym, entry);
+                            this._setQuotesCache(rawSym, entry);
                             if (cleanSym === 'NIFTYBANK-INDEX' || cleanSym === 'NIFTYBANK') {
-                                this._quotesCache.set('BANKNIFTY-INDEX', { data: quoteObj, timestamp: Date.now() });
-                                this._quotesCache.set('NSE:BANKNIFTY-INDEX', { data: quoteObj, timestamp: Date.now() });
+                                this._setQuotesCache('BANKNIFTY-INDEX', entry);
+                                this._setQuotesCache('NSE:BANKNIFTY-INDEX', entry);
                             }
                         }
                     }

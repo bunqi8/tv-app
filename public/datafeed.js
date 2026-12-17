@@ -458,8 +458,26 @@ function pruneBarsCache(activeKey, maxKeys = 8, maxBarsPerKey = 25000) {
         }
     }
 }
+const _lastBarOrder = [];
+function pruneLastBarMap(activeKey, maxKeys = 24) {
+    if (typeof window === 'undefined' || !window._tvLastBar) return;
+    if (activeKey) {
+        const idx = _lastBarOrder.indexOf(activeKey);
+        if (idx >= 0) _lastBarOrder.splice(idx, 1);
+        _lastBarOrder.push(activeKey);
+    }
+    const keys = Object.keys(window._tvLastBar);
+    if (keys.length <= maxKeys) return;
+    for (const k of _lastBarOrder.slice()) {
+        if (Object.keys(window._tvLastBar).length <= maxKeys) break;
+        if (k !== activeKey && Object.prototype.hasOwnProperty.call(window._tvLastBar, k)) {
+            delete window._tvLastBar[k];
+        }
+    }
+}
 if (typeof window !== 'undefined') {
     window._tvPruneBarsCache = pruneBarsCache;
+    window._tvPruneLastBar = pruneLastBarMap;
     window._tvParquetCache = parquetCache;
     window.addEventListener('DuckDBTerminated', () => {
         for (const k of Object.keys(parquetCache)) delete parquetCache[k];
@@ -2686,6 +2704,7 @@ const Datafeed = {
             if (lastBar) {
                 window._tvLastBar[unifiedKey] = lastBar;
                 window._tvLastBar[cacheKey] = lastBar;
+                pruneLastBarMap(unifiedKey);
             }
 
             let isBackfillingGap = false;
@@ -3026,6 +3045,7 @@ const Datafeed = {
             if (!lastBar) {
                 lastBar = { time: barTime, open: px, high: px, low: px, close: px, volume: isDailyBar ? vT : vD };
                 window._tvLastBar[cacheKey] = lastBar;
+                pruneLastBarMap(cacheKey);
                 fyersDispatcher.dispatch(lastBar, true);
                 return;
             }

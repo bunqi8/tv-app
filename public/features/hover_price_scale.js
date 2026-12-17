@@ -14940,21 +14940,44 @@
                         _drawExecCandleMarkersInPane(this, ctx, meta, ui || window.TradeUIInstance || window.TradeUI);
                     }
                     if (Array.isArray(deferred) && deferred.length > 0 && st) {
-                        const skip = new Set();
+                        const skip = pw._tvSkipSet || (pw._tvSkipSet = new Set());
+                        skip.clear();
                         try {
                             const mdl = typeof st.model === 'function' ? st.model() : null;
                             if (mdl) {
-                                for (const s of [mdl.lineBeingCreated?.(), mdl.lineBeingEdited?.(), ...(mdl.sourcesBeingMoved?.() || []), mdl.customSourceBeingMoved?.()]) {
-                                    if (s) skip.add(s);
+                                const lc = mdl.lineBeingCreated?.(); if (lc) skip.add(lc);
+                                const le = mdl.lineBeingEdited?.(); if (le) skip.add(le);
+                                const csm = mdl.customSourceBeingMoved?.(); if (csm) skip.add(csm);
+                                const sbm = mdl.sourcesBeingMoved?.();
+                                if (Array.isArray(sbm)) {
+                                    for (let i = 0; i < sbm.length; i++) if (sbm[i]) skip.add(sbm[i]);
                                 }
                             }
                         } catch (_) {}
-                        const ordered = deferred.slice().sort((a, b) => getSrcTicketRank(a) - getSrcTicketRank(b));
-                        for (const src of ordered) {
+                        let ordered = deferred;
+                        if (ui && (ui._hoveredOrderTicket != null || ui._pendingTargetConfirm || ui._draggingTargetTicket != null || ui._posDragSession || ui._hoveredLineAdapter)) {
+                            const rankMap = pw._tvRankMap || (pw._tvRankMap = new Map());
+                            rankMap.clear();
+                            for (let i = 0; i < deferred.length; i++) {
+                                const s = deferred[i];
+                                const rk = getSrcTicketRank(s);
+                                if (rk > 0) rankMap.set(s, rk);
+                            }
+                            if (rankMap.size > 0) {
+                                const buf = pw._tvOrderedBuf || (pw._tvOrderedBuf = []);
+                                buf.length = deferred.length;
+                                for (let i = 0; i < deferred.length; i++) buf[i] = deferred[i];
+                                buf.sort((a, b) => (rankMap.get(a) || 0) - (rankMap.get(b) || 0));
+                                ordered = buf;
+                            }
+                        }
+                        for (let i = 0; i < ordered.length; i++) {
+                            const src = ordered[i];
                             if (!src || typeof src.paneViews !== 'function') continue;
                             const pvs = src.paneViews(st);
                             if (!Array.isArray(pvs)) continue;
-                            for (const pv of pvs) {
+                            for (let j = 0; j < pvs.length; j++) {
+                                const pv = pvs[j];
                                 const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
                                 if (rnd && typeof rnd.drawBackground === 'function') {
                                     ctx.save();
@@ -14963,11 +14986,13 @@
                                 }
                             }
                         }
-                        for (const src of ordered) {
+                        for (let i = 0; i < ordered.length; i++) {
+                            const src = ordered[i];
                             if (!src || skip.has(src) || typeof src.paneViews !== 'function') continue;
                             const pvs = src.paneViews(st);
                             if (!Array.isArray(pvs)) continue;
-                            for (const pv of pvs) {
+                            for (let j = 0; j < pvs.length; j++) {
+                                const pv = pvs[j];
                                 const rnd = pv && typeof pv.renderer === 'function' ? pv.renderer(meta) : null;
                                 if (rnd && typeof rnd.draw === 'function') {
                                     ctx.save();

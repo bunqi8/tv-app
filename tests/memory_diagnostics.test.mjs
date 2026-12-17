@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const memMath = require('../public/features/diagnostics/memory_math.js');
 const bootDiff = require('../public/features/diagnostics/boot_diff.js');
+const liveTracker = require('../public/features/diagnostics/live_tracker.js');
 
 test('parseDuckSizeToBytes parses DuckDB PRAGMA database_size size strings cleanly', () => {
     assert.equal(memMath.parseDuckSizeToBytes('0 bytes'), 0);
@@ -148,4 +149,35 @@ test('runSafeMemoryRelief purges inactive _barsCache and _tvParquetCache cleanly
     const res = memMath.runSafeMemoryRelief('purge_inactive_bars', env);
     assert.equal(res.removedKeys, 2);
     assert.equal(res.freedBars, 5000);
+});
+
+test('TVMemoryLiveTracker keeps O(1) bounded samples and computes real-time deltas accurately', () => {
+    liveTracker.reset();
+    const realNow = Date.now;
+    let fakeTs = 1700000000000;
+    Date.now = () => fakeTs;
+    try {
+        for (let i = 0; i < 65; i++) {
+            fakeTs += 2000;
+            liveTracker.recordSample({
+                sharedV8Heap: { usedMB: 70 + i * 0.5, totalMB: 130 + i * 0.5 },
+                measurableTotalMB: 140 + i * 0.5,
+                canvasDom: { totalNodes: 3000 + i * 2, canvasRgbaMB: 11.3 },
+                barsCache: { totalBars: 500 + i * 10, totalMB: 1.2 },
+                replayDuck: { replayTotalBars: 0 },
+                demo: { adapters: i % 3 === 0 ? 4 : 2, openPositions: 1, pendingOrders: 1, paperHistoryItems: i },
+                chartEngine: { renderedBars: 1000, studiesCount: 2 }
+            });
+        }
+        assert.equal(liveTracker.getSamplesCount(), liveTracker.MAX_SAMPLES);
+        const sum = liveTracker.getSummary();
+        assert.ok(sum.v8DeltaMB > 0, `expected positive v8DeltaMB, got ${sum.v8DeltaMB}`);
+        assert.ok(sum.rateMBPerMin > 10, `expected live rateMBPerMin > 10, got ${sum.rateMBPerMin}`);
+        assert.ok(sum.changedDrivers.some(d => d.key === 'dom' && d.delta > 0));
+        assert.ok(sum.changedDrivers.some(d => d.key === 'bars' && d.delta > 0));
+        assert.match(sum.sparklineSvg, /<svg/);
+    } finally {
+        Date.now = realNow;
+        liveTracker.reset();
+    }
 });

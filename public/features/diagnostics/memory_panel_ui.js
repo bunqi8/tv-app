@@ -275,9 +275,33 @@
             </div>
         `).join('') : '<div style="padding:6px 9px;font-size:10.5px;color:var(--fr-mut);">Reload tab once to capture stage-by-stage boot waterfall checkpoints.</div>';
 
+        const liveSum = (window.TVMemoryLiveTracker && typeof window.TVMemoryLiveTracker.getSummary === 'function')
+            ? window.TVMemoryLiveTracker.getSummary()
+            : null;
+        const liveWatchHtml = liveSum ? `
+            <div class="fr-log-item" style="padding:7px 10px;border-left-color:${(liveSum.rateMBPerMin || 0) > 2 ? '#ea580c' : 'var(--fr-ok)'};margin-top:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <div style="min-width:0;flex:1;">
+                        <div style="font-size:11px;font-weight:700;color:var(--fr-fg);display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <span>Live Trend (${liveSum.count} samples · ${liveSum.elapsedSec}s)</span>
+                            <span style="font-variant-numeric:tabular-nums;color:${(liveSum.v8DeltaMB || 0) > 10 ? '#ea580c' : 'var(--fr-ok)'};">${liveSum.fmtDelta(liveSum.v8DeltaMB, 'M V8')}${liveSum.rateMBPerMin != null ? ` · ${liveSum.fmtDelta(liveSum.rateMBPerMin, ' MB/m')}` : ''}</span>
+                            <span style="font-size:10px;font-weight:500;color:var(--fr-mut);">Min ${liveSum.minUsedMB ?? '—'}M · Peak ${liveSum.maxUsedMB ?? '—'}M</span>
+                        </div>
+                        <div style="font-size:10px;color:var(--fr-mut);margin-top:3px;font-variant-numeric:tabular-nums;">
+                            ${liveSum.changedDrivers.length
+                                ? `Active Δ: ${liveSum.changedDrivers.slice(0, 5).map(d => `<b style="color:var(--fr-fg);">${esc(d.label)}</b> ${liveSum.fmtDelta(d.delta, d.unit)}`).join(' · ')}`
+                                : 'Stable — 0 subsystem growth detected during watch window.'}
+                        </div>
+                    </div>
+                    ${liveSum.sparklineSvg}
+                </div>
+            </div>
+        ` : '';
+
         return `
             ${summaryCards}
             ${apiTruthBox}
+            ${liveWatchHtml}
             ${growthBoxHtml}
             ${uaHtml}
             <details open style="margin:6px 0;border:1px solid var(--fr-bd);border-radius:7px;background:var(--fr-bg);overflow:hidden;">
@@ -305,16 +329,36 @@
         `;
     }
 
+    function collectAndTrackReport() {
+        const report = window.TVMemoryDiagMath.collectMemoryReport(window, {
+            duckProbe: _duckProbe,
+            storageProbe: _storageProbe
+        });
+        if (window.TVMemoryLiveTracker && typeof window.TVMemoryLiveTracker.recordSample === 'function') {
+            window.TVMemoryLiveTracker.recordSample(report, _braveTooltipInputMB);
+        }
+        return report;
+    }
+
+    function bindBodyInputs(onRefresh) {
+        const tipInput = document.getElementById('tv-fr-brave-tooltip-mb');
+        if (tipInput) {
+            tipInput.onchange = () => {
+                _braveTooltipInputMB = tipInput.value;
+                if (onRefresh) onRefresh();
+            };
+        }
+    }
+
     function render(modal, fr, ctx) {
         if (!modal || !window.TVMemoryDiagMath) return;
         const { crashHtml = '', tabsRibbonHtml = '', sizeBtnLabel = 'Size: Auto', onTabSwitch, onRefresh } = ctx || {};
         _lastRefreshFn = onRefresh || null;
         kickAsyncProbes();
 
-        const report = window.TVMemoryDiagMath.collectMemoryReport(window, {
-            duckProbe: _duckProbe,
-            storageProbe: _storageProbe
-        });
+        const report = collectAndTrackReport();
+        const tracker = window.TVMemoryLiveTracker || null;
+        const liveOn = tracker ? tracker.isLiveEnabled() : false;
         modal.classList.remove('fr-size-empty', 'fr-size-compact', 'fr-size-medium', 'fr-size-wide');
         modal.classList.add('fr-size-wide');
 
@@ -334,6 +378,7 @@
             <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;flex-shrink:0;">
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                     <button id="tv-fr-ram-refresh" type="button" class="fr-btn-pri">Refresh Breakdown</button>
+                    <button id="tv-fr-ram-live-toggle" type="button" class="fr-btn-sm" style="border-color:${liveOn ? '#059669' : 'var(--fr-bds)'};color:${liveOn ? '#059669' : 'var(--fr-fg)'};font-weight:700;">Live 2s: ${liveOn ? 'ON' : 'OFF'}</button>
                     <button id="tv-fr-ram-set-t0" type="button" class="fr-btn-sm" title="Capture current state as T0 baseline for growth tracking">Set Baseline T₀</button>
                     <button id="tv-fr-ram-purge-bars" type="button" class="fr-btn-sm">Purge Inactive Caches</button>
                     <button id="tv-fr-ram-trim-logs" type="button" class="fr-btn-sm">Trim Log Refs</button>
@@ -341,13 +386,30 @@
                 </div>
                 <button id="tv-fr-ram-copy" type="button" class="fr-btn-sm">Copy JSON Report</button>
             </div>
-            <div class="fr-log-list">${renderBodyHtml(report)}</div>
+            <div id="tv-fr-ram-body" class="fr-log-list">${renderBodyHtml(report)}</div>
         `;
 
-        const tipInput = document.getElementById('tv-fr-brave-tooltip-mb');
-        if (tipInput) {
-            tipInput.onchange = () => {
-                _braveTooltipInputMB = tipInput.value;
+        bindBodyInputs(onRefresh);
+        if (tracker && typeof tracker.startPolling === 'function') {
+            tracker.startPolling(() => {
+                const bodyEl = document.getElementById('tv-fr-ram-body');
+                if (!bodyEl) return;
+                if (document.activeElement && document.activeElement.id === 'tv-fr-brave-tooltip-mb') return;
+                const y = bodyEl.scrollTop;
+                const nextRep = collectAndTrackReport();
+                bodyEl.innerHTML = renderBodyHtml(nextRep);
+                bodyEl.scrollTop = y;
+                bindBodyInputs(onRefresh);
+                const ramTab = modal.querySelector('[data-fr-view="ram"]');
+                if (ramTab && nextRep.sharedV8Heap) {
+                    ramTab.textContent = `RAM Breakdown (${Math.round(nextRep.sharedV8Heap.usedMB)}M)`;
+                }
+            }, 2000);
+        }
+        const liveBtn = document.getElementById('tv-fr-ram-live-toggle');
+        if (liveBtn && tracker) {
+            liveBtn.onclick = () => {
+                tracker.setLiveEnabled(!tracker.isLiveEnabled());
                 if (onRefresh) onRefresh();
             };
         }
@@ -360,9 +422,10 @@
         };
         const setT0Btn = document.getElementById('tv-fr-ram-set-t0');
         if (setT0Btn) setT0Btn.onclick = () => {
+            if (tracker && typeof tracker.reset === 'function') tracker.reset();
             if (fr && typeof fr.captureMemoryBaseline === 'function') {
                 fr.captureMemoryBaseline('manual_t0');
-                if (typeof fr.showToast === 'function') fr.showToast('Baseline T₀ captured — growth Δ tracked from now');
+                if (typeof fr.showToast === 'function') fr.showToast('Baseline T₀ & Live Watch reset — growth Δ tracked from now');
             }
             if (onRefresh) onRefresh();
         };
