@@ -76,7 +76,9 @@ def main() -> int:
         'fi; }; f'
     )
     subprocess.check_call(["git", "-C", REPO_ROOT, "config", "--local", "credential.helper", helper_cmd])
-    print("Configured worktree-safe pre-push hook and .env credential helper cleanly in", common_abs)
+    subprocess.check_call(["git", "-C", REPO_ROOT, "config", "--local", "alias.sync-dev", "!python3 scripts/sync_dev.py"])
+    subprocess.check_call(["git", "-C", REPO_ROOT, "config", "--local", "rerere.enabled", "true"])
+    print("Configured worktree-safe pre-push hook, git sync-dev alias, and .env credential helper cleanly in", common_abs)
     return 0
 
 

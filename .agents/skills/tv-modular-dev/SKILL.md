@@ -31,3 +31,8 @@ Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.tes
 2. **Pure unit tests (< 1s)**: Run `node --test tests/*.test.mjs` on extracted math/state/helper modules before launching a browser.
 3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
 4. **Full E2E + Guards (1× before commit)**: Run `node tests/e2e/run.mjs` (or CI Playwright gate), followed by `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged`.
+
+## 5. Multi-Worktree -> `dev` Integration & Conflict Fallback (`tv-app`)
+1. Branch new worktrees from `dev` (`git worktree add <dir> -b feat/<name> dev`).
+2. Pushing `feat/*` auto-runs `integrate-dev.yml` -> `dev` + `previews/dev/`; use `git sync-dev` (for GitHub + HF sync) or `Deploy & Status` -> `Sync → dev` anytime.
+3. On merge conflict (exit `3` / `[dev-sync] Conflict` issue), `dev` is left untouched — run `python3 scripts/sync_dev.py --branch feat/<name> --manual-worktree /tmp/resolve-dev`, resolve markers, verify (`secret_guard`, `perf_guard`, `node --test`), commit, and `git push origin dev`.

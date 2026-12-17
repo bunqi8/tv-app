@@ -14,3 +14,8 @@ These rules apply automatically inside this repository and every Git worktree br
 ## 3. Pure Logic & Modular Fast-First Test Pyramid
 - Keep pure math/state free of DOM globals under `tests/<domain>.test.mjs` so `node --test tests/*.test.mjs` finishes in **< 1s**.
 - Write browser E2E checks as focused specs under `tests/e2e/specs/<domain>.spec.mjs` and run via `node tests/e2e/run.mjs --only=<suite|case> [--offline]` (offline mode stubs slow GitHub/HF/broker network calls by default). Never create monolithic single-file E2E scripts or burn repeated full multi-minute runs for one bug.
+
+## 4. Worktree -> `dev` Auto-Integration & Conflict Fallback
+- Always branch new feature worktrees from `dev` (`New Worktree` -> `dev`).
+- Pushing `feat/*` triggers `.github/workflows/integrate-dev.yml` (FIFO queue) to auto-merge cleanly -> `dev`, run all checks, and update `previews/dev/`. Run `git sync-dev` locally (also syncs HF Space) or click **`Sync → dev`** in `Deploy & Status`.
+- On any conflict or failed check, integration aborts cleanly (`git merge --abort`, never corrupting `dev`), logs exact files, and resolves via isolated manual fallback: `python3 scripts/sync_dev.py --branch <feat> --manual-worktree /tmp/resolve-dev` (`rerere.enabled=true`).

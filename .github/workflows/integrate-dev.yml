@@ -1,0 +1,136 @@
+name: Integrate Feature Branch into dev
+
+on:
+  push:
+    branches: ["feat/*"]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Feature branch to merge into dev (e.g. feat/my-feature)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: dev-integrator
+  cancel-in-progress: false
+
+jobs:
+  integrate-dev:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Configure Git Author
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Auto-Merge Feature Branch into dev (Safe Manual Fallback on Conflict)
+        id: sync
+        run: |
+          SRC_BRANCH="${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}"
+          echo "source_branch=$SRC_BRANCH" >> "$GITHUB_OUTPUT"
+          set +e
+          python3 scripts/sync_dev.py --ci --branch "$SRC_BRANCH" --json > /tmp/sync_report.json
+          RC=$?
+          set -e
+          cat /tmp/sync_report.json
+          STATUS=$(python3 -c 'import json; d=json.load(open("/tmp/sync_report.json")); print(d.get("status","ERROR"))')
+          echo "sync_status=$STATUS" >> "$GITHUB_OUTPUT"
+          echo "sync_rc=$RC" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch Pages Deploy on dev & Manage Conflict Issue
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          tok = os.environ["GITHUB_TOKEN"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          report = json.load(open("/tmp/sync_report.json"))
+          branch = report.get("branch", "")
+          status = report.get("status", "ERROR")
+          title = f"[dev-sync] Conflict: {branch} -> dev"
+          headers = {
+              "Authorization": f"Bearer {tok}",
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "tv-dev-integrator",
+              "Content-Type": "application/json",
+          }
+
+          def gh_api(path, method="GET", payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              req = urllib.request.Request(f"https://api.github.com/repos/{repo}{path}", data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  raw = r.read().decode()
+                  return r.status, (json.loads(raw) if raw.strip() else {})
+
+          # Close prior conflict issue cleanly once branch syncs or catches up
+          if status in ("SYNCED", "UP_TO_DATE"):
+              try:
+                  _, issues = gh_api("/issues?state=open&per_page=50")
+                  for iss in issues:
+                      if iss.get("title") == title:
+                          gh_api(f"/issues/{iss['number']}/comments", "POST", {
+                              "body": f"Auto-resolved: `{branch}` integrated into `dev` cleanly (`{status}` {report.get('dev_sha', '')})."
+                          })
+                          gh_api(f"/issues/{iss['number']}", "PATCH", {"state": "closed"})
+              except Exception as exc:
+                  print("Issue cleanup note:", exc)
+
+          # Dispatch deploy.yml on dev when dev advanced
+          if status == "SYNCED":
+              try:
+                  code, _ = gh_api("/actions/workflows/deploy.yml/dispatches", "POST", {"ref": "dev"})
+                  print("Dispatched deploy.yml on dev:", code)
+              except Exception as exc:
+                  print("deploy.yml dispatch note:", exc)
+
+          # Open/update manual-fallback issue on conflict or failed checks
+          if status in ("CONFLICT", "VERIFY_FAILED", "PUSH_FAILED"):
+              files = "\n".join(f"- `{f}`" for f in (report.get("conflict_files") or [])) or "- (see workflow logs)"
+              cmds = "\n".join(report.get("manual_fallback") or [])
+              body = (
+                  f"Automatic merge of `{branch}` -> `dev` stopped cleanly (`{status}`), leaving `dev` untouched.\n\n"
+                  f"**Conflicting / failing items:**\n{files}\n\n"
+                  + (f"**Manual Fallback (run in isolated worktree):**\n```bash\n{cmds}\n```\n\n" if cmds else "")
+                  + f"**Details:**\n```\n{(report.get('error') or '')[:1800]}\n```"
+              )
+              try:
+                  _, issues = gh_api("/issues?state=open&per_page=50")
+                  existing = next((i for i in issues if i.get("title") == title), None)
+                  if existing:
+                      gh_api(f"/issues/{existing['number']}/comments", "POST", {"body": body})
+                  else:
+                      gh_api("/issues", "POST", {"title": title, "body": body})
+              except Exception as exc:
+                  print("Conflict issue note:", exc)
+              sys.exit(1)
+          PY
+
+      - name: Sync dev to Hugging Face Space (when HF_TOKEN secret configured)
+        if: steps.sync.outputs.sync_status == 'SYNCED'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -n "${HF_TOKEN:-}" ]; then
+            python3 scripts/deploy_hf_fallback.py
+          else
+            echo "HF_TOKEN GitHub Actions secret not configured; local git sync-dev handles HF Space sync."
+          fi

@@ -1078,7 +1078,8 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/paper_accounts.js?v=20261211pool6', { immediate: true }),
             window.TVLazyLoadFeature('features/replay/boot.js?v=20261217rp1', { immediate: true }).then(() => window.__tvBarReplayLoad),
             window.TVLazyLoadFeature('features/sha_cache_maintenance.js?v=20261210tab1'),
-            window.TVLazyLoadFeature('features/branch_switcher.js?v=20261210tab1', { immediate: true }),
+            window.TVLazyLoadFeature('features/branch_switcher.js?v=20261217devsync1', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync1')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261207slip4'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
