@@ -47,3 +47,21 @@ test('git_credential_env ignores placeholder values cleanly', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
 });
+
+test('deploy_hf_fallback _clean_git_env strips inherited hook GIT_* repo overrides', () => {
+    const out = execFileSync(
+        'python3',
+        [
+            '-c',
+            'import sys, json; sys.path.insert(0, "scripts"); from deploy_hf_fallback import _clean_git_env; ' +
+            'c = _clean_git_env({"GIT_DIR": "/x/.git", "GIT_WORK_TREE": "/x", "GIT_INDEX_FILE": "/x/idx", "KEEP": "1"}); ' +
+            'print(json.dumps(c))'
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.KEEP, '1');
+    assert.equal('GIT_DIR' in parsed, false);
+    assert.equal('GIT_WORK_TREE' in parsed, false);
+    assert.equal('GIT_INDEX_FILE' in parsed, false);
+});

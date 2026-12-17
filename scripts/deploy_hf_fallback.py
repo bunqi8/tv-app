@@ -219,6 +219,23 @@ def resolve_hf_token(token_path="~/.cache/huggingface/token"):
     )
 
 
+def _clean_git_env(base_env):
+    """Strip parent git hook GIT_* repo overrides so nested `git init` operates strictly in `cwd`."""
+    cleaned = dict(base_env)
+    for k in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_PREFIX",
+        "GIT_SUPER_PREFIX",
+    ):
+        cleaned.pop(k, None)
+    return cleaned
+
+
 def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/huggingface/token"):
     tok_value = resolve_hf_token(token_path)
     user = space_id.split("/")[0]
@@ -241,15 +258,15 @@ def push_to_hf_space(site_dir, space_id="bunqi8/tv-app", token_path="~/.cache/hu
             )
         os.chmod(askpass, stat.S_IRWXU)
 
-        env = os.environ.copy()
+        env = _clean_git_env(os.environ)
         env["GIT_ASKPASS"] = askpass
         env["GIT_TERMINAL_PROMPT"] = "0"
 
-        subprocess.check_call(["git", "init", "-b", "main"], cwd=site_dir)
-        subprocess.check_call(["git", "config", "user.name", user], cwd=site_dir)
-        subprocess.check_call(["git", "config", "user.email", f"{user}@users.noreply.huggingface.co"], cwd=site_dir)
-        subprocess.check_call(["git", "add", "-A"], cwd=site_dir)
-        subprocess.check_call(["git", "commit", "-m", "deploy: sync sanitized tv-app static bundle"], cwd=site_dir)
+        subprocess.check_call(["git", "init", "-b", "main"], cwd=site_dir, env=env)
+        subprocess.check_call(["git", "config", "user.name", user], cwd=site_dir, env=env)
+        subprocess.check_call(["git", "config", "user.email", f"{user}@users.noreply.huggingface.co"], cwd=site_dir, env=env)
+        subprocess.check_call(["git", "add", "-A"], cwd=site_dir, env=env)
+        subprocess.check_call(["git", "commit", "-m", "deploy: sync sanitized tv-app static bundle"], cwd=site_dir, env=env)
         subprocess.check_call(["git", "push", "--force", remote_url, "HEAD:refs/heads/main"], cwd=site_dir, env=env)
         sync_source_branches_to_hf(remote_url, env)
 

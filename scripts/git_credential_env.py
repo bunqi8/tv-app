@@ -8,6 +8,7 @@ or `~/.cache/huggingface/token`. Never stores credentials in git config or remot
 """
 
 import os
+import subprocess
 import sys
 from typing import Dict, List
 
@@ -50,6 +51,20 @@ def _candidate_env_files(start_dir: str) -> List[str]:
         if parent == cur:
             break
         cur = parent
+    # When invoked from a detached/tmp git worktree, also inspect the common repo parent & workspace root
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", os.path.abspath(start_dir or os.getcwd()), "rev-parse", "--git-common-dir"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if common:
+            common_abs = os.path.abspath(os.path.join(start_dir or os.getcwd(), common) if not os.path.isabs(common) else common)
+            repo_parent = os.path.dirname(common_abs)
+            paths.append(os.path.join(repo_parent, ".env"))
+            paths.append(os.path.join(os.path.dirname(repo_parent), ".env"))
+    except Exception:
+        pass
     seen = set()
     uniq: List[str] = []
     for p in paths:
