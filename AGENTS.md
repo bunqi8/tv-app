@@ -14,7 +14,7 @@ These rules apply automatically inside this repository and every Git worktree br
 ## 3. Pure Logic & Modular Fast-First Test Pyramid
 - Keep pure math/state free of DOM globals under `tests/<domain>.test.mjs` so `node --test tests/*.test.mjs` finishes in **< 1s**.
 - Write browser E2E checks as focused specs under `tests/e2e/specs/<domain>.spec.mjs` and run via `node tests/e2e/run.mjs --only=<suite|case> [--offline]` (offline mode stubs slow GitHub/HF/broker network calls by default). Never create monolithic single-file E2E scripts or burn repeated full multi-minute runs for one bug.
-- **Storage Hygiene**: Never create Chromium/Brave `--user-data-dir` profiles or copied `public/` `site_*` folders in `scratch/`. Ephemeral test profiles belong strictly in OS `/tmp/` (`temp_hygiene.mjs`) and must self-clean on exit; remove one-off diagnostic scripts/PNGs after verification.
+- **Shared Browser & Mandatory Post-Test Cleanup**: Reuse Playwright + Chromium from `<workspace>/.tools/playwright/` (outside git repos) rather than re-installing in `/tmp` or repos. Never store Chromium/Brave `--user-data-dir` profiles or copied `public/` `site_*` folders in `.tools/`, git repos, or `scratch/`. Put ephemeral profiles strictly in OS `/tmp/` (`temp_hygiene.mjs`) with guaranteed cleanup on exit (`finally` + signals), remove one-off diagnostic scripts/screenshots after verification, and prune orphaned `/tmp/tv-e2e-prof-*` dirs.
 
 ## 4. Worktree -> `dev` Explicit Integration & Conflict Fallback
 - Always branch new feature worktrees from `dev` (`New Worktree` -> `dev`).

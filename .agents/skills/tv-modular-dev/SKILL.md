@@ -29,9 +29,9 @@ When tasked with modifying an oversized file (`trade_ui.js`, `hover_price_scale.
 Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.test.mjs`, `tests/e2e/specs/*.spec.mjs`) `<= 400` lines (hard ceiling `800` lines enforced by `scripts/perf_guard.py`):
 1. **Syntax (< 1s)**: `node --check <changed_files>`
 2. **Pure unit tests (< 1s)**: Iterate on the single relevant file (`node --test tests/<domain>.test.mjs`) instead of booting slow monolith VM suites on every edit.
-3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
+3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (auto-discovers `<workspace>/.tools/playwright/` with Chromium, runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
 4. **Full E2E + Guards (1× before commit)**: Run `node tests/e2e/run.mjs` (or CI Playwright gate), followed by `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged`.
-5. **Storage Hygiene (Mandatory Self-Cleanup)**: Never create Brave/Chromium `--user-data-dir` profiles or copied `public/` `site_*` directories inside `scratch/`. Always put ephemeral browser/test profiles in OS `/tmp/` (`os.tmpdir()`), remove them in `finally` / signal handlers, and delete one-off diagnostic scripts/screenshots after verification.
+5. **Storage Hygiene (Mandatory Post-Test Self-Cleanup)**: Never create `--user-data-dir` profiles or copied `public/` `site_*` directories inside `.tools/`, git repos, or `scratch/`. Put ephemeral profiles strictly under OS `/tmp/`, remove them in `finally` / signal handlers (auto-pruned >6h on startup), delete temporary screenshots/logs/ad-hoc `scratch/` harnesses once done, and confirm no leftover browser processes or temp bloat remain before committing.
 
 ## 5. Multi-Worktree -> `dev` Explicit Integration & Conflict Fallback (`tv-app`)
 1. Branch new worktrees from `dev` (`git worktree add <dir> -b feat/<name> dev`).
