@@ -121,10 +121,15 @@ test('Deploy & Status TVDevSyncUI renders button, handles 201 sync and 409 manua
   assert.equal(ui.isEligibleBranch('feat/test'), true);
   assert.equal(ui.isEligibleBranch('dev'), false);
   assert.equal(ui.isEligibleBranch('main'), false);
-  assert.match(ui.renderButtonHtml('feat/test', esc), /tv-commit-branch-sync-dev/);
+  assert.match(ui.renderButtonHtml('dev', esc), /tv-commit-branch-sync-dev/);
+  assert.match(ui.renderButtonHtml('feat/test', esc), /data-branch="feat\/test"/);
+
+  await ui.syncBranchToDev('dev');
+  assert.equal(ui.statusKind, 'warn');
+  assert.match(ui.renderStatusHtml('dev', esc), /Pick a feat/);
 
   await ui.syncBranchToDev('feat/test');
   assert.equal(ui.statusKind, 'err');
   assert.match(ui.manualCmd, /sync_dev\.py --branch feat\/test --manual-worktree/);
-  assert.match(ui.renderStatusHtml('feat/test', esc), /Copy Fallback Cmd/);
+  assert.match(ui.renderStatusHtml('dev', esc), /Copy Fallback Cmd/);
 });

@@ -480,7 +480,7 @@
                     </select>
                     <button id="tv-commit-branch-apply" type="button" title="Switch branch for all tabs in this browser profile" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
                     <button id="tv-commit-branch-tab-apply" type="button" title="Temporarily switch only this tab (other tabs keep their chosen branch)" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-acc,#2962ff);border:1px solid rgba(41,98,255,0.45);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">This Tab</button>
-                    ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderButtonHtml === 'function') ? window.TVDevSyncUI.renderButtonHtml(activeBranch, esc) : ''}
+                    ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderButtonHtml === 'function') ? window.TVDevSyncUI.renderButtonHtml(activeBranch, esc, this.previews) : ''}
                     ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderStatusHtml === 'function') ? window.TVDevSyncUI.renderStatusHtml(activeBranch, esc) : ''}
                     ${isTabOnly ? `<div style="flex-basis:100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">
                         <span>Tab-only override · Default: <code style="font-weight:700;">${esc(defaultLabel)}</code></span>
@@ -873,7 +873,8 @@
                 };
             });
             if (typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.bindEvents === 'function') {
-                window.TVDevSyncUI.bindEvents(rerender);
+                const activeBranch = (this.previews || []).find((p) => p && p.slug === (window.TV_APP_PREVIEW || ''))?.branch || ((window.TV_APP_PREVIEW === 'dev') ? 'dev' : (mon?.loadedBuild?.branch || 'main'));
+                window.TVDevSyncUI.bindEvents(rerender, activeBranch);
             }
         }
 

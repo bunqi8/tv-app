@@ -1,8 +1,8 @@
 /**
  * One-click `Sync -> dev` helper for Deploy & Status (Browser UI).
- * Uses the existing GitHub PAT from TVBuildStatus (`_workflowDispatchToken`) to merge
- * any `feat/*` branch into `dev` automatically when clean, and surfaces a non-blocking
- * inline manual-fallback bar on merge conflicts or missing browser token.
+ * Works from ANY `feat/*` branch OR while inspecting `dev` (by picking a target
+ * branch from the `#tv-commit-branch-sel` dropdown). Uses TVBuildStatus's GitHub PAT
+ * when available and renders non-blocking inline manual-fallback commands otherwise.
  */
 (function (root) {
     'use strict';
@@ -34,18 +34,40 @@
             return Boolean(b) && b !== 'main' && b !== 'dev' && b !== 'HEAD';
         }
 
-        renderButtonHtml(activeBranch, esc) {
-            if (!this.isEligibleBranch(activeBranch)) return '';
+        resolveSelectedBranch(activeBranch, previews) {
+            if (typeof document !== 'undefined') {
+                const sel = document.getElementById('tv-commit-branch-sel');
+                if (sel && sel.tagName === 'SELECT') {
+                    const slug = String(sel.value || '').trim();
+                    if (!slug) return 'main';
+                    const list = Array.isArray(previews) ? previews : (root.TVBranchSwitcher?.previews || []);
+                    const match = list.find((p) => p && (p.slug === slug || p.branch === slug));
+                    if (match && match.branch) return String(match.branch);
+                }
+            }
+            return String(activeBranch || '').trim();
+        }
+
+        renderButtonHtml(activeBranch, esc, previews) {
+            const target = this.resolveSelectedBranch(activeBranch, previews);
+            const eligible = this.isEligibleBranch(target);
             const dis = this.busy ? 'disabled' : '';
             const label = this.busy ? 'Syncing…' : 'Sync → dev';
-            return `<button id="tv-commit-branch-sync-dev" type="button" data-branch="${esc(activeBranch)}" ${dis} title="Merge ${esc(activeBranch)} into combined dev branch (safe manual fallback if conflict)" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-ok,#089981);border:1px solid rgba(8,153,129,0.45);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">${label}</button>`;
+            const title = eligible
+                ? `Merge ${target} into combined dev branch (aborts cleanly on conflict)`
+                : 'Select any feat/* branch in the dropdown to merge it into dev';
+            const style = eligible
+                ? 'background:var(--p-bg,#ffffff);color:var(--p-ok,#089981);border:1px solid rgba(8,153,129,0.55);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;'
+                : 'background:var(--p-bg,#ffffff);color:var(--p-mut,#6a6d78);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;';
+            return `<button id="tv-commit-branch-sync-dev" type="button" data-branch="${esc(target)}" ${dis} title="${esc(title)}" class="cbs-btn" style="${style}">${label}</button>`;
         }
 
         renderStatusHtml(activeBranch, esc) {
-            if (!this.isEligibleBranch(activeBranch) || !this.statusText) return '';
+            void activeBranch;
+            if (!this.statusText) return '';
             const color = this.statusKind === 'ok'
                 ? 'var(--p-ok,#089981)'
-                : (this.statusKind === 'err' ? 'var(--p-err,#d93025)' : 'var(--p-warn,#b26a00)');
+                : (this.statusKind === 'err' ? 'var(--p-err,#f23645)' : 'var(--p-warn,#d97706)');
             const repo = this._getRepoSlug();
             const actionsUrl = `https://github.com/${repo}/actions/workflows/integrate-dev.yml`;
             const issuesUrl = `https://github.com/${repo}/issues?q=is%3Aopen+%22%5Bdev-sync%5D%22`;
@@ -60,7 +82,14 @@
 
         async syncBranchToDev(branch, rerender) {
             const b = String(branch || '').trim();
-            if (!this.isEligibleBranch(b) || this.busy) return;
+            if (this.busy) return;
+            if (!this.isEligibleBranch(b)) {
+                this.statusKind = 'warn';
+                this.statusText = 'Pick a feat/* branch in the Branch dropdown first to merge into dev.';
+                this.manualCmd = '';
+                if (typeof rerender === 'function') rerender();
+                return;
+            }
             const repo = this._getRepoSlug();
             const tok = this._getGitHubToken();
             const fallback = `python3 scripts/sync_dev.py --branch ${b} --manual-worktree /tmp/resolve-dev`;
@@ -126,15 +155,35 @@
             }
         }
 
-        bindEvents(rerender) {
-            const btn = typeof document !== 'undefined' ? document.getElementById('tv-commit-branch-sync-dev') : null;
+        _refreshButtonTarget(activeBranch) {
+            if (typeof document === 'undefined') return;
+            const btn = document.getElementById('tv-commit-branch-sync-dev');
+            if (!btn) return;
+            const target = this.resolveSelectedBranch(activeBranch, root.TVBranchSwitcher?.previews || []);
+            const eligible = this.isEligibleBranch(target);
+            btn.setAttribute('data-branch', target);
+            btn.title = eligible
+                ? `Merge ${target} into combined dev branch (aborts cleanly on conflict)`
+                : 'Select any feat/* branch in the dropdown to merge it into dev';
+            btn.style.color = eligible ? 'var(--p-ok,#089981)' : 'var(--p-mut,#6a6d78)';
+            btn.style.borderColor = eligible ? 'rgba(8,153,129,0.55)' : 'var(--p-bds,#d1d4dc)';
+        }
+
+        bindEvents(rerender, activeBranch) {
+            if (typeof document === 'undefined') return;
+            const sel = document.getElementById('tv-commit-branch-sel');
+            if (sel) {
+                sel.addEventListener('change', () => this._refreshButtonTarget(activeBranch));
+            }
+            const btn = document.getElementById('tv-commit-branch-sync-dev');
             if (btn) {
                 btn.onclick = (ev) => {
                     if (ev && ev.stopPropagation) ev.stopPropagation();
-                    this.syncBranchToDev(btn.getAttribute('data-branch') || '', rerender);
+                    const target = this.resolveSelectedBranch(btn.getAttribute('data-branch') || activeBranch, root.TVBranchSwitcher?.previews || []);
+                    this.syncBranchToDev(target, rerender);
                 };
             }
-            const copyBtn = typeof document !== 'undefined' ? document.getElementById('tv-dev-sync-copy-cmd') : null;
+            const copyBtn = document.getElementById('tv-dev-sync-copy-cmd');
             if (copyBtn) {
                 copyBtn.onclick = async (ev) => {
                     if (ev && ev.stopPropagation) ev.stopPropagation();
