@@ -1,12 +1,10 @@
-name: Integrate Feature Branch into dev
+name: Integrate Feature Branch into dev (Manual Dispatch)
 
 on:
-  push:
-    branches: ["feat/*"]
   workflow_dispatch:
     inputs:
       branch:
-        description: "Feature branch to merge into dev (e.g. feat/my-feature)"
+        description: "Branch to merge into dev (e.g. feat/unified-order-ui)"
         required: true
         type: string
 
@@ -39,10 +37,10 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Auto-Merge Feature Branch into dev (Safe Manual Fallback on Conflict)
+      - name: Merge Requested Branch into dev (Safe Manual Fallback on Conflict)
         id: sync
         run: |
-          SRC_BRANCH="${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.ref_name }}"
+          SRC_BRANCH="${{ inputs.branch }}"
           echo "source_branch=$SRC_BRANCH" >> "$GITHUB_OUTPUT"
           set +e
           python3 scripts/sync_dev.py --ci --branch "$SRC_BRANCH" --json > /tmp/sync_report.json

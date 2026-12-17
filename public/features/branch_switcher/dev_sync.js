@@ -67,7 +67,7 @@
 
             if (!tok) {
                 this.statusKind = 'warn';
-                this.statusText = `Auto-sync runs on git push; no browser PAT for 1-click merge.`;
+                this.statusText = `No browser GitHub PAT set — run git sync-dev --branch ${b}:`;
                 this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
                 if (typeof rerender === 'function') rerender();
                 return;
