@@ -55,10 +55,14 @@
         }
     }
 
+    const _PREVIEWS_CACHE_KEY = 'tv_branch_previews_cache_v1';
+
     class BranchSwitcher {
         constructor() {
             this.previews = [];
+            try { const c = JSON.parse(localStorage.getItem(_PREVIEWS_CACHE_KEY) || 'null'); if (Array.isArray(c) && c.length > 0) this.previews = c; } catch (_) {}
             this._lastFetchMs = 0;
+            this._previewsInFlight = null;
             this.backendRemote = null;
             this.backendRemoteStatus = null;
             this._backendFetchKey = '';
@@ -91,21 +95,23 @@
 
         async fetchPreviews(force = false) {
             const now = Date.now();
-            if (!force && this.previews.length > 0 && (now - this._lastFetchMs) < 15000) {
-                return this.previews;
-            }
-            try {
-                const rootBase = getProdRootBase();
-                const res = await fetch(`${rootBase}previews.json?_=${now}`, { cache: 'no-store' }).catch(() => null);
-                if (res && res.ok) {
-                    const arr = await res.json().catch(() => null);
-                    if (Array.isArray(arr)) {
+            if (!force && this.previews.length > 0 && (now - this._lastFetchMs) < 15000) return this.previews;
+            if (this._previewsInFlight) return this._previewsInFlight;
+            this._previewsInFlight = (async () => {
+                try {
+                    const opts = { cache: 'no-store' };
+                    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') opts.signal = AbortSignal.timeout(5000);
+                    const res = await fetch(`${getProdRootBase()}previews.json?_=${Date.now()}`, opts).catch(() => null);
+                    const arr = (res && res.ok) ? await res.json().catch(() => null) : null;
+                    if (Array.isArray(arr) && arr.length > 0) {
                         this.previews = arr;
-                        this._lastFetchMs = now;
+                        this._lastFetchMs = Date.now();
+                        try { localStorage.setItem(_PREVIEWS_CACHE_KEY, JSON.stringify(arr)); } catch (_) {}
                     }
-                }
-            } catch (_) {}
-            return this.previews;
+                } catch (_) {} finally { this._previewsInFlight = null; }
+                return this.previews;
+            })();
+            return this._previewsInFlight;
         }
 
         async fetchBackendRemoteCommit(be, tokens = [], force = false) {
@@ -1281,7 +1287,11 @@
 
     window.TVBranchSwitcher = new BranchSwitcher();
     const _mon = window.TVCommitStatus || window.TVBuildStatus;
-    if (_mon && typeof _mon.render === 'function') {
-        setTimeout(() => { try { _mon.render(); } catch (_) {} }, 0);
-    }
+    if (_mon && typeof _mon.render === 'function') setTimeout(() => { try { _mon.render(); } catch (_) {} }, 0);
+    try {
+        window.TVBranchSwitcher.fetchPreviews(false).then(() => {
+            const m = window.TVCommitStatus || window.TVBuildStatus;
+            if (m && typeof m.render === 'function') try { m.render(); } catch (_) {}
+        }).catch(() => {});
+    } catch (_) {}
 })(window);
