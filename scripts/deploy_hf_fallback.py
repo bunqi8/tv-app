@@ -106,7 +106,7 @@ def assemble_site(site_dir, repo_slug="bunqi8/tv-app"):
 
     previews_root = os.path.join(site_dir, "previews")
     os.makedirs(previews_root, exist_ok=True)
-    refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/feat/*"])
+    refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/dev", "refs/remotes/origin/feat/*"])
     branches = [r[len("origin/"):] for r in refs_raw.splitlines() if r.startswith("origin/")]
     if cur_branch not in ("main", "HEAD") and cur_branch not in branches:
         branches.append(cur_branch)

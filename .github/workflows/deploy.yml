@@ -2,7 +2,7 @@ name: Deploy App JS Bundle to GitHub Pages
 
 on:
   push:
-    branches: ["main", "feat/*"]
+    branches: ["main", "dev", "feat/*"]
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch:
@@ -89,6 +89,7 @@ jobs:
 
           cur_branch = os.environ.get("GITHUB_REF_NAME", "main")
           subprocess.call(["git", "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"])
+          subprocess.call(["git", "fetch", "--no-tags", "origin", "+refs/heads/dev:refs/remotes/origin/dev"])
           subprocess.call(["git", "fetch", "--no-tags", "origin", "+refs/heads/feat/*:refs/remotes/origin/feat/*"])
           site_dir = os.path.abspath("_deploy_site")
           if os.path.exists(site_dir):
@@ -108,10 +109,10 @@ jobs:
                   finally:
                       subprocess.call(["git", "worktree", "remove", "--force", tmp])
 
-          # Publish previews for remote feat/* branches and current non-main branch
+          # Publish previews for remote dev + feat/* branches and current non-main branch
           previews_root = os.path.join(site_dir, "previews")
           os.makedirs(previews_root, exist_ok=True)
-          refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/feat/*"])
+          refs_raw = git_out(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/dev", "refs/remotes/origin/feat/*"])
           branches = [r[len("origin/"):] for r in refs_raw.splitlines() if r.startswith("origin/")]
           if cur_branch != "main" and cur_branch not in branches:
               branches.append(cur_branch)
