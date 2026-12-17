@@ -6406,11 +6406,20 @@
                     const kickRedraw = () => {
                         try {
                             if (window.TradingEngine && window.TradingEngine.getActiveBrokerKey(ui.currentSymbol) !== 'paper') return;
-                            const needSync = ordType === 'market'
-                                ? !(ui.nativeLines && ui.nativeLines.has(placedTicket))
-                                : !(ui.nativeOrderLines && ui.nativeOrderLines.has(placedTicket));
-                            if (needSync) ui.syncNativeChartLines?.();
-                            else window.TVHoverPriceScale?.redrawVisibleOrderLines?.();
+                            const ent = ordType === 'market'
+                                ? (ui.nativeLines && ui.nativeLines.get(placedTicket))
+                                : (ui.nativeOrderLines && ui.nativeOrderLines.get(placedTicket));
+                            const liveAd = ordType === 'market' ? (ent && ent.posLine) : (ent && ent.line);
+                            const needSync = !ent || ent.destroyed || !liveAd || Boolean(liveAd._line && liveAd._line._isDestroyed);
+                            if (needSync) {
+                                if (ent && !ent.destroyed && !liveAd && ent.creatingPos && ent._creatingPosAt && (Date.now() - ent._creatingPosAt) > 1200) {
+                                    ent.creatingPos = false;
+                                }
+                                ui.syncNativeChartLines?.();
+                            } else {
+                                ui._refreshOrderGroupHighlight?.();
+                                window.TVHoverPriceScale?.redrawVisibleOrderLines?.();
+                            }
                         } catch (_) {}
                     };
                     if (typeof requestAnimationFrame === 'function') {
