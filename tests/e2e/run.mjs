@@ -10,11 +10,13 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { parseArgs, matchesFilter } from './lib/cli.mjs';
 import { startStaticServer, resolvePlaywright } from './lib/server.mjs';
 import { attachOfflineRoutes } from './lib/offline_mocks.mjs';
+import { createEphemeralTempDir, removeDirSafe, pruneStaleTmpDirs } from './lib/temp_hygiene.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -35,6 +37,7 @@ async function loadSpecs() {
 }
 
 async function main() {
+  pruneStaleTmpDirs(os.tmpdir());
   const opts = parseArgs(process.argv.slice(2));
   const allCases = await loadSpecs();
   const selected = allCases.filter((c) => matchesFilter(c.suite, c.name, opts.only));
@@ -78,7 +81,20 @@ async function main() {
 
   let browser = null;
   let ownsBrowser = false;
+  let tempProfileDir = '';
   const results = [];
+  const cleanupTemp = () => {
+    if (tempProfileDir) {
+      removeDirSafe(tempProfileDir);
+      tempProfileDir = '';
+    }
+  };
+  const onSig = () => {
+    cleanupTemp();
+    process.exit(130);
+  };
+  process.once('SIGINT', onSig);
+  process.once('SIGTERM', onSig);
 
   try {
     const pw = await resolvePlaywright();
@@ -91,14 +107,16 @@ async function main() {
       return;
     }
 
+    let context = null;
     if (opts.cdpUrl) {
       browser = await pw.chromium.connectOverCDP(opts.cdpUrl);
+      context = await browser.newContext();
     } else {
+      tempProfileDir = createEphemeralTempDir();
       browser = await pw.chromium.launch({ headless: !opts.headful });
       ownsBrowser = true;
+      context = await browser.newContext();
     }
-
-    const context = await browser.newContext();
     if (opts.offline) {
       await attachOfflineRoutes(context);
     }
@@ -134,7 +152,10 @@ async function main() {
       console.log(JSON.stringify({ offline: opts.offline, results }));
     }
   } finally {
+    process.removeListener('SIGINT', onSig);
+    process.removeListener('SIGTERM', onSig);
     if (browser && ownsBrowser) await browser.close().catch(() => {});
+    cleanupTemp();
     await srv.close();
   }
 }

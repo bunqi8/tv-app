@@ -31,6 +31,7 @@ Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.tes
 2. **Pure unit tests (< 1s)**: Run `node --test tests/*.test.mjs` on extracted math/state/helper modules before launching a browser.
 3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
 4. **Full E2E + Guards (1× before commit)**: Run `node tests/e2e/run.mjs` (or CI Playwright gate), followed by `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged`.
+5. **Storage Hygiene (Mandatory Self-Cleanup)**: Never create Brave/Chromium `--user-data-dir` profiles or copied `public/` `site_*` directories inside `scratch/`. Always put ephemeral browser/test profiles in OS `/tmp/` (`os.tmpdir()`), remove them in `finally` / signal handlers, and delete one-off diagnostic scripts/screenshots after verification.
 
 ## 5. Multi-Worktree -> `dev` Explicit Integration & Conflict Fallback (`tv-app`)
 1. Branch new worktrees from `dev` (`git worktree add <dir> -b feat/<name> dev`).

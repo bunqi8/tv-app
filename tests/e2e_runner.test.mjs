@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseArgs, matchesFilter } from './e2e/lib/cli.mjs';
 import { classifyOfflineRequest } from './e2e/lib/offline_mocks.mjs';
 import { startStaticServer, buildSyntheticBars } from './e2e/lib/server.mjs';
+import { createEphemeralTempDir, removeDirSafe, pruneStaleTmpDirs } from './e2e/lib/temp_hygiene.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
@@ -66,4 +69,23 @@ test('E2E runner CLI --list and --dry-run --only=boot execute fast in < 1s', () 
   assert.equal(parsed.mode, 'dry-run');
   assert.equal(parsed.offline, true);
   assert.equal(parsed.selected.length, 2);
+});
+
+test('E2E temp_hygiene creates ephemeral /tmp dirs and prunes stale profiles cleanly', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-hyg-box-'));
+  try {
+    const stale = createEphemeralTempDir(sandbox);
+    const fresh = createEphemeralTempDir(sandbox);
+    const oldMs = (Date.now() - 8 * 3600 * 1000) / 1000;
+    fs.utimesSync(stale, oldMs, oldMs);
+
+    const removed = pruneStaleTmpDirs(sandbox, { maxAgeMs: 6 * 3600 * 1000 });
+    assert.deepEqual(removed, [stale]);
+    assert.equal(fs.existsSync(stale), false);
+    assert.equal(fs.existsSync(fresh), true);
+    assert.equal(removeDirSafe(fresh), true);
+    assert.equal(fs.existsSync(fresh), false);
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
 });
