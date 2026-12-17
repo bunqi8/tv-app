@@ -399,15 +399,46 @@
         const bootTabLbl = bpSum
             ? (bpSum.errCount > 0 ? `Boot (⚠ ${bpSum.errCount})` : (bpSum.ready ? `Boot (OK · ${bpSum.secs}s)` : `Boot (${bpSum.doneSt}/${bpSum.totalSt})`))
             : 'Boot';
+        const ramHint = current.mem ? ` (${Math.round(current.mem.usedMB)}M)` : '';
         const tabsRibbonHtml = `
             <div style="padding:6px 11px;background:var(--fr-bg);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex-shrink:0;">
                 <button type="button" class="fr-chip ${STATE.tab === 'logs' ? 'active' : ''}" data-fr-view="logs">Console Logs (${counts.errCount + logCount + counts.warnCount + uiCount})</button>
+                <button type="button" class="fr-chip ${STATE.tab === 'ram' ? 'active' : ''}" data-fr-view="ram">RAM Breakdown${ramHint}</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'orders' ? 'active' : ''}" data-fr-view="orders">Order Trace (${uiCount})</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'notifications' ? 'active' : ''}" data-fr-view="notifications">Notifications (${notifList.length})</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'activity' ? 'active' : ''}" data-fr-view="activity">All Activity (${activityList.length})</button>
                 <button type="button" class="fr-chip ${STATE.tab === 'boot' ? 'active' : ''}" data-fr-view="boot">${bootTabLbl}</button>
             </div>
         `;
+
+        if (STATE.tab === 'ram') {
+            const loadScript = (rel) => (typeof window.TVLazyLoadFeature === 'function'
+                ? window.TVLazyLoadFeature(rel, { immediate: true })
+                : new Promise((res, rej) => { const s = document.createElement('script'); s.src = rel; s.onload = res; s.onerror = rej; document.head.appendChild(s); }));
+            if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel) {
+                modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading RAM Breakdown analyzer…</div>`;
+                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem1'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem1')])
+                    .then(() => { if (document.body.contains(modal) && STATE.tab === 'ram') renderInspectorContents(fr, modal); })
+                    .catch(() => { if (document.body.contains(modal)) modal.querySelector('.fr-log-list, div:last-child').textContent = 'Failed to load RAM analyzer modules.'; });
+                return;
+            }
+            window.TVMemoryDiagPanel.render(modal, fr, {
+                crashHtml,
+                tabsRibbonHtml,
+                sizeBtnLabel,
+                onTabSwitch: (nextTab) => { STATE.tab = nextTab; renderInspectorContents(fr, modal); },
+                onRefresh: () => renderInspectorContents(fr, modal)
+            });
+            const closeBtnR = document.getElementById('tv-fr-btn-close-inspector');
+            if (closeBtnR) closeBtnR.onclick = () => fr.closeInspectorModal();
+            const sizeBtnR = document.getElementById('tv-fr-btn-size-mode');
+            if (sizeBtnR) sizeBtnR.onclick = () => {
+                const order = ['auto', 'wide', 'compact'];
+                STATE.sizeMode = order[(order.indexOf(STATE.sizeMode) + 1) % order.length];
+                renderInspectorContents(fr, modal);
+            };
+            return;
+        }
 
         if (STATE.tab === 'orders') {
             const fmtClockMs = (ts) => {
@@ -625,7 +656,7 @@
                 ${crashHtml}
                 ${tabsRibbonHtml}
                 <div class="fr-vitals-ribbon">
-                    <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · RAM <b>${current.mem ? `${current.mem.usedMB}/${current.mem.limitMB}MB (${current.mem.pctOfLimit}%)` : 'N/A'}</b> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
+                    <span style="color:var(--fr-mut);">Up <b>${Math.floor(uptimeMinutes / 60)}h ${uptimeMinutes % 60}m</b> · <button type="button" data-fr-view="ram" style="background:none;border:none;padding:0;color:var(--fr-acc);font:inherit;font-weight:700;cursor:pointer;text-decoration:underline;" title="Open full RAM Breakdown">RAM ${current.mem ? `${current.mem.usedMB}/${current.mem.limitMB}MB (${current.mem.pctOfLimit}%)${current.mem.iframeUsedMB > 0 ? ` [${current.mem.outerUsedMB}+${current.mem.iframeUsedMB}M iframe]` : ''}` : 'N/A'}</button> · DOM <b>${current.dom.total}</b> · Cache <b>${current.cache.keys}k</b></span>
                 </div>
 
                 <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;flex-shrink:0;">
@@ -974,9 +1005,15 @@
         renderInspectorContents(fr, modal);
         if (typeof fr._syncHudExpanded === 'function') fr._syncHudExpanded();
 
+        window.TVFlightRecorderRefreshModal = function () {
+            const openModal = document.getElementById('tv-fr-inspector-modal');
+            if (openModal && window.FlightRecorder) renderInspectorContents(window.FlightRecorder, openModal);
+        };
+
         if (!window.__tvFrLogsListenerInstalled) {
             window.__tvFrLogsListenerInstalled = true;
             window.addEventListener('tv_fr_logs_updated', () => {
+                if (STATE.tab === 'ram') return;
                 const openModal = document.getElementById('tv-fr-inspector-modal');
                 if (openModal && window.FlightRecorder) renderInspectorContents(window.FlightRecorder, openModal);
             });

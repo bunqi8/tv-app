@@ -455,6 +455,10 @@
             }
             if (Array.isArray(rawArgs) && lid) {
                 this._rawArgsById.set(lid, rawArgs.slice(0, 6));
+                if (this._rawArgsById.size > 60) {
+                    const firstKey = this._rawArgsById.keys().next().value;
+                    if (firstKey) this._rawArgsById.delete(firstKey);
+                }
             }
             if (!this._hudLogUpdateTimer) {
                 this._hudLogUpdateTimer = setTimeout(() => {
@@ -530,15 +534,24 @@
         takeSnapshot() {
             const now = Date.now();
 
-            // 1. Memory stats via Chrome performance.memory
+            // 1. Memory stats via Chrome performance.memory (outer window + same-origin TradingView iframe)
             let mem = null;
             if (window.performance && window.performance.memory) {
                 const pMem = window.performance.memory;
+                let iframeUsedBytes = 0;
+                try {
+                    const frEl = document.querySelector('#tv_chart_container iframe, iframe[id^="tradingview_"]');
+                    const iMem = frEl && frEl.contentWindow && frEl.contentWindow.performance && frEl.contentWindow.performance.memory;
+                    if (iMem && Number.isFinite(iMem.usedJSHeapSize)) iframeUsedBytes = Number(iMem.usedJSHeapSize);
+                } catch (_) {}
+                const combUsed = Number(pMem.usedJSHeapSize || 0) + iframeUsedBytes;
                 mem = {
-                    usedMB: Math.round((pMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10,
+                    usedMB: Math.round((combUsed / (1024 * 1024)) * 10) / 10,
+                    outerUsedMB: Math.round((pMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10,
+                    iframeUsedMB: Math.round((iframeUsedBytes / (1024 * 1024)) * 10) / 10,
                     totalMB: Math.round((pMem.totalJSHeapSize / (1024 * 1024)) * 10) / 10,
                     limitMB: Math.round((pMem.jsHeapSizeLimit / (1024 * 1024)) * 10) / 10,
-                    pctOfLimit: Math.round((pMem.usedJSHeapSize / pMem.jsHeapSizeLimit) * 100)
+                    pctOfLimit: pMem.jsHeapSizeLimit ? Math.round((combUsed / pMem.jsHeapSizeLimit) * 100) : 0
                 };
             }
 
@@ -554,7 +567,7 @@
             if (window._barsCache) {
                 const keys = Object.keys(window._barsCache);
                 barCacheKeys = keys.length;
-                for (let i = 0; i < Math.min(keys.length, 30); i++) {
+                for (let i = 0; i < keys.length; i++) {
                     const b = window._barsCache[keys[i]];
                     if (Array.isArray(b)) totalBarsApprox += b.length;
                 }
