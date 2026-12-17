@@ -4344,7 +4344,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _getPositionMarketPrice(pos) {
             if (!pos) return 0;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const posSym = String(pos.symbol || '').split(':').pop().toUpperCase().trim();
             const curSym = String(this.currentSymbol || '').split(':').pop().toUpperCase().trim();
             if (posSym && curSym && posSym === curSym) {
@@ -4362,7 +4362,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const mkt = this._getPositionMarketPrice(pos);
             if (!(mkt > 0)) return false;
 
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             if (role === 'tp') {
                 if (isBuy && mkt >= target) return true;
                 if (!isBuy && mkt <= target) return true;
@@ -5340,6 +5340,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         _normalizeCleanSymbol(sym) {
             return String(sym || '').split(':').pop().toUpperCase().trim();
         }
+        _isBuyPosition(posOrType) {
+            const raw = (posOrType && typeof posOrType === 'object') ? posOrType.type : posOrType;
+            if (typeof raw === 'number') return raw === 0;
+            const s = String(raw ?? 'BUY').trim().toUpperCase();
+            if (s === '1' || s === 'SHORT' || s.includes('SELL')) return false;
+            return true;
+        }
 
         _getAccountOpenPositions(targetPos = null) {
             const byTicket = new Map();
@@ -5391,7 +5398,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const targetSym = this._normalizeCleanSymbol(targetPos && targetPos.symbol);
             const tPrice = Number(targetPrice || 0);
 
-            const isBuyTarget = String((targetPos && targetPos.type) || 'BUY').toUpperCase() === 'BUY';
+            const isBuyTarget = this._isBuyPosition(targetPos);
             const nowPrice = Number((targetPos && targetPos.current_price) || 0)
                 || (isBuyTarget ? Number(this.currentBid || 0) : Number(this.currentAsk || 0))
                 || Number(this.currentLivePrice || 0)
@@ -5423,7 +5430,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         ? 0
                         : ((lineData && lineData.pendingSlPrice > 0) ? Number(lineData.pendingSlPrice) : this._getEffectiveTargetPrice(p, 'sl'));
 
-                    const isPBuy = String(p.type || 'BUY').toUpperCase() === 'BUY';
+                    const isPBuy = this._isBuyPosition(p);
                     const pNow = Number(p.current_price || 0) || nowPrice;
                     let evalPrice = tPrice;
 
@@ -5462,7 +5469,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _estimatePositionPnlAtPrice(pos, targetPrice) {
             if (!pos || !(Number(targetPrice) > 0)) return 0;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const openPrice = Number(pos.open_price || 0);
             const lots = Number(pos.lots || 0);
             const diff = isBuy ? (Number(targetPrice) - openPrice) : (openPrice - Number(targetPrice));
@@ -5727,7 +5734,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const openPx = Number(pos.open_price || pos.price_open || 0);
             const trig = Number(dynTriggerPrice || 0);
             if (!(openPx > 0 && trig > 0)) return 0;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const rawDiff = Math.abs(openPx - trig);
             const decimals = this._getSymbolDecimals(pos.symbol);
             const diff = rawDiff > 0
@@ -6766,7 +6773,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (!pos || (targetType !== 'tp' && targetType !== 'sl')) return null;
             const entry = Number(pos.open_price || 0);
             if (!(entry > 0)) return null;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             let refDist = 0;
 
             if (targetType === 'tp') {
@@ -8962,7 +8969,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
         _getMarketCloseRefPrice(pos) {
             if (!pos) return 0;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const posSym = String(pos.symbol || '').split(':').pop().toUpperCase().trim();
             const curSym = String(this.currentSymbol || '').split(':').pop().toUpperCase().trim();
             if (posSym && curSym && posSym === curSym) {
@@ -8980,7 +8987,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const mktRef = this._getMarketCloseRefPrice(pos);
             if (!(mktRef > 0)) return null;
 
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const decimals = this._getSymbolDecimals(pos.symbol);
             const quoteLabel = isBuy ? 'Bid' : 'Ask';
             const triggers = [];
@@ -11923,7 +11930,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         applyPositionLineProperties(posLine, pos, data) {
             if (!posLine) return;
             data.pos = pos;
-            const isBuy = pos.type === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const pnl = (window.TVHoverPriceScale && typeof window.TVHoverPriceScale.getLivePosPnl === 'function')
                 ? window.TVHoverPriceScale.getLivePosPnl(this, pos)
                 : (pos.profit || 0.0);
@@ -11931,6 +11938,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (!data.posConfigured) {
                 data.posConfigured = true;
+                data._lastPosDir = isBuy;
                 posLine
                     .setDirection(isBuy ? 'buy' : 'sell')
                     .setLineColor(isBuy ? '#2962ff' : '#f23645')
@@ -11956,6 +11964,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             data._lastPosModClick = now;
                         }
                     });
+            } else if (data._lastPosDir !== isBuy) {
+                data._lastPosDir = isBuy;
+                data.lastPosThemeDark = null;
+                try { posLine.setDirection(isBuy ? 'buy' : 'sell').setLineColor(isBuy ? '#2962ff' : '#f23645'); } catch (_) {}
             }
 
             const isDarkThemePos = Boolean(this.getTheme && this.getTheme().isDark);
@@ -11997,7 +12009,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         applyTpOrderProperties(tpLine, pos, data) {
             if (!tpLine) return;
             data.pos = pos;
-            const isBuy = pos.type === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const effLiveTp = this._getEffectiveTargetPrice(pos, 'tp');
             const sRule = this._getStealthRuleForPos(pos);
             const tpMode = this._getTargetStealthMode(pos, 'tp');
@@ -12101,7 +12113,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         applySlOrderProperties(slLine, pos, data) {
             if (!slLine) return;
             data.pos = pos;
-            const isBuy = pos.type === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const effLiveSl = this._getEffectiveTargetPrice(pos, 'sl');
             const sRule = this._getStealthRuleForPos(pos);
             const slMode = this._getTargetStealthMode(pos, 'sl');
@@ -12298,7 +12310,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         applyProjTpOrderProperties(projLine, pos, data, projInfo) {
             if (!projLine || !projInfo) return;
             if (!data.isPendingOrderData) data.pos = pos;
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const projPrice = Number(projInfo.price || 0);
             const pnl = projPrice > 0 ? this._estimatePositionPnlAtPrice(pos, projPrice) : 0;
             const sign = pnl > 0.004 ? '+' : '-';
@@ -12368,7 +12380,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             const mode = this._getTargetStealthMode(pos, field);
             if (mode !== 'hidden' && mode !== 'armed') return null;
 
-            const isBuy = String(pos.type || 'BUY').toUpperCase() === 'BUY';
+            const isBuy = this._isBuyPosition(pos);
             const decimals = this._getSymbolDecimals(pos.symbol);
             const ptEst = Math.pow(10, -decimals);
             const sRule = this._getStealthRuleForPos(pos);

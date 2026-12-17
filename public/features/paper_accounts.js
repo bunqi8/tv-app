@@ -1685,8 +1685,9 @@
         };
     };
 
+    engine._isBuyType = (t) => (typeof t === 'number' ? t === 0 : !/SELL|SHORT|^1$/i.test(String(t ?? 'BUY').trim()));
     engine._computePositionPnL = function (pos, priceNow, spec) {
-        const diff = pos.type === 'BUY' ? (priceNow - pos.open_price) : (pos.open_price - priceNow);
+        const diff = this._isBuyType(pos && pos.type) ? (priceNow - pos.open_price) : (pos.open_price - priceNow);
         const clean = cleanSym(pos.symbol);
         let raw = diff * Number(pos.lots || 0) * Number(spec.contractSize || 1);
         // Normalize USD conversion for quote-currency non-USD FX pairs (e.g., USDJPY, USDCAD)
@@ -2029,7 +2030,7 @@
                 nextPositions.push(pos);
                 continue;
             }
-            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
+            const curPx = this._isBuyType(pos.type) ? adjBid : adjAsk;
             const pnl = this._computePositionPnL(pos, curPx, spec);
             if (pos.current_price !== curPx || pos.profit !== pnl.profit) {
                 pos.current_price = curPx;
@@ -2096,9 +2097,10 @@
             const stealthTpOn = Boolean(stRule && stRule.hide_tp && Number(stRule.tp) > 0);
             const stealthSlOn = Boolean(stRule && stRule.hide_sl && Number(stRule.sl) > 0);
             const dynSlPx = Number((dynRuleHit && dynRuleHit.trigger_price) || 0);
-            const curPx = pos.type === 'BUY' ? adjBid : adjAsk;
+            const isBuyPos = this._isBuyType(pos.type);
+            const curPx = isBuyPos ? adjBid : adjAsk;
             if (effTp > 0) {
-                const tpHit = pos.type === 'BUY' ? (adjBid >= effTp) : (adjAsk <= effTp);
+                const tpHit = isBuyPos ? (adjBid >= effTp) : (adjAsk <= effTp);
                 if (tpHit) {
                     const tpReason = stealthTpOn ? 'Stealth TP' : 'Take Profit';
                     const tpOrderType = stealthTpOn ? 'STEALTH TP (LMT)' : 'TAKE PROFIT (LMT)';
@@ -2115,7 +2117,7 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: isBuyPos ? 'SELL' : 'BUY', lots: pos.lots, price: execTpPx, reason: tpReason, exitMeta });
                     } else {
                         const tpPnl = this._computePositionPnL(pos, execTpPx, spec);
                         pos.profit = tpPnl.profit;
@@ -2128,7 +2130,7 @@
                 }
             }
             if (effSl > 0) {
-                const slHit = pos.type === 'BUY' ? (adjBid <= effSl) : (adjAsk >= effSl);
+                const slHit = isBuyPos ? (adjBid <= effSl) : (adjAsk >= effSl);
                 if (slHit) {
                     const slReason = stealthSlOn ? 'Stealth SL' : 'Stop Loss';
                     const slOrderType = stealthSlOn ? 'STEALTH SL (STP)' : 'STOP LOSS (STP)';
@@ -2146,7 +2148,7 @@
                     };
                     if (execMode === 'fyers' || pos.executionMode === 'fyers') {
                         postMergedPositions.push(pos);
-                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: pos.type === 'BUY' ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason, exitMeta });
+                        fyersExitQueue.push({ symbol: pos.rawSymbol || pos.symbol, type: isBuyPos ? 'SELL' : 'BUY', lots: pos.lots, price: execSlPx, reason: slReason, exitMeta });
                     } else {
                         const slPnl = this._computePositionPnL(pos, execSlPx, spec);
                         pos.profit = slPnl.profit;

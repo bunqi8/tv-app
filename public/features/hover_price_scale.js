@@ -3948,6 +3948,14 @@
             }
         }
         syncUniversalOrdersPill(ui);
+        if (ui._mobHudRefreshState) {
+            const mobRow = document.getElementById('tv-mob-hud-pnl-row');
+            const mobHud = mobRow && document.getElementById('tv-mobile-order-hud');
+            if (mobHud && mobHud.style.display !== 'none') {
+                const liveHtml = _computeMobHudPnlHtml(ui, ui._mobHudRefreshState);
+                if (liveHtml) mobRow.innerHTML = liveHtml;
+            }
+        }
     }
 
     function _scheduleSelfHealOrderLayout(ui) {
@@ -6070,10 +6078,12 @@
                     ui._mobileClusterKey = null;
                     ui._mobTapQuickCtx = null;
                     ui._hoveredLineTarget = null;
-                    hideCrosshairQuickRail(ui);
-                    hideMobileOrderHud(ui);
+                    hideMobileOrderHud(ui, { suppressAutoRail: true });
                     if (typeof ui._hideLineHoverProjection === 'function') ui._hideLineHoverProjection();
                     if (typeof ui._applyChartHoverState === 'function') ui._applyChartHoverState(null, null, iframeDoc, null);
+                    if (!_isYBandClearOfOrders(ui, iframeDoc, localY, 24, localX, rect, _ifRMv0) || !showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
+                        hideCrosshairQuickRail(ui);
+                    }
                     return { action: 'clear_hover' };
                 }
                 if (!ui._pendingTargetConfirm && ui._tvExpandedClusterKey != null) {
@@ -6102,13 +6112,11 @@
                     }
                     ui._armedQuickPlace = null;
                 }
-                if (!ui._pendingTargetConfirm && !ui._tvChartScrolling) {
-                    const xhTap = _getMainPaneCrosshairState(ui);
-                    if (xhTap.available ? xhTap.visible : false) {
-                        if (_isYBandClearOfOrders(ui, iframeDoc, localY, 24) && showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
-                            return { action: 'mob_empty_tap' };
-                        }
+                if (!ui._pendingTargetConfirm) {
+                    if (_isYBandClearOfOrders(ui, iframeDoc, localY, 24, localX, rect, _ifRMv0) && showMobileEmptyTapHud(ui, e.target, e.clientY, iframeDoc)) {
+                        return { action: 'mob_empty_tap' };
                     }
+                    hideCrosshairQuickRail(ui);
                 }
                 return null;
             }
@@ -6241,16 +6249,17 @@
         hideMobileOrderHud,
         bindMobileVisualViewport: _bindMobileVisualViewport,
         queueHybridPoolCreateConfirm: _queueHybridPoolCreateConfirm,
-        getChartPaneWidgets: _getChartPaneWidgets
+        getChartPaneWidgets: _getChartPaneWidgets,
+        getMainSeriesPriceToY
     });
-    const _isYBandClearOfOrders = (ui, docRef, localY, railH = 20) => (
-        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.isYBandClearOfOrders(ui, docRef, localY, railH) : true
+    const _isYBandClearOfOrders = (ui, docRef, localY, railH = 20, localX = NaN, cvRect = null, ifRect = null) => (
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.isYBandClearOfOrders(ui, docRef, localY, railH, localX, cvRect, ifRect) : true
     );
     const _getMainPaneCrosshairState = (ui) => (
         window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.getMainPaneCrosshairState(ui, _getChartPaneWidgets) : { available: false, visible: false }
     );
     const _computeQuickAxisActionsAtPrice = (ui, rawPrice) => (
-        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.computeQuickAxisActionsAtPrice(ui, rawPrice) : null
+        window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.computeQuickAxisActionsAtPrice(ui, rawPrice, _qrDeps()) : null
     );
     const executeQuickAxisAction = (ui, ctx, act) => (
         window.TVCrosshairQuickRail ? window.TVCrosshairQuickRail.executeQuickAxisAction(ui, ctx, act, _qrDeps()) : false
@@ -6313,10 +6322,16 @@
         if (hud) hud.style.display = 'none';
         if (ui) {
             ui._mobHudTicket = null;
+            ui._mobHudRefreshState = null;
             if (!(opts && opts.keepTapQuickCtx)) {
                 ui._mobTapQuickCtx = null;
-                const rail = document.getElementById('tv-crosshair-quick-rail');
-                if (rail && rail._tvTouchTapMode) hideCrosshairQuickRail(ui);
+                const m = _getMobileViewportMetrics(ui);
+                if (!opts?.suppressAutoRail && (m.isMobileLayout || m.isTouchMode) && !ui._pendingTargetConfirm && !ui._touchHoverPinned) {
+                    syncCrosshairQuickRail(ui, null, null, null, { mobileAuto: true });
+                } else {
+                    const rail = document.getElementById('tv-crosshair-quick-rail');
+                    if (rail && rail._tvTouchTapMode) hideCrosshairQuickRail(ui);
+                }
             }
         }
     }
@@ -6771,21 +6786,24 @@
             else if (curKind === 'sl' && slPx > 0) { metricPx = slPx; metricLbl = 'SL'; }
             else if (curKind === 'dyn_sl' && dynPx > 0) { metricPx = dynPx; metricLbl = '⚡ Trig'; }
 
-            let pnlProjHtml = '';
-            try {
-                if (typeof ui._computeAccountProjectionAtPrice === 'function') {
-                    const projAtPx = (curKind === 'tp' || curKind === 'sl' || curKind === 'dyn_sl') && metricPx > 0 ? metricPx : 0;
-                    const pr = ui._computeAccountProjectionAtPrice(posLike, projAtPx);
-                    if (pr) {
-                        const pnlVal = projAtPx > 0 ? pr.totalPnl : pr.nowTotalPnl;
-                        const balVal = projAtPx > 0 ? pr.projBal : pr.nowBal;
-                        const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
-                        const pct = pr.balance > 0 ? (pnlVal / pr.balance) * 100 : 0;
-                        const pnlTxt = `${pnlVal >= 0 ? '+' : '-'}${ui._formatMoneyPlain ? ui._formatMoneyPlain(Math.abs(pnlVal), pr.currencySym) : Math.abs(pnlVal).toFixed(2)}`;
-                        pnlProjHtml = `<span style="color:${pnlCol};font-weight:800;font-variant-numeric:tabular-nums;">${pnlTxt}</span><span style="color:${mutedCol};font-size:11px;font-variant-numeric:tabular-nums;">Eq ${ui._formatMoneyPlain ? ui._formatMoneyPlain(balVal, pr.currencySym) : balVal.toFixed(0)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
-                    }
-                }
-            } catch (_) {}
+    function _computeMobHudPnlHtml(ui, st) {
+        try {
+            if (!ui || !st || !st.posLike || typeof ui._computeAccountProjectionAtPrice !== 'function') return '';
+            const projAtPx = (st.curKind === 'tp' || st.curKind === 'sl' || st.curKind === 'dyn_sl') && st.metricPx > 0 ? st.metricPx : 0;
+            const pr = ui._computeAccountProjectionAtPrice(st.posLike, projAtPx);
+            if (!pr) return '';
+            const singleLive = (!projAtPx && !st.isOrd && !st.isPoolMt) ? _getLivePosPnl(ui, st.posLike) : null;
+            const pnlVal = singleLive != null ? singleLive : (projAtPx > 0 ? pr.totalPnl : pr.nowTotalPnl);
+            const balVal = projAtPx > 0 ? pr.projBal : pr.nowBal;
+            const pnlCol = pnlVal >= 0 ? '#089981' : '#f23645';
+            const pct = pr.balance > 0 ? (pnlVal / pr.balance) * 100 : 0;
+            const pnlTxt = `${pnlVal >= 0 ? '+' : '-'}${ui._formatMoneyPlain ? ui._formatMoneyPlain(Math.abs(pnlVal), pr.currencySym) : Math.abs(pnlVal).toFixed(2)}`;
+            const eqTxt = ui._formatMoneyPlain ? ui._formatMoneyPlain(balVal, pr.currencySym) : balVal.toFixed(0);
+            return `<span style="color:${pnlCol};font-weight:800;font-variant-numeric:tabular-nums;">${pnlTxt}</span><span style="color:${st.mutedCol};font-size:11px;font-variant-numeric:tabular-nums;">Eq ${eqTxt} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)</span>`;
+        } catch (_) { return ''; }
+    }
+            ui._mobHudRefreshState = { posLike, curKind, metricPx, isOrd, isPoolMt, mutedCol };
+            const pnlProjHtml = _computeMobHudPnlHtml(ui, ui._mobHudRefreshState);
 
             const chipBtnStyle = (c) => `height:32px;padding:0 10px;border-radius:8px;border:1px solid ${c}44;background:${c}18;color:${c};font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px;touch-action:manipulation;white-space:nowrap;`;
             const targetChips = [];
@@ -6858,7 +6876,7 @@
                             <span style="font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;">#${shortT}</span>
                             <span style="color:${mutedCol};font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;">${metricLbl} ${metricPx > 0 ? metricPx.toFixed(dec) : ''}</span>
                         </div>
-                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;">
+                        <div id="tv-mob-hud-pnl-row" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;">
                             ${pnlProjHtml || `<span style="color:${mutedCol};font-size:11px;">Hold line to drag · Tap below to edit</span>`}
                         </div>
                     </div>
@@ -9563,11 +9581,11 @@
         const wasScrolling = Boolean(ui._tvChartScrolling);
         ui._tvChartScrolling = true;
         ui._tvChartScrollMobile = true;
-        hideCrosshairQuickRail(ui);
         if (ui._mobTapQuickCtx) {
             ui._mobTapQuickCtx = null;
-            hideMobileOrderHud(ui);
+            hideMobileOrderHud(ui, { suppressAutoRail: true });
         }
+        syncCrosshairQuickRail(ui, null, null, null, { mobileAuto: true });
         if (ui._tvChartScrollTimer) {
             clearTimeout(ui._tvChartScrollTimer);
             ui._tvChartScrollTimer = null;
@@ -9578,6 +9596,7 @@
             ui._tvChartScrolling = false;
             _redrawVisibleOrderLines(ui);
             _syncUniversalPillScrollFade(ui);
+            syncCrosshairQuickRail(ui, null, null, null, { mobileAuto: true });
         }, 280);
         if (!wasScrolling) {
             _redrawVisibleOrderLines(ui);
@@ -11552,6 +11571,10 @@
                 ts._tvScrollFadeSub = true;
                 ts.subscribeVisibleLogicalRangeChange(() => {
                     scheduleExecCandleMarkersSync(ui, iframeDoc);
+                    const mRng = _getMobileViewportMetrics(ui);
+                    if (mRng.isMobileLayout || mRng.isTouchMode) {
+                        syncCrosshairQuickRail(ui, null, iframeDoc, null, { mobileAuto: true });
+                    }
                     if (ui._hoverScaleState && (ui._hoverScaleState.animRaf != null || ui._hoverScaleState.restoring)) return;
                     if (!ui._mouseIsDownInChart && !(Date.now() - (ui._lastTouchInteractAt || 0) < 900) && !(Date.now() - (ui._lastWheelAt || 0) < 400)) return;
                     notifyChartScroll(ui, Date.now() - (ui._lastTouchInteractAt || 0) < 900);
@@ -11574,15 +11597,19 @@
                     try {
                         csE.moved().subscribe(null, () => {
                             try {
+                                const mMob = _getMobileViewportMetrics(ui);
                                 const xhNow = _getMainPaneCrosshairState(ui);
                                 if (!xhNow.available) return;
                                 if (!xhNow.visible) {
                                     ui._mobCrosshairRailDismissed = null;
-                                    if (ui._isPointerInCrosshairRail && xhNow.areLinesVisible !== false && !_getMobileViewportMetrics(ui).isMobileLayout) return;
+                                    if (mMob.isMobileLayout || mMob.isTouchMode) {
+                                        syncCrosshairQuickRail(ui, null, iframeDoc, null, { mobileAuto: true });
+                                        return;
+                                    }
+                                    if (ui._isPointerInCrosshairRail && xhNow.areLinesVisible !== false) return;
                                     hideCrosshairQuickRail(ui);
                                     return;
                                 }
-                                const mMob = _getMobileViewportMetrics(ui);
                                 syncCrosshairQuickRail(ui, null, iframeDoc, null, {
                                     fromCrosshair: true,
                                     touchCrosshair: Boolean(mMob.isMobileLayout || mMob.isTouchMode)
@@ -11594,9 +11621,13 @@
             } catch (_) {}
             if (!ch._tvExecChartSub) {
                 ch._tvExecChartSub = true;
-                try { ch.onDataLoaded?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 60)); } catch (_) {}
+                try { ch.onDataLoaded?.().subscribe?.(null, () => setTimeout(() => { scheduleExecCandleMarkersSync(ui, iframeDoc); if (_getMobileViewportMetrics(ui).isMobileLayout || _getMobileViewportMetrics(ui).isTouchMode) syncCrosshairQuickRail(ui, null, iframeDoc, null, { mobileAuto: true }); }, 60)); } catch (_) {}
                 try { ch.onIntervalChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 140)); } catch (_) {}
                 try { ch.onSymbolChanged?.().subscribe?.(null, () => setTimeout(() => scheduleExecCandleMarkersSync(ui, iframeDoc), 180)); } catch (_) {}
+            }
+            const mInitQr = _getMobileViewportMetrics(ui);
+            if ((mInitQr.isMobileLayout || mInitQr.isTouchMode) && !ui._pendingTargetConfirm && !ui._touchHoverPinned) {
+                syncCrosshairQuickRail(ui, null, iframeDoc, null, { mobileAuto: true });
             }
         } catch (_) {}
     }
