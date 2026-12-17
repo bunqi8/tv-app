@@ -104,12 +104,16 @@ test('sync_dev merges clean branch into dev and aborts cleanly on real conflict 
   }
 });
 
-test('Deploy & Status TVDevSyncUI renders button, handles 201 sync and 409 manual fallback', async () => {
+test('Deploy & Status TVDevSyncUI renders dedicated dev Sync row and handles 409 fallback', async () => {
   const vm = await import('node:vm');
   const code = fs.readFileSync(path.join(REPO_ROOT, 'public/features/branch_switcher/dev_sync.js'), 'utf8');
+  const previews = [
+    { branch: 'dev', slug: 'dev', short_sha: '111aaaa' },
+    { branch: 'feat/test', slug: 'feat-test', short_sha: '222bbbb' },
+  ];
   const ctx = {
     TVBuildStatus: { _workflowDispatchToken: 'tok_test', loadedBuild: { repo: 'bunqi8/tv-app' } },
-    TVBranchSwitcher: { fetchPreviews: async () => [] },
+    TVBranchSwitcher: { previews, fetchPreviews: async () => previews },
     fetch: async () => ({ status: 409, text: async () => 'Merge conflict' }),
     navigator: {},
   };
@@ -121,15 +125,51 @@ test('Deploy & Status TVDevSyncUI renders button, handles 201 sync and 409 manua
   assert.equal(ui.isEligibleBranch('feat/test'), true);
   assert.equal(ui.isEligibleBranch('dev'), false);
   assert.equal(ui.isEligibleBranch('main'), false);
-  assert.match(ui.renderButtonHtml('dev', esc), /tv-commit-branch-sync-dev/);
-  assert.match(ui.renderButtonHtml('feat/test', esc), /data-branch="feat\/test"/);
+  const rowHtml = ui.renderRowHtml('dev', esc, previews);
+  assert.match(rowHtml, /tv-dev-sync-sel/);
+  assert.match(rowHtml, /data-branch="feat\/test"/);
 
   await ui.syncBranchToDev('dev');
   assert.equal(ui.statusKind, 'warn');
-  assert.match(ui.renderStatusHtml('dev', esc), /Pick a feat/);
 
   await ui.syncBranchToDev('feat/test');
   assert.equal(ui.statusKind, 'err');
   assert.match(ui.manualCmd, /sync_dev\.py --branch feat\/test --manual-worktree/);
-  assert.match(ui.renderStatusHtml('dev', esc), /Copy Fallback Cmd/);
+  assert.match(ui.renderRowHtml('dev', esc, previews), /Copy Fallback Cmd/);
+});
+
+test('Branch mismatch dismissal persists across new frontend/backend commits until unmuted', async () => {
+  const vm = await import('node:vm');
+  const code = fs.readFileSync(path.join(REPO_ROOT, 'public/features/branch_switcher.js'), 'utf8');
+  const store = new Map();
+  const ctx = {
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k),
+    },
+    location: { search: '', hostname: 'bunqi8.github.io', href: 'https://bunqi8.github.io/' },
+    fetch: async () => ({ ok: false, status: 404 }),
+    URLSearchParams,
+    console,
+    Date,
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(code, ctx);
+  const bs = ctx.TVBranchSwitcher;
+
+  const mon = { liveDeployedBuild: { short_sha: 'aaa1111' } };
+  const be = { branch: 'feat/phase1-alert-hub', short_sha: 'be11111' };
+  const mm1 = bs.getMismatchState(mon, 'dev', { short_sha: 'aaa1111' }, be);
+  assert.equal(mm1.isMismatch, true);
+  assert.equal(mm1.dismissed, false);
+
+  bs.dismissMismatch(mm1.key);
+  // Newer commit SHAs on both frontend and backend should remain dismissed
+  const mm2 = bs.getMismatchState({ liveDeployedBuild: { short_sha: 'bbb2222' } }, 'dev', { short_sha: 'bbb2222' }, { branch: 'feat/phase1-alert-hub', short_sha: 'be22222' });
+  assert.equal(mm2.dismissed, true);
+
+  bs.unmuteMismatch(mm2.key);
+  const mm3 = bs.getMismatchState(mon, 'dev', { short_sha: 'ccc3333' }, be);
+  assert.equal(mm3.dismissed, false);
 });

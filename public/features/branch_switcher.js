@@ -213,10 +213,14 @@
                     `;
                 }
             }
+            const isMutedMm = Boolean(isMismatch && monitor?.getMismatchMuted?.(`${feBranch}|${beBranch}`));
             const mismatchBanner = isMismatch
-                ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                ? `<div style="grid-column:1 / -1;margin-top:4px;padding:6px 8px;border-radius:5px;background:var(--p-sub,#fffbeb);border:1px solid rgba(245,158,11,0.45);color:var(--p-warn,#92400e);font-size:10.5px;line-height:1.4;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <span>Mismatch: UI <b>${esc(feBranch)}</b> · Bridge <b>${esc(beBranch)}</b></span>
-                    <button type="button" class="tv-bs-match-ui-btn cbs-btn" data-branch="${esc(beBranch)}" style="background:#f59e0b;color:#111827;border-color:#f59e0b;">Switch → ${esc(beBranch)}</button>
+                    <span style="display:inline-flex;align-items:center;gap:5px;">
+                        <button type="button" class="tv-bs-match-ui-btn cbs-btn" data-branch="${esc(beBranch)}" style="background:#f59e0b;color:#111827;border-color:#f59e0b;">Switch → ${esc(beBranch)}</button>
+                        ${isMutedMm ? `<button id="tv-bs-unmute-mm" type="button" data-pair="${esc(`${feBranch}|${beBranch}`)}" class="cbs-btn" style="padding:2px 6px;font-size:9.5px;" title="Show bottom mismatch banner again">Unmute</button>` : ''}
+                    </span>
                    </div>`
                 : '';
 
@@ -402,18 +406,40 @@
             const beB = String(be.branch).trim();
             if (!feB || !beB || feB === beB) return { isMismatch: false, dismissed: false };
             const feSha = (loaded && loaded.short_sha) || '';
-            const liveSha = (monitor && monitor.liveDeployedBuild && monitor.liveDeployedBuild.short_sha) || feSha;
-            const key = `${feB}@${feSha}/${liveSha}|${beB}@${be.short_sha}`;
+            const pairKey = `${feB}|${beB}`;
             let dismissed = false;
             try {
-                dismissed = localStorage.getItem('tv_branch_mismatch_dismissed_v1') === key;
+                const stored = JSON.parse(localStorage.getItem('tv_branch_mismatch_dismissed_v2') || '{}') || {};
+                dismissed = Boolean(stored && stored[pairKey]);
             } catch (_) {}
-            return { isMismatch: true, key, dismissed, feBranch: feB, beBranch: beB, feSha, beSha: be.short_sha };
+            return { isMismatch: true, key: pairKey, dismissed, feBranch: feB, beBranch: beB, feSha, beSha: be.short_sha };
+        }
+
+        _isPairDismissed(pairKey) {
+            if (!pairKey) return false;
+            try {
+                const stored = JSON.parse(localStorage.getItem('tv_branch_mismatch_dismissed_v2') || '{}') || {};
+                return Boolean(stored && stored[pairKey]);
+            } catch (_) { return false; }
         }
 
         dismissMismatch(key) {
             if (!key) return;
-            try { localStorage.setItem('tv_branch_mismatch_dismissed_v1', String(key)); } catch (_) {}
+            const pairKey = String(key).includes('@') ? String(key).split('|').map((s) => s.split('@')[0]).join('|') : String(key);
+            try {
+                const stored = JSON.parse(localStorage.getItem('tv_branch_mismatch_dismissed_v2') || '{}') || {};
+                stored[pairKey] = Date.now();
+                localStorage.setItem('tv_branch_mismatch_dismissed_v2', JSON.stringify(stored));
+            } catch (_) {}
+        }
+
+        unmuteMismatch(pairKey) {
+            if (!pairKey) return;
+            try {
+                const stored = JSON.parse(localStorage.getItem('tv_branch_mismatch_dismissed_v2') || '{}') || {};
+                delete stored[pairKey];
+                localStorage.setItem('tv_branch_mismatch_dismissed_v2', JSON.stringify(stored));
+            } catch (_) {}
         }
 
         renderMismatchBanner(b, mm, monitor) {
@@ -472,21 +498,22 @@
 
             return `
                 <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">Branch:</span>
-                <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                    <select id="tv-commit-branch-sel" class="cbs-sel" style="background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;max-width:170px;">
-                        <option value="" ${activeBranch === 'main' ? 'selected' : ''}>main (Production)</option>
-                        ${opts}
-                        ${fallbackOpt}
-                    </select>
-                    <button id="tv-commit-branch-apply" type="button" title="Switch branch for all tabs in this browser profile" class="cbs-btn cbs-pri" style="background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
-                    <button id="tv-commit-branch-tab-apply" type="button" title="Temporarily switch only this tab (other tabs keep their chosen branch)" class="cbs-btn" style="background:var(--p-bg,#ffffff);color:var(--p-acc,#2962ff);border:1px solid rgba(41,98,255,0.45);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">This Tab</button>
-                    ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderButtonHtml === 'function') ? window.TVDevSyncUI.renderButtonHtml(activeBranch, esc, this.previews) : ''}
-                    ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderStatusHtml === 'function') ? window.TVDevSyncUI.renderStatusHtml(activeBranch, esc) : ''}
-                    ${isTabOnly ? `<div style="flex-basis:100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">
+                <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:nowrap;min-width:0;">
+                        <select id="tv-commit-branch-sel" class="cbs-sel" style="flex:1 1 auto;min-width:0;background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:3px 6px;font-size:11px;cursor:pointer;">
+                            <option value="" ${activeBranch === 'main' ? 'selected' : ''}>main (Production)</option>
+                            ${opts}
+                            ${fallbackOpt}
+                        </select>
+                        <button id="tv-commit-branch-apply" type="button" title="Switch branch for all tabs in this browser profile" class="cbs-btn cbs-pri" style="flex-shrink:0;background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">Switch</button>
+                        <button id="tv-commit-branch-tab-apply" type="button" title="Temporarily switch only this tab (other tabs keep their chosen branch)" class="cbs-btn" style="flex-shrink:0;background:var(--p-bg,#ffffff);color:var(--p-acc,#2962ff);border:1px solid rgba(41,98,255,0.45);border-radius:4px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">This Tab</button>
+                    </div>
+                    ${isTabOnly ? `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;line-height:1.3;color:var(--p-warn,#b26a00);font-weight:600;">
                         <span>Tab-only override · Default: <code style="font-weight:700;">${esc(defaultLabel)}</code></span>
                         <button id="tv-commit-branch-tab-clear" type="button" style="background:none;border:none;padding:0;color:var(--p-acc,#2962ff);font-size:10px;font-weight:700;cursor:pointer;text-decoration:underline;">Use Default</button>
                     </div>` : ''}
                 </div>
+                ${(typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.renderRowHtml === 'function') ? window.TVDevSyncUI.renderRowHtml(activeBranch, esc, this.previews) : ''}
                 <span class="cbs-k" style="color:var(--p-mut,#6a6d78);">CDN:</span>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     ${(() => {
@@ -743,34 +770,37 @@
                 ? `<div style="margin-top:4px;font-size:10px;line-height:1.35;color:${this._hfVisMsgOk ? 'var(--p-ok)' : 'var(--p-err)'};">${esc(this._hfVisMsg)}${(!this._hfVisBusy && map['bunqi8/tv-app'] === 'public' && this.getActiveCdn() !== 'hf') ? ` <button id="tv-hf-use-mirror-now" type="button" class="cbs-btn" style="padding:1px 6px;font-size:9.5px;margin-left:4px;">Use HF Mirror ↗</button>` : ''}</div>`
                 : '';
 
+            const openAttr = (this._hfVisExpanded || Boolean(this._hfVisMsg)) ? ' open' : '';
             return `
-                <div style="font-size:10.5px;">
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-                        <span style="font-weight:700;color:var(--p-fg);">HF Mirror Visibility</span>
-                        <span style="display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--p-mut);">
+                <details id="tv-hf-vis-det" class="cbs-det"${openAttr}>
+                    <summary>
+                        <span>HF Mirror Visibility</span>
+                        <span style="display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:500;">
                             <span>app:${badge('bunqi8/tv-app')}</span>
-                            <span>shell:${badge('bunqi8/tv-frontend')}</span>
-                            <button id="tv-hf-vis-refresh" type="button" class="cbs-btn" style="padding:1px 5px;font-size:9.5px;" title="Check HF visibility">↻</button>
+                            <span>shell:${badge('bunqi8/tv-frontend')} ▾</span>
                         </span>
-                    </div>
-                    <div style="display:flex;align-items:center;gap:5px;margin-bottom:5px;">
-                        <input id="tv-hf-tok-input" type="password" autocomplete="new-password" value="" placeholder="${hasTok ? 'Token saved (AES-GCM · hidden) · enter to replace' : 'Paste HF write token (hf_...)'}" style="flex:1 1 auto;min-width:0;background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:3px 6px;font-size:10.5px;">
-                        <button id="tv-hf-tok-save" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Save</button>
-                        ${hasTok ? '<button id="tv-hf-tok-clear" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Clear</button>' : ''}
-                    </div>
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;">
-                        <select id="tv-hf-vis-scope" class="cbs-sel" style="font-size:10px;padding:2px 5px;">
-                            <option value="both" ${scope === 'both' ? 'selected' : ''}>Both Spaces</option>
-                            <option value="tv-app" ${scope === 'tv-app' ? 'selected' : ''}>tv-app only</option>
-                            <option value="tv-frontend" ${scope === 'tv-frontend' ? 'selected' : ''}>tv-frontend only</option>
-                        </select>
-                        <div style="display:inline-flex;gap:5px;">
-                            <button id="tv-hf-set-public" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-ok);border-color:var(--p-ok);" ${this._hfVisBusy ? 'disabled' : ''}>Make Public</button>
-                            <button id="tv-hf-set-private" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-warn);border-color:var(--p-warn);" ${this._hfVisBusy ? 'disabled' : ''}>Make Private</button>
+                    </summary>
+                    <div class="cbs-sec" style="background:var(--p-sub);border-bottom:none;font-size:10.5px;">
+                        <div style="display:flex;align-items:center;gap:5px;margin-bottom:5px;">
+                            <input id="tv-hf-tok-input" type="password" autocomplete="new-password" value="" placeholder="${hasTok ? 'Token saved (AES-GCM · hidden) · enter to replace' : 'Paste HF write token (hf_...)'}" style="flex:1 1 auto;min-width:0;background:var(--p-bg);color:var(--p-fg);border:1px solid var(--p-bds);border-radius:4px;padding:3px 6px;font-size:10.5px;">
+                            <button id="tv-hf-tok-save" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Save</button>
+                            ${hasTok ? '<button id="tv-hf-tok-clear" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;">Clear</button>' : ''}
+                            <button id="tv-hf-vis-refresh" type="button" class="cbs-btn" style="padding:2px 6px;font-size:10px;" title="Check HF visibility">↻</button>
                         </div>
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;">
+                            <select id="tv-hf-vis-scope" class="cbs-sel" style="font-size:10px;padding:2px 5px;">
+                                <option value="both" ${scope === 'both' ? 'selected' : ''}>Both Spaces</option>
+                                <option value="tv-app" ${scope === 'tv-app' ? 'selected' : ''}>tv-app only</option>
+                                <option value="tv-frontend" ${scope === 'tv-frontend' ? 'selected' : ''}>tv-frontend only</option>
+                            </select>
+                            <div style="display:inline-flex;gap:5px;">
+                                <button id="tv-hf-set-public" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-ok);border-color:var(--p-ok);" ${this._hfVisBusy ? 'disabled' : ''}>Make Public</button>
+                                <button id="tv-hf-set-private" type="button" class="cbs-btn" style="padding:2px 7px;font-size:10px;color:var(--p-warn);border-color:var(--p-warn);" ${this._hfVisBusy ? 'disabled' : ''}>Make Private</button>
+                            </div>
+                        </div>
+                        ${msgHtml}
                     </div>
-                    ${msgHtml}
-                </div>
+                </details>
             `;
             void monitor;
         }
@@ -821,6 +851,8 @@
             }
             const hfScope = document.getElementById('tv-hf-vis-scope');
             if (hfScope) hfScope.onchange = () => { this._hfVisScope = hfScope.value || 'both'; };
+            const hfDet = document.getElementById('tv-hf-vis-det');
+            if (hfDet) hfDet.ontoggle = () => { this._hfVisExpanded = Boolean(hfDet.open); };
             const hfRef = document.getElementById('tv-hf-vis-refresh');
             if (hfRef) hfRef.onclick = async () => { await this.refreshHfSpacesVisibility(true); rerender(); };
             const hfSave = document.getElementById('tv-hf-tok-save');
@@ -872,6 +904,14 @@
                     this.switchToBranch(mBtn.getAttribute('data-branch') || '');
                 };
             });
+            const unmuteBtn = document.getElementById('tv-bs-unmute-mm');
+            if (unmuteBtn) {
+                unmuteBtn.onclick = (ev) => {
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
+                    this.unmuteMismatch(unmuteBtn.getAttribute('data-pair') || '');
+                    rerender();
+                };
+            }
             if (typeof window !== 'undefined' && window.TVDevSyncUI && typeof window.TVDevSyncUI.bindEvents === 'function') {
                 const activeBranch = (this.previews || []).find((p) => p && p.slug === (window.TV_APP_PREVIEW || ''))?.branch || ((window.TV_APP_PREVIEW === 'dev') ? 'dev' : (mon?.loadedBuild?.branch || 'main'));
                 window.TVDevSyncUI.bindEvents(rerender, activeBranch);

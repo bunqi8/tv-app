@@ -874,7 +874,7 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             const mm = (bridgeAllowed && window.TVBranchSwitcher && typeof window.TVBranchSwitcher.getMismatchState === 'function')
                 ? window.TVBranchSwitcher.getMismatchState(this, curBranch, loaded, be)
                 : null;
-            const hasMm = Boolean(mm && mm.isMismatch);
+            const hasMm = Boolean(mm && mm.isMismatch && !mm.dismissed);
             if (!pillText && hasMm) pillText = 'Branch';
             const pillDot = (hasMm && st.kind !== 'reload_needed') ? '#d97706' : (st.kind === 'current' ? '#089981' : st.dot);
             const isDark = Boolean((window.TVBottomDock && typeof window.TVBottomDock.getTheme === 'function' && window.TVBottomDock.getTheme().isDark) || document.documentElement.classList.contains('theme-dark'));
@@ -922,6 +922,10 @@ if(!fromBroadcast&&!isTab){const msg={type:'tv_reload_build',sha:shaStr,verTok,b
             if (this.isPopoverOpen && this.popover) {
                 this.renderPopover(st);
             }
+        }
+
+        getMismatchMuted(pairKey) {
+            return Boolean(window.TVBranchSwitcher && typeof window.TVBranchSwitcher._isPairDismissed === 'function' && window.TVBranchSwitcher._isPairDismissed(pairKey));
         }
 
         renderAlertBanner(st, loaded, live, remote, wf, mm = null) {
@@ -1124,7 +1128,7 @@ ${tvLatestVer ? (tvCmp > 0 ? `<span style="font-size:10px;font-weight:700;paddin
 </div>${this.isChangelogExpanded ? this._renderChartEngineChangelog(tvLoadedSemver, tvInfo, tvDocsUrl) : ''}</div>
 <div class="cbs-sec">${be && be.short_sha ? `<div class="cbs-grid"><span class="cbs-k">Bridge:</span><div class="cbs-v" title="${escapeHtml(be.message || '')}"><code style="font-weight:700;">${escapeHtml(be.short_sha)}</code><span style="margin-left:4px;color:${be.dirty ? 'var(--p-warn)' : 'var(--p-ok)'};font-weight:600;">${be.dirty ? 'dirty' : 'clean'}</span><span style="color:var(--p-mut);margin-left:4px;">· ${escapeHtml(be.host || 'bridge')} (${escapeHtml(be.branch || 'main')}) · up ${escapeHtml(formatAge(be.started_at))}</span></div>${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderBackendExtrasHtml === 'function' ? window.TVBranchSwitcher.renderBackendExtrasHtml(be, getActiveBranchName(this), { esc: escapeHtml, formatAge, formatLocalTime }) : ''}</div>` : `<div style="color:var(--p-mut);font-size:11px;">Bridge: Protected (requires valid token &amp; Gist).</div>`}</div>
 
-                <div class="cbs-sec" id="tv-hf-vis-section">
+                <div id="tv-hf-vis-section">
                     ${window.TVBranchSwitcher && typeof window.TVBranchSwitcher.renderHfControlHtml === 'function' ? window.TVBranchSwitcher.renderHfControlHtml(this, escapeHtml) : ''}
                 </div>
 
