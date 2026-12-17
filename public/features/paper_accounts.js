@@ -528,9 +528,14 @@
         }
     }
 
+    let _lastHotCacheJson = '';
+    let _lastTickHotLsAt = 0;
     function writeHotCache(cache) {
         try {
-            localStorage.setItem(HOT_CACHE_KEY, JSON.stringify(cache));
+            const raw = JSON.stringify(cache);
+            if (raw === _lastHotCacheJson) return;
+            _lastHotCacheJson = raw;
+            localStorage.setItem(HOT_CACHE_KEY, raw);
         } catch (_) {}
     }
 
@@ -925,6 +930,7 @@
             rec.orders = this.state.orders;
             rec.nextTicket = this.state.nextTicket;
         }
+        _lastTickHotLsAt = Date.now();
         writeHotCache(this._hotCache);
         dbStore.putOpenState({ ...rec }).catch(() => {});
         this.publishTabPresence?.(true);
@@ -943,8 +949,12 @@
                 const targetKey = scopeKey || (hot && hot.scopeKey);
                 const rec = (targetKey && this._hotCache[targetKey]) || hot;
                 if (rec) {
-                    writeHotCache(this._hotCache);
                     dbStore.putOpenState({ ...rec }).catch(() => {});
+                    const now = Date.now();
+                    if ((now - _lastTickHotLsAt) >= 30000) {
+                        _lastTickHotLsAt = now;
+                        writeHotCache(this._hotCache);
+                    }
                 }
             } catch (_) {}
         }, 900);
@@ -1072,6 +1082,10 @@
             const rep = window.TVBarReplay;
             const repAct = Boolean(rep && typeof rep.isActive === 'function' && rep.isActive());
             const sc = acc ? this.getActiveScope(acc.id) : 'main';
+            const pSig = `${paperOn ? 1 : 0}|${acc ? acc.id : ''}|${sc}|${sym}|${repAct ? 1 : 0}|${repAct ? Number(rep.cutoffSec || 0) : 0}`;
+            if (skipBc && pSig === this._lastPresenceSig && (now - (this._lastPresenceWrittenAt || 0)) < 16000) return;
+            this._lastPresenceSig = pSig;
+            this._lastPresenceWrittenAt = now;
             raw[myId] = {
                 tabId: myId,
                 windowId: WINDOW_INSTANCE_ID,

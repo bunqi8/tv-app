@@ -26,6 +26,7 @@
         const cd = report?.canvasDom || {};
         const ce = report?.chartEngine || {};
         const bc = report?.barsCache || {};
+        const rec = report?.recorder || {};
         const brave = numOrNull(braveTooltipMB);
         const meas = round1(report?.measurableTotalMB || 0);
         return {
@@ -44,7 +45,9 @@
             ordersCount: Number(demo.openPositions || 0) + Number(demo.pendingOrders || 0),
             paperHist: Number(demo.paperHistoryItems || 0),
             renderedBars: Number(ce.renderedBars || 0),
-            studiesCount: Number(ce.studiesCount || 0)
+            studiesCount: Number(ce.studiesCount || 0),
+            lsWrites: Number(rec.lsWrites || 0),
+            lsWriteKB: round1(rec.lsWriteKB || 0)
         };
     }
 
@@ -124,7 +127,8 @@
             { key: 'bars', label: '_barsCache', from: first.barsTotal, to: latest.barsTotal, delta: latest.barsTotal - first.barsTotal, unit: 'B', score: Math.abs(latest.barsTotal - first.barsTotal) * 0.01 },
             { key: 'replay', label: 'Replay Buf', from: first.replayBars, to: latest.replayBars, delta: latest.replayBars - first.replayBars, unit: 'B', score: Math.abs(latest.replayBars - first.replayBars) * 0.01 },
             { key: 'lines', label: 'Lines/Orders', from: first.linesCount, to: latest.linesCount, delta: latest.linesCount - first.linesCount, unit: '', score: Math.abs(latest.linesCount - first.linesCount) },
-            { key: 'paper', label: 'Paper Hist', from: first.paperHist, to: latest.paperHist, delta: latest.paperHist - first.paperHist, unit: '', score: Math.abs(latest.paperHist - first.paperHist) }
+            { key: 'paper', label: 'Paper Hist', from: first.paperHist, to: latest.paperHist, delta: latest.paperHist - first.paperHist, unit: '', score: Math.abs(latest.paperHist - first.paperHist) },
+            { key: 'ls', label: 'LS IPC', from: first.lsWriteKB, to: latest.lsWriteKB, delta: round1(latest.lsWriteKB - first.lsWriteKB), unit: 'KB', score: Math.abs(latest.lsWriteKB - first.lsWriteKB) * 0.1 }
         ];
         const changed = candidates.filter(c => c.delta != null && Math.abs(c.delta) > 0).sort((a, b) => b.score - a.score);
 

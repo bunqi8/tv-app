@@ -323,7 +323,7 @@
                 <div style="margin-top:6px;">${barKeysHtml}</div>
             </details>
             <details style="margin-bottom:6px;border:1px solid var(--fr-bd);border-radius:7px;padding:6px 9px;background:var(--fr-bg);">
-                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Top LocalStorage Keys (${report.recorder.localStorageMB} MB total · Preseeded: ${report.recorder.preseededMB} MB)</summary>
+                <summary style="cursor:pointer;font-size:11px;font-weight:700;color:var(--fr-fg);">Top LocalStorage Keys &amp; Cross-Tab IPC (${report.recorder.localStorageMB} MB · ${report.recorder.lsWrites || 0} writes / ${report.recorder.lsWriteKB || 0} KB · ${report.recorder.lsSkipped || 0} no-ops skipped)</summary>
                 <div style="margin-top:6px;">${lsKeysHtml}</div>
             </details>
         `;

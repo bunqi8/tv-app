@@ -92,3 +92,40 @@ test('O(1) bounds enforced across study annotations, strategy trades, replay buf
     assert.match(hps, /pw\._tvSkipSet/);
     assert.match(hps, /pw\._tvRankMap/);
 });
+
+test('cross-tab localStorage IPC deduper & debouncing curb idle PartitionAlloc Tag 14 growth', () => {
+    const fr = fs.readFileSync(path.join(REPO, 'public/flight_recorder.js'), 'utf8');
+    assert.match(fr, /installLsDedup/);
+    assert.match(fr, /__tvLsWriteStats/);
+    assert.match(fr, /_schedulePersist\('errors'/);
+
+    const store = new Map();
+    const nativeWrites = [];
+    class FakeStorage {
+        getItem(k) { return store.has(k) ? store.get(k) : null; }
+        setItem(k, v) { nativeWrites.push(String(k)); store.set(String(k), String(v)); }
+    }
+    const localStorage = new FakeStorage();
+    const ctx = {
+        Storage: FakeStorage,
+        window: { localStorage },
+        localStorage
+    };
+    ctx.window.window = ctx.window;
+    const dedupMatch = fr.match(/\(function installLsDedup\(\)[\s\S]*?\)\(\);/);
+    assert.ok(dedupMatch, 'installLsDedup present');
+    vm.runInNewContext(dedupMatch[0], ctx);
+    ctx.localStorage.setItem('k1', 'same_val');
+    ctx.localStorage.setItem('k1', 'same_val');
+    ctx.localStorage.setItem('k1', 'same_val');
+    assert.equal(nativeWrites.length, 1);
+    assert.equal(ctx.window.__tvLsWriteStats.writes, 1);
+    assert.equal(ctx.window.__tvLsWriteStats.skipped, 2);
+
+    const pa = fs.readFileSync(path.join(REPO, 'public/features/paper_accounts.js'), 'utf8');
+    assert.match(pa, /_lastTickHotLsAt/);
+    assert.match(pa, /_lastPresenceSig/);
+
+    const mt5 = fs.readFileSync(path.join(REPO, 'public/mt5_api.js'), 'utf8');
+    assert.match(mt5, /_saveAccountsCache/);
+});

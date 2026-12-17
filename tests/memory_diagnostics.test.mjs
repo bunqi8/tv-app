@@ -181,3 +181,15 @@ test('TVMemoryLiveTracker keeps O(1) bounded samples and computes real-time delt
         liveTracker.reset();
     }
 });
+
+test('collectMemoryReport tracks cross-tab localStorage IPC writes and flags high churn', () => {
+    const sharedMem = { usedJSHeapSize: 75 * 1024 * 1024, totalJSHeapSize: 130 * 1024 * 1024, jsHeapSizeLimit: 4096 * 1024 * 1024 };
+    const report = memMath.collectMemoryReport({
+        performance: { memory: sharedMem },
+        __tvLsWriteStats: { writes: 320, bytes: 2048 * 1024, skipped: 45, byKey: { tv_paper_hot_v2: { writes: 300, bytes: 2000 * 1024 } } },
+        document: { getElementsByTagName: () => [], querySelectorAll: () => [], querySelector: () => null }
+    });
+    assert.equal(report.recorder.lsWrites, 320);
+    assert.equal(report.recorder.lsSkipped, 45);
+    assert.ok(report.reasons.some(r => r.id === 'ls_ipc_bloat' && r.severity === 'high'));
+});

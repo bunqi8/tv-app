@@ -377,6 +377,12 @@
                 + estimateBytes(fr.timeline, { maxDepth: 2, sampleCap: 30 })
             : 0;
 
+        const lsRawStats = env?.__tvLsWriteStats || { writes: 0, bytes: 0, skipped: 0, byKey: {} };
+        const lsTopWriters = Object.entries(lsRawStats.byKey || {})
+            .map(([key, v]) => ({ key, writes: Number(v.writes || 0), kb: round1(Number(v.bytes || 0) / KB) }))
+            .sort((a, b) => b.kb - a.kb || b.writes - a.writes)
+            .slice(0, 5);
+
         return {
             errCount: errCnt,
             logCount: logCnt,
@@ -385,6 +391,10 @@
             localStorageMB: bytesToMB(lsBytes),
             localStorageBytes: lsBytes,
             topLocalStorageKeys: lsTop.slice(0, 8),
+            lsWrites: Number(lsRawStats.writes || 0),
+            lsWriteKB: round1(Number(lsRawStats.bytes || 0) / KB),
+            lsSkipped: Number(lsRawStats.skipped || 0),
+            lsTopWriters,
             preseededMB: bytesToMB(preseededBytes),
             preseededBytes,
             recorderJsMB: bytesToMB(frBytes),
@@ -563,6 +573,16 @@
                 title: `Idle Bar Replay holding ${rd.replayAllBars.toLocaleString()} preloaded bars (${rd.replayMB} MB measured)`,
                 detail: 'TVBarReplay keeps preloaded past/future snapshot arrays after exiting replay.',
                 fixHint: 'Click "Purge Inactive Caches" above.'
+            });
+        }
+
+        if (rec.lsWrites >= 80 || rec.lsWriteKB >= 1500) {
+            reasons.push({
+                id: 'ls_ipc_bloat',
+                severity: rec.lsWriteKB >= 5000 || rec.lsWrites >= 300 ? 'high' : 'warn',
+                title: `Cross-tab localStorage IPC: ${rec.lsWrites} writes (${rec.lsWriteKB} KB · ${rec.lsSkipped} no-ops skipped)`,
+                detail: 'Every localStorage.setItem broadcasts a Mojo StorageEvent + PartitionAlloc string copy into ALL same-origin open tabs (including idle/bare tabs), inflating Tag 14 RSS without raising V8 heap.',
+                fixHint: 'Avoid repeated full-blob JSON.stringify writes inside timers or ticks.'
             });
         }
 

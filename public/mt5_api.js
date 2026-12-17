@@ -2051,9 +2051,9 @@
                 this.notifyOrderListeners(this.orders);
             }
 
-            // Cache accounts to localStorage and update Symbol Search exchanges dynamically
+            // Cache accounts to localStorage (throttled when unchanged/background to avoid cross-tab StorageEvent IPC)
             try {
-                localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
+                this._saveAccountsCache?.(false);
                 if (typeof configurationData !== 'undefined' && typeof window.getExchangesConfig === 'function') {
                     configurationData.exchanges = window.getExchangesConfig();
                 }
@@ -5882,9 +5882,7 @@
                 });
             }
 
-            try {
-                localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
-            } catch (_) {}
+            this._saveAccountsCache?.(true);
 
             const isNowActiveConnected = Boolean(curActive && curActive.is_connected);
 
@@ -7669,11 +7667,20 @@
                 (cleanLogin && (pAid === cleanLogin || pAid.replace(/^mt5_/, '') === cleanLogin));
         }
 
-        _persistAccountsCache() {
+        _persistAccountsCache(force = false) {
+            this._saveAccountsCache(force);
+        }
+
+        _saveAccountsCache(force = false) {
             try {
-                if (Array.isArray(this.accounts) && this.accounts.length > 0) {
-                    localStorage.setItem('mt5_accounts_cache', JSON.stringify(this.accounts));
-                }
+                if (!Array.isArray(this.accounts) || (!force && this.accounts.length === 0)) return;
+                const json = JSON.stringify(this.accounts);
+                if (json === this._lastAccountsCacheJson) return;
+                const now = Date.now();
+                if (!force && this._lastAccountsCacheAt && (now - this._lastAccountsCacheAt) < 20000) return;
+                this._lastAccountsCacheJson = json;
+                this._lastAccountsCacheAt = now;
+                localStorage.setItem('mt5_accounts_cache', json);
             } catch (_) {}
         }
 
