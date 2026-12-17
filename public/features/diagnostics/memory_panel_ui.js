@@ -92,10 +92,11 @@
         const ce = report.chartEngine || {};
         const st = report.storageProbe || null;
 
+        const duckHasVfsOnly = Boolean(rd.duckProbeExact && rd.duckSqlUsedMB === 0 && report.parquetCache.totalMB > 0);
         const duckCardVal = !rd.duckBooted
             ? '0 MB (Idle)'
             : (rd.duckProbeExact
-                ? `${rd.duckSqlUsedMB} MB`
+                ? (duckHasVfsOnly ? `${report.parquetCache.totalMB} MB VFS` : `${rd.duckSqlUsedMB} MB`)
                 : (_duckProbeInFlight ? 'Querying…' : `${report.parquetCache.totalMB} MB VFS`));
         const duckCardSub = !rd.duckBooted
             ? 'Worker not started'
@@ -236,10 +237,50 @@
             }
         }
 
+        const diffData = (window.TVMemoryBootDiff && typeof window.TVMemoryBootDiff.computeBootAndGrowthDiff === 'function')
+            ? window.TVMemoryBootDiff.computeBootAndGrowthDiff(window.FlightRecorder, report)
+            : { waterfall: [], baselineDiff: null };
+
+        const fmtSigned = (v, unit = '') => {
+            if (v == null || !Number.isFinite(v)) return '—';
+            const sign = v > 0 ? '+' : '';
+            return `${sign}${v}${unit}`;
+        };
+
+        const bd = diffData.baselineDiff;
+        const growthBoxHtml = bd ? `
+            <div class="fr-log-item" style="padding:7px 10px;border-left-color:${bd.usedDeltaMB > 40 ? '#ea580c' : 'var(--fr-ok)'};margin-top:6px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                    <strong style="font-size:11px;color:var(--fr-fg);">Post-Load Growth: ${esc(bd.label)} → Now (${bd.elapsedMin}m)</strong>
+                    <span style="font-size:10.5px;font-weight:700;color:${bd.usedDeltaMB > 40 ? '#ea580c' : 'var(--fr-ok)'};font-variant-numeric:tabular-nums;">${fmtSigned(bd.usedDeltaMB, ' MB')} V8 Live${bd.elapsedMin >= 0.25 ? ` (${fmtSigned(bd.rateUsedMBPerMin, ' MB/m')})` : ''}</span>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;font-size:10px;color:var(--fr-mut);font-variant-numeric:tabular-nums;">
+                    <div>V8 Live: <b style="color:var(--fr-fg);">${bd.baseUsedMB ?? '—'}→${bd.curUsedMB ?? '—'}M</b> (${fmtSigned(bd.usedDeltaMB, 'M')})</div>
+                    <div>Committed: <b style="color:var(--fr-fg);">${bd.baseTotalMB ?? '—'}→${bd.curTotalMB ?? '—'}M</b> (${fmtSigned(bd.committedDeltaMB, 'M')})</div>
+                    <div>DOM Nodes: <b style="color:var(--fr-fg);">${bd.baseDom}→${bd.curDom}</b> (${fmtSigned(bd.domDelta)})</div>
+                    <div>Lines/Bars: <b style="color:var(--fr-fg);">${fmtSigned(bd.adaptersDelta)}L</b> · ${fmtSigned(bd.barsDelta)}B</div>
+                </div>
+            </div>
+        ` : '';
+
+        const wfRowsHtml = diffData.waterfall.length ? diffData.waterfall.map((w, idx) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 9px;border-bottom:1px dashed var(--fr-bd);font-size:10.5px;font-variant-numeric:tabular-nums;">
+                <span style="font-weight:600;color:var(--fr-fg);">${esc(w.title)} <span style="color:var(--fr-mut);font-weight:400;">(${w.atSec}s)</span></span>
+                <span style="color:var(--fr-mut);">
+                    <b style="color:var(--fr-fg);">${w.usedMB != null ? `${w.usedMB}M` : '—'}</b> (${w.totalMB != null ? `${w.totalMB}M comm` : '—'}) · ${idx > 0 ? `<span style="color:${w.deltaUsedMB > 25 ? '#ea580c' : 'var(--fr-acc)'};">${fmtSigned(w.deltaUsedMB, 'M')}</span>` : 'start'} · ${w.domTotal} DOM
+                </span>
+            </div>
+        `).join('') : '<div style="padding:6px 9px;font-size:10.5px;color:var(--fr-mut);">Reload tab once to capture stage-by-stage boot waterfall checkpoints.</div>';
+
         return `
             ${summaryCards}
             ${apiTruthBox}
+            ${growthBoxHtml}
             ${uaHtml}
+            <details open style="margin:6px 0;border:1px solid var(--fr-bd);border-radius:7px;background:var(--fr-bg);overflow:hidden;">
+                <summary style="cursor:pointer;padding:6px 9px;font-size:11px;font-weight:700;color:var(--fr-fg);background:var(--fr-sub);">Initial Page-Load Memory Waterfall (${diffData.waterfall.length} phases captured)</summary>
+                <div>${wfRowsHtml}</div>
+            </details>
             <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:8px 0 4px;text-transform:uppercase;letter-spacing:0.3px;">Findings</div>
             ${reasonsHtml}
             <div style="font-size:11px;font-weight:800;color:var(--fr-mut);margin:9px 0 4px;text-transform:uppercase;letter-spacing:0.3px;">Measured Off-Heap, DuckDB &amp; Browser Resources</div>
@@ -290,6 +331,7 @@
             <div style="padding:7px 11px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;flex-shrink:0;">
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                     <button id="tv-fr-ram-refresh" type="button" class="fr-btn-pri">Refresh Breakdown</button>
+                    <button id="tv-fr-ram-set-t0" type="button" class="fr-btn-sm" title="Capture current state as T0 baseline for growth tracking">Set Baseline T₀</button>
                     <button id="tv-fr-ram-purge-bars" type="button" class="fr-btn-sm">Purge Inactive Caches</button>
                     <button id="tv-fr-ram-trim-logs" type="button" class="fr-btn-sm">Trim Log Refs</button>
                     <button id="tv-fr-ram-ua-probe" type="button" class="fr-btn-sm">Deep OS Probe</button>
@@ -311,6 +353,14 @@
             _duckProbe = null;
             _storageProbe = null;
             kickAsyncProbes();
+            if (onRefresh) onRefresh();
+        };
+        const setT0Btn = document.getElementById('tv-fr-ram-set-t0');
+        if (setT0Btn) setT0Btn.onclick = () => {
+            if (fr && typeof fr.captureMemoryBaseline === 'function') {
+                fr.captureMemoryBaseline('manual_t0');
+                if (typeof fr.showToast === 'function') fr.showToast('Baseline T₀ captured — growth Δ tracked from now');
+            }
             if (onRefresh) onRefresh();
         };
         const purgeBtn = document.getElementById('tv-fr-ram-purge-bars');

@@ -76,7 +76,9 @@
                 bootWidgetMs: null,
                 slowBootSaved: false,
                 lastReport: null,
-                longTaskObserver: null
+                longTaskObserver: null,
+                memCheckpoints: [],
+                baselineT0: null
             };
 
             // Initialize IndexedDB in background
@@ -233,17 +235,37 @@
             } catch (_) {}
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => this.markBootPhase('dom_content_loaded'), { once: true });
             else this.markBootPhase('dom_content_loaded');
+            this.captureBootMemCheckpoint('page_boot');
+            window.addEventListener('tv:wave2Ready', () => this.captureBootMemCheckpoint('wave2_ready'), { once: true });
+            window.addEventListener('DuckDBReady', () => this.captureBootMemCheckpoint('duckdb_ready'), { once: true });
+            setTimeout(() => { if (this._bootState && !this._bootState.baselineT0) this.captureMemoryBaseline('settled_t0'); }, 15000);
             setTimeout(() => { if (this._bootState.chartReadyMs === null && !this._bootState.slowBootSaved) this.maybeRecordSlowBoot('watchdog_timeout'); }, SLOW_BOOT_SAFETY_CHECK_MS);
         }
+
+        captureBootMemCheckpoint(label, setBaseline = false) {
+            if (!this._bootState) return null;
+            const clean = String(label || 'checkpoint').slice(0, 32), list = this._bootState.memCheckpoints || (this._bootState.memCheckpoints = []);
+            if (!setBaseline && (list.length >= 24 || list.some(c => c.label === clean))) return null;
+            const snap = this.takeSnapshot(), ui = window.TradeUIInstance;
+            let iframeDom = 0;
+            try { const fr = document.querySelector('#tv_chart_container iframe, iframe[id^="tradingview_"]'); const d = fr && (fr.contentDocument || fr.contentWindow?.document); if (d?.getElementsByTagName) iframeDom = d.getElementsByTagName('*').length; } catch (_) {}
+            const pt = { label: clean, atMs: this._perfNow(), ts: snap.t, usedMB: snap.mem ? snap.mem.usedMB : null, totalMB: snap.mem ? snap.mem.totalMB : null, domTotal: Number(snap.dom?.total || 0) + iframeDom, canvases: Number(snap.dom?.canvases || 0), barsTotal: Number(snap.cache?.bars || 0), adapters: ui?.nativeLines instanceof Map ? ui.nativeLines.size : 0, openPositions: Array.isArray(ui?.positions) ? ui.positions.length : 0 };
+            if (setBaseline) this._bootState.baselineT0 = pt;
+            if (list.length < 24 && !list.some(c => c.label === clean)) list.push(pt);
+            return pt;
+        }
+        captureMemoryBaseline(label = 'settled_t0') { return this.captureBootMemCheckpoint(label, true); }
 
         markBootPhase(name, meta) {
             if (!name || !this._bootState) return;
             const atMs = this._perfNow();
             const safeMeta = this._sanitizeBootMeta(meta);
             if (this._bootState.marks.length < 40) this._bootState.marks.push(safeMeta ? { name: String(name).slice(0, 40), atMs, meta: safeMeta } : { name: String(name).slice(0, 40), atMs });
-            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) this._bootState.bootWidgetMs = atMs;
+            if (name === 'bootWidget_call' && this._bootState.bootWidgetMs === null) { this._bootState.bootWidgetMs = atMs; this.captureBootMemCheckpoint('bootWidget_call'); }
             if (name === 'chart_ready' && this._bootState.chartReadyMs === null) {
                 this._bootState.chartReadyMs = atMs;
+                this.captureBootMemCheckpoint('chart_ready');
+                setTimeout(() => { if (this._bootState && (!this._bootState.baselineT0 || this._bootState.baselineT0.label === 'settled_t0')) this.captureMemoryBaseline('settled_t0'); }, 2500);
                 if (this._bootState.longTaskObserver) { try { this._bootState.longTaskObserver.disconnect(); } catch (_) {} this._bootState.longTaskObserver = null; }
                 this.maybeRecordSlowBoot('chart_ready');
             }

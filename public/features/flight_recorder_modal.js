@@ -415,9 +415,9 @@
             const loadScript = (rel) => (typeof window.TVLazyLoadFeature === 'function'
                 ? window.TVLazyLoadFeature(rel, { immediate: true })
                 : new Promise((res, rej) => { const s = document.createElement('script'); s.src = rel; s.onload = res; s.onerror = rej; document.head.appendChild(s); }));
-            if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel) {
+            if (!window.TVMemoryDiagMath || !window.TVMemoryDiagPanel || !window.TVMemoryBootDiff) {
                 modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading RAM Breakdown analyzer…</div>`;
-                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem3'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem3')])
+                Promise.all([loadScript('features/diagnostics/memory_math.js?v=20261217mem4'), loadScript('features/diagnostics/boot_diff.js?v=20261217mem4'), loadScript('features/diagnostics/memory_panel_ui.js?v=20261217mem4')])
                     .then(() => { if (document.body.contains(modal) && STATE.tab === 'ram') renderInspectorContents(fr, modal); })
                     .catch(() => { if (document.body.contains(modal)) modal.querySelector('.fr-log-list, div:last-child').textContent = 'Failed to load RAM analyzer modules.'; });
                 return;

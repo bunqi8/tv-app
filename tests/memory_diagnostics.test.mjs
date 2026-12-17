@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const memMath = require('../public/features/diagnostics/memory_math.js');
+const bootDiff = require('../public/features/diagnostics/boot_diff.js');
 
 test('parseDuckSizeToBytes parses DuckDB PRAGMA database_size size strings cleanly', () => {
     assert.equal(memMath.parseDuckSizeToBytes('0 bytes'), 0);
@@ -42,12 +43,12 @@ test('collectMemoryReport uses only real measurements without synthetic constant
         performance: { memory: sharedMem },
         document: {
             getElementsByTagName: (tag) => new Array(tag === '*' ? 1900 : 12),
-            querySelectorAll: () => [{ width: 1000, height: 1000 }], // 4MB RGBA
+            querySelectorAll: () => [{ width: 1000, height: 1000 }],
             querySelector: () => ({
                 contentWindow: { performance: { memory: { ...sharedMem } } },
                 contentDocument: {
                     getElementsByTagName: (tag) => new Array(tag === '*' ? 4200 : 4),
-                    querySelectorAll: () => [{ width: 1000, height: 1000 }] // 4MB RGBA
+                    querySelectorAll: () => [{ width: 1000, height: 1000 }]
                 }
             })
         },
@@ -65,9 +66,39 @@ test('collectMemoryReport uses only real measurements without synthetic constant
     assert.equal(report.sharedV8Heap.totalMB, 191.1);
     assert.equal(report.replayDuck.duckSqlUsedMB, 30);
     assert.equal(report.canvasDom.canvasRgbaMB, 7.6);
-    // measurableTotalMB = 191.1 committed V8 + 30 DuckDB SQL + 10 VFS + 7.6 Canvas (rounded to 0.1MB)
     assert.ok(Math.abs(report.measurableTotalMB - 238.7) <= 0.3, `got ${report.measurableTotalMB}`);
     assert.ok(report.reasons.some(r => r.id === 'demo_chart_lines' && r.severity === 'critical'));
+});
+
+test('computeBootAndGrowthDiff builds step waterfall deltas and T0 -> Now rate accurately', () => {
+    const tBase = 1700000000000;
+    const fr = {
+        _bootState: {
+            memCheckpoints: [
+                { label: 'page_boot', atMs: 100, ts: tBase, usedMB: 14, totalMB: 20, domTotal: 80 },
+                { label: 'chart_ready', atMs: 4200, ts: tBase + 4100, usedMB: 104, totalMB: 138, domTotal: 1950 },
+                { label: 'settled_t0', atMs: 6700, ts: tBase + 6600, usedMB: 120, totalMB: 155, domTotal: 2050, barsTotal: 1000, adapters: 2, openPositions: 1 }
+            ],
+            baselineT0: { label: 'settled_t0', ts: tBase + 6600, usedMB: 120, totalMB: 155, domTotal: 2050, barsTotal: 1000, adapters: 2, openPositions: 1 }
+        }
+    };
+    const report = {
+        ts: tBase + 6600 + 600000, // 10 minutes after T0
+        sharedV8Heap: { usedMB: 220, totalMB: 280 },
+        canvasDom: { totalNodes: 2450 },
+        barsCache: { totalBars: 3500 },
+        demo: { adapters: 42, openPositions: 15 }
+    };
+    const diff = bootDiff.computeBootAndGrowthDiff(fr, report);
+    assert.equal(diff.waterfall.length, 3);
+    assert.equal(diff.waterfall[1].deltaUsedMB, 90);
+    assert.equal(diff.waterfall[1].deltaDom, 1870);
+    assert.equal(diff.baselineDiff.usedDeltaMB, 100);
+    assert.equal(diff.baselineDiff.committedDeltaMB, 125);
+    assert.equal(diff.baselineDiff.rateUsedMBPerMin, 10);
+    assert.equal(diff.baselineDiff.domDelta, 400);
+    assert.equal(diff.baselineDiff.barsDelta, 2500);
+    assert.equal(diff.baselineDiff.adaptersDelta, 40);
 });
 
 test('runSafeMemoryRelief purges inactive _barsCache and _tvParquetCache cleanly', () => {
