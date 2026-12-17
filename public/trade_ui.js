@@ -5851,7 +5851,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     : Number((rule && rule.trigger_price) || 0));
             const rawTf = (pend && pend.dynTf) || (rule && rule.timeframe) || this._getDefaultDynamicSlTimeframe(pos).timeframe;
             const tfLabel = this._formatDynTfLabel(rawTf);
-            const clDyn = (!pend && pos) ? this._fmtClusterLabel(pos, 'dyn', overridePrice != null ? price : null) : null;
+            const clDyn = ((!pend || pend.hybridPoolCreate) && pos) ? this._fmtClusterLabel(pos, 'dyn', overridePrice != null ? price : null) : null;
             if (clDyn) return clDyn;
             const pnl = price > 0 ? this._estimatePositionPnlAtPrice(pos, price) : 0;
             const pnlStr = this._fmtPnl(pnl);

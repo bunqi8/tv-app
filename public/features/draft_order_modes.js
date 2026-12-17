@@ -4175,6 +4175,21 @@
     function buildNetSplitChipHtml(ui, pending, curPos, opts) {
         if (!ui || !pending || !curPos || !opts) return '';
         const { isClosePos, isCancelOrder, isEditBoth, isDynActive, isDynLineEdit, badgeColor, textColor, pillInStyle } = opts;
+        if (!isClosePos && !isCancelOrder && !isEditBoth && pending.hybridPoolCreate && pending.nextPrice > 0) {
+            const sym = (curPos && curPos.symbol) || ui.currentSymbol;
+            const minStep = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(sym) || 0.01) : 0.01;
+            const maxLots = Math.max(minStep, Math.round(Number(pending.hybridPoolMaxLots || pending.hybridPoolLots || (curPos && curPos.lots) || minStep) * 1e6) / 1e6);
+            const curLots = Math.min(maxLots, Math.max(minStep, Math.round(Number(pending.hybridPoolLots || maxLots) * 1e6) / 1e6));
+            pending.hybridPoolLots = curLots;
+            const fmtQ = (v) => {
+                const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+                return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+            };
+            if (maxLots <= minStep + 1e-6) {
+                return `<span style="padding:0 5px;height:18px;display:inline-flex;align-items:center;font-size:10px;font-weight:800;color:${badgeColor};">×${fmtQ(curLots)}</span>`;
+            }
+            return `<span id="tv-pool-qty-group" style="display:inline-flex;align-items:center;gap:0;height:18px;border:none;"><button id="tv-pool-qty-dec" type="button" title="Decrease pool qty (-${fmtQ(minStep)})" style="width:15px;height:100%;border:none;background:transparent;color:${textColor};font-weight:800;font-size:11px;padding:0;cursor:pointer;">&minus;</button><input id="tv-pool-qty" type="number" min="${minStep}" max="${maxLots}" step="${minStep}" inputmode="decimal" value="${fmtQ(curLots)}" title="Pool qty (${fmtQ(minStep)}–${fmtQ(maxLots)})" style="${pillInStyle(badgeColor, 34)}text-align:center;" /><button id="tv-pool-qty-inc" type="button" title="Increase pool qty (+${fmtQ(minStep)})" style="width:15px;height:100%;border:none;background:transparent;color:${textColor};font-weight:800;font-size:11px;padding:0;cursor:pointer;">+</button></span>`;
+        }
         const isEligible = Boolean(
             !isClosePos && !isCancelOrder && !isEditBoth && !isDynActive && !isDynLineEdit &&
             !pending.clusterBundle && pending.actionType === 'modify_target' && pending.nextPrice > 0 &&
@@ -4192,6 +4207,49 @@
 
     function bindNetSplitControls(ui, bar, pending, curPos, syncTypedPrice) {
         if (!ui || !bar || !pending) return;
+        const poolQtyIn = bar.querySelector('#tv-pool-qty');
+        const poolDec = bar.querySelector('#tv-pool-qty-dec');
+        const poolInc = bar.querySelector('#tv-pool-qty-inc');
+        if (pending.hybridPoolCreate && (poolQtyIn || poolDec || poolInc)) {
+            const sym = (curPos && curPos.symbol) || ui.currentSymbol;
+            const minStep = (typeof ui._getLotStep === 'function') ? Number(ui._getLotStep(sym) || 0.01) : 0.01;
+            const maxLots = Math.max(minStep, Math.round(Number(pending.hybridPoolMaxLots || pending.hybridPoolLots || (curPos && curPos.lots) || minStep) * 1e6) / 1e6);
+            const fmtQ = (v) => {
+                const n = Math.round(Number(v || 0) * 1e6) / 1e6;
+                return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(4)));
+            };
+            const applyPoolLots = (rawVal, updateInput) => {
+                if (typeof syncTypedPrice === 'function') syncTypedPrice();
+                const snapped = typeof ui._snapLotsToSpec === 'function' ? Number(ui._snapLotsToSpec(rawVal, sym) || 0) : Number(rawVal || 0);
+                const next = Math.min(maxLots, Math.max(minStep, Math.round((snapped > 0 ? snapped : minStep) * 1e6) / 1e6));
+                pending.hybridPoolLots = next;
+                pending.statusText = '';
+                if (updateInput && poolQtyIn) poolQtyIn.value = fmtQ(next);
+                if (typeof ui.syncNativeChartLines === 'function') ui.syncNativeChartLines();
+            };
+            if (poolDec) {
+                poolDec.onclick = () => {
+                    const cur = Number(poolQtyIn ? poolQtyIn.value : pending.hybridPoolLots) || maxLots;
+                    applyPoolLots(cur - minStep, true);
+                };
+            }
+            if (poolInc) {
+                poolInc.onclick = () => {
+                    const cur = Number(poolQtyIn ? poolQtyIn.value : pending.hybridPoolLots) || minStep;
+                    applyPoolLots(cur + minStep, true);
+                };
+            }
+            if (poolQtyIn) {
+                poolQtyIn.oninput = () => {
+                    const qv = Number(poolQtyIn.value || 0);
+                    if (Number.isFinite(qv) && qv > 0) applyPoolLots(qv, false);
+                };
+                poolQtyIn.onkeydown = (ev) => {
+                    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); ui._confirmPendingTarget(); }
+                    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); ui._dismissTargetConfirmBar({ revert: true }); }
+                };
+            }
+        }
         const btnSplit = bar.querySelector('#tv-net-split-toggle');
         if (btnSplit) {
             btnSplit.onclick = () => {
