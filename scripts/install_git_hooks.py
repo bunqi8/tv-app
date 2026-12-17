@@ -32,6 +32,9 @@ python3 scripts/perf_guard.py --all --repo .
 find public -path 'public/chart_engine' -prune -o -type f -name '*.js' -print | sort | while IFS= read -r f; do
   node --check "$f" >/dev/null
 done
+if ls tests/*.test.mjs >/dev/null 2>&1; then
+  node --test tests/*.test.mjs
+fi
 
 if [ "$has_ref" = "1" ] && [ "${TV_SKIP_HF_SYNC:-0}" != "1" ]; then
   case "$url" in

@@ -4,6 +4,7 @@
   "max_total_head_growth_kb": 60.0,
   "total_local_head_kb": 4143.04,
   "max_new_module_lines": 800,
+  "max_new_test_lines": 800,
   "legacy_monolith_line_caps": {
     "public/trade_ui.js": 17930,
     "public/features/broker_panel.js": 11710,

@@ -1,0 +1,16 @@
+# Repository Engineering, Security & Fast-Testing Invariants
+
+These rules apply automatically inside this repository and every Git worktree branched from it:
+
+## 1. Zero-Credential Security & Dual-Remote Sync
+- **Zero Secrets in Git**: Never commit passwords, tokens (`ghp_`, `github_pat_`, `hf_`, JWTs), real account IDs, or private IPs. Keep runtime tokens in gitignored `.env` (`chmod 600`) at repo or workspace root (`scripts/git_credential_env.py` + `scripts/deploy_hf_fallback.py` load them automatically).
+- **Pre-Commit / Pre-Push Gates**: Always run `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged` before committing; keep GitHub and Hugging Face Static Spaces synced cleanly via `pre-push` (worktree-safe).
+
+## 2. Modular Architecture & Size Ceilings (Code & Tests)
+- Keep **new** `.js` modules under `public/` and **test files** under `tests/` (`*.js`, `*.mjs`, `*.py`) concise and single-purpose: **target <= 400 lines**, **hard ceiling 800 lines** (enforced mechanically by `scripts/perf_guard.py`).
+- Place new features under `public/features/<domain>/` (`state.js`, `math.js`, `api.js`, `ui_*.js`, plus a thin orchestrator loaded post-chart via `window.TVOnChartReady` + `window.TVLazyLoadFeature`).
+- **Strangler-Fig Rule (`> 800` lines)**: Never add `>= 60` lines or new UI/math concerns onto existing monoliths (`trade_ui.js`, `hover_price_scale.js`, `broker_panel.js`, `paper_accounts.js`, `bar_replay.js`, etc.); extract into `public/features/<domain>/<part>.js` and reuse shared helpers (`features/order_ui_kit.js`).
+
+## 3. Pure Logic & Modular Fast-First Test Pyramid
+- Keep pure math/state free of DOM globals under `tests/<domain>.test.mjs` so `node --test tests/*.test.mjs` finishes in **< 1s**.
+- Write browser E2E checks as focused specs under `tests/e2e/specs/<domain>.spec.mjs` and run via `node tests/e2e/run.mjs --only=<suite|case> [--offline]` (offline mode stubs slow GitHub/HF/broker network calls by default). Never create monolithic single-file E2E scripts or burn repeated full multi-minute runs for one bug.

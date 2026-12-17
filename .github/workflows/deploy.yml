@@ -39,11 +39,17 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Verify JS Syntax
+      - name: Verify JS Syntax & Fast Unit Tests
         run: |
           find public -path 'public/chart_engine' -prune -o -type f -name '*.js' -print | sort | while IFS= read -r f; do
             node --check "$f"
           done
+          if ls tests/*.test.mjs >/dev/null 2>&1; then
+            node --test tests/*.test.mjs
+          fi
+          if [ -f tests/e2e/run.mjs ]; then
+            node tests/e2e/run.mjs --dry-run
+          fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

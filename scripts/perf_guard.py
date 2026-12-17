@@ -156,27 +156,29 @@ def check_critical_files(repo_root: str, baseline: Dict, staged_only: bool) -> L
 def check_module_sizes(repo_root: str, baseline: Dict, staged_only: bool = False) -> List[str]:
     findings: List[str] = []
     max_new = int(baseline.get("max_new_module_lines", 800))
-    if max_new <= 0:
+    max_test = int(baseline.get("max_new_test_lines", max_new))
+    if max_new <= 0 and max_test <= 0:
         return findings
     legacy_caps: Dict[str, int] = {
         str(k): int(v) for k, v in (baseline.get("legacy_monolith_line_caps") or {}).items()
     }
     candidates = set()
+    test_exts = (".js", ".mjs", ".py")
     try:
-        out = subprocess.check_output(["git", "-C", repo_root, "ls-files", "--", "public"], text=True)
+        out = subprocess.check_output(["git", "-C", repo_root, "ls-files", "--", "public", "tests"], text=True)
         for line in out.splitlines():
-            if line.endswith(".js"):
+            if (line.startswith("public/") and line.endswith(".js")) or (line.startswith("tests/") and line.endswith(test_exts)):
                 candidates.add(line)
     except Exception:
         pass
     if staged_only:
         try:
             sout = subprocess.check_output(
-                ["git", "-C", repo_root, "diff", "--cached", "--name-only", "--diff-filter=AM", "--", "public"],
+                ["git", "-C", repo_root, "diff", "--cached", "--name-only", "--diff-filter=AM", "--", "public", "tests"],
                 text=True,
             )
             for line in sout.splitlines():
-                if line.endswith(".js"):
+                if (line.startswith("public/") and line.endswith(".js")) or (line.startswith("tests/") and line.endswith(test_exts)):
                     candidates.add(line)
         except Exception:
             pass
@@ -192,16 +194,25 @@ def check_module_sizes(repo_root: str, baseline: Dict, staged_only: bool = False
                 lines = sum(1 for _ in f)
         except Exception:
             continue
-        cap = legacy_caps.get(rel, max_new)
+        is_test = rel.startswith("tests/")
+        default_cap = max_test if is_test else max_new
+        if default_cap <= 0:
+            continue
+        cap = legacy_caps.get(rel, default_cap)
         if lines > cap:
             if rel in legacy_caps:
                 findings.append(
                     f"{rel} grew to {lines} lines (legacy monolith cap {cap}). "
                     f"Extract new code (>= 60 lines) into public/features/<domain>/*.js instead of expanding monoliths."
                 )
+            elif is_test:
+                findings.append(
+                    f"{rel} is {lines} lines (hard ceiling {default_cap} lines, target <= 400). "
+                    f"Split into modular tests under tests/e2e/specs/ or tests/*.test.mjs."
+                )
             else:
                 findings.append(
-                    f"{rel} is {lines} lines (hard ceiling {max_new} lines, target <= 400). "
+                    f"{rel} is {lines} lines (hard ceiling {default_cap} lines, target <= 400). "
                     f"Split into focused modules under public/features/<domain>/."
                 )
     return findings

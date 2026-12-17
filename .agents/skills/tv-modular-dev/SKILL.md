@@ -1,0 +1,33 @@
+---
+name: tv-modular-dev
+description: >-
+  Guides modular feature authoring, incremental refactoring of oversized JS
+  files, and fast unit + targeted E2E testing in tv-app and tv_frontend. Use
+  whenever creating a new feature, adding >60 lines to an existing >800-line
+  module, or setting up/optimizing Playwright/CDP verification.
+---
+
+# TV Modular Feature & Fast-Verification Workflow
+
+Follow this procedure when building or modifying features in `tv-app/public/` or `tv_frontend/public/`:
+
+## 1. Module Layout Under `public/features/<domain>/`
+Because `scripts/generate_asset_manifest.py` walks subdirectories and `app_loader.js` caches every `.js` path by SHA-256 in IndexedDB, split features cleanly without touching `index.html` or `app_loader.js`:
+- **Pure logic (`math.js` / `state.js`)**: Zero `window`/`document` dependencies; exports via UMD or `globalThis` namespace (`(function(g){ ... })(typeof window !== 'undefined' ? window : globalThis)`) so `node --test` imports it directly in `< 200ms`.
+- **View/UI controllers (`toolbar_ui.js`, `popover_ui.js`, `modal_ui.js`)**: Consume shared UI primitives (`features/order_ui_kit.js`, shared CSS/tokens); target `<= 400` lines per file.
+- **Orchestrator/loader (`public/features/<domain>.js` or `<domain>/index.js`)**: Thin bootstrapper that preserves the existing `TVLazyLoadFeature('features/...')` entry point in `main.js` and loads sub-modules via sequential/parallel `window.TVLazyLoadFeature(...)` calls.
+
+## 2. Shared Primitives Before New Boilerplate
+Before writing custom modal HTML, popover positioning, toast formatting, theme listeners, or IndexedDB/localStorage wrappers, check `public/features/order_ui_kit.js` and sibling shared utilities.
+
+## 3. Refactoring Existing Monoliths (Strangler-Fig)
+When tasked with modifying an oversized file (`trade_ui.js`, `hover_price_scale.js`, `broker_panel.js`, `paper_accounts.js`, `bar_replay.js`, etc.):
+1. **Locate, don't sweep-read**: Use `grep -n` first; read only the target function (`<= 120` lines).
+2. **Extract seams**: Move self-contained popovers, calculations, or persistence into `public/features/<domain>/<subpart>.js` rather than growing the monolith.
+
+## 4. Fast Verification Pyramid & Modular E2E Layout (Cut Debug Time & Tokens by ~80%)
+Never create giant monolithic E2E scripts; keep every test file (`tests/**/*.test.mjs`, `tests/e2e/specs/*.spec.mjs`) `<= 400` lines (hard ceiling `800` lines enforced by `scripts/perf_guard.py`):
+1. **Syntax (< 1s)**: `node --check <changed_files>`
+2. **Pure unit tests (< 1s)**: Run `node --test tests/*.test.mjs` on extracted math/state/helper modules before launching a browser.
+3. **Targeted headless Playwright/CDP check (10–25s)**: Run `node tests/e2e/run.mjs --only=<suite|suite:case>` (runs in `--offline` mode by default, blocking external GitHub/HF/broker network calls and serving `./public` + mock fixtures locally).
+4. **Full E2E + Guards (1× before commit)**: Run `node tests/e2e/run.mjs` (or CI Playwright gate), followed by `python3 scripts/secret_guard.py --staged` and `python3 scripts/perf_guard.py --staged`.
