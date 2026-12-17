@@ -7,6 +7,8 @@
 (function (root) {
     'use strict';
 
+    const DEV_SYNC_PAT_STORAGE_KEY = 'tv_dev_sync_pat_enc_v1';
+
     class DevSyncUI {
         constructor() {
             this.statusText = '';
@@ -14,6 +16,9 @@
             this.manualCmd = '';
             this.selectedTarget = '';
             this.busy = false;
+            this.needsManualPat = false;
+            this.saveManualPat = true;
+            this._draftPat = '';
         }
 
         _getRepoSlug() {
@@ -58,11 +63,53 @@
             return out;
         }
 
+        async _getSavedDevSyncPat() {
+            try {
+                const ls = root.localStorage;
+                const enc = (ls && typeof ls.getItem === 'function')
+                    ? String(ls.getItem(DEV_SYNC_PAT_STORAGE_KEY) || '').trim()
+                    : '';
+                if (!enc) return '';
+                const api = root.MT5API;
+                if (api && typeof api.decryptVaultSecret === 'function') {
+                    return String((await api.decryptVaultSecret(enc)) || '').trim();
+                }
+                if (enc.startsWith('b64:v1:') && typeof atob === 'function') {
+                    return decodeURIComponent(escape(atob(enc.slice(7))));
+                }
+                return enc;
+            } catch (_) {
+                return '';
+            }
+        }
+
+        async _saveDevSyncPat(rawToken) {
+            const clean = String(rawToken || '').trim();
+            if (!clean) return false;
+            try {
+                const ls = root.localStorage;
+                if (!ls || typeof ls.setItem !== 'function') return false;
+                const api = root.MT5API;
+                let payload = clean;
+                if (api && typeof api.encryptVaultSecret === 'function') {
+                    payload = await api.encryptVaultSecret(clean);
+                } else if (typeof btoa === 'function') {
+                    payload = 'b64:v1:' + btoa(unescape(encodeURIComponent(clean)));
+                }
+                ls.setItem(DEV_SYNC_PAT_STORAGE_KEY, payload);
+                return true;
+            } catch (_) {
+                return false;
+            }
+        }
+
         async _resolveGitHubTokens() {
             const raw = [];
             const bs = root.TVBuildStatus;
             if (bs && bs._devSyncToken) raw.push(bs._devSyncToken);
             if (bs && bs._workflowDispatchToken) raw.push(bs._workflowDispatchToken);
+            const savedPat = await this._getSavedDevSyncPat();
+            if (savedPat) raw.push(savedPat);
             const api = root.MT5API;
             if (api && typeof api._resolveAllGitHubPats === 'function') {
                 try {
@@ -173,20 +220,39 @@
                         ${this.manualCmd ? `<button id="tv-dev-sync-copy-cmd" type="button" class="cbs-btn" style="padding:1px 6px;font-size:9.5px;">Copy Fallback Cmd</button>` : ''}
                         ${(this.statusKind === 'err' || this.statusKind === 'warn') ? `<a href="${esc(issuesUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc,#2962ff);text-decoration:underline;">Conflicts ↗</a><a href="${esc(actionsUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--p-acc,#2962ff);text-decoration:underline;">Actions ↗</a>` : ''}
                     </div>` : ''}
+                    ${this.needsManualPat ? `
+                    <div id="tv-dev-sync-pat-row" style="display:flex;align-items:center;gap:4px;flex-wrap:nowrap;min-width:0;">
+                        <input id="tv-dev-sync-pat-input" type="password" autocomplete="off" spellcheck="false" value="${esc(this._draftPat)}" placeholder="Paste GitHub PAT (repo write)…" ${this.busy ? 'disabled' : ''} style="flex:1 1 auto;min-width:0;background:var(--p-bg,#ffffff);color:var(--p-fg,#131722);border:1px solid var(--p-bds,#d1d4dc);border-radius:4px;padding:2px 6px;font-size:10.5px;" />
+                        <label title="Save encrypted PAT in browser for future Sync → dev clicks" style="display:flex;align-items:center;gap:2px;font-size:10px;color:var(--p-mut,#6a6d78);cursor:pointer;flex-shrink:0;">
+                            <input id="tv-dev-sync-pat-save" type="checkbox" ${this.saveManualPat ? 'checked' : ''} style="margin:0;cursor:pointer;" />Save
+                        </label>
+                        <button id="tv-dev-sync-pat-run" type="button" ${canSync ? '' : 'disabled'} class="cbs-btn" style="flex-shrink:0;background:var(--p-acc,#2962ff);color:#ffffff;border:1px solid var(--p-acc,#2962ff);border-radius:4px;padding:2px 8px;font-size:10.5px;font-weight:600;cursor:${canSync ? 'pointer' : 'default'};">Run</button>
+                    </div>` : ''}
                 </div>
             `;
         }
 
-        async syncBranchToDev(branch, rerender) {
+        async syncBranchToDev(branch, rerender, opts) {
             const b = String(branch || '').trim();
             if (this.busy) return;
             if (!this.isEligibleBranch(b)) {
                 this.statusKind = 'warn';
                 this.statusText = 'Select a feat/* branch first to merge into dev.';
                 this.manualCmd = '';
+                this.needsManualPat = false;
                 if (typeof rerender === 'function') rerender();
                 return;
             }
+            const optObj = (typeof opts === 'string') ? { overrideToken: opts, onlyOverride: true } : (opts || {});
+            const overrideTok = String(optObj.overrideToken || '').trim();
+            if (optObj.onlyOverride && !this._isPlainToken(overrideTok)) {
+                this.statusKind = 'warn';
+                this.statusText = 'Paste a valid GitHub PAT (min 6 chars) first.';
+                this.needsManualPat = true;
+                if (typeof rerender === 'function') rerender();
+                return;
+            }
+
             const repo = this._getRepoSlug();
             const fallback = `python3 scripts/sync_dev.py --branch ${b} --manual-worktree /tmp/resolve-dev`;
 
@@ -197,11 +263,16 @@
             if (typeof rerender === 'function') rerender();
 
             try {
-                const tokens = await this._resolveGitHubTokens();
+                const tokens = optObj.onlyOverride
+                    ? [overrideTok]
+                    : (this._isPlainToken(overrideTok)
+                        ? [overrideTok, ...(await this._resolveGitHubTokens()).filter((t) => t !== overrideTok)]
+                        : await this._resolveGitHubTokens());
                 if (!tokens.length) {
                     this.statusKind = 'warn';
-                    this.statusText = `No browser GitHub PAT set — run locally:`;
+                    this.statusText = `No browser GitHub PAT set — paste PAT below or run locally:`;
                     this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
+                    this.needsManualPat = true;
                     return;
                 }
 
@@ -231,24 +302,26 @@
                         continue;
                     }
 
-                    if (res.status === 201) {
+                    if (res.status === 201 || res.status === 204) {
                         if (root.TVBuildStatus) root.TVBuildStatus._devSyncToken = tok;
-                        const data = await res.json().catch(() => ({}));
-                        const sha = String(data.sha || '').slice(0, 7);
+                        const shouldSave = Boolean(optObj.onlyOverride ? (optObj.save !== false) : (tok === overrideTok && optObj.save !== false));
+                        if (shouldSave) await this._saveDevSyncPat(tok);
+                        this._draftPat = '';
+                        this.needsManualPat = false;
                         this.statusKind = 'ok';
-                        this.statusText = `Merged ${b} → dev (${sha || 'ok'}) ✓ · building preview`;
                         this.manualCmd = '';
-                        try { await root.TVBranchSwitcher?.fetchPreviews?.(true); } catch (_) {}
-                        return;
-                    }
-                    if (res.status === 204) {
-                        if (root.TVBuildStatus) root.TVBuildStatus._devSyncToken = tok;
-                        this.statusKind = 'ok';
-                        this.statusText = `${b} is already up to date in dev ✓`;
-                        this.manualCmd = '';
+                        if (res.status === 201) {
+                            const data = await res.json().catch(() => ({}));
+                            const sha = String(data.sha || '').slice(0, 7);
+                            this.statusText = `Merged ${b} → dev (${sha || 'ok'}) ✓ · building preview`;
+                            try { await root.TVBranchSwitcher?.fetchPreviews?.(true); } catch (_) {}
+                        } else {
+                            this.statusText = `${b} is already up to date in dev ✓`;
+                        }
                         return;
                     }
                     if (res.status === 409) {
+                        this.needsManualPat = false;
                         this.statusKind = 'err';
                         this.statusText = `Conflict merging ${b} → dev (dev left untouched):`;
                         this.manualCmd = fallback;
@@ -264,8 +337,11 @@
                 }
 
                 if (lastStatus === 401 || lastStatus === 403 || lastStatus === 404) {
+                    this.needsManualPat = true;
                     this.statusKind = 'warn';
-                    this.statusText = `No frontend PAT has repo write access (tried ${tokens.length}, HTTP ${lastStatus}) — run locally:`;
+                    this.statusText = optObj.onlyOverride
+                        ? `Given PAT failed (HTTP ${lastStatus}) — check repo/Contents write permission or run locally:`
+                        : `No frontend PAT has repo write access (tried ${tokens.length}, HTTP ${lastStatus}) — paste PAT below or run locally:`;
                     this.manualCmd = `python3 scripts/sync_dev.py --branch ${b}`;
                 } else if (sawNetworkErr && !lastStatus) {
                     this.statusKind = 'err';
@@ -293,6 +369,7 @@
                     this.selectedTarget = String(sel.value || '').trim();
                     this.statusText = '';
                     this.manualCmd = '';
+                    this.needsManualPat = false;
                     if (btn) btn.setAttribute('data-branch', this.selectedTarget);
                     if (typeof rerender === 'function') rerender();
                 };
@@ -303,6 +380,36 @@
                     const target = this.resolveTargetBranch(activeBranch, root.TVBranchSwitcher?.previews || []);
                     this.syncBranchToDev(target, rerender);
                 };
+            }
+            const patInput = document.getElementById('tv-dev-sync-pat-input');
+            const patSave = document.getElementById('tv-dev-sync-pat-save');
+            const patRun = document.getElementById('tv-dev-sync-pat-run');
+            const runWithInstantPat = (ev) => {
+                if (ev && ev.stopPropagation) ev.stopPropagation();
+                const rawPat = String((patInput ? patInput.value : '') || this._draftPat || '').trim();
+                this._draftPat = rawPat;
+                const saveFlag = patSave ? Boolean(patSave.checked) : this.saveManualPat;
+                this.saveManualPat = saveFlag;
+                const target = this.resolveTargetBranch(activeBranch, root.TVBranchSwitcher?.previews || []);
+                this.syncBranchToDev(target, rerender, { overrideToken: rawPat, onlyOverride: true, save: saveFlag });
+            };
+            if (patInput) {
+                patInput.oninput = () => { this._draftPat = String(patInput.value || ''); };
+                patInput.onkeydown = (ev) => {
+                    if (ev && ev.key === 'Enter') {
+                        if (ev.preventDefault) ev.preventDefault();
+                        runWithInstantPat(ev);
+                    }
+                };
+            }
+            if (patSave) {
+                patSave.onchange = () => { this.saveManualPat = Boolean(patSave.checked); };
+            }
+            if (patRun) {
+                patRun.onmousedown = (ev) => {
+                    if (ev && ev.preventDefault) ev.preventDefault();
+                };
+                patRun.onclick = runWithInstantPat;
             }
             const copyBtn = document.getElementById('tv-dev-sync-copy-cmd');
             if (copyBtn) {
