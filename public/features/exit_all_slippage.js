@@ -10,7 +10,8 @@
         const liveBid = Number(ui.currentBid || 0);
         const liveAsk = Number(ui.currentAsk || 0);
         return (positions || []).map((p) => {
-            const isBuy = String(p.type || 'BUY').toUpperCase() === 'BUY';
+            const rawType = p.type;
+            const isBuy = typeof rawType === 'number' ? rawType === 0 : !/SELL|SHORT|^1$/i.test(String(rawType ?? 'BUY').trim());
             const symClean = ui._normalizeCleanSymbol(p.symbol || ui.currentSymbol);
             const dec = ui._getSymbolDecimals(p.symbol || ui.currentSymbol);
             const expectedExitPx = (chartSym && symClean === chartSym)

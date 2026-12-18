@@ -5163,13 +5163,19 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 this.openExitAllConfirmModal({ includePending });
                 return { openedConfirm: true };
             }
-            if (this._isExitingAll || !window.TradingEngine) return { success: false, closed: 0, cancelled: 0 };
+            if (!window.TradingEngine) return { success: false, closed: 0, cancelled: 0 };
             const accDisp = this._getLiveAccountStatusDisplay();
             const symFilter = Array.isArray(selectedSymbols)
                 ? new Set(selectedSymbols.map(s => this._normalizeCleanSymbol(s)))
                 : null;
-            const openPositions = (accDisp.openPositions || []).filter(p => !symFilter || symFilter.has(this._normalizeCleanSymbol(p.symbol || this.currentSymbol)));
             const accId = accDisp.activeMt5Acc ? accDisp.activeMt5Acc.id : null;
+            const symScope = symFilter && symFilter.size > 0 ? Array.from(symFilter).sort().join(',') : 'ALL';
+            const exitScopeKey = `${accDisp.activeBrokerKey || 'acc'}:${accId || 'def'}:${symScope}`;
+            this._exitAllScopes = this._exitAllScopes || new Set();
+            if (this._exitAllScopes.has(exitScopeKey) || this._exitAllScopes.has(`${accDisp.activeBrokerKey || 'acc'}:${accId || 'def'}:ALL`)) {
+                return { success: false, closed: 0, cancelled: 0 };
+            }
+            const openPositions = (accDisp.openPositions || []).filter(p => !symFilter || symFilter.has(this._normalizeCleanSymbol(p.symbol || this.currentSymbol)));
             const rawOrders = includePending
                 ? this._getActivePendingOrdersForExitModal(accDisp).filter(o => !symFilter || symFilter.has(this._normalizeCleanSymbol(o.symbol || this.currentSymbol)))
                 : [];
@@ -5184,7 +5190,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             await this._ensureExitAllSlippageFeature();
             const preBalance = accDisp.closedBalance != null ? Number(accDisp.closedBalance) : NaN;
             const preSnapshots = this._snapshotPositionsForExit(openPositions);
-            this._suppressMt5CloseNotifUntil = Date.now() + 8000;
+            this._suppressMt5CloseNotifUntil = Date.now() + 300000;
+            this._exitAllScopes.add(exitScopeKey);
             this._isExitingAll = true;
             this._syncLiveAccountBalanceElements();
             if (window.TVExitAllSlippage && typeof window.TVExitAllSlippage.showProcessingNotice === 'function') {
@@ -5195,35 +5202,57 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             let cancelled = 0;
             const closeResponses = [];
             try {
-                if (openPositions.length > 0) {
-                    const results = await Promise.allSettled(openPositions.map(pos => window.TradingEngine.closePosition({
-                        ticket: pos.ticket,
-                        symbol: pos.symbol,
-                        lots: pos.lots,
-                        accountId: pos.account_id || accId
-                    })));
-                    for (const r of results) {
-                        if (r.status === 'fulfilled' && r.value && r.value.success !== false) {
-                            closed++;
-                            closeResponses.push(r.value);
-                        } else {
-                            failed++;
-                            closeResponses.push(r.status === 'fulfilled' ? r.value : { success: false });
+                if (openPositions.length > 0 && typeof window.TradingEngine.closeAllPositions === 'function' && accDisp.activeBrokerKey === 'mt5') {
+                    const batchRes = await window.TradingEngine.closeAllPositions({
+                        accountId: accId,
+                        symbols: symFilter ? Array.from(symFilter) : null,
+                        tickets: openPositions.map(p => Number(p.ticket)),
+                        includePending: Boolean(includePending && rawOrders.length > 0),
+                        onProgress: (prog) => {
+                            if (prog && prog.total > 0 && window.TVNotify && typeof window.TVNotify.show === 'function') {
+                                window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', durationMs: 0, message: `Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accDisp.accBadgeLabel || 'Account'}…` });
+                            }
+                        }
+                    });
+                    const byTkt = new Map(((batchRes && batchRes.results) || []).filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
+                    for (const pos of openPositions) {
+                        const r = byTkt.get(String(pos.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: pos.ticket };
+                        if (r && r.success !== false) closed++;
+                        else failed++;
+                        closeResponses.push(r);
+                    }
+                    cancelled = Number((batchRes && batchRes.cancelled_count) || 0);
+                } else {
+                    if (openPositions.length > 0) {
+                        const results = await Promise.allSettled(openPositions.map(pos => window.TradingEngine.closePosition({
+                            ticket: pos.ticket,
+                            symbol: pos.symbol,
+                            lots: pos.lots,
+                            accountId: pos.account_id || accId
+                        })));
+                        for (const r of results) {
+                            if (r.status === 'fulfilled' && r.value && r.value.success !== false) {
+                                closed++;
+                                closeResponses.push(r.value);
+                            } else {
+                                failed++;
+                                closeResponses.push(r.status === 'fulfilled' ? r.value : { success: false });
+                            }
                         }
                     }
-                }
-                if (includePending && rawOrders.length > 0 && typeof window.TradingEngine.cancelOrder === 'function') {
-                    const ordResults = await Promise.allSettled(rawOrders.map(o => window.TradingEngine.cancelOrder({
-                        ticket: o.ticket || o.id,
-                        accountId: o.account_id || accId
-                    })));
-                    for (const r of ordResults) {
-                        if (r.status === 'fulfilled' && r.value && r.value.success !== false) cancelled++;
+                    if (includePending && rawOrders.length > 0 && typeof window.TradingEngine.cancelOrder === 'function') {
+                        const ordResults = await Promise.allSettled(rawOrders.map(o => window.TradingEngine.cancelOrder({
+                            ticket: o.ticket || o.id,
+                            accountId: o.account_id || accId
+                        })));
+                        for (const r of ordResults) {
+                            if (r.status === 'fulfilled' && r.value && r.value.success !== false) cancelled++;
+                        }
                     }
                 }
                 if (accDisp.activeBrokerKey === 'mt5' && window.MT5API) {
                     await Promise.allSettled([
-                        typeof window.MT5API.fetchPositions === 'function' ? window.MT5API.fetchPositions(accId) : Promise.resolve(),
+                        typeof window.MT5API.fetchPositions === 'function' ? window.MT5API.fetchPositions(accId, { _confirmCloseCheck: true }) : Promise.resolve(),
                         includePending && typeof window.MT5API.fetchOrders === 'function' ? window.MT5API.fetchOrders(accId) : Promise.resolve(),
                         typeof window.MT5API.syncAccounts === 'function' ? window.MT5API.syncAccounts(true) : Promise.resolve()
                     ]);
@@ -5283,7 +5312,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 }
                 return { success: failed === 0, closed, cancelled, failed, slippage: slippageInfo };
             } finally {
-                this._isExitingAll = false;
+                if (this._exitAllScopes) this._exitAllScopes.delete(exitScopeKey);
+                this._isExitingAll = Boolean(this._exitAllScopes && this._exitAllScopes.size > 0);
+                this._suppressMt5CloseNotifUntil = Date.now() + 4000;
                 this._syncLiveAccountBalanceElements();
             }
         }

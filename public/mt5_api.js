@@ -5551,9 +5551,13 @@
                                 }
                             }
 
-                            // Intercept and resolve WebSocket RPC responses
                             if (msg.req_id && this._wsPendingRequests && this._wsPendingRequests.has(msg.req_id)) {
                                 const pending = this._wsPendingRequests.get(msg.req_id);
+                                if (msg.type === 'order_close_all_progress') {
+                                    pending.resetTimer?.();
+                                    try { pending.onProgress?.(msg); } catch (_) {}
+                                    return;
+                                }
                                 clearTimeout(pending.timer);
                                 this._wsPendingRequests.delete(msg.req_id);
                                 pending.resolve(msg);
@@ -5798,47 +5802,23 @@
             return Boolean(finalSock && finalSock.readyState === WebSocket.OPEN);
         }
 
-        // --- WebSocket Request-Response (RPC) Protocol ---
-        wsRequest(endpointId, payload, timeoutMs = 4000) {
+        wsRequest(endpointId, payload, timeoutMs = 4000, opts = null) {
             return new Promise((resolve, reject) => {
-                let ep = null;
-                if (endpointId) {
-                    ep = (this.endpoints || []).find(e => e.id === endpointId);
-                }
-                if (!ep) {
-                    ep = this.getActiveEndpoint();
-                }
-                if (!ep) {
-                    return reject(new Error('No active bridge endpoint configured'));
-                }
+                const ep = (endpointId ? (this.endpoints || []).find(e => e.id === endpointId) : null) || this.getActiveEndpoint();
+                if (!ep) return reject(new Error('No active bridge endpoint configured'));
                 const socket = this.wsSockets.get(ep.id);
-                if (!socket || socket.readyState !== WebSocket.OPEN) {
-                    return reject(new Error(`WebSocket not connected for ${ep.name || ep.id}`));
-                }
+                if (!socket || socket.readyState !== WebSocket.OPEN) return reject(new Error(`WebSocket not connected for ${ep.name || ep.id}`));
                 const reqId = `ws_req_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-                const timer = setTimeout(() => {
-                    if (this._wsPendingRequests) {
-                        this._wsPendingRequests.delete(reqId);
-                    }
-                    reject(new Error(`WebSocket request timed out (${timeoutMs}ms)`));
-                }, timeoutMs);
-
-                if (!this._wsPendingRequests) {
-                    this._wsPendingRequests = new Map();
-                }
-                this._wsPendingRequests.set(reqId, { resolve, reject, timer, epId: ep.id });
-
-                try {
-                    socket.send(JSON.stringify({
-                        ...payload,
-                        req_id: reqId,
-                        token: this._getCleanSecret(ep.apiKey) || undefined
-                    }));
-                } catch (err) {
-                    clearTimeout(timer);
-                    this._wsPendingRequests.delete(reqId);
-                    reject(err);
-                }
+                const pending = { resolve, reject, timer: null, epId: ep.id, onProgress: opts?.onProgress || null, resetTimer: null };
+                pending.resetTimer = () => {
+                    if (pending.timer) clearTimeout(pending.timer);
+                    pending.timer = setTimeout(() => { this._wsPendingRequests?.delete(reqId); reject(new Error(`WebSocket request timed out (${timeoutMs}ms)`)); }, timeoutMs);
+                };
+                pending.resetTimer();
+                if (!this._wsPendingRequests) this._wsPendingRequests = new Map();
+                this._wsPendingRequests.set(reqId, pending);
+                try { socket.send(JSON.stringify({ ...payload, req_id: reqId, token: this._getCleanSecret(ep.apiKey) || undefined })); }
+                catch (err) { clearTimeout(pending.timer); this._wsPendingRequests.delete(reqId); reject(err); }
             });
         }
 
@@ -6443,21 +6423,19 @@
                         lots: lots ? Number(lots) : null
                     })
                 });
-                const data = await res.json();
+                const data = await res.json().catch(() => null);
+                if (!res.ok) return { success: false, status: res.status, error: (data && (data.detail || data.error)) || `HTTP ${res.status}`, transport: 'http_fallback', wsReason: wsFallbackReason, latencyMs: Date.now() - startedAt };
                 if (data && data.success) {
                     if (!lots) this._intentionalCloseTickets.add(String(ticket));
                     applyLocalClosePatch();
                 }
                 this.fetchPositions(targetAcc, { _confirmCloseCheck: true }).catch(() => {});
-                return {
-                    ...(data || { success: false }),
-                    transport: 'http_fallback',
-                    wsReason: wsFallbackReason,
-                    latencyMs: Date.now() - startedAt
-                };
-            } catch (e) {
-                return { success: false, error: e.message };
-            }
+                return { ...(data || { success: false }), transport: 'http_fallback', wsReason: wsFallbackReason, latencyMs: Date.now() - startedAt };
+            } catch (e) { return { success: false, error: e.message }; }
+        }
+        async closeAllPositions(opts = {}) {
+            if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
+            return window.TVMt5BulkClose?.closeAllPositions ? await window.TVMt5BulkClose.closeAllPositions(this, opts) : { success: false, error: 'Bulk close module unavailable', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
         }
 
         _normalizeSymbolSpec(raw) {

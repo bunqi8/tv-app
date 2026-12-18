@@ -4506,7 +4506,11 @@
 
             const exitKey = `exit_acc:${brokerKey}:${targetId}`;
             const isConfirmingExit = this.confirmActionKey === exitKey;
-            const isExitingAcc = this.exitingAccountKeys.has(exitKey);
+            const activeExitScopeSym = isConfirmingExit && this.exitSelectedTickers.get(exitKey)
+                ? Array.from(this.exitSelectedTickers.get(exitKey)).sort().join(',')
+                : 'ALL';
+            const isExitingAcc = this.exitingAccountKeys.has(`${exitKey}:ALL`)
+                || this.exitingAccountKeys.has(`${exitKey}:${activeExitScopeSym}`);
             const openCnt = snap.positions.length;
             const ordCnt = snap.orders.length;
 
@@ -10579,10 +10583,12 @@
         async executeExitAccountTrades(brokerKey, accountId, selectedSymbols = null) {
             const ui = window.TradeUIInstance;
             const exitKey = `exit_acc:${brokerKey}:${accountId}`;
-            if (this.exitingAccountKeys.has(exitKey)) return;
-            const symFilter = Array.isArray(selectedSymbols) ? new Set(selectedSymbols.map(cleanSymName)) : null;
+            const symFilter = Array.isArray(selectedSymbols) ? new Set(selectedSymbols.map(cleanSymName).filter(Boolean)) : null;
+            const symScope = symFilter && symFilter.size > 0 ? Array.from(symFilter).sort().join(',') : 'ALL';
+            const scopeLockKey = `${exitKey}:${symScope}`;
+            if (this.exitingAccountKeys.has(scopeLockKey) || this.exitingAccountKeys.has(`${exitKey}:ALL`)) return;
             const symMatch = (it) => !symFilter || symFilter.has(cleanSymName(it.symbol || it.ticker || ''));
-            if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 8000;
+            if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 300000;
             if (brokerKey === 'paper' && window.PaperTrading) {
                 const pos = window.PaperTrading.getPositions().slice().filter(symMatch);
                 const ords = window.PaperTrading.getOrders().slice().filter(symMatch);
@@ -10622,34 +10628,49 @@
             const pos = (Array.isArray(acc.positions) ? acc.positions : []).filter(symMatch);
             const ords = (Array.isArray(acc.orders) ? acc.orders : []).filter(symMatch);
             if (!pos.length && !ords.length) return;
-            this.exitingAccountKeys.add(exitKey);
+            this.exitingAccountKeys.add(scopeLockKey);
             this.renderOrPatch('mt5', true);
             const totalCnt = pos.length + ords.length;
             const accLabel = acc.nickname || `MT5 #${acc.login || acc.id}`;
-            if (window.TVNotify && typeof window.TVNotify.show === 'function') {
-                window.TVNotify.show({
-                    id: 'tv-exit-all-slippage-bar',
-                    type: 'info',
-                    icon: '⏳',
-                    durationMs: 0,
-                    message: `Exiting ${totalCnt} trade${totalCnt === 1 ? '' : 's'} on ${accLabel}…`
-                });
-            }
+            const updateBarMsg = (txt) => {
+                if (window.TVNotify && typeof window.TVNotify.show === 'function') {
+                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', durationMs: 0, message: txt });
+                }
+            };
+            updateBarMsg(`Exiting ${totalCnt} trade${totalCnt === 1 ? '' : 's'} on ${accLabel}…`);
             let showedFinalBar = false;
             try {
                 const balBefore = Number(acc.balance);
                 const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                     ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
                     : [];
-                const closeSettled = pos.length
-                    ? await Promise.allSettled(pos.map((p) => window.MT5API.closePosition({ ticket: p.ticket, lots: p.lots, accountId: String(acc.id) })))
-                    : [];
-                if (ords.length) {
-                    await Promise.allSettled(ords.map((o) => window.MT5API.cancelPendingOrder({ ticket: o.ticket || o.id, accountId: String(acc.id) })));
+                let closeResponses = [];
+                if (typeof window.MT5API.closeAllPositions === 'function') {
+                    const batchRes = await window.MT5API.closeAllPositions({
+                        accountId: String(acc.id),
+                        symbols: symFilter ? Array.from(symFilter) : null,
+                        tickets: pos.map((p) => Number(p.ticket)),
+                        includePending: ords.length > 0,
+                        onProgress: (prog) => {
+                            if (prog && prog.total > 0) {
+                                updateBarMsg(`Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accLabel}…`);
+                            }
+                        }
+                    });
+                    const rawResList = Array.isArray(batchRes && batchRes.results) ? batchRes.results : [];
+                    const byTkt = new Map(rawResList.filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
+                    closeResponses = pos.map(p => byTkt.get(String(p.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: p.ticket });
+                } else {
+                    const closeSettled = pos.length
+                        ? await Promise.allSettled(pos.map((p) => window.MT5API.closePosition({ ticket: p.ticket, lots: p.lots, accountId: String(acc.id) })))
+                        : [];
+                    if (ords.length) {
+                        await Promise.allSettled(ords.map((o) => window.MT5API.cancelPendingOrder({ ticket: o.ticket || o.id, accountId: String(acc.id) })));
+                    }
+                    closeResponses = closeSettled.map(r => (r.status === 'fulfilled' && r.value) ? r.value : { success: false });
                 }
-                const closeResponses = closeSettled.map(r => (r.status === 'fulfilled' && r.value) ? r.value : { success: false });
                 await Promise.allSettled([
-                    window.MT5API.fetchPositions(String(acc.id)),
+                    window.MT5API.fetchPositions(String(acc.id), { _confirmCloseCheck: true }),
                     window.MT5API.fetchOrders(String(acc.id)),
                     typeof window.MT5API.syncAccounts === 'function' ? window.MT5API.syncAccounts(true) : Promise.resolve()
                 ]);
@@ -10687,7 +10708,8 @@
                     }
                 }
             } finally {
-                this.exitingAccountKeys.delete(exitKey);
+                this.exitingAccountKeys.delete(scopeLockKey);
+                if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 4000;
                 if (!showedFinalBar && window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
                     window.TVNotify.dismiss('tv-exit-all-slippage-bar');
                 }

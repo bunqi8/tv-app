@@ -156,6 +156,10 @@
                     if (!window.MT5API) return { success: false };
                     return await window.MT5API.closePosition(params);
                 },
+                closeAllPositions: async (params) => {
+                    if (!window.MT5API) return { success: false, closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+                    return await window.MT5API.closeAllPositions(params);
+                },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
                     const buffer = (position.type === 'BUY' ? 0.10 : -0.10) * (position.symbol.includes('JPY') ? 0.01 : 0.0001);
@@ -439,6 +443,29 @@
             const adapter = this.getActiveAdapter();
             if (!adapter) return { success: false, error: 'No active broker adapter.' };
             return await adapter.closePosition(params);
+        }
+
+        async closeAllPositions(params = {}) {
+            if (window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive() && this.getActiveBrokerKey() !== 'paper') {
+                return { success: false, error: 'Bar Replay active — live close disabled.', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+            }
+            const adapter = this.getActiveAdapter();
+            if (!adapter) return { success: false, error: 'No active broker adapter.', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+            if (typeof adapter.closeAllPositions === 'function') {
+                return await adapter.closeAllPositions(params);
+            }
+            const posList = Array.isArray(params.tickets)
+                ? params.tickets.map(t => ({ ticket: t, account_id: params.accountId }))
+                : ((await this.getPositions()) || []).filter(p => !Array.isArray(params.symbols) || !params.symbols.length || params.symbols.map(s => String(s).split(':').pop().toUpperCase()).includes(String(p.symbol || '').split(':').pop().toUpperCase()));
+            const settled = await Promise.allSettled(posList.map(p => adapter.closePosition({ ticket: p.ticket, lots: p.lots, accountId: params.accountId || p.account_id })));
+            const closed = [];
+            const failed = [];
+            settled.forEach((r, idx) => {
+                const v = r.status === 'fulfilled' && r.value ? r.value : { success: false, ticket: posList[idx]?.ticket };
+                if (v.success !== false) closed.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, closed, failed, cancelled: [], results: [...closed, ...failed], closed_count: closed.length, failed_count: failed.length, cancelled_count: 0 };
         }
 
         async moveBreakEven(position) {
