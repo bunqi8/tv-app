@@ -1640,8 +1640,9 @@
         async triggerSelfHealingTickRecovery() {
             if (!this.endpoints || this.endpoints.length === 0 || !this.tickListeners || this.tickListeners.size === 0) return;
             const now = Date.now();
-            if (this._isRecoveringTicks || (now - (this._lastTickRecoveryAttempt || 0) < 3000)) return;
+            if (this._isRecoveringTicks || this._fallbackTickInFlight || (now - (this._lastTickReceivedTime || 0) < 1800)) return;
             this._isRecoveringTicks = true;
+            this._lastTickReceivedTime = this._lastTickReceivedTime || 0;
             this._lastTickRecoveryAttempt = now;
 
             try {
@@ -1667,7 +1668,7 @@
 
                     const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
                     const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
-                    const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
+                    const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(4500) });
                     if (res.ok) {
                         const data = await res.json();
                         if (data && data.success) {
@@ -5302,7 +5303,7 @@
             if (this._fallbackTickTimer) return;
             this._fallbackTickTimer = setInterval(async () => {
                 if (!this.endpoints || this.endpoints.length === 0 || !this.tickListeners || this.tickListeners.size === 0) return;
-
+                if (this._fallbackTickInFlight) return;
                 if (Date.now() - (this._lastTickReceivedTime || 0) < 1800) {
                     return;
                 }
@@ -5318,32 +5319,37 @@
                     }
                 });
 
-                for (const target of targets.values()) {
-                    try {
-                        let targetAcc = null;
-                        if (target.accountId && this.accounts) {
-                            targetAcc = this.accounts.find(a => String(a.id) === String(target.accountId));
-                        }
-                        if (!targetAcc) targetAcc = this.getActiveAccount();
-                        const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
-                        if (!this._canFetchResource(ep, targetAcc ? targetAcc.id : null, { requireConnectedAccount: false })) continue;
-                        const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
-                        const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
+                this._fallbackTickInFlight = true;
+                try {
+                    for (const target of targets.values()) {
                         try {
-                            const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
-                            if (res.ok) {
-                                ep._tickFailCount = 0;
-                                const data = await res.json();
-                                if (data && data.success) { ep.status = 'online'; this._lastTickReceivedTime = Date.now(); this._dispatchTickToListeners({ type: 'tick', endpointId: ep ? ep.id : null, ...data }, ep ? ep.id : null); }
-                            } else if (res.status >= 500 || res.status === 404) {
-                                ep._tickFailCount = (ep._tickFailCount || 0) + 1;
-                                if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, `HTTP ${res.status}`); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
+                            let targetAcc = null;
+                            if (target.accountId && this.accounts) {
+                                targetAcc = this.accounts.find(a => String(a.id) === String(target.accountId));
                             }
-                        } catch (_) {
-                            ep._tickFailCount = (ep._tickFailCount || 0) + 1;
-                            if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, 'Tick poll unreachable'); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
-                        }
-                    } catch (_) {}
+                            if (!targetAcc) targetAcc = this.getActiveAccount();
+                            const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
+                            if (!this._canFetchResource(ep, targetAcc ? targetAcc.id : null, { requireConnectedAccount: false })) continue;
+                            const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
+                            const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
+                            try {
+                                const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(4500) });
+                                if (res.ok) {
+                                    ep._tickFailCount = 0;
+                                    const data = await res.json();
+                                    if (data && data.success) { ep.status = 'online'; this._lastTickReceivedTime = Date.now(); this._dispatchTickToListeners({ type: 'tick', endpointId: ep ? ep.id : null, ...data }, ep ? ep.id : null); }
+                                } else if (res.status >= 500 || res.status === 404) {
+                                    ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                                    if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, `HTTP ${res.status}`); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
+                                }
+                            } catch (_) {
+                                ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                                if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, 'Tick poll unreachable'); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
+                            }
+                        } catch (_) {}
+                    }
+                } finally {
+                    this._fallbackTickInFlight = false;
                 }
             }, 1000);
         }
