@@ -14555,10 +14555,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (btnFlatten) {
                 btnFlatten.onclick = async () => {
-                    if (window.TradingEngine) {
-                        await window.TradingEngine.flatten(this.currentSymbol);
-                        this.renderSideOrderTicket();
-                    }
+                    await this.exitAllActivePositions({ includePending: false, skipConfirm: true, selectedSymbols: this.currentSymbol ? [this.currentSymbol] : null });
+                    this.renderSideOrderTicket();
                 };
             }
             if (btnCxlAll) {

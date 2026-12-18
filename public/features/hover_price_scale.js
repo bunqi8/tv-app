@@ -1086,6 +1086,13 @@
         await Promise.all(workers);
     }
 
+    async function _ensureBulkCloseMod() {
+        if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') {
+            try { await window.TVLazyLoadFeature('features/mt5_bulk_close.js?v=20261218bulk1'); } catch (_) {}
+        }
+        return window.TVMt5BulkClose || null;
+    }
+
     async function _closeClusterOrders(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return;
         try {
@@ -1097,8 +1104,9 @@
                 if (memPend && d && d.ord) pendItems.push(d.ord);
                 else if (d && d.pos) posItems.push(d.pos);
             }
-            if (posItems.length > 0 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
-                await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: posItems, orders: pendItems });
+            const bulkMod = posItems.length >= 2 ? await _ensureBulkCloseMod() : null;
+            if (posItems.length > 0 && bulkMod && typeof bulkMod.executeTrackedBatchClose === 'function') {
+                await bulkMod.executeTrackedBatchClose(ui, { positions: posItems, orders: pendItems });
             } else {
                 await _runConcurrentPool(bundle.members, 4, async (m) => {
                     const d = m.data;
@@ -1147,8 +1155,9 @@
                         otherMembers.push(m);
                     }
                 }
-                if (batchPos.length >= 2 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
-                    await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: batchPos, orders: batchOrd });
+                const bulkMod = batchPos.length >= 2 ? await _ensureBulkCloseMod() : null;
+                if (batchPos.length >= 2 && bulkMod && typeof bulkMod.executeTrackedBatchClose === 'function') {
+                    await bulkMod.executeTrackedBatchClose(ui, { positions: batchPos, orders: batchOrd });
                 } else {
                     otherMembers.unshift(...bundle.members.filter(m => _getMemberRole(bundle, m) === 'pos'));
                 }
@@ -1732,8 +1741,9 @@
                 ? bundle.members.map(m => (m && m.data && m.data.pos) || null).filter(Boolean)
                 : [];
             let tasks;
-            if (batchClosePositions.length >= 2 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
-                const batchRes = await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: batchClosePositions });
+            const bulkMod = batchClosePositions.length >= 2 ? await _ensureBulkCloseMod() : null;
+            if (batchClosePositions.length >= 2 && bulkMod && typeof bulkMod.executeTrackedBatchClose === 'function') {
+                const batchRes = await bulkMod.executeTrackedBatchClose(ui, { positions: batchClosePositions });
                 tasks = (batchRes && Array.isArray(batchRes.results)) ? batchRes.results.map(r => Promise.resolve(r)) : [Promise.resolve(batchRes)];
             } else {
             tasks = bundle.members.map(async (m) => {

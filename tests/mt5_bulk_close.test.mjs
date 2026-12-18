@@ -200,4 +200,10 @@ test('executeTrackedBatchClose routes 208 cluster orders via single closeAllPosi
     hWs.api.wsRequest = async (_id, _p, timeoutMs) => { wsTimeoutSeen = timeoutMs; return { success: true, closed: [], results: [], closed_count: 0 }; };
     await hWs.Bulk.closeAllPositions(hWs.api, { accountId: 'acc1' });
     assert.equal(wsTimeoutSeen >= 140000, true);
+
+    // Verify main.js preloads mt5_bulk_close.js and hover_price_scale.js awaits _ensureBulkCloseMod before closing clusters
+    const mainSrc = fs.readFileSync(path.join(REPO, 'public/main.js'), 'utf8');
+    const hpsSrc = fs.readFileSync(path.join(REPO, 'public/features/hover_price_scale.js'), 'utf8');
+    assert.match(mainSrc, /TVLazyLoadFeature\(['"]features\/mt5_bulk_close\.js/);
+    assert.match(hpsSrc, /await _ensureBulkCloseMod\(\)/);
 });
