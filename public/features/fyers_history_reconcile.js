@@ -666,11 +666,15 @@
                 };
             }
         });
-        if (brokerKey === 'fyers' && global.FyersSymbolSpec) {
+        if ((brokerKey === 'fyers' || brokerKey === 'paper') && global.FyersSymbolSpec) {
+            if (global.FyersUiSpecs && typeof global.FyersUiSpecs.enrichBrokerPanelSlot === 'function') {
+                global.FyersUiSpecs.enrichBrokerPanelSlot(slot, { brokerKey, snap });
+            }
             const syms = [];
             [snap && snap.positions, snap && snap.orders, snap && snap.trades, snap && snap.holdings].forEach((arr) => {
                 for (const r of (arr || [])) {
-                    if (r && r.symbol && !global.FyersSymbolSpec.getCachedOnly(r.symbol) && !syms.includes(r.symbol)) {
+                    const isInd = r && r.symbol && (brokerKey === 'fyers' || global.FyersUiSpecs?.isIndianTickerName?.(r.symbol));
+                    if (isInd && !global.FyersSymbolSpec.getCachedOnly(r.symbol) && !syms.includes(r.symbol)) {
                         syms.push(r.symbol);
                     }
                 }

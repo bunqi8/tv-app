@@ -255,6 +255,7 @@
                 if (spec && spec.min_lot > 0) return spec;
             }
             if (isIndian) {
+                if (window.FyersUiSpecs?.resolveTradeVolumeSpec) return window.FyersUiSpecs.resolveTradeVolumeSpec(symbol, window.TradingEngine?.getActiveBrokerKey?.(symbol));
                 return { symbol: clean, min_lot: 1, max_lot: 100000, lot_step: 1, vol_precision: 0 };
             }
             return { symbol: clean, min_lot: 0.01, max_lot: 100.0, lot_step: 0.01, vol_precision: 2 };
@@ -303,6 +304,9 @@
                         }
                     }).catch(() => {});
                 }
+            }
+            if (opts.fetchIfMissing !== false && this._isIndianSymbol(symbol) && window.FyersSymbolSpec?.ensureSymbolSpec && !window.FyersSymbolSpec.getCachedOnly?.(symbol)) {
+                window.FyersSymbolSpec.ensureSymbolSpec(symbol).catch(() => {});
             }
             return this.lots;
         }
@@ -384,6 +388,8 @@
                     reason: 'Trading disabled by broker for this symbol'
                 };
             }
+            const fyersGuard = window.FyersUiSpecs?.getIndianTradeAvailability?.(symbol, activeKey);
+            if (fyersGuard) return fyersGuard;
             const mkt = typeof window.getMarketStatus === 'function' ? window.getMarketStatus(symbol) : null;
             if (mkt && mkt.isOpen === false) {
                 return {
@@ -16987,6 +16993,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         getTickSize() {
+            if (this._isIndianSymbol(this.currentSymbol) && window.FyersUiSpecs?.getIndianTickSize) return window.FyersUiSpecs.getIndianTickSize(this.currentSymbol);
             if (this.currentSymbol.includes('XAU') || this.currentSymbol.includes('GOLD')) return 0.001;
             if (this.currentSymbol.includes('JPY')) return 0.001;
             if (this.currentSymbol.includes('NIFTY') || this.currentSymbol.includes('BANKNIFTY')) return 0.05;

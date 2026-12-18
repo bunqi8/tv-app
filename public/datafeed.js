@@ -1511,7 +1511,7 @@ const Datafeed = {
             volume_precision: 0,
             data_status: 'streaming',
         };
-        setTimeout(() => onSymbolResolvedCallback(symbolInfo));
+        setTimeout(() => onSymbolResolvedCallback(window.FyersUiSpecs?.resolveTvIndianSymbolInfo ? window.FyersUiSpecs.resolveTvIndianSymbolInfo(symbolInfo) : symbolInfo));
     },
 
     // ==================================================================

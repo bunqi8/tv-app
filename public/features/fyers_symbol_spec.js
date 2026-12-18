@@ -125,16 +125,23 @@
 
     function buildNormalizedSpec(sym, raw = {}) {
         const tickSize = Number(raw.tick_size ?? raw.tickSize ?? 0.05) || 0.05;
-        const minLot = Math.max(1, Number(raw.min_lot ?? raw.lot_size ?? raw.minLotSize ?? 1) || 1);
+        const rawLotRaw = raw.raw_lot_size ?? raw.lot_size ?? raw.min_lot ?? raw.minLotSize;
+        const rawLotSize = (rawLotRaw === 0 || rawLotRaw === '0') ? 0 : (Number(rawLotRaw) || 1);
+        const instType = Number(raw.instrument_type ?? raw.exInstType ?? 0) || 0;
+        const minLot = Math.max(1, Number(raw.min_lot ?? (rawLotSize > 0 ? rawLotSize : 1)) || 1);
         const qtyMult = Math.max(1, Number(raw.qty_multiplier ?? raw.qty_mul ?? raw.qtyMultiplier ?? raw.qtyMulti_com ?? 1) || 1);
         const tickStr = tickSize.toString();
         const digits = tickStr.includes('.') ? Math.min(6, tickStr.split('.')[1].length) : 2;
         const fullSym = String(raw.symbol || sym || '').toUpperCase().trim();
+        const isSpotIndex = Boolean(raw.is_spot_index ?? (rawLotSize === 0 && (instType === 10 || fullSym.endsWith('-INDEX'))));
         return {
             symbol: fullSym,
+            raw_lot_size: rawLotSize,
+            instrument_type: instType,
+            is_spot_index: isSpotIndex,
             min_lot: minLot,
             lot_step: minLot,
-            lot_size: minLot,
+            lot_size: rawLotSize === 0 ? 0 : minLot,
             qty_multiplier: qtyMult,
             qty_mul: qtyMult,
             tick_size: tickSize,
@@ -152,12 +159,29 @@
             segment_name: String(raw.segment_name || ''),
             description: String(raw.description || ''),
             short_name: String(raw.short_name || ''),
+            show_name: String(raw.show_name || ''),
+            display_format_mob: String(raw.display_format_mob || ''),
             fy_token: String(raw.fy_token || raw.fyToken || ''),
             ex_token: raw.ex_token ?? raw.exToken ?? null,
             expiry_date: String(raw.expiry_date || raw.expiryDate || ''),
             expiry_session: String(raw.expiry_session || ''),
             session: String(raw.session || ''),
             sessionV2: String(raw.sessionV2 || ''),
+            allow_pre_open: Boolean(raw.allow_pre_open),
+            indicative_price: Number(raw.indicative_price || 0) || 0,
+            oi: Number(raw.oi || 0) || 0,
+            volume: Number(raw.volume || 0) || 0,
+            open: Number(raw.open || 0) || 0,
+            high: Number(raw.high || 0) || 0,
+            low: Number(raw.low || 0) || 0,
+            close: Number(raw.close || 0) || 0,
+            icon: String(raw.icon || ''),
+            asm_gsm_val: String(raw.asm_gsm_val || ''),
+            cautionary_msg: String(raw.cautionary_msg || ''),
+            has_futures: Boolean(raw.has_futures),
+            has_options: Boolean(raw.has_options),
+            opt_chain_avail: Number(raw.opt_chain_avail || 0) || 0,
+            underlying_is_future: Boolean(raw.underlying_is_future),
             mcx_unit: String(raw.mcx_unit || ''),
             underlying_symbol: String(raw.underlying_symbol || ''),
             underlying_ticker: String(raw.underlying_ticker || ''),
@@ -165,6 +189,8 @@
             strike_price: raw.strike_price != null ? Number(raw.strike_price) : null,
             leverage: Number(raw.leverage || 1) || 1,
             mtf_margin: Number(raw.mtf_margin || 0) || 0,
+            mpp_flag: Boolean(raw.mpp_flag),
+            mpp_limit: (raw.mpp_limit && typeof raw.mpp_limit === 'object') ? raw.mpp_limit : null,
             smart_order_allowed: Array.isArray(raw.smart_order_allowed) ? raw.smart_order_allowed : [],
             updatedAt: Number(raw.updatedAt || Date.now()),
             source: raw.source || 'fyers_sym_master'
@@ -346,7 +372,7 @@
     function getCachedOnly(symbol) {
         const sym = String(symbol || '').toUpperCase().trim();
         if (!sym) return null;
-        return _specCache.get(sym) || _specCache.get(`NSE:${sym}`) || _specCache.get(`MCX:${sym}`) || null;
+        return _specCache.get(sym) || _specCache.get(`NSE:${sym}`) || _specCache.get(`MCX:${sym}`) || _specCache.get(`BSE:${sym}`) || null;
     }
 
     function getSymbolSpec(symbol, positions = null) {
