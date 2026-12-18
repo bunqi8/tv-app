@@ -6882,13 +6882,26 @@
         };
     };
 
-    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, _replayExecTs = null, _scopeOverride = null }) {
+    engine.modifyOrder = function ({ ticket, accountId, price, sl, tp, lots, hideSl, hideTp, reduceOnly, _replayExecTs = null, _scopeOverride = null }) {
         const acc = this.getAccountById(accountId);
         const sc = _scopeOverride || this.getActiveScope(acc.id);
         const hot = this._ensureScopeHot(acc.id, sc);
         const ord = (hot.orders || []).find(o => Number(o.ticket) === Number(ticket));
         if (!ord) return { success: false, error: 'Order not found' };
         const cSym = cleanSym(ord.symbol);
+        if (reduceOnly !== undefined && reduceOnly !== null) {
+            const wantRo = Boolean(reduceOnly);
+            if (wantRo) {
+                const oppSide = String(ord.type || '').toUpperCase() === 'BUY' ? 'SELL' : 'BUY';
+                const oppLots = (hot.positions || [])
+                    .filter(p => cleanSym(p.symbol) === cSym && String(p.type || '').toUpperCase() === oppSide)
+                    .reduce((accSum, p) => accSum + (Number(p.lots) || 0), 0);
+                if (oppLots <= 1e-8) {
+                    return { success: false, code: 'REDUCE_ONLY_NO_OPPOSING_POSITION', error: `Reduce-Only requires an open ${oppSide} position on ${cSym}.` };
+                }
+            }
+            ord.reduceOnly = wantRo;
+        }
         const { ts } = this._nowIso(_replayExecTs || null);
         const isReplay = Boolean(window.TVBarReplay && typeof window.TVBarReplay.isActive === 'function' && window.TVBarReplay.isActive());
         this._ensureSymBaseCheckpoint?.(hot, cSym);

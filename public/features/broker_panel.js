@@ -4879,6 +4879,7 @@
                 history: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5V2.5M3 4.5H5M3 4.5A5.5 5.5 0 1 1 2.7 9.5"/><path d="M8 5.2v3l2 1.2"/></svg>',
                 pnl: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 13.5h11"/><rect x="3.5" y="7.5" width="2" height="4" rx=".4"/><rect x="7" y="4" width="2" height="7.5" rx=".4"/><rect x="10.5" y="5.5" width="2" height="6" rx=".4"/></svg>',
                 ledger: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="2" width="10" height="12" rx="1.4"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/></svg>',
+                bulk_ledger: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1.5"/><path d="M5 6h6M5 9h6M5 11.8h4"/></svg>',
                 activity: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8.5h2.7l1.6-4 2.5 7 1.7-3h3.9"/></svg>',
             };
             return icons[id] || '';
@@ -5676,6 +5677,7 @@
                     { id: 'all_accounts', label: `All Accounts (${snap.accounts.length})` },
                     ...(propEval ? [{ id: 'prop_rules', label: 'Rules Audit', hasAlert: propEval.overall === 'critical' || propEval.overall === 'breached' }] : []),
                     { id: 'history', label: `History (${snap.history.length})` },
+                    { id: 'bulk_ledger', label: `Bulk (${(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getSnapshot) ? window.TVBulkOrderLedger.getSnapshot().count : 0})`, hasAlert: Boolean(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getActiveCloseRecord && window.TVBulkOrderLedger.getActiveCloseRecord()) },
                     { id: 'pnl', label: 'P&L' },
                     { id: 'activity', label: 'Activity' }
                 ]
@@ -5693,6 +5695,7 @@
                                 { id: 'trades', label: `Trades (${(snap.trades || []).length})`, tip: "Today's individual execution fills (/tradebook)" },
                                 { id: 'all_accounts', label: `Accounts (${snap.accounts.length})`, hasAlert: otherAccCnt > 0, tip: allAccTip },
                                 { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
+                                { id: 'bulk_ledger', label: `Bulk (${(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getSnapshot) ? window.TVBulkOrderLedger.getSnapshot().count : 0})` },
                                 { id: 'pnl', label: 'P&L' },
                                 { id: 'ledger', label: 'Ledger' },
                                 { id: 'activity', label: 'Activity' }
@@ -5702,6 +5705,7 @@
                                 { id: 'orders', label: `Orders (${snap.orders.length})` },
                                 { id: 'all_accounts', label: `All Accounts (${snap.accounts.length})`, hasAlert: otherAccCnt > 0, tip: allAccTip },
                                 { id: 'history', label: `History (${snap.totalHistoryCount || snap.history.length})` },
+                                { id: 'bulk_ledger', label: `Bulk (${(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getSnapshot) ? window.TVBulkOrderLedger.getSnapshot().count : 0})` },
                                 { id: 'pnl', label: 'P&L' },
                                 { id: 'ledger', label: 'Ledger' },
                                 { id: 'activity', label: 'Activity' }
@@ -7142,6 +7146,8 @@
                 return this.renderActivityBodyHtml(brokerKey, snap, theme, thStyle);
             }
 
+            if (activeSub === 'bulk_ledger') return (window.TVBulkOrderLedger && window.TVBulkOrderLedger.renderPanelTabHtml) ? window.TVBulkOrderLedger.renderPanelTabHtml(theme, this.bulkLedgerFilter || 'all', this.symbolFilter) : `<div style="padding:20px;text-align:center;color:${theme.muted};font-size:12px;">Loading Bulk Ledger…</div>`;
+
             if (brokerKey === 'fyers' || (paperIsFyers && (activeSub === 'trades' || (activeSub === 'history' && this.fyersHistoryMode === 'orders')))) {
                 return this.renderFyersBodyHtml(snap, activeSub, positions, orders, theme, thStyle);
             }
@@ -7522,7 +7528,7 @@
                             ${shownOrders.map((o) => {
                                 const tid = o.ticket || o.id;
                                 const ordType = String(o.type || o.orderType || 'PENDING').toUpperCase();
-                                const isBuy = ordType.includes('BUY');
+                                const isBuy = ordType.includes('BUY'), isRo = Boolean(o.reduceOnly || o.reduce_only);
                                 const accId = o.account_id ? String(o.account_id) : targetId;
                                 const tpEff = this.getEffectiveTarget(o, 'tp', accId);
                                 const slEff = this.getEffectiveTarget(o, 'sl', accId);
@@ -7591,12 +7597,12 @@
                                 return `
                                     <tr class="tv-bp-ord-row ${isEditing ? 'tv-bp-inline-edit-row' : ''}${isExpandedMobOrd ? ' tv-bp-mob-row-open' : ''}" data-row-key="${escHtml(rowEditKey)}" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-kind="order" data-symbol="${escHtml(o.symbol || '')}" style="cursor:pointer;${rowBg}">
                                         <td style="border-bottom:${cellBorder};"><strong>${escHtml(o.symbol)}</strong> <span style="color:${theme.muted};font-size:11px;">#${escHtml(tid)}</span>${linkPillHtml}${diffPillHtml}${dErr}</td>
-                                        <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(ordType)}</span></td>
+                                        <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:${isBuy ? 'rgba(8,153,129,0.12)' : 'rgba(242,54,69,0.12)'};color:${isBuy ? '#089981' : '#f23645'};">${escHtml(ordType)}</span>${isRo ? ' <span class="tv-bp-pill" title="Reduce-Only Pending Order (closes opposing position only)" style="background:rgba(14,165,233,0.16);color:#0284c7;font-weight:800;font-size:10px;">RO</span>' : ''}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="lots" title="Double-click to edit Lots"`} style="border-bottom:${cellBorder};">${isEditing ? `<input class="tv-bp-ed-input tv-bp-ed-lots" type="number" step="0.01" min="0.01" value="${escHtml(this.inlineDraft.lots)}" style="width:58px;background:${theme.bg};color:${theme.text};border:1px solid ${theme.border};">` : escHtml(o.lots != null ? o.lots : (o.qty || 0))}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="price" title="Double-click to edit Entry Price"`} style="border-bottom:${cellBorder};">${isEditing ? `<input class="tv-bp-ed-input tv-bp-ed-price" type="number" step="any" value="${escHtml(this.inlineDraft.price)}" style="background:${theme.bg};color:${theme.text};border:1px solid ${theme.accent};">` : fmtNum(o.price || o.open_price, 3)}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="tp" title="Double-click to edit TP"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineTpCellHtml(theme) : tpCellHtml}</td>
                                         <td ${isEditing ? '' : `class="tv-bp-dbl-edit" data-edit-kind="order" data-ticket="${escHtml(tid)}" data-account="${escHtml(accId)}" data-edit-field="${slDblField}" title="Double-click to edit SL / Dyn SL"`} style="border-bottom:${cellBorder};">${isEditing ? this.renderInlineSlCellHtml(theme) : `${slCellHtml}${dynTag}`}</td>
-                                        <td style="border-bottom:${cellBorder};"><span class="tv-bp-pill" style="background:rgba(41,98,255,0.1);color:${theme.accent};">${escHtml(o.status || 'Working')}</span></td>
+                                        <td style="border-bottom:${cellBorder};">${isEditing ? `<button type="button" class="tv-bp-btn tv-bp-ed-ro" title="Toggle Reduce-Only for this pending order" style="height:22px;min-block-size:22px;padding:0 7px;border:1px solid ${this.inlineDraft.reduceOnly ? '#0284c7' : theme.border};background:${this.inlineDraft.reduceOnly ? 'rgba(14,165,233,0.20)' : theme.pillBg};color:${this.inlineDraft.reduceOnly ? '#0284c7' : theme.muted};font-weight:800;font-size:10px;">${this.inlineDraft.reduceOnly ? 'RO ON' : 'RO OFF'}</button>` : `<span class="tv-bp-pill" style="background:rgba(41,98,255,0.1);color:${theme.accent};">${escHtml(o.status || 'Working')}</span>`}</td>
                                         <td style="border-bottom:${cellBorder};">${this.formatUpdatedCellHtml(o, snap, theme)}</td>
                                         <td style="border-bottom:${cellBorder};text-align:center;">${actionsHtml}</td>
                                     </tr>
@@ -8259,6 +8265,7 @@
                 sl: fmtOpt(effSl.price),
                 hideTp: Boolean(effTp.stealth),
                 hideSl: Boolean(effSl.stealth),
+                reduceOnly: kind === 'order' ? Boolean(item.reduceOnly || item.reduce_only) : false,
                 lots: String(item.lots || 0.01),
                 price: kind === 'order' ? fmtOpt(item.price || item.open_price) : '',
                 dynEnabled: Boolean(dynRule && Number(dynRule.trigger_price) > 0),
@@ -8321,29 +8328,11 @@
                 if (d.kind === 'order') {
                     if (!(nextPx > 0) || !(nextLots > 0)) throw new Error('Invalid Entry/Lots');
                     if (d.brokerKey === 'paper' && window.PaperTrading) {
-                        const res = window.PaperTrading.modifyOrder({
-                            ticket: finalTicket,
-                            accountId: d.accountId || item.account_id,
-                            price: nextPx,
-                            lots: nextLots,
-                            tp: nextTp,
-                            sl: nextSl,
-                            hideTp: d.hideTp,
-                            hideSl: d.dynEnabled ? Boolean(d.dynStealth) : d.hideSl
-                        });
+                        const res = window.PaperTrading.modifyOrder({ ticket: finalTicket, accountId: d.accountId || item.account_id, price: nextPx, lots: nextLots, tp: nextTp, sl: nextSl, hideTp: d.hideTp, hideSl: d.dynEnabled ? Boolean(d.dynStealth) : d.hideSl, ...(Boolean(d.reduceOnly) !== Boolean(item.reduceOnly || item.reduce_only) ? { reduceOnly: Boolean(d.reduceOnly) } : {}) });
                         if (!res || res.success === false) throw new Error((res && res.error) || 'Paper order update failed');
                         item.update_ts = Date.now();
                     } else if (d.brokerKey === 'mt5' && window.MT5API) {
-                        const res = await window.MT5API.modifyPendingOrder({
-                            ticket: finalTicket,
-                            accountId: d.accountId || item.account_id,
-                            lots: nextLots,
-                            price: nextPx,
-                            tp: nextTp,
-                            sl: nextSl,
-                            hideTp: d.hideTp,
-                            hideSl: d.dynEnabled ? Boolean(d.dynStealth) : d.hideSl
-                        });
+                        const res = await window.MT5API.modifyPendingOrder({ ticket: finalTicket, accountId: d.accountId || item.account_id, lots: nextLots, price: nextPx, tp: nextTp, sl: nextSl, hideTp: d.hideTp, hideSl: d.dynEnabled ? Boolean(d.dynStealth) : d.hideSl, ...(Boolean(d.reduceOnly) !== Boolean(item.reduceOnly || item.reduce_only) ? { reduceOnly: Boolean(d.reduceOnly) } : {}) });
                         if (!res || res.success === false) throw new Error((res && res.error) || 'Broker rejected order update');
                         finalTicket = res.new_ticket || res.ticket || finalTicket;
                         item.update_ts = Date.now();
@@ -9037,6 +9026,7 @@
                         return;
                     }
                     if (Date.now() - (slot._tvLastSubtabDownAt || 0) < 350 && e.detail > 0) return;
+                    if (window.TVBulkOrderLedger && typeof window.TVBulkOrderLedger.handlePanelClick === 'function' && window.TVBulkOrderLedger.handlePanelClick(e, slot, this, brokerKey)) return;
                     const btn = e.target && e.target.closest ? e.target.closest('.tv-bp-subtab, .tv-bp-mob-qtab') : null;
                     if (!btn || !slot.contains(btn)) return;
                     activateSubtab(btn);
@@ -9823,6 +9813,8 @@
                     syncToChart();
                     this.renderOrPatch(brokerKey, true);
                 };
+                const roBtn = edRow.querySelector('.tv-bp-ed-ro');
+                if (roBtn) roBtn.onclick = () => { this.inlineDraft.reduceOnly = !this.inlineDraft.reduceOnly; this.renderOrPatch(brokerKey, true); };
                 const dynStealthBtn = edRow.querySelector('.tv-bp-ed-dynstealth');
                 if (dynStealthBtn) dynStealthBtn.onclick = () => {
                     this.inlineDraft.dynStealth = !this.inlineDraft.dynStealth;

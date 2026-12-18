@@ -1108,6 +1108,8 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/branch_switcher.js?v=20261217devsync4', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
+            window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261218not1'),
+            window.TVLazyLoadFeature('features/bulk_order_ledger.js?v=20261218blk1'),
             window.TVLazyLoadFeature('features/mt5_bulk_close.js?v=20261218bulk2'),
             window.TVLazyLoadFeature('features/mt5_batch_modify.js?v=20261218mod1'),
             window.TVLazyLoadFeature('features/mt5_batch_ticket.js?v=20261218batch1'),

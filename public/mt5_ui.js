@@ -3813,24 +3813,16 @@
                 const accountName = notif.accountName ? ` · ${notif.accountName}` : '';
                 const tktTag = notif.ticket ? ` (#${notif.ticket})` : '';
                 const uiInst = window.TradeUIInstance;
-                if (type === 'closed' && uiInst && Number(uiInst._suppressMt5CloseNotifUntil || 0) > Date.now()) {
-                    return;
-                }
+                if (type === 'closed' && ((uiInst && Number(uiInst._suppressMt5CloseNotifUntil || 0) > Date.now()) || (this.api && Number(this.api._suppressCloseNotifUntil || 0) > Date.now()))) return;
+                if (type === 'opened' && ((uiInst && Number(uiInst._suppressMt5OpenNotifUntil || 0) > Date.now()) || (this.api && Number(this.api._suppressOpenNotifUntil || 0) > Date.now()))) return;
 
                 const ticketGroup = notif.ticket ? `trade:${notif.ticket}` : '';
                 if (type === 'opened' && ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)) {
-                    // Merge into the execution bar for this same ticket instead of showing a duplicate "Position Opened" row
                     const accLabel = notif.accountName || 'MetaTrader 5';
-                    window.TVNotify.show({
-                        groupKey: ticketGroup,
-                        replaceMessage: true,
-                        type: 'success',
-                        icon: '✓',
-                        durationMs: 5500,
-                        message: `[${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}`
-                    });
+                    window.TVNotify.show({ groupKey: ticketGroup, replaceMessage: true, type: 'success', icon: '✓', durationMs: 5500, message: `[${accLabel}] ${side} ${lots} ${symbol} @ ${price}${tktTag}` });
                     return;
                 }
+                if (window.TVExecNotify && typeof window.TVExecNotify.handleMt5UiNotif === 'function' && window.TVExecNotify.handleMt5UiNotif(this, notif)) return;
 
                 let icon = '🔔';
                 let noticeType = 'info';

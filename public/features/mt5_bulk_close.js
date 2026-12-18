@@ -404,9 +404,18 @@
             const refreshAfter = () => {
                 try { api.fetchPositions?.(targetAcc)?.catch?.(() => {}); } catch (_) {}
             };
+            if (api && typeof api === 'object') {
+                api._suppressOpenNotifUntil = Date.now() + 60000;
+            }
             const finishPlace = (resObj, transport) => {
                 const placedArr = Array.isArray(resObj.placed) ? resObj.placed : [];
                 const failedArr = Array.isArray(resObj.failed) ? resObj.failed : [];
+                if (api && api._intentionalOpenTickets) {
+                    placedArr.forEach((it) => {
+                        if (it && it.ticket != null) api._intentionalOpenTickets.add(String(it.ticket));
+                    });
+                }
+                if (api) api._suppressOpenNotifUntil = Date.now() + 4500;
                 const srvExec = resObj && (resObj.worker_exec_ms != null ? Number(resObj.worker_exec_ms) : (resObj.elapsed_ms != null ? Number(resObj.elapsed_ms) : null));
                 const rawExecT = resObj && resObj.transport ? String(resObj.transport) : '';
                 const rateVal = resObj && resObj.rate_per_sec != null ? Number(resObj.rate_per_sec) : null;
@@ -560,6 +569,7 @@
             }
         };
         const t0 = Date.now();
+        if (ui) ui._suppressMt5OpenNotifUntil = Date.now() + 60000;
         notifyBar('info', '⚡', `Placing ${list.length}× ${sideLabel} ${symLabel} on ${badge}…`);
         const res = typeof te.placeBatchOrders === 'function'
             ? await te.placeBatchOrders({
@@ -571,16 +581,65 @@
                 }
             })
             : { success: false, placed_count: 0, failed_count: list.length, placed: [], failed: [] };
+        if (ui) ui._suppressMt5OpenNotifUntil = Date.now() + 4500;
         const diffMs = Math.max(0, Date.now() - t0);
         const diffLabel = diffMs < 1000 ? `${diffMs}ms` : `${(diffMs / 1000).toFixed(2)}s`;
         const okCnt = Number(res.placed_count || (res.placed && res.placed.length) || 0);
         const failCnt = Number(res.failed_count || (res.failed && res.failed.length) || 0);
         const tag = formatExecTag(res.execTransport || res.transport);
         const rateStr = res.ratePerSec ? ` · ${res.ratePerSec >= 10 ? Math.round(res.ratePerSec) : res.ratePerSec.toFixed(1)}/s` : '';
+        const placedList = Array.isArray(res.placed) ? res.placed : [];
+        const totalLotsPlaced = placedList.reduce((acc, it) => acc + (Number(it?.lots || it?.volume || 0) || 0), 0)
+            || list.slice(0, okCnt).reduce((acc, it) => acc + (Number(it?.lots || 0) || 0), 0);
+        let pxSum = 0;
+        let pxWeight = 0;
+        placedList.forEach((it) => {
+            const p = Number(it?.price || it?.open_price || 0);
+            const w = Number(it?.lots || it?.volume || 1) || 1;
+            if (p > 0) { pxSum += p * w; pxWeight += w; }
+        });
+        const avgPx = pxWeight > 0 ? (pxSum / pxWeight) : 0;
+        const execFmt = (globalScope.TVExecNotify && typeof globalScope.TVExecNotify.formatBatchPlaceSummary === 'function')
+            ? globalScope.TVExecNotify.formatBatchPlaceSummary({
+                placedCount: okCnt,
+                requestedCount: list.length,
+                failedCount: failCnt,
+                side: sideLabel,
+                symbol: symLabel,
+                totalLots: totalLotsPlaced,
+                avgPrice: avgPx,
+                execTag: tag,
+                elapsedMs: diffMs,
+            })
+            : null;
         const finalMsg = okCnt > 0
-            ? `Placed ×${okCnt} ${sideLabel} ${symLabel} in ${diffLabel}${rateStr}${tag ? ` · ${tag}` : ''}${failCnt > 0 ? ` (${failCnt} failed)` : ''}`
+            ? (execFmt ? `${execFmt.title} · ${execFmt.message}` : `Placed ×${okCnt} ${sideLabel} ${symLabel} in ${diffLabel}${rateStr}${tag ? ` · ${tag}` : ''}${failCnt > 0 ? ` (${failCnt} failed)` : ''}`)
             : `Batch order failed (${failCnt || list.length} rejected)`;
         notifyBar(failCnt > 0 && okCnt === 0 ? 'error' : (failCnt > 0 ? 'warning' : 'success'), okCnt > 0 ? '✓' : '!', finalMsg, okCnt > 0 ? 'opened' : 'none', 6500);
+        const executedAtMs = Date.now();
+        if (globalScope.TVBulkOrderLedger && typeof globalScope.TVBulkOrderLedger.recordBulkOpen === 'function' && (okCnt > 0 || failCnt > 0)) {
+            const bKey = (globalScope.TradingEngine && typeof globalScope.TradingEngine.getActiveBrokerKey === 'function')
+                ? globalScope.TradingEngine.getActiveBrokerKey(symLabel)
+                : 'mt5';
+            globalScope.TVBulkOrderLedger.recordBulkOpen({
+                placed: res.placed || [],
+                failed: res.failed || [],
+                requestedOrders: list,
+                timing: {
+                    calledAtMs: t0,
+                    executedAtMs,
+                    diffMs,
+                    serverExecMs: res.serverExecMs || null,
+                    execTransport: res.execTransport || res.transport || undefined,
+                    ratePerSec: res.ratePerSec || undefined,
+                    eaWallUs: res.eaWallUs || undefined,
+                },
+                accBadgeLabel: badge,
+                currencySym: accDisp.currencySym || '$',
+                brokerKey: bKey,
+                summaryText: finalMsg,
+            });
+        }
         if (ui) {
             if (okCnt > 0 && typeof ui.playExecutionSound === 'function') ui.playExecutionSound();
             if (typeof ui.logActivity === 'function') ui.logActivity('Batch Placed', finalMsg, badge);

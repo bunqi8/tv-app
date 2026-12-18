@@ -123,6 +123,7 @@
                             hideSl: params.hideSl,
                             hideTp: params.hideTp,
                             exactLimit: params.exactLimit,
+                            reduceOnly: Boolean(params.reduceOnly),
                             entryTimeframe: params.entryTimeframe || window.MT5API.activeResolution || null
                         });
                     }

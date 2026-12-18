@@ -220,42 +220,68 @@
         }
     }
 
+    function _openBulkHistoryView(ui) {
+        if (window.TVBulkOrderLedger && typeof window.TVBulkOrderLedger.openPanelTab === 'function') {
+            window.TVBulkOrderLedger.openPanelTab(ui);
+        }
+    }
+
     function _emitExitNoticeBar(ui, summaryText, slippageInfo, receipt) {
         const capturedReceipt = receipt || (ui && (ui._exitAllReceipt || ui._lastExitAllReceipt)) || null;
         if (typeof window === 'undefined' || !window.TVNotify || typeof window.TVNotify.show !== 'function') {
             if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
-                window.FyersAPI.showToast(summaryText, slippageInfo && slippageInfo.totalSlippageMoney < -0.005 ? 'warning' : 'success', 9000);
+                window.FyersAPI.showToast(summaryText, slippageInfo && slippageInfo.totalSlippageMoney < -0.005 ? 'warning' : 'success', 0);
             }
             return;
         }
         const isCost = Boolean(slippageInfo && slippageInfo.totalSlippageMoney < -0.005);
+        const ledgerId = (capturedReceipt && capturedReceipt._ledgerId) || null;
+        const actions = [];
+        if (slippageInfo && Array.isArray(slippageInfo.items) && slippageInfo.items.length > 0) {
+            actions.push({
+                label: 'Receipt',
+                onClick: () => {
+                    const targetReceipt = capturedReceipt || (ui && (ui._lastExitAllReceipt || ui._exitAllReceipt));
+                    if (ui && targetReceipt) renderReceiptModal(ui, targetReceipt);
+                }
+            });
+        }
+        if (window.TVBulkOrderLedger) {
+            actions.push({
+                label: 'History',
+                onClick: () => _openBulkHistoryView(ui)
+            });
+            actions.push({
+                label: 'Discard',
+                onClick: () => {
+                    window.TVBulkOrderLedger.discardActiveCloseSummary(ledgerId, ui);
+                }
+            });
+        }
         window.TVNotify.show({
             id: 'tv-exit-all-slippage-bar',
             type: isCost ? 'warning' : 'success',
             icon: isCost ? '⚡' : '✓',
             execKind: 'closed',
-            durationMs: 9000,
+            durationMs: 0,
+            closable: !window.TVBulkOrderLedger,
             message: summaryText,
-            actions: (slippageInfo && Array.isArray(slippageInfo.items) && slippageInfo.items.length > 0)
-                ? [{
-                    label: 'Receipt',
-                    onClick: () => {
-                        const targetReceipt = capturedReceipt || (ui && (ui._lastExitAllReceipt || ui._exitAllReceipt));
-                        if (ui && targetReceipt) renderReceiptModal(ui, targetReceipt);
-                    }
-                }]
-                : undefined
+            actions: actions.length ? actions : undefined
         });
     }
 
-    function showPersistentNotice(ui, summaryText, slippageInfo, receipt = null) {
+    function showPersistentNotice(ui, summaryText, slippageInfo, receipt = null, opts = {}) {
         const capturedReceipt = receipt || (ui && (ui._exitAllReceipt || ui._lastExitAllReceipt)) || null;
         if (capturedReceipt && ui) {
             ui._lastExitAllReceipt = capturedReceipt;
             ui._lastExitAllReceiptAt = Date.now();
         }
+        if (!opts.fromRestore && window.TVBulkOrderLedger && typeof window.TVBulkOrderLedger.recordBulkClose === 'function' && capturedReceipt) {
+            const bKey = (window.TradingEngine && window.TradingEngine.getActiveBrokerKey && window.TradingEngine.getActiveBrokerKey()) || 'mt5';
+            window.TVBulkOrderLedger.recordBulkClose({ receipt: capturedReceipt, summaryText, brokerKey: bKey });
+        }
         const isCost = Boolean(slippageInfo && slippageInfo.totalSlippageMoney < -0.005);
-        if (typeof window !== 'undefined' && window.TVAlertsHub && typeof window.TVAlertsHub.sendAlert === 'function') {
+        if (!opts.fromRestore && typeof window !== 'undefined' && window.TVAlertsHub && typeof window.TVAlertsHub.sendAlert === 'function') {
             window.TVAlertsHub.sendAlert({
                 category: 'mt5',
                 severity: isCost ? 'HIGH' : 'NORMAL',
@@ -425,14 +451,14 @@
             <div id="tv-exit-all-card" style="width:min(600px,100%);margin:0 auto;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;box-shadow:0 24px 56px rgba(0,0,0,0.45);overflow:hidden;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-bottom:1px solid ${border};background:${cardBg};">
                     <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
-                        <span style="font-size:14px;font-weight:800;color:${receipt.failed > 0 ? '#f59e0b' : '#089981'};">Exit All Receipt</span>
+                        <span style="font-size:14px;font-weight:800;color:${receipt.kind === 'open' ? '#089981' : (receipt.failed > 0 ? '#f59e0b' : '#089981')};">${receipt.kind === 'open' ? 'Bulk Open Details' : 'Exit All Receipt'}</span>
                         <span style="padding:2px 7px;border-radius:5px;font-size:10.5px;font-weight:700;background:${isDark ? '#23293a' : '#e2e8f0'};color:${fg};">${esc(receipt.accBadgeLabel || 'Account')}</span>
-                        <span style="font-size:11px;color:${muted};">Closed ${receipt.closed}${receipt.cancelled > 0 ? ` · Cancelled ${receipt.cancelled} ord` : ''}${receipt.failed > 0 ? ` · ${receipt.failed} failed` : ''}</span>
+                        <span style="font-size:11px;color:${muted};">${receipt.kind === 'open' ? 'Placed' : 'Closed'} ${receipt.closed}${receipt.cancelled > 0 ? ` · Cancelled ${receipt.cancelled} ord` : ''}${receipt.failed > 0 ? ` · ${receipt.failed} failed` : ''}</span>
                     </div>
                     <button id="tv-exit-receipt-x" type="button" style="background:none;border:none;color:${muted};font-size:16px;cursor:pointer;padding:2px 6px;">✕</button>
                 </div>
                 ${timingHtml}
-                ${s ? `
+                ${(s && s.hasEstimate !== false) ? `
                     <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 14px;border-bottom:1px solid ${border};background:${rowBg};font-variant-numeric:tabular-nums;">
                         <div>
                             <div style="font-size:10px;color:${muted};text-transform:uppercase;font-weight:700;">Expected P&amp;L</div>
@@ -449,9 +475,15 @@
                     </div>` : ''}
                 ${toolbarHtml}
                 <div id="tv-exit-receipt-list" style="padding:${isBulk ? '0' : '12px 14px'};overflow-y:auto;flex:1 1 auto;min-height:0;overscroll-behavior:contain;"></div>
-                <div style="padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid ${border};background:${cardBg};display:flex;align-items:center;justify-content:space-between;gap:10px;">
-                    <span style="font-size:10.5px;color:${muted};">${isBulk ? 'Showing fills in compact mode' : ''}</span>
-                    <button id="tv-exit-receipt-done" type="button" style="height:32px;padding:0 18px;border-radius:6px;border:none;background:#2962ff;color:#ffffff;font-size:12px;font-weight:800;cursor:pointer;">Done</button>
+                <div style="padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid ${border};background:${cardBg};display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <button id="tv-exit-receipt-history" type="button" style="height:30px;padding:0 12px;border-radius:6px;border:1px solid ${border};background:transparent;color:${fg};font-size:11.5px;font-weight:700;cursor:pointer;">Bulk History${(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getSnapshot) ? ` (${window.TVBulkOrderLedger.getSnapshot().count})` : ''}</button>
+                        <span style="font-size:10.5px;color:${muted};">${isBulk ? 'Compact mode' : ''}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        ${(receipt.kind !== 'open' && window.TVBulkOrderLedger) ? `<button id="tv-exit-receipt-discard" type="button" style="height:32px;padding:0 14px;border-radius:6px;border:1px solid rgba(242,54,69,0.45);background:rgba(242,54,69,0.12);color:#f23645;font-size:12px;font-weight:800;cursor:pointer;">Discard Summary</button>` : ''}
+                        <button id="tv-exit-receipt-done" type="button" style="height:32px;padding:0 18px;border-radius:6px;border:none;background:#2962ff;color:#ffffff;font-size:12px;font-weight:800;cursor:pointer;">${receipt.kind === 'open' ? 'Close' : 'Keep Docked'}</button>
+                    </div>
                 </div>
             </div>`;
 
@@ -490,6 +522,18 @@
         if (card) card.onclick = (e) => e.stopPropagation();
         const rx = modal.querySelector('#tv-exit-receipt-x');
         if (rx) rx.onclick = () => ui.closeExitAllConfirmModal();
+        const rh = modal.querySelector('#tv-exit-receipt-history');
+        if (rh) rh.onclick = () => {
+            ui.closeExitAllConfirmModal();
+            _openBulkHistoryView(ui);
+        };
+        const rdis = modal.querySelector('#tv-exit-receipt-discard');
+        if (rdis) rdis.onclick = () => {
+            if (window.TVBulkOrderLedger) {
+                window.TVBulkOrderLedger.discardActiveCloseSummary(receipt._ledgerId || null, ui);
+            }
+            ui.closeExitAllConfirmModal();
+        };
         const rd = modal.querySelector('#tv-exit-receipt-done');
         if (rd) rd.onclick = () => ui.closeExitAllConfirmModal();
     }

@@ -22,8 +22,8 @@
             this.accounts = [];
             this.activeAccountId = null;
             this._notifiedEventsKey = 'mt5_notified_order_events_v1';
-            this._pendingCloseChecks = new Map();
-            this._intentionalCloseTickets = new Set();
+            this._pendingCloseChecks = new Map(); this._intentionalCloseTickets = new Set();
+            this._intentionalOpenTickets = new Set(); this._suppressOpenNotifUntil = 0; this._suppressCloseNotifUntil = 0;
             this._accountPositionsMap = new Map();
             this._notifiedOrderEvents = this._loadNotifiedOrderEvents();
             this._stealthEventsCacheKey = 'mt5_stealth_events_cache_v1';
@@ -6083,7 +6083,7 @@
             return effectiveType;
         }
 
-        async placeOrder({ symbol, type, orderType = 'market', price = 0.0, lots, sl = 0.0, tp = 0.0, comment = "TV Order", accountId = null, entryTimeframe = null, hideSl = null, hideTp = null, baseBufferPts = null, exactLimit = null }) {
+        async placeOrder({ symbol, type, orderType = 'market', price = 0.0, lots, sl = 0.0, tp = 0.0, comment = "TV Order", accountId = null, entryTimeframe = null, hideSl = null, hideTp = null, baseBufferPts = null, exactLimit = null, reduceOnly = false }) {
             try {
                 const rawArgs = arguments[0] || {};
                 if (!rawArgs.reduceOnly && !rawArgs._internalBypass && window.TradingEngine && typeof window.TradingEngine.isHybridMode === 'function' && window.TradingEngine.isHybridMode(symbol)) {
@@ -6131,7 +6131,8 @@
                         hide_sl: effHideSl,
                         hide_tp: effHideTp,
                         base_buffer_pts: baseBufferPts != null ? Number(baseBufferPts) : null,
-                        exact_limit: isExactLimit
+                        exact_limit: isExactLimit,
+                        reduce_only: Boolean(reduceOnly)
                     }, 15000);
                     if (wsRes && (wsRes.success !== undefined || wsRes.ticket !== undefined || wsRes.order !== undefined)) {
                         if (wsRes.success && wsRes.ticket && resolvedEntryTf) {
@@ -6176,7 +6177,8 @@
                         hide_sl: effHideSl,
                         hide_tp: effHideTp,
                         base_buffer_pts: baseBufferPts != null ? Number(baseBufferPts) : null,
-                        exact_limit: isExactLimit
+                        exact_limit: isExactLimit,
+                        reduce_only: Boolean(reduceOnly)
                     })
                 });
                 const data = await res.json();
@@ -6635,7 +6637,7 @@
             return this.orders || [];
         }
 
-        async modifyPendingOrder({ ticket, price = null, lots = null, sl = null, tp = null, hideSl = null, hideTp = null, accountId = null }) {
+        async modifyPendingOrder({ ticket, price = null, lots = null, sl = null, tp = null, hideSl = null, hideTp = null, reduceOnly = null, accountId = null }) {
             try {
                 const targetAcc = accountId || this.activeAccountId;
                 const ep = this.getEndpointForAccount(targetAcc);
@@ -6651,6 +6653,7 @@
                 if (tp !== null && tp !== undefined && !Number.isNaN(Number(tp))) payload.tp = Number(tp);
                 if (hideSl !== null && hideSl !== undefined) payload.hide_sl = Boolean(hideSl);
                 if (hideTp !== null && hideTp !== undefined) payload.hide_tp = Boolean(hideTp);
+                if (reduceOnly !== null && reduceOnly !== undefined) payload.reduce_only = Boolean(reduceOnly);
 
                 const applyOptimisticPendingOrder = (resObj) => {
                     if (!resObj || resObj.success === false || !Array.isArray(this.orders)) return;
@@ -6662,8 +6665,8 @@
                         if (payload.lots !== undefined) next.lots = payload.lots;
                         if (payload.sl !== undefined) next.sl = payload.sl;
                         if (payload.tp !== undefined) next.tp = payload.tp;
-                        if (payload.hide_sl !== undefined) next.hide_sl = payload.hide_sl;
-                        if (payload.hide_tp !== undefined) next.hide_tp = payload.hide_tp;
+                        if (payload.hide_sl !== undefined) next.hide_sl = payload.hide_sl; if (payload.hide_tp !== undefined) next.hide_tp = payload.hide_tp;
+                        if (payload.reduce_only !== undefined) { next.reduce_only = payload.reduce_only; next.reduceOnly = payload.reduce_only; }
                         if (resObj.new_ticket || resObj.ticket) next.ticket = resObj.new_ticket || resObj.ticket;
                         this.orders[idx] = next;
                         if (typeof this.notifyOrderListeners === 'function') {
@@ -6745,7 +6748,7 @@
         }
 
         // --- Multi-Bridge Parallel Broadcast Execution ---
-        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, hideSl = null, hideTp = null, exactLimit = null, entryTimeframe = null }) {
+        async broadcastOrder({ accountIds, symbol, type, orderType = 'market', price = 0.0, baseLots, sl = 0.0, tp = 0.0, hideSl = null, hideTp = null, exactLimit = null, reduceOnly = false, entryTimeframe = null }) {
             try {
                 const activeAccountIds = (accountIds || []).filter(id => !this.isAccountPaused(id));
                 if (activeAccountIds.length === 0) {
@@ -6804,6 +6807,7 @@
                             hide_sl: effHideSl,
                             hide_tp: effHideTp,
                             exact_limit: isExactLimit,
+                            reduce_only: Boolean(reduceOnly),
                             entry_timeframe: resolvedEntryTf || null
                         }, 6000);
                         if (wsRes && (wsRes.success !== undefined || wsRes.results)) {
@@ -6828,6 +6832,7 @@
                                     hide_sl: effHideSl,
                                     hide_tp: effHideTp,
                                     exact_limit: isExactLimit,
+                                    reduce_only: Boolean(reduceOnly),
                                     entry_timeframe: resolvedEntryTf || null
                                 })
                             });
@@ -8250,22 +8255,14 @@
                 }
 
                 if (!prevPositions.has(ticketKey)) {
-                    // Position Opened! Suppress duplicate toast if already notified for this ticket (across restarts/tabs)
+                    const isIntentionalOpen = this._intentionalOpenTickets && this._intentionalOpenTickets.has(ticketKey);
+                    const isBatchSuppressedOpen = Number(this._suppressOpenNotifUntil || 0) > Date.now();
+                    if (isIntentionalOpen) this._intentionalOpenTickets.delete(ticketKey);
                     if (!this._hasOrderEventFired(accKey, ticketKey, 'opened')) {
                         this._recordOrderEvent(accKey, ticketKey, 'opened');
-                        this.notifyNotificationListeners({
-                            type: 'opened',
-                            action: 'Position Opened',
-                            ticket: p.ticket,
-                            symbol: p.symbol,
-                            side: p.type,
-                            lots: p.lots != null ? p.lots : p.volume,
-                            price: p.open_price != null ? p.open_price : p.price_open,
-                            sl: p.sl,
-                            tp: p.tp,
-                            accountName: accName,
-                            time: Date.now()
-                        });
+                        if (!isIntentionalOpen && !isBatchSuppressedOpen) {
+                            this.notifyNotificationListeners({ type: 'opened', action: 'Position Opened', ticket: p.ticket, symbol: p.symbol, side: p.type, lots: p.lots != null ? p.lots : p.volume, price: p.open_price != null ? p.open_price : p.price_open, sl: p.sl, tp: p.tp, accountId: targetId, accountName: accName, time: Date.now() });
+                        }
                     }
                 } else {
                     // Check for SL/TP modification
@@ -8307,17 +8304,9 @@
                         if (pendingState && pendingState.missingTickets) pendingState.missingTickets.delete(ticketKey);
                         if (!this._hasOrderEventFired(accKey, ticketKey, 'closed')) {
                             this._recordOrderEvent(accKey, ticketKey, 'closed');
-                            this.notifyNotificationListeners({
-                                type: 'closed',
-                                action: 'Position Closed',
-                                ticket: oldP.ticket,
-                                symbol: oldP.symbol,
-                                side: oldP.type,
-                                lots: oldP.lots != null ? oldP.lots : oldP.volume,
-                                profit: oldP.profit,
-                                accountName: accName,
-                                time: Date.now()
-                            });
+                            if (!(Number(this._suppressCloseNotifUntil || 0) > Date.now())) {
+                                this.notifyNotificationListeners({ type: 'closed', action: 'Position Closed', ticket: oldP.ticket, symbol: oldP.symbol, side: oldP.type, lots: oldP.lots != null ? oldP.lots : oldP.volume, price: oldP.current_price != null ? oldP.current_price : oldP.price_current, profit: oldP.profit, accountId: targetId, accountName: accName, time: Date.now() });
+                            }
                         }
                     } else {
                         // Hold line & defer closure notification briefly until direct RPC confirms absence (prevents blip vanish/spam)

@@ -8309,6 +8309,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 nextSl: stageSl,
                 hideTp: opts && opts.hideTp !== undefined ? Boolean(opts.hideTp) : this._resolveInitialPendingStealth(curOrd, 'tp'),
                 hideSl: opts && opts.hideSl !== undefined ? Boolean(opts.hideSl) : this._resolveInitialPendingStealth(curOrd, 'sl'),
+                reduceOnly: opts && opts.reduceOnly !== undefined ? Boolean(opts.reduceOnly) : Boolean(curOrd.reduceOnly || curOrd.reduce_only),
                 stagedDynRule: opts && opts.stagedDynRule !== undefined ? opts.stagedDynRule : undefined,
                 stagedLinkMeta: opts && opts.stagedLinkMeta ? opts.stagedLinkMeta : null,
                 stagedQtyNote: opts && opts.stagedQtyNote ? String(opts.stagedQtyNote) : '',
@@ -8422,6 +8423,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             type: kind.side,
                             orderType: kind.engineOrderType,
                             exactLimit: kind.engineOrderType === 'exact_limit',
+                            reduceOnly: !isLiveMarket ? Boolean(pending.reduceOnly) : false,
                             lots: nextLots,
                             price: isLiveMarket ? 0 : nextPrice,
                             requestedPrice: Number(nextPrice || 0) || (kind.side === 'BUY' ? this.currentAsk : this.currentBid) || 0,
@@ -8497,16 +8499,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             throw new Error(`Could not auto-enable Algo Trading: ${algoRes.error || 'denied'}`);
                         }
                     }
-                    const res = await window.TradingEngine.modifyOrder({
-                        ticket: curOrd.ticket,
-                        accountId: curOrd.account_id,
-                        lots: nextLots,
-                        price: nextPrice,
-                        tp: nextTp,
-                        sl: nextSl,
-                        hideTp: wantHideTp,
-                        hideSl: wantHideSl
-                    });
+                    const prevRo = Boolean(curOrd.reduceOnly || curOrd.reduce_only), nextRo = Boolean(pending.reduceOnly);
+                    const res = await window.TradingEngine.modifyOrder({ ticket: curOrd.ticket, accountId: curOrd.account_id, lots: nextLots, price: nextPrice, tp: nextTp, sl: nextSl, hideTp: wantHideTp, hideSl: wantHideSl, ...(nextRo !== prevRo ? { reduceOnly: nextRo } : {}) });
                     if (!res || res.success === false) {
                         throw new Error((res && res.error) ? res.error : 'Broker rejected pending order update');
                     }
@@ -10311,8 +10305,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;letter-spacing:0.2px;white-space:nowrap;">${isDraftBuy ? 'BUY' : 'SELL'} MKT${iconCheckSvg}</span>`
                             : `<span style="display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:800;white-space:nowrap;">PLACE ${draftInfo.isStop ? 'STOP' : 'LIMIT'}${iconCheckSvg}</span>`))
                     : null;
+                const roBtnHtml = (window.TVOrderUI && window.TVOrderUI.renderReduceOnlyPillHtml) ? window.TVOrderUI.renderReduceOnlyPillHtml({ active: Boolean(pending.reduceOnly), disabled: Boolean(isDraftMode && draftIsMkt), dividerColor, mutedColor }) : '';
                 bar.innerHTML = `
                     ${draftFlipBtnHtml}
+                    ${roBtnHtml}
                     <button id="tv-pend-inline-dyn" type="button" class="tv-seg-btn tv-seg-dyn" title="Configure Dynamic Candle-Close SL for this pending order (arms on fill)" style="height:19px;padding:0 6px;border:none;border-radius:4px;background:${isDark ? 'rgba(139,92,246,0.16)' : 'rgba(139,92,246,0.09)'};color:#8b5cf6;font-size:10px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:3px;">${iconBoltSvg}<span>Dyn</span></button>
                     <span class="tv-seg-group tv-seg-px">
                         <span id="tv-pend-inline-px-lbl" style="padding:0 5px;font-size:10px;font-weight:800;color:${pxBorderCol};">${isDraftMode ? pxLblTxt : 'Px'}</span>
@@ -10355,7 +10351,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         syncInputsToPending();
                         const nextSide = String(this._draftPendingOrder.type || 'BUY').toUpperCase().includes('BUY') ? 'SELL' : 'BUY';
                         const dirLock = window.TradingEngine?.getHybridDirectionalLock?.(sym);
-                        if (dirLock && (dirLock.lockedSide === nextSide || dirLock.lockedSide === 'BOTH')) {
+                        if (!pending.reduceOnly && dirLock && (dirLock.lockedSide === nextSide || dirLock.lockedSide === 'BOTH')) {
                             window.FyersAPI?.showToast?.(dirLock.reason, 'warning');
                             return;
                         }
@@ -10471,6 +10467,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const slInput = bar.querySelector('#tv-pend-inline-sl');
                 const btnHideTp = bar.querySelector('#tv-pend-inline-hide-tp');
                 const btnHideSl = bar.querySelector('#tv-pend-inline-hide-sl');
+                const btnPendRo = bar.querySelector('#tv-pend-inline-ro');
+                if (btnPendRo) btnPendRo.onclick = () => { syncInputsToPending(); pending.reduceOnly = !pending.reduceOnly; if (this._draftPendingOrder && curOrd && curOrd.isDraft) this._draftPendingOrder.reduceOnly = pending.reduceOnly; this._renderTargetConfirmBar(); };
                 const btnPendDyn = bar.querySelector('#tv-pend-inline-dyn');
                 const btnApply = queryBoth('#tv-target-confirm-apply');
                 const btnCancel = queryBoth('#tv-target-confirm-cancel');
@@ -12673,7 +12671,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     const shortKind = baseTxt;
                     const minKind = shortKind.replace(/^(BUY|SELL)\s+/i, '').trim() || shortKind;
                     const ordBundle = this._getActiveClusterBundle(ord && ord.ticket, 'pos');
-                    ordText = ordBundle ? `×${ordBundle.count} ${minKind}` : minKind;
+                    const roSuffix = (ord && (ord.reduceOnly || ord.reduce_only)) ? ' · RO' : '';
+                    ordText = (ordBundle ? `×${ordBundle.count} ${minKind}` : minKind) + roSuffix;
                 }
             } else {
                 const isEditingDraft = Boolean(
@@ -14226,6 +14225,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         background: ${theme.panelBg};
                         box-sizing: border-box;
                     ">
+                        ${(this.orderType !== 'market' && window.TVOrderUI && window.TVOrderUI.renderTicketReduceOnlyHtml) ? window.TVOrderUI.renderTicketReduceOnlyHtml(this.isPendingReduceOnly, theme) : ''}
                         ${(this.isSlEnabled || this.isTpEnabled) ? `
                             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:9px;padding:6px 9px;border-radius:6px;border:1px solid ${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? '#0d9488' : theme.border};background:${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? 'rgba(13,148,136,0.12)' : 'transparent'};cursor:pointer;font-size:12px;font-weight:600;color:${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? '#0d9488' : theme.text};">
                                 <span style="display:inline-flex;align-items:center;gap:6px;">
@@ -15290,6 +15290,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     this.renderSideOrderTicket();
                 };
             });
+
+            const roCheck = panel.querySelector('#tv-ticket-reduce-only-check');
+            if (roCheck) roCheck.onchange = () => { this.isPendingReduceOnly = Boolean(roCheck.checked); this.renderSideOrderTicket(); };
 
             const stealthCheck = panel.querySelector('#tv-ticket-stealth-check');
             if (stealthCheck) {
@@ -16857,6 +16860,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 tp: tp,
                 hideSl: useStealthTicket && sl > 0,
                 hideTp: useStealthTicket && tp > 0,
+                reduceOnly: this.orderType !== 'market' ? Boolean(this.isPendingReduceOnly) : false,
                 entryTimeframe: this._getActiveChartResolution()
             });
 

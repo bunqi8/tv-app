@@ -1322,15 +1322,15 @@
             } else if (autoGroupKey && (st.items.length > 0 || bar._rawMsg)) {
                 const entry = String(mergeItem || cleanMsg).replace(/<[^>]+>/g, '').trim();
                 if (!st.items.length && bar._rawMsg) { st.items.push(bar._rawMsg); st.totalCount = Math.max(st.totalCount || 0, 1); }
-                if (entry && !st.items.includes(entry)) {
-                    st.totalCount = Math.max(st.totalCount || 0, st.items.length) + 1;
-                    if (st.items.length < 20) st.items.push(entry);
+                if (typeof window !== 'undefined' && window.TVExecNotify && typeof window.TVExecNotify.formatGroupDisplay === 'function') {
+                    displayMsg = window.TVExecNotify.formatGroupDisplay(st, entry, batchTitle, cleanMsg);
+                } else {
+                    if (entry && !st.items.includes(entry)) { st.totalCount = Math.max(st.totalCount || 0, st.items.length) + 1; if (st.items.length < 20) st.items.push(entry); }
+                    const tc = Math.max(st.totalCount || 0, st.items.length);
+                    const prefix = batchTitle || st.batchTitle;
+                    displayMsg = tc > 1 ? `${prefix ? `(${tc}) ${prefix}: ` : ''}${tc > 2 ? `${st.items.slice(0, 2).join(' · ')} (+${tc - 2} more)` : st.items.join(' · ')}` : (st.items[0] || cleanMsg);
                 }
                 const tc = Math.max(st.totalCount || 0, st.items.length);
-                const prefix = batchTitle || st.batchTitle;
-                displayMsg = tc > 1
-                    ? `${prefix ? `(${tc}) ${prefix}: ` : ''}${tc > 2 ? `${st.items.slice(0, 2).join(' · ')} (+${tc - 2} more)` : st.items.join(' · ')}`
-                    : (st.items[0] || cleanMsg);
                 st.durationMs = requestedMs === 0 ? 0 : Math.max(requestedMs + Math.min((tc - 1) * 1200, 5000), Number(st.durationMs) || 0);
                 if (PRIORITY_RANK[prio] > PRIORITY_RANK[st.priority || 'low']) st.priority = prio;
             } else {
