@@ -120,14 +120,17 @@
     function extractDealTpSl(d) {
         let tp = Number((d && d.tp) || 0);
         let sl = Number((d && d.sl) || 0);
-        const c = String((d && d.comment) || '');
-        if (!(tp > 0) && c) {
-            const mTp = /\[tp\s+([0-9]+(?:\.[0-9]+)?)\]/i.exec(c);
-            if (mTp) tp = parseFloat(mTp[1]) || 0;
-        }
-        if (!(sl > 0) && c) {
-            const mSl = /\[sl\s+([0-9]+(?:\.[0-9]+)?)\]/i.exec(c);
-            if (mSl) sl = parseFloat(mSl[1]) || 0;
+        if (tp > 0 && sl > 0) return { tp, sl };
+        const c = (d && typeof d.comment === 'string') ? d.comment : '';
+        if (c && c.indexOf('[') !== -1) {
+            if (!(tp > 0)) {
+                const mTp = /\[tp\s+([0-9]+(?:\.[0-9]+)?)\]/i.exec(c);
+                if (mTp) tp = parseFloat(mTp[1]) || 0;
+            }
+            if (!(sl > 0)) {
+                const mSl = /\[sl\s+([0-9]+(?:\.[0-9]+)?)\]/i.exec(c);
+                if (mSl) sl = parseFloat(mSl[1]) || 0;
+            }
         }
         return { tp: tp > 0 ? tp : 0, sl: sl > 0 ? sl : 0 };
     }
@@ -140,7 +143,9 @@
         if (r === 5) return 'tp';
         if (r === 4) return 'sl';
         if (r === 6) return 'so';
-        const c = String(d.comment || d.reason || '').toLowerCase();
+        const rawC = d.comment || d.reason;
+        if (!rawC || typeof rawC !== 'string') return '';
+        const c = rawC.toLowerCase();
         if (c.includes('dynamic sl') || c.includes('dyn sl')) return 'dyn_sl';
         if (c.includes('[tp') || c.includes('take profit') || c.includes('stealth tp') || c.includes('split tp')) return 'tp';
         if (c.includes('[sl') || c.includes('stop loss') || c.includes('stealth sl') || c.includes('split sl')) return 'sl';

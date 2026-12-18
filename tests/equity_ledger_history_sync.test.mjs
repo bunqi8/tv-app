@@ -1,0 +1,246 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeTheme() {
+    return {
+        isDark: false,
+        bg: '#ffffff',
+        subBg: '#f8fafc',
+        text: '#131722',
+        muted: '#64748b',
+        border: '#e2e8f0',
+        pillBg: '#f1f5f9',
+        accent: '#2962ff',
+    };
+}
+
+test('TVExecNotify single-ticket close upgrades trade:<ticket> toast with replaceMessage instead of (2) Positions Closed', () => {
+    const shownCalls = [];
+    const sb = {
+        window: {},
+        TradeUIInstance: {},
+        TVNotify: {
+            hasGroup: (gk) => gk === 'trade:9934588',
+            show: (opts) => { shownCalls.push(opts); return 'nt_1'; },
+        },
+        console,
+        setTimeout: (fn) => 0,
+        clearTimeout: () => {},
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_exec_notify.js'), 'utf8'), sb);
+
+    const handled = sb.window.TVExecNotify.handleMt5UiNotif({ api: {} }, {
+        type: 'closed',
+        ticket: 9934588,
+        symbol: 'XAUUSD',
+        side: 'BUY',
+        lots: 0.01,
+        profit: 0.17,
+        accountName: 'Deriv-DemoNoSwap',
+    });
+
+    assert.equal(handled, true);
+    assert.equal(shownCalls.length, 1);
+    assert.equal(shownCalls[0].groupKey, 'trade:9934588');
+    assert.equal(shownCalls[0].replaceMessage, true);
+    assert.match(shownCalls[0].message, /Position Closed · #9934588: BUY 0\.01 XAUUSD \(\+\$0\.17\)/);
+    assert.doesNotMatch(shownCalls[0].message, /\(2\)/);
+});
+
+test('MT5Client.fetchOrderHistory resolves canonId IDB key, fetches incremental deltas, and self-heals gaps', async () => {
+    const store = new Map();
+    const idbDb = new Map();
+    const initialDeals = Array.from({ length: 400 }, (_, i) => ({
+        ticket: 1000 + i,
+        symbol: 'XAUUSD',
+        entry: i % 2 === 0 ? 'IN' : 'OUT',
+        type: 'BUY',
+        volume: 0.01,
+        price: 3650,
+        profit: i % 2 === 0 ? 0 : 0.15,
+        time: 1797500000000 + i * 1000,
+        time_server_ms: 1797507200000 + i * 1000,
+    }));
+    // Seed IndexedDB under canonId format (login_server) while fetchOrderHistory is called with internal id ('acc_internal_1')
+    idbDb.set('202905108_Deriv-Demo', {
+        history: initialDeals,
+        syncManifest: { totalDeals: 400, complete: true, maxTime: 1797500399000 }
+    });
+
+    const deltaDeal = {
+        ticket: 2001,
+        symbol: 'XAUUSD',
+        entry: 'OUT',
+        type: 'BUY',
+        volume: 0.01,
+        price: 3655,
+        profit: 0.25,
+        time: 1797600000000,
+        time_server_ms: 1797607200000,
+    };
+    const missingOldDeal = {
+        ticket: 900,
+        symbol: 'EURUSD',
+        entry: 'OUT',
+        type: 'SELL',
+        volume: 0.01,
+        price: 1.05,
+        profit: 1.1,
+        time: 1797400000000,
+        time_server_ms: 1797407200000,
+    };
+
+    const wsPayloads = [];
+    let gapSimulate = false;
+
+    const sb = {
+        window: {},
+        localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)) },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        navigator: { onLine: true },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        console,
+        setTimeout: (fn, ms, ...a) => { const id = setTimeout(fn, ms, ...a); id.unref?.(); return id; },
+        clearTimeout,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        performance,
+        AbortController,
+        AbortSignal,
+        TVAccountArchiveDB: {
+            getRecords: async (_b, key) => idbDb.get(key) || null,
+            saveAccountSnapshot: async (_b, meta, rec) => {
+                idbDb.set(meta.canonId || meta.accountId, { history: rec.history, syncManifest: rec.syncManifest });
+            },
+        },
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ status: 'online' }) }),
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_history_sync.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8'), sb);
+    const api = sb.window.MT5API;
+    api.endpoints = [{ id: 'ep1', name: 'oracle', url: 'https://example.invalid', enabled: true, status: 'online', apiKey: 'k' }];
+    api.accounts = [{ id: 'acc_internal_1', endpointId: 'ep1', login: 202905108, server: 'Deriv-Demo', is_connected: true }];
+    api.activeAccountId = 'acc_internal_1';
+    api.syncAccounts = async () => {};
+    api.wsRequest = async (_epId, payload) => {
+        wsPayloads.push(payload);
+        if (!gapSimulate) {
+            // Normal incremental delta: only 1 new deal, server total = 401
+            return { success: true, history: [deltaDeal], total_deals: 401, is_delta: true };
+        }
+        // Gap scenario: bridge reports total_deals = 402 but delta only sent 1 deal -> forces full backfill on second call
+        if (payload.from_ts > 0) {
+            return { success: true, history: [deltaDeal], total_deals: 402, is_delta: true };
+        }
+        return { success: true, history: [missingOldDeal, ...initialDeals, deltaDeal], total_deals: 402, is_delta: false };
+    };
+
+    const resDelta = await api.fetchOrderHistory('acc_internal_1');
+    assert.equal(wsPayloads.length, 1);
+    assert.ok(wsPayloads[0].from_ts > 0, 'Expected incremental from_ts when IDB has full history');
+    assert.equal(resDelta.length, 401);
+    assert.equal(api.getCachedOrderHistorySync('acc_internal_1').length, 401);
+
+    // Trigger gap detection: server says 402 deals total while merged is 401 -> full backfill self-heal
+    gapSimulate = true;
+    wsPayloads.length = 0;
+    const resHealed = await api.fetchOrderHistory('acc_internal_1');
+    assert.equal(wsPayloads.length, 2);
+    assert.ok(wsPayloads[0].from_ts > 0);
+    assert.equal(wsPayloads[1].from_ts, undefined, 'Expected full backfill without from_ts after count mismatch');
+    assert.equal(resHealed.length, 402);
+});
+
+test('TVEquityCurveInteractive decimates 10k points keeping peak/trough pins and supports Sequence & Time Scale', () => {
+    const sb = { window: {}, console };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/equity_curve_interactive.js'), 'utf8'), sb);
+    const mod = sb.window.TVEquityCurveInteractive;
+
+    const pts = [];
+    const t0 = Date.UTC(2026, 11, 5, 10, 0, 0);
+    const tBurst = Date.UTC(2026, 11, 18, 15, 52, 0);
+    let run = 0;
+    let peak = 0;
+    for (let i = 0; i < 10000; i++) {
+        const net = i === 150 ? -13000 : (i === 151 ? 17500 : (i % 2 === 0 ? 1.2 : -1.0));
+        run += net;
+        if (run > peak) peak = run;
+        const dd = Math.max(0, peak - run);
+        pts.push({
+            tMs: i < 140 ? (t0 + i * 3600000) : (tBurst + (i - 140) * 1000),
+            eq: run,
+            peak,
+            dd,
+            sym: 'XAUUSD',
+            type: 'BUY',
+            lots: 0.01,
+            net,
+        });
+    }
+
+    const seqModel = mod.buildCurveModel(pts, 'sequence');
+    assert.ok(seqModel.keep.length <= 650, `Expected <= 650 vertices, got ${seqModel.keep.length}`);
+    assert.ok(seqModel.keep.includes(seqModel.peakIdx), 'Peak index must survive decimation');
+    assert.ok(seqModel.keep.includes(seqModel.troughIdx), 'Max DD trough index must survive decimation');
+
+    const timeModel = mod.buildCurveModel(pts, 'time');
+    assert.equal(timeModel.isTimeMode, true);
+    // Trough on Dec 18 should sit near the far right (>= 0.9) in Time Scale vs near left (< 0.1) in Sequence mode
+    assert.ok(seqModel.xNorm[seqModel.troughIdx] < 0.1);
+    assert.ok(timeModel.xNorm[timeModel.troughIdx] > 0.9);
+
+    const html = mod.renderHtml({ equityPoints: pts, sym: '$', theme: makeTheme(), mode: 'time', instanceKey: 'mt5' });
+    assert.ok(html.includes('Max DD Trough'));
+    assert.ok(html.includes('Peak'));
+    assert.ok(html.includes('tv-pnl-eq-xhair'));
+});
+
+test('TVMt5Ledger builds reconciled chronological ledger filtering Deposits, Withdrawals, Settlements & Open Fees', () => {
+    const sb = { window: {}, console };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_ledger.js'), 'utf8'), sb);
+    const mod = sb.window.TVMt5Ledger;
+
+    const deals = [
+        { ticket: 1, type: 'BALANCE', entry: 'IN', symbol: 'BALANCE', volume: 0, price: 0, profit: 10000, swap: 0, commission: 0, fee: 0, time: 1796460000000, comment: 'Virtual Deposit' },
+        { ticket: 2, type: 'BUY', entry: 'IN', symbol: 'XAUUSD', volume: 0.1, price: 3650, profit: 0, swap: 0, commission: 0, fee: 0, time: 1796460100000 },
+        { ticket: 3, type: 'SELL', entry: 'OUT', symbol: 'XAUUSD', volume: 0.1, price: 3655, profit: 50, swap: -1, commission: -2, fee: 0, time: 1796460200000, comment: 'Closed' },
+        { ticket: 4, type: 'BALANCE', entry: 'OUT', symbol: 'BALANCE', volume: 0, price: 0, profit: -500, swap: 0, commission: 0, fee: 0, time: 1796460300000, comment: 'Withdrawal' },
+    ];
+    // Live balance: 10000 + (50 - 1 - 2) - 500 = 9547
+    const built = mod.buildMt5Ledger(deals, 9547);
+    assert.equal(built.entries.length, 3, 'Zero-fee IN deal #2 should be omitted from balance ledger');
+    assert.equal(built.summary.openingBalance, 0);
+    assert.equal(built.summary.deposits, 10000);
+    assert.equal(built.summary.withdrawals, 500);
+    assert.equal(built.summary.tradingNet, 47);
+    assert.equal(built.summary.closingBalance, 9547);
+    assert.equal(built.entries[0].runningBalance, 9547);
+    assert.equal(built.entries[1].runningBalance, 10047);
+    assert.equal(built.entries[2].runningBalance, 10000);
+
+    const html = mod.renderHtml({
+        snap: { balance: 9547, currencySym: '$', history: deals },
+        state: { txFilter: 'all', limit: 200 },
+        theme: makeTheme(),
+        thStyle: '',
+        formatTime: (t) => String(t),
+    });
+    assert.ok(html.includes('Deposit'));
+    assert.ok(html.includes('Withdrawal'));
+    assert.ok(html.includes('Trade Settlement'));
+    assert.ok(html.includes('9,547.00'));
+});

@@ -1109,6 +1109,7 @@ const _tvAppBootOnLoad = function() {
                 .then(() => window.TVLazyLoadFeature('features/branch_switcher/dev_sync.js?v=20261217devsync4')),
             window.TVLazyLoadFeature('features/alerts_hub.js?v=20261207alerts4'),
             window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261218tg2', { immediate: true }),
+            window.TVLazyLoadFeature('features/mt5_history_sync.js?v=20261219hs1', { immediate: true }),
             window.TVLazyLoadFeature('features/broker_ui_kit.js?v=20261219bk1', { immediate: true }),
             window.TVLazyLoadFeature('features/mt5_fleet/boot.js?v=20261219fm2'),
             window.TVLazyLoadFeature('features/mt5_exec_notify.js?v=20261218not1'),
@@ -1118,7 +1119,9 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/mt5_batch_ticket.js?v=20261218batch1'),
             window.TVLazyLoadFeature('features/exit_all_slippage.js?v=20261218slip5'),
             window.TVLazyLoadFeature('features/prop_audit.js?v=20261210propH'),
-            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261210pnl16'),
+            window.TVLazyLoadFeature('features/equity_curve_interactive.js?v=20261219eq1'),
+            window.TVLazyLoadFeature('features/mt5_ledger.js?v=20261219led1'),
+            window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261219pnl17'),
             window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261210fyers21', { immediate: true })
                 .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261211pool1')),
             bottomDockPromise

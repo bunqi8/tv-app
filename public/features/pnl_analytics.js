@@ -590,6 +590,9 @@
         const chargeMix = { brokerage: 0, stt: 0, otherTax: 0, gst: 0, total: 0 };
         const equityPoints = [];
 
+        const dayPmCache = new Map();
+        const offsetMs = tzMode === 'ist' ? 19800000 : (tzMode === 'server' ? (Number(serverOffSec || 0) * 1000) : 0);
+
         for (const it of chron) {
             totalNet += it.net;
             totalGross += it.gross;
@@ -630,9 +633,23 @@
             if (runEq < minEq) minEq = runEq;
             const dd = peakEq - runEq;
             if (dd > maxDd) maxDd = dd;
-            equityPoints.push({ tMs: it.tMs, eq: runEq, peak: peakEq, dd, sym: it.row.symbol });
+            equityPoints.push({
+                tMs: it.tMs,
+                eq: runEq,
+                peak: peakEq,
+                dd,
+                sym: it.row.symbol,
+                type: sideU,
+                lots: Number(it.row.lots || 0),
+                net: it.net
+            });
 
-            const pm = getPeriodMeta(it.tMs, granularity, tzMode, serverOffSec);
+            const dayInt = Math.floor((it.tMs + offsetMs) / 86400000);
+            let pm = dayPmCache.get(dayInt);
+            if (!pm) {
+                pm = getPeriodMeta(it.tMs, granularity, tzMode, serverOffSec);
+                dayPmCache.set(dayInt, pm);
+            }
             let b = periodMap.get(pm.key);
             if (!b) {
                 b = {
@@ -1248,6 +1265,8 @@
         return new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     }
 
+    let _pnlRenderMemo = null;
+
     function renderPanelHtml({ brokerKey, rows, snap, theme, state, formatTime, fmtDur, thStyle, isFullscreen = false }) {
         ensurePnlStyles();
         const sym = snap ? (snap.currencySym || '₹') : '₹';
@@ -1257,6 +1276,7 @@
         const gran = (state && state.granularity) || 'day';
         const tzMode = (state && state.tzMode) || 'ist';
         const serverOffSec = (state && state.serverOffSec) || 0;
+        const eqMode = (state && state.equityMode) === 'time' ? 'time' : 'sequence';
         const selPeriodKey = (state && state.selectedPeriodKey) || '';
         const inspectTrade = (state && state.inspectedTrade) || null;
         const mobSec = (state && state.mobSection) || 'all';
@@ -1264,22 +1284,54 @@
         const chartH = isMobViewport ? 116 : (isFullscreen ? 210 : 152);
         const tblMaxH = isMobViewport ? 240 : (isFullscreen ? 340 : 250);
 
+        const rowsArr = Array.isArray(rows) ? rows : [];
+        const fFrom = (state && state.fromDate) || '';
+        const fTo = (state && state.toDate) || '';
+        const memoSymKey = `${(state && state.symbolFilter) || ''}|${(state && Array.isArray(state.selectedSymbols) ? state.selectedSymbols.join(',') : '')}|${fFrom}|${fTo}`;
+        const m = _pnlRenderMemo;
         let skippedOpen = 0;
         let skippedPrior = 0;
         let skippedExpFut = 0;
-        for (const r of (rows || [])) {
-            if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
-            if (r.isOpenInventory) skippedOpen++;
-            else if (r.isPriorWindowExit) skippedPrior++;
-            else if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) skippedExpFut++;
-        }
+        let cleanItems;
+        let agg;
+        let allSortedDesc;
 
-        const cleanItems = normalizeRowsForAnalytics(brokerKey, rows);
-        const agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+        if (m && m.brokerKey === brokerKey && m.rowsLen === rowsArr.length && m.firstRef === rowsArr[0] && m.lastRef === rowsArr[rowsArr.length - 1] && m.gran === gran && m.tzMode === tzMode && m.serverOffSec === serverOffSec && m.symKey === memoSymKey) {
+            skippedOpen = m.skippedOpen;
+            skippedPrior = m.skippedPrior;
+            skippedExpFut = m.skippedExpFut;
+            cleanItems = m.cleanItems;
+            agg = m.agg;
+            allSortedDesc = m.allSortedDesc;
+        } else {
+            for (const r of rowsArr) {
+                if (!r || r.kind === 'balance' || r.kind === 'ledger') continue;
+                if (r.isOpenInventory) skippedOpen++;
+                else if (r.isPriorWindowExit) skippedPrior++;
+                else if (r.isExpiredContract && Number(r.close_price || 0) === 0 && Number(r.gross_profit || 0) === 0) skippedExpFut++;
+            }
+            cleanItems = normalizeRowsForAnalytics(brokerKey, rowsArr);
+            agg = computeAggregate(cleanItems, gran, tzMode, serverOffSec);
+            allSortedDesc = cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+            _pnlRenderMemo = {
+                brokerKey,
+                rowsLen: rowsArr.length,
+                firstRef: rowsArr[0],
+                lastRef: rowsArr[rowsArr.length - 1],
+                gran,
+                tzMode,
+                serverOffSec,
+                symKey: memoSymKey,
+                skippedOpen,
+                skippedPrior,
+                skippedExpFut,
+                cleanItems,
+                agg,
+                allSortedDesc,
+            };
+        }
         const selPeriod = selPeriodKey ? agg.periodsAsc.find((p) => p.key === selPeriodKey) : null;
-        const shownTrades = selPeriod
-            ? selPeriod.trades
-            : cleanItems.slice().sort((a, b) => b.tMs - a.tMs).map((it) => it.row);
+        const shownTrades = selPeriod ? selPeriod.trades : allSortedDesc;
 
         // Symbol-wise aggregation (across currently selected period or all filtered)
         const symMap = new Map();
@@ -1304,8 +1356,6 @@
 
         // FYERS Official Statement Reconciliation (from /realised-pnl-history, /charges-history, /ledger-history)
         let fyersOfficialHtml = '';
-        const fFrom = (state && state.fromDate) || '';
-        const fTo = (state && state.toDate) || '';
         const csvBtnLabel = selPeriod
             ? '⬇ Export Period P&amp;L CSV'
             : ((fFrom || fTo) ? '⬇ Export Range P&amp;L CSV' : '⬇ Export Full P&amp;L CSV');
@@ -1557,9 +1607,17 @@
                         <div class="tv-pnl-chart-card" style="border:1px solid ${theme.border};background:${theme.subBg};">
                             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:6px;flex-wrap:wrap;">
                                 <strong style="font-size:11.5px;">Cumulative Equity Curve (Net)</strong>
-                                <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">Peak <strong style="color:#089981;">${escHtml(fmtSigned(agg.peakEq, sym, 0))}</strong> · Cur <strong style="color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</strong></span>
+                                <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                    <span style="display:inline-flex;border:1px solid ${theme.border};border-radius:5px;overflow:hidden;background:${theme.bg};" role="group" aria-label="Equity X-axis Scale">
+                                        <button type="button" class="tv-bp-btn tv-bp-pnl-eq-mode" data-eq-mode="sequence" title="Space points evenly by closed trade index" style="height:20px;min-block-size:20px;padding:0 7px;border:none;border-radius:0;font-size:10px;${eqMode === 'sequence' ? `background:${theme.accent};color:#fff;font-weight:700;` : `background:transparent;color:${theme.muted};`}">Seq</button>
+                                        <button type="button" class="tv-bp-btn tv-bp-pnl-eq-mode" data-eq-mode="time" title="Space points proportionally by timestamp (Time Scale)" style="height:20px;min-block-size:20px;padding:0 7px;border:none;border-radius:0;font-size:10px;${eqMode === 'time' ? `background:${theme.accent};color:#fff;font-weight:700;` : `background:transparent;color:${theme.muted};`}">Time</button>
+                                    </span>
+                                    <span style="font-size:10.5px;color:${theme.muted};font-variant-numeric:tabular-nums;">Peak <strong style="color:#089981;">${escHtml(fmtSigned(agg.peakEq, sym, 0))}</strong> · Cur <strong style="color:${agg.totalNet >= 0 ? '#089981' : '#f23645'};">${escHtml(fmtSigned(agg.totalNet, sym))}</strong></span>
+                                </span>
                             </div>
-                            ${renderEquitySvg(agg.equityPoints, sym, theme, chartH)}
+                            ${(typeof window !== 'undefined' && window.TVEquityCurveInteractive && typeof window.TVEquityCurveInteractive.renderHtml === 'function')
+                                ? window.TVEquityCurveInteractive.renderHtml({ equityPoints: agg.equityPoints, sym, theme, chartH, mode: eqMode, tzMode, serverOffSec, instanceKey: brokerKey })
+                                : renderEquitySvg(agg.equityPoints, sym, theme, chartH)}
                         </div>
                     </div>
 

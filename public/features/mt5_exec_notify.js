@@ -419,7 +419,27 @@
             if (type === 'opened' && ((uiInst && Number(uiInst._suppressMt5OpenNotifUntil || 0) > Date.now()) || (mt5Ui.api && Number(mt5Ui.api._suppressOpenNotifUntil || 0) > Date.now()))) return true;
             const ticketGroup = notif.ticket ? `trade:${notif.ticket}` : '';
             if (type !== 'opened' && type !== 'closed') return false;
-            if (ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)) return false;
+            if (ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)) {
+                if (type === 'closed') {
+                    const side = String(notif.side || '').toUpperCase();
+                    const sym = String(notif.symbol || '').toUpperCase();
+                    const lotsStr = notif.lots ? `${notif.lots} ` : '';
+                    const pnlStr = notif.profit !== undefined && notif.profit !== null ? ` (${_fmtSignedMoney(notif.profit)})` : '';
+                    const accTag = notif.accountName ? ` · ${notif.accountName}` : '';
+                    window.TVNotify.show({
+                        groupKey: ticketGroup,
+                        replaceMessage: true,
+                        execKind: 'closed',
+                        type: Number(notif.profit || 0) >= 0 ? 'success' : 'warning',
+                        icon: Number(notif.profit || 0) >= 0 ? '✓' : '−',
+                        priority: 'normal',
+                        durationMs: 6500,
+                        message: `Position Closed · #${notif.ticket}: ${[side, `${lotsStr}${sym}`.trim()].filter(Boolean).join(' ')}${pnlStr}${accTag}`.trim(),
+                    });
+                    return true;
+                }
+                return false;
+            }
             root.__tvDeliverExecNotify = (payload) => {
                 if (!payload || !window.TVNotify || typeof window.TVNotify.show !== 'function') return;
                 window.TVNotify.show({

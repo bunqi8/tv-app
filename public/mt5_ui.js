@@ -3887,17 +3887,18 @@
                     batchTitle = 'Orders Modified';
                     mergeItem = `${symbol} SL:${notif.newSl || 'None'} TP:${notif.newTp || 'None'}`;
                 }
-                const groupKey = ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup)
-                    ? ticketGroup
-                    : `mt5_batch:${type}`;
+                const hasTicketGroup = Boolean(ticketGroup && typeof window.TVNotify.hasGroup === 'function' && window.TVNotify.hasGroup(ticketGroup));
+                const groupKey = hasTicketGroup ? ticketGroup : `mt5_batch:${type}`;
+                const isSingleTicketUpgrade = Boolean(hasTicketGroup && (type === 'closed' || type === 'opened'));
                 window.TVNotify.show({
                     type: noticeType,
                     priority,
                     icon,
                     message: summary,
                     groupKey,
-                    batchTitle,
-                    mergeItem
+                    replaceMessage: isSingleTicketUpgrade,
+                    batchTitle: isSingleTicketUpgrade ? '' : batchTitle,
+                    mergeItem: isSingleTicketUpgrade ? '' : mergeItem
                 });
                 return;
             }

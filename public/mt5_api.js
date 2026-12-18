@@ -3241,93 +3241,73 @@
             };
         }
 
-        async fetchOrderHistory(accountId = null) {
+        async _readArchiveRecord(accountId = null) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync) {
+                return window.TVMt5HistorySync.readArchiveRecord(this, accountId);
+            }
+            if (!window.TVAccountArchiveDB || typeof window.TVAccountArchiveDB.getRecords !== 'function') return null;
+            const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
+            return targetId ? await window.TVAccountArchiveDB.getRecords('mt5', targetId).catch(() => null) : null;
+        }
+
+        getCachedOrderHistorySync(accountId = null) {
+            const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
+            return (targetId && this._idbHistoryMemCache && this._idbHistoryMemCache.get(String(targetId))) || [];
+        }
+
+        async warmHistoryFromIdb(accountId = null) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync) {
+                return window.TVMt5HistorySync.warmHistoryFromIdb(this, accountId);
+            }
+            return this.getCachedOrderHistorySync(accountId);
+        }
+
+        async fetchOrderHistory(accountId = null, opts = {}) {
+            if (typeof window !== 'undefined' && window.TVMt5HistorySync && typeof window.TVMt5HistorySync.fetchOrderHistory === 'function') {
+                return window.TVMt5HistorySync.fetchOrderHistory(this, accountId, opts);
+            }
+            // Compact fallback when standalone (e.g. unit sandboxes before lazy features mount)
             const targetId = accountId || (this.getActiveAccount() ? this.getActiveAccount().id : null);
             let cachedHistory = [];
             let liveHistory = [];
-
-            if (targetId && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.getRecords === 'function') {
-                try {
-                    const idbRec = await window.TVAccountArchiveDB.getRecords('mt5', targetId);
-                    if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
-                } catch (_) {}
-            }
+            const idbRec = await this._readArchiveRecord(targetId);
+            if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
             if (!cachedHistory.length) {
                 try {
-                    const cached = localStorage.getItem(`mt5_history_cache_${targetId}`);
-                    if (cached) {
-                        const parsed = JSON.parse(cached);
-                        if (Array.isArray(parsed)) cachedHistory = parsed;
-                    }
+                    const parsed = JSON.parse(localStorage.getItem(`mt5_history_cache_${targetId}`) || 'null');
+                    if (Array.isArray(parsed)) cachedHistory = parsed;
                 } catch (_) {}
             }
-
             if (this._historyEndpointSupported !== false) {
-                try {
-                    const ep = this.getEndpointForAccount(targetId);
-                    if (ep) {
-                        const saveCompactCache = (rows) => {
-                            try { localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify((rows || []).slice(0, 300))); } catch (_) {}
-                        };
-                        // 1. Try WebSocket RPC first (limit=0 fetches complete deal history without 1000-row cutoff)
-                        try {
-                            const wsRes = await this.wsRequest(ep.id, {
-                                action: 'get_history',
-                                account_id: targetId ? String(targetId) : null,
-                                days: 3650,
-                                limit: 0
-                            }, 18000);
-                            if (wsRes && wsRes.history && Array.isArray(wsRes.history) && wsRes.history.length > 0) {
-                                liveHistory = wsRes.history;
-                                this._historyEndpointSupported = true;
-                                saveCompactCache(liveHistory);
-                            }
-                        } catch (_) {}
-
-                        // 2. HTTP REST fallback (when WS failed or returned empty)
-                        if (liveHistory.length === 0 && ep.url) {
-                            const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=0` : '?days=3650&limit=0';
-                            const res = await fetch(`${ep.url}/api/history${accParam}`, {
-                                headers: this.getReqHeaders(ep),
-                                signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined
-                            });
-                            if (res.ok) {
-                                const data = await res.json();
-                                if (data.history && data.history.length > 0) {
-                                    liveHistory = data.history;
-                                    this._historyEndpointSupported = true;
-                                    saveCompactCache(liveHistory);
-                                }
-                            } else if (res.status === 404) {
-                                this._historyEndpointSupported = false;
-                            }
-                        }
+                const ep = this.getEndpointForAccount(targetId);
+                if (ep) {
+                    const saveCompactCache = (rows) => {
+                        try { localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify((rows || []).slice(0, 300))); } catch (_) {}
+                    };
+                    try {
+                        const wsRes = await this.wsRequest(ep.id, { action: 'get_history', account_id: targetId ? String(targetId) : null, days: 3650, limit: 0 }, 18000);
+                        if (wsRes && Array.isArray(wsRes.history) && wsRes.history.length > 0) { liveHistory = wsRes.history; this._historyEndpointSupported = true; saveCompactCache(liveHistory); }
+                    } catch (_) {}
+                    if (liveHistory.length === 0 && ep.url) {
+                        const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=0` : '?days=3650&limit=0';
+                        const res = await fetch(`${ep.url}/api/history${accParam}`, { headers: this.getReqHeaders(ep), signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined }).catch(() => null);
+                        if (res && res.ok) {
+                            const data = await res.json();
+                            if (data.history && data.history.length > 0) { liveHistory = data.history; this._historyEndpointSupported = true; saveCompactCache(liveHistory); }
+                        } else if (res && res.status === 404) { this._historyEndpointSupported = false; }
                     }
-                } catch (e) {}
-            }
-
-            const remoteHistory = liveHistory.length > 0 ? liveHistory : cachedHistory;
-
-            const localHistory = this.getStoredTradeHistory(targetId);
-            const combinedMap = new Map();
-            remoteHistory.forEach(h => combinedMap.set(String(h.ticket), h));
-            localHistory.forEach(h => {
-                if (!combinedMap.has(String(h.ticket))) {
-                    combinedMap.set(String(h.ticket), h);
                 }
-            });
-
-            const merged = Array.from(combinedMap.values());
-            merged.sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+            }
+            const combinedMap = new Map();
+            (liveHistory.length > 0 ? liveHistory : cachedHistory).forEach(h => { if (h) combinedMap.set(String(h.ticket), h); });
+            this.getStoredTradeHistory(targetId).forEach(h => { if (h && !combinedMap.has(String(h.ticket))) combinedMap.set(String(h.ticket), h); });
+            const merged = Array.from(combinedMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
             if (targetId && merged.length > 0 && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.saveAccountSnapshot === 'function') {
                 const tAcc = (this.accounts || []).find(a => String(a.id) === String(targetId) || String(a.login) === String(targetId));
                 window.TVAccountArchiveDB.saveAccountSnapshot('mt5', {
-                    accountId: targetId,
-                    canonId: (tAcc && tAcc.login) ? `${tAcc.login}_${tAcc.server || ''}` : targetId,
-                    login: tAcc ? String(tAcc.login || '') : '',
-                    label: tAcc ? (tAcc.nickname || tAcc.broker || `MT5 #${tAcc.login || targetId}`) : `MT5 #${targetId}`,
-                    server: tAcc ? String(tAcc.server || '') : '',
-                    currency: tAcc ? String(tAcc.currency || 'USD') : 'USD',
+                    accountId: targetId, canonId: (tAcc && tAcc.login) ? `${tAcc.login}_${tAcc.server || ''}` : targetId,
+                    login: tAcc ? String(tAcc.login || '') : '', label: tAcc ? (tAcc.nickname || tAcc.broker || `MT5 #${tAcc.login || targetId}`) : `MT5 #${targetId}`,
+                    server: tAcc ? String(tAcc.server || '') : '', currency: tAcc ? String(tAcc.currency || 'USD') : 'USD',
                     summary: tAcc ? { balance: Number(tAcc.balance || 0), equity: Number(tAcc.equity || tAcc.balance || 0) } : {}
                 }, { history: merged }).catch(() => {});
             }
@@ -4365,7 +4345,7 @@
                 if (targetAcc && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.archiveAccount === 'function') {
                     let cachedDeals = [];
                     try {
-                        const idbPrev = await window.TVAccountArchiveDB.getRecords('mt5', String(targetAcc.id));
+                        const idbPrev = await this._readArchiveRecord(targetAcc.id);
                         if (idbPrev && Array.isArray(idbPrev.history) && idbPrev.history.length > 0) cachedDeals = idbPrev.history;
                     } catch (_) {}
                     const bpHist = (window.TVBrokerPanel && window.TVBrokerPanel.historyCache && window.TVBrokerPanel.historyCache.get(String(targetAcc.id))) || null;

@@ -182,7 +182,8 @@
             this.historyFromDate = '';
             this.historyToDate = '';
             this.expandedCampaignKeys = new Set();
-            this.pnlGranularity = 'month';
+            this.pnlGranularity = 'month'; this.pnlEquityMode = 'sequence';
+            this.mt5LedgerTxFilter = 'all'; this.mt5LedgerSelectedTypes = null; this.mt5LedgerLimit = 200;
             this.pnlSelectedPeriodKey = '';
             this.pnlMobSection = 'all';
             this.pnlInspectedTrade = null;
@@ -2498,22 +2499,9 @@
             const orders = Array.from(ordMap.values());
 
             const aid = String(acc.id);
-            let history = this.historyCache.get(aid);
-            if (!history && typeof localStorage !== 'undefined') {
-                try {
-                    const cachedRaw = localStorage.getItem(`mt5_history_cache_${aid}`);
-                    if (cachedRaw) {
-                        const parsed = JSON.parse(cachedRaw);
-                        if (Array.isArray(parsed) && parsed.length > 0) {
-                            this.historyCache.set(aid, parsed);
-                            history = parsed;
-                        }
-                    }
-                } catch (_) {}
-            }
-            if (!history) {
-                history = Array.isArray(acc.history) ? acc.history : [];
-            }
+            const history = (window.TVMt5HistorySync && window.TVMt5HistorySync.getPanelHistory)
+                ? window.TVMt5HistorySync.getPanelHistory(this, api, aid, acc)
+                : (this.historyCache.get(aid) || (Array.isArray(acc.history) ? acc.history : []));
 
             let unrealizedPnl = 0;
             const accIdStr = String(acc.id || '');
@@ -3391,6 +3379,7 @@
                     ...(propEval ? [{ id: 'prop_rules', label: 'Rules Audit', count: null, alertLevel: propEval.overall }] : []),
                     { id: 'history', label: 'History', count: m.history.length },
                     { id: 'pnl', label: 'P&L', count: null },
+                    { id: 'ledger', label: 'Ledger', count: null },
                     { id: 'activity', label: 'Activity', count: null }
                 ];
                 const fleetHint = otherActiveAccCount > 0 ? ` · Other MT5 active (${activeSummaryParts.join(', ')})` : '';
@@ -3827,8 +3816,11 @@
             const ledTypesSig = this.fyersLedgerSelectedTypes instanceof Set
                 ? Array.from(this.fyersLedgerSelectedTypes).sort().join(',')
                 : 'ALL';
+            const mt5LedTypesSig = this.mt5LedgerSelectedTypes instanceof Set
+                ? Array.from(this.mt5LedgerSelectedTypes).sort().join(',')
+                : 'ALL';
             const histSig = (activeSub === 'history' || activeSub === 'pnl' || activeSub === 'ledger')
-                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}:${(snap.historyMeta && snap.historyMeta.loading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.reportsLoading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`
+                ? `${this.historyViewMode}:${this.reversalMode}:${this.historyRangePreset}:${this.historyFromDate}:${this.historyToDate}:${this.historyTzMode}:${snap.history.length}:${this._histChartHighlightIds.length > 0 ? 1 : 0}:${Array.from(this.expandedCampaignKeys || []).join(',')}:${this.pnlGranularity}:${this.pnlEquityMode || 'sequence'}:${this.pnlSelectedPeriodKey}:${this.pnlMobSection || 'all'}:${this.pnlInspectedTrade ? (this.pnlInspectedTrade.campaignId || this.pnlInspectedTrade.ticket || 1) : 0}:${this._pnlInspectReturn ? 1 : 0}:${this._flashHistReturnKey ? 1 : 0}:${dockFsBit}:${this.fyersLedgerTxFilter}:${ledTypesSig}:${this.mt5LedgerTxFilter}:${mt5LedTypesSig}:${this.mt5LedgerLimit}:${(snap.historyMeta && snap.historyMeta.loading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.reportsLoading) ? 1 : 0}:${(snap.historyMeta && snap.historyMeta.syncProgress) || ''}`
                 : `${this.historyTzMode}:${snap.history.length > 0 ? 1 : 0}:${snap.history.length}`;
             const propEvalSig = this.getPropEvaluation(brokerKey, snap);
             const propSig = propEvalSig ? `${propEvalSig.cfg.updatedAt}:${propEvalSig.cfg.selectedRuleId || 'daily_loss'}:${propEvalSig.overall}` : '';
@@ -5683,6 +5675,7 @@
                     { id: 'history', label: `History (${snap.history.length})` },
                     { id: 'bulk_ledger', label: `Bulk (${(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getSnapshot) ? window.TVBulkOrderLedger.getSnapshot().count : 0})`, hasAlert: Boolean(window.TVBulkOrderLedger && window.TVBulkOrderLedger.getActiveCloseRecord && window.TVBulkOrderLedger.getActiveCloseRecord()) },
                     { id: 'pnl', label: 'P&L' },
+                    { id: 'ledger', label: 'Ledger' },
                     { id: 'activity', label: 'Activity' }
                 ]
                 : (brokerKey === 'paper'
@@ -5969,6 +5962,8 @@
                     ${buildDateFilterHtml()}
                     <button type="button" class="tv-bp-btn tv-bp-fyers-ledger-sync" ${hm.reportsLoading ? 'disabled' : ''} style="${defBtnStyle}" title="Sync FYERS official Ledger, Charges &amp; Realised P&amp;L statements">${BP_SVG.sync}<span>${hm.reportsLoading ? 'Syncing…' : 'Sync'}</span></button>
                 `;
+            } else if (brokerKey === 'mt5' && activeSub === 'ledger') {
+                historyControlsHtml = `${buildDateFilterHtml()}<button type="button" class="tv-bp-btn tv-bp-hist-tz tv-bp-hist-tz-mob" title="Switch Timezone (IST / Server / UTC)" style="${defBtnStyle}"><span>${escHtml(this.getHistoryTzLabel(snap))}</span>${BP_SVG.sync}</button><button type="button" class="tv-bp-btn tv-bp-load-history" style="${defBtnStyle}" title="Sync latest deals from MT5">${BP_SVG.sync}<span>Sync</span></button>`;
             } else if (clearHlBtnHtml) {
                 historyControlsHtml = clearHlBtnHtml;
             }
@@ -5987,7 +5982,7 @@
                 }
             }
             const hasFilterActive = selSyms.length > 0 || Boolean(this.symbolFilter);
-            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings' || activeSub === 'activity' || (activeSub === 'ledger' && brokerKey === 'fyers');
+            const showSymFilter = activeSub === 'positions' || activeSub === 'orders' || activeSub === 'history' || activeSub === 'pnl' || activeSub === 'trades' || activeSub === 'holdings' || activeSub === 'activity' || (activeSub === 'ledger' && (brokerKey === 'fyers' || brokerKey === 'mt5'));
 
             return `
                 <div class="tv-bp-subbar" style="background:${theme.subBg};border-bottom:1px solid ${theme.border};">
@@ -6916,6 +6911,7 @@
                 theme,
                 state: {
                     granularity: this.pnlGranularity || 'month',
+                    equityMode: this.pnlEquityMode || 'sequence',
                     mobSection: this.pnlMobSection || 'all',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
@@ -7728,6 +7724,10 @@
                         </div>
                     </div>
                 `;
+            }
+
+            if (activeSub === 'ledger' && brokerKey === 'mt5') {
+                return `${errBanner}${(window.TVMt5Ledger && window.TVMt5Ledger.renderFromPanel) ? window.TVMt5Ledger.renderFromPanel(this, snap, theme, thStyle) : `<div style="padding:28px;text-align:center;color:${theme.muted};">Loading MT5 Ledger…</div>`}`;
             }
 
             if (activeSub === 'ledger' && brokerKey !== 'paper') {
@@ -9016,7 +9016,7 @@
                     const snapNow = this.getBrokerSnapshot(brokerKey);
                     const aidNow = snapNow && snapNow.targetAccount ? String(snapNow.targetAccount.id) : '';
                     const histStale = !this.historyCache.has(aidNow) || (Date.now() - Number(this._histFetchedAt?.get(aidNow) || 0) > 8000);
-                    if ((nextSub === 'history' || nextSub === 'pnl' || nextSub === 'prop_rules') && brokerKey === 'mt5' && aidNow && histStale) this.loadMt5History(aidNow); else if ((nextSub === 'history' || nextSub === 'pnl') && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
+                    if ((nextSub === 'history' || nextSub === 'pnl' || nextSub === 'ledger' || nextSub === 'prop_rules') && brokerKey === 'mt5' && aidNow && histStale) this.loadMt5History(aidNow); else if ((nextSub === 'history' || nextSub === 'pnl') && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
                         window.FyersAPI.fetchFyersHistory({ pageNo: 1 }).catch(() => {});
                     } else if (nextSub === 'ledger' && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.reportsLoadedOnce && !snapNow.historyMeta.reportsLoading))) {
                         window.FyersAPI.syncOfficialReports({}).catch(() => {});
@@ -10109,7 +10109,11 @@
                 };
             });
 
+            if (window.TVEquityCurveInteractive && typeof window.TVEquityCurveInteractive.bind === 'function') {
+                window.TVEquityCurveInteractive.bind(slot);
+            }
             slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => { btn.onclick = () => { this.pnlGranularity = btn.getAttribute('data-gran') || 'month'; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-bp-pnl-eq-mode').forEach((btn) => { btn.onclick = () => { this.pnlEquityMode = btn.getAttribute('data-eq-mode') === 'time' ? 'time' : 'sequence'; this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => { btn.onclick = () => { this.pnlMobSection = btn.getAttribute('data-sec') || 'all'; this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-bp-hist-more').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = (this.histDisplayLimit || 200) + 500; this.renderOrPatch(brokerKey, true); }; });
             slot.querySelectorAll('.tv-bp-hist-all').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = 1e9; this.renderOrPatch(brokerKey, true); }; });
@@ -10257,6 +10261,7 @@
                     this.renderOrPatch(brokerKey, true);
                 };
             });
+            if (window.TVMt5Ledger && typeof window.TVMt5Ledger.bind === 'function') window.TVMt5Ledger.bind(slot, this, brokerKey, snap);
             slot.querySelectorAll('.tv-bp-fyers-ledger-type').forEach((btn) => {
                 btn.onclick = () => {
                     this.fyersLedgerTxFilter = btn.getAttribute('data-tx-filter') || 'all';
@@ -10567,12 +10572,10 @@
             }
         }
 
-        async loadMt5History(accountId) {
-            if (!window.MT5API || !accountId) return;
-            (this._histFetchedAt || (this._histFetchedAt = new Map())).set(String(accountId), Date.now());
-            const deals = await window.MT5API.fetchOrderHistory(accountId);
-            this.historyCache.set(accountId, Array.isArray(deals) ? deals : []);
-            this.renderOrPatch('mt5', true);
+        loadMt5History(accountId, forceFull = false) {
+            if (window.TVMt5HistorySync && window.TVMt5HistorySync.loadPanelHistory) {
+                return window.TVMt5HistorySync.loadPanelHistory(this, accountId, forceFull);
+            }
         }
 
         async executeExitAccountTrades(brokerKey, accountId, selectedSymbols = null) {
@@ -10756,6 +10759,7 @@
                 snap,
                 state: {
                     granularity: this.pnlGranularity || 'month',
+                    equityMode: this.pnlEquityMode || 'sequence',
                     mobSection: this.pnlMobSection || 'all',
                     tzMode: this.historyTzMode || 'ist',
                     serverOffSec,
@@ -12208,7 +12212,7 @@
                                 if (!nextSet.has(tk)) { closedOne = true; break; }
                             }
                             if (closedOne) {
-                                setTimeout(() => this.loadMt5History(aid, true).catch(() => {}), 500);
+                                setTimeout(() => this.loadMt5History(aid).catch(() => {}), 500);
                             }
                         }
                     }
