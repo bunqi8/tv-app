@@ -531,8 +531,10 @@
                 const changed = clean !== ep.url;
                 if (changed) {
                     console.log(`[MT5API] 🔄 Auto-Discovery: Updated ${ep.name} endpoint URL from Gist.`);
+                    window.TVMt5TunnelGuard?.invalidateDnsCache(clean);
                     ep.url = clean;
                     ep._lastUrlChangedAt = Date.now();
+                    ep._wsDnsVerified = false;
                 }
                 const shieldChanged = Boolean(vaultData.shield_token && vaultData.shield_token !== ep.shieldToken);
                 if (shieldChanged) ep.shieldToken = vaultData.shield_token;
@@ -1461,33 +1463,22 @@
             const bootPipeline = this.ensureSecretsDecrypted().then(async () => {
                 const enabledEps = (this.endpoints || []).filter(e => e && e.enabled);
                 const hasCachedUrl = enabledEps.some(e => e.url && !this._isPlaceholderEndpointUrl(e.url));
+                const hasQuickGist = enabledEps.some(e => e.gistId && this.getEndpointGistToken(e.id) && String(e.url || '').includes('.trycloudflare.com'));
                 const hasGistConfigured = enabledEps.some(e => e.gistId && this.getEndpointGistToken(e.id));
-                if (hasCachedUrl) {
+                const runGistCheck = () => this.syncAllEndpointsFromGist(false).then(res => {
+                    if (res && res.updated > 0) {
+                        console.log(`[MT5API] 🚀 Startup Gist auto-discovery updated ${res.updated} bridge URL(s).`);
+                        if (this._bootGistGateSettled) { this.syncAccounts(true); this.ensureWebSocket(); }
+                    }
+                    return res;
+                }).catch(err => { console.warn('[MT5API] Startup Gist auto-discovery check:', err); return null; });
+                if (hasCachedUrl && !hasQuickGist) {
                     this._bootGistGateSettled = true;
                     this.syncAccounts();
                     this.ensureWebSocket();
-                }
-                if (hasGistConfigured) {
-                    const runGistCheck = () => this.syncAllEndpointsFromGist(false).then(res => {
-                        if (res && res.updated > 0) {
-                            console.log(`[MT5API] 🚀 Startup Gist auto-discovery updated ${res.updated} bridge URL(s).`);
-                            if (this._bootGistGateSettled) {
-                                this.syncAccounts(true);
-                                this.ensureWebSocket();
-                            }
-                        }
-                        return res;
-                    }).catch(err => {
-                        console.warn('[MT5API] Startup Gist auto-discovery check:', err);
-                        return null;
-                    });
-                    if (hasCachedUrl) {
-                        this._afterChartReady(() => { runGistCheck(); });
-                    } else {
-                        await Promise.race([runGistCheck(), new Promise(r => setTimeout(r, 1500))]);
-                    }
-                }
-                if (!hasCachedUrl) {
+                    if (hasGistConfigured) this._afterChartReady(() => { runGistCheck(); });
+                } else {
+                    if (hasGistConfigured) await Promise.race([runGistCheck(), new Promise(r => setTimeout(r, hasCachedUrl ? 1100 : 1500))]);
                     this._bootGistGateSettled = true;
                     this.syncAccounts();
                     this.ensureWebSocket();
@@ -1714,8 +1705,38 @@
 
         _resetEndpointBackoff(ep) {
             if (!ep) return;
-            ep._failCount = 0;
-            ep._nextRetryAt = 0;
+            ep._failCount = 0; ep._nextRetryAt = 0; ep._wsDnsVerified = false; ep._wsDnsCheckedAt = 0;
+            if (typeof window !== 'undefined') window.TVMt5TunnelGuard?.invalidateDnsCache(ep.url);
+        }
+        async _checkQuickTunnelDns(ep, force = false) {
+            const url = String(ep && ep.url || '');
+            if (!url.includes('.trycloudflare.com') || typeof window === 'undefined') return { ok: true };
+            if (!window.TVMt5TunnelGuard && typeof window.TVLazyLoadFeature === 'function') {
+                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261218tg1', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
+            }
+            return window.TVMt5TunnelGuard ? window.TVMt5TunnelGuard.checkQuickTunnelDns(url, { force }) : { ok: true };
+        }
+        async _tryGistRecoverAccounts(ep) {
+            const now = Date.now(), backoffMs = ep._gistErrBackoff || 3000;
+            if (!ep.gistId || (ep._lastGistAutoCheck && (now - ep._lastGistAutoCheck <= backoffMs))) return null;
+            ep._lastGistAutoCheck = now; ep._gistErrBackoff = Math.min(15000, Math.round(backoffMs * 1.5));
+            try {
+                const syncRes = await this.syncEndpointFromGist(ep.id, false);
+                if (syncRes && syncRes.success && syncRes.changed) {
+                    console.log(`[MT5API] ✨ Discovered rotated tunnel URL for '${ep.name}'. Retrying accounts fetch...`);
+                    const retryStart = performance.now();
+                    const retryRes = await fetch(`${ep.url}/api/accounts`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(8000) });
+                    if (retryRes.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; return { ep, data: null, error: ep.error }; }
+                    if (retryRes.ok) {
+                        const retryData = await retryRes.json();
+                        ep.ping = Math.round(performance.now() - retryStart);
+                        ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
+                        ep.hasAccounts = Array.isArray(retryData.accounts) && retryData.accounts.length > 0;
+                        return { ep, data: retryData };
+                    }
+                }
+            } catch (autoErr) { console.warn(`[MT5API] Gist auto-heal failed for '${ep.name}':`, autoErr.message); }
+            return null;
         }
         _noteEndpointFailure(ep, errMsg = '') {
             if (!ep) return;
@@ -1866,61 +1887,34 @@
             const fetchPromises = enabledEndpoints.map(async (ep) => {
                 if (!force && ep.status === 'unauthorized') return { ep, data: null, error: ep.error };
                 if (!this._canProbeEndpoint(ep, force)) return { ep, data: null, error: ep.error };
-
-                const wsSock = this.wsSockets ? this.wsSockets.get(ep.id) : null;
-                const wsHealthy = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN && (Date.now() - (wsSock._lastActivityTime || wsSock._connectedAt || 0)) < 10000);
-                // Hedge at 2.8s (fires fresh parallel stream if cold Cloudflare edge stalls); hard cap at 9.5s
-                const reqTimeoutMs = 9500;
-
-                try {
-                    const { res, start } = await this._fetchAccountsWithHedge(ep, reqTimeoutMs, 2800);
-                    if (res.status === 401) {
-                        ep.status = 'unauthorized';
-                        ep.error = '401 Unauthorized: Invalid or missing API key';
-                        console.warn(`[MT5API] ⚠️ Bridge '${ep.name}' rejected API key (401 Unauthorized). Background syncing paused for this bridge until key is updated.`);
+                if (!force && ep.status !== 'online' && String(ep.url || '').includes('.trycloudflare.com')) {
+                    const dns = await this._checkQuickTunnelDns(ep, false);
+                    if (dns && dns.nxdomain) {
+                        const recovered = await this._tryGistRecoverAccounts(ep);
+                        if (recovered) return recovered;
+                        this._noteEndpointFailure(ep, 'Quick Tunnel DNS offline (NXDOMAIN)');
                         return { ep, data: null, error: ep.error };
                     }
+                }
+                const wsSock = this.wsSockets ? this.wsSockets.get(ep.id) : null;
+                const wsHealthy = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN && (Date.now() - (wsSock._lastActivityTime || wsSock._connectedAt || 0)) < 10000);
+                try {
+                    const { res, start } = await this._fetchAccountsWithHedge(ep, 9500, 2800);
+                    if (res.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; console.warn(`[MT5API] ⚠️ Bridge '${ep.name}' rejected API key (401 Unauthorized).`); return { ep, data: null, error: ep.error }; }
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const data = await res.json();
-                    ep.ping = Math.round(performance.now() - start);
-                    ep.status = 'online';
-                    ep.error = null;
-                    ep._gistErrBackoff = 3000;
-                    this._resetEndpointBackoff(ep);
+                    ep.ping = Math.round(performance.now() - start); ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
                     ep.hasAccounts = Array.isArray(data.accounts) && data.accounts.length > 0;
                     return { ep, data };
                 } catch (err) {
                     if (wsHealthy) {
-                        ep.status = 'online';
-                        this._resetEndpointBackoff(ep);
+                        ep.status = 'online'; this._resetEndpointBackoff(ep);
                         const cachedForEp = (this.accounts || []).filter(a => a.endpointId === ep.id);
                         if (cachedForEp.length > 0) return { ep, data: { accounts: cachedForEp, active_account_id: this.activeAccountId }, preservedWs: true };
                     }
-                    const now = Date.now(), backoffMs = ep._gistErrBackoff || 3000;
-                    if (ep.gistId && (!ep._lastGistAutoCheck || (now - ep._lastGistAutoCheck > backoffMs))) {
-                        ep._lastGistAutoCheck = now;
-                        ep._gistErrBackoff = Math.min(15000, Math.round(backoffMs * 1.5));
-                        try {
-                            const syncRes = await this.syncEndpointFromGist(ep.id, false);
-                            if (syncRes && syncRes.success && syncRes.changed) {
-                                console.log(`[MT5API] ✨ Discovered rotated tunnel URL for '${ep.name}'. Retrying accounts fetch...`);
-                                const retryStart = performance.now();
-                                try {
-                                    const retryRes = await fetch(`${ep.url}/api/accounts`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(8000) });
-                                    if (retryRes.status === 401) { ep.status = 'unauthorized'; ep.error = '401 Unauthorized: Invalid or missing API key'; return { ep, data: null, error: ep.error }; }
-                                    if (retryRes.ok) {
-                                        const retryData = await retryRes.json();
-                                        ep.ping = Math.round(performance.now() - retryStart);
-                                        ep.status = 'online'; ep.error = null; ep._gistErrBackoff = 3000; this._resetEndpointBackoff(ep);
-                                        ep.hasAccounts = Array.isArray(retryData.accounts) && retryData.accounts.length > 0;
-                                        return { ep, data: retryData };
-                                    }
-                                } catch (_) {}
-                            }
-                        } catch (autoErr) {
-                            console.warn(`[MT5API] Gist auto-heal failed for '${ep.name}':`, autoErr.message);
-                        }
-                    }
+                    if (typeof window !== 'undefined') window.TVMt5TunnelGuard?.invalidateDnsCache(ep.url);
+                    const recovered = await this._tryGistRecoverAccounts(ep);
+                    if (recovered) return recovered;
                     this._noteEndpointFailure(ep, err.message);
                     if (force) console.warn(`[MT5API] Endpoint '${ep.name}' sync error:`, err.message);
                     return { ep, data: null, error: err.message };
@@ -5415,10 +5409,24 @@
 
         _openEndpointWebSocket(ep, opts = {}) {
             if (!ep || !ep.enabled || ep.status === 'unauthorized' || this._isPlaceholderEndpointUrl(ep.url)) return;
-            if (!opts.force && !opts.replaceConnecting && (ep._reconnectTimer || (ep._nextRetryAt && Date.now() < ep._nextRetryAt))) return;
+            if (!opts.force && !opts.replaceConnecting && !opts.makeBeforeBreak && (ep._reconnectTimer || (ep._nextRetryAt && Date.now() < ep._nextRetryAt))) return;
             const existing = this.wsSockets.get(ep.id);
-            if (existing && existing.readyState === WebSocket.OPEN) return;
+            if (!opts.makeBeforeBreak && existing && existing.readyState === WebSocket.OPEN) return;
             if (existing && existing.readyState === WebSocket.CONNECTING && !opts.replaceConnecting) return;
+            if (!opts.force && !opts.makeBeforeBreak && ep.status !== 'online' && String(ep.url || '').includes('.trycloudflare.com')) {
+                if (!ep._wsDnsVerified || (Date.now() - (ep._wsDnsCheckedAt || 0) > 12000)) {
+                    if (!ep._wsDnsChecking) {
+                        ep._wsDnsChecking = true;
+                        this._checkQuickTunnelDns(ep, false).then((dns) => {
+                            ep._wsDnsChecking = false;
+                            if (dns && dns.nxdomain) { this._noteEndpointFailure(ep, 'Quick Tunnel DNS offline (NXDOMAIN)'); return; }
+                            ep._wsDnsVerified = true; ep._wsDnsCheckedAt = Date.now();
+                            if (ep.enabled) this._openEndpointWebSocket(ep, opts);
+                        }).catch(() => { ep._wsDnsChecking = false; });
+                    }
+                    return;
+                }
+            }
 
             try {
                 const wsProto = ep.url.startsWith('https') ? 'wss:' : 'ws:';
@@ -5435,12 +5443,10 @@
 
                 const socket = new WebSocket(wsUrl);
                 socket._createdAt = Date.now();
-                // Preserve existing CONNECTING socket until either wins in onopen (prevents premature close console error)
-                if (!existing || existing.readyState !== WebSocket.CONNECTING) {
+                // Preserve existing OPEN/CONNECTING socket until new socket wins in onopen (make-before-break)
+                if (!existing || (existing.readyState !== WebSocket.CONNECTING && existing.readyState !== WebSocket.OPEN)) {
                     this.wsSockets.set(ep.id, socket);
-                    if (ep.id === this.activeEndpointId || !this.ws) {
-                        this.ws = socket;
-                    }
+                    if (ep.id === this.activeEndpointId || !this.ws) this.ws = socket;
                 }
 
                 let pingTimer = null;
@@ -5455,13 +5461,18 @@
                 socket.onopen = () => {
                     if (socket.readyState !== WebSocket.OPEN) return;
                     const curBest = this.wsSockets.get(ep.id);
-                    if (curBest && curBest !== socket && curBest.readyState === WebSocket.OPEN) {
+                    if (curBest && curBest !== socket && curBest.readyState === WebSocket.OPEN && !opts.makeBeforeBreak) {
                         try { socket.close(); } catch (_) {}
                         return;
                     }
                     this.wsSockets.set(ep.id, socket);
                     if (ep.id === this.activeEndpointId || !this.ws || this.ws === curBest) {
                         this.ws = socket;
+                    }
+                    if (curBest && curBest !== socket && opts.makeBeforeBreak) {
+                        const closeOld = () => { try { curBest.onclose = null; curBest.onerror = null; if (curBest._pingTimer) { clearInterval(curBest._pingTimer); curBest._pingTimer = null; } curBest.close(); } catch (_) {} };
+                        const hasPending = this._wsPendingRequests && Array.from(this._wsPendingRequests.values()).some(p => p && p.epId === ep.id);
+                        if (hasPending) setTimeout(closeOld, 2500); else closeOld();
                     }
                     socket._connectedAt = Date.now();
                     socket._lastActivityTime = Date.now();
@@ -5651,11 +5662,17 @@
                                     window.dispatchEvent(new CustomEvent('mt5_alert_event', { detail: msg }));
                                 }
                             } else if (msg.type === 'tunnel_migration' && msg.new_url) {
-                                console.log(`[MT5API] 🚀 In-band tunnel migration event received for ${ep.name}.`);
-                                ep.url = String(msg.new_url).trim().replace(/\/+$/, '');
-                                this.saveConfig();
-                                this.reconnectWebSocket(ep.id);
-                                this.testSingleEndpoint(ep.id);
+                                const g = typeof window !== 'undefined' ? window.TVMt5TunnelGuard : null;
+                                const rawMig = String(msg.new_url).trim().replace(/\/+$/, '');
+                                const safeUrl = g ? g.validateMigrationUrl(rawMig, ep.url) : (rawMig.startsWith('https://') && !rawMig.includes('..') && !/[\s"'<>\\]/.test(rawMig) ? rawMig : null);
+                                if (safeUrl && safeUrl !== ep.url) {
+                                    console.log(`[MT5API] 🚀 Validated make-before-break tunnel migration for ${ep.name}.`);
+                                    if (g) g.invalidateDnsCache(safeUrl);
+                                    ep.url = safeUrl; ep._lastUrlChangedAt = Date.now(); ep._reconnectAttempts = 0;
+                                    this._resetEndpointBackoff(ep); this.saveConfig();
+                                    this._openEndpointWebSocket(ep, { replaceConnecting: true, force: true, makeBeforeBreak: true });
+                                    this.syncAccounts(true);
+                                }
                             }
                         } catch (_) {}
                     };
