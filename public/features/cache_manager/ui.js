@@ -1,54 +1,100 @@
 /**
  * Bar Cache & Gap Manager UI (features/cache_manager/ui.js)
  * ---------------------------------------------------------------------------
- * Displays all TVBarCache series, covered ranges, internal gaps, failed API
- * spans, TTL expiry countdowns, compression stats, and manual actions:
- *   - Fill all uncovered/failed gaps for current or selected ticker
- *   - Fetch / force-refresh custom date range or preset lookback (3M/1Y/5Y)
- *   - Reset range coverage, delete single series, prune expired, flush all DB
+ * Clear diagnostics & manual control over IndexedDB bar caches:
+ *   - Base-TF architecture: 1m (Intraday), 1D (Daily+ permanent), 5S (30d rolling cap)
+ *   - Flexible active chart matching (handles exchange prefix & TV converted TFs)
+ *   - Displays gap health, API efficiency/overlap audit, TTL expiry, and manual range controls
  */
 (function (global) {
     'use strict';
 
     const STATE = { selectedKey: '', filter: 'all', search: '', busyMsg: '', confirmAll: 0 };
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const canonRes = (res) => { const s = String(res || '1').trim().toUpperCase(); return s === '1D' ? 'D' : s; };
 
-    function esc(s) {
-        return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    function resToBaseTF(res) {
+        const r = canonRes(res);
+        if (r === '1S' || r.endsWith('T')) return r;
+        if (r.endsWith('S')) return '5S';
+        if (r === 'D' || r.endsWith('D') || r.endsWith('W') || r.endsWith('M')) return 'D';
+        return /^\d+$/.test(r) ? '1' : r;
     }
 
-    function fmtIst(sec) {
+    function isBaseTF(res) {
+        const r = canonRes(res);
+        return r === '1' || r === 'D' || r === '5S' || r === '1S' || r.endsWith('T');
+    }
+
+    function fmtRes(res) {
+        const r = canonRes(res);
+        if (r === 'D') return '1D';
+        if (r.endsWith('S') || r.endsWith('W') || r.endsWith('M') || r.endsWith('T')) return r;
+        const m = Number(r);
+        return (Number.isFinite(m) && m > 0) ? (m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`) : r;
+    }
+
+    function fmtIst(sec, withTime = false) {
         if (!sec || !Number.isFinite(Number(sec))) return '—';
         try {
-            return new Date(Number(sec) * 1000).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-        } catch (_) { return new Date(Number(sec) * 1000).toISOString().slice(0, 16); }
+            const opts = withTime
+                ? { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }
+                : { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit' };
+            return new Date(Number(sec) * 1000).toLocaleString('en-IN', opts);
+        } catch (_) { return new Date(Number(sec) * 1000).toISOString().slice(0, withTime ? 16 : 10); }
+    }
+
+    function fmtDur(sec) {
+        const s = Math.max(0, Math.round(Number(sec || 0)));
+        if (s >= 86400 * 365) return `${(s / (86400 * 365)).toFixed(1)}y`;
+        if (s >= 86400) return `${Math.round(s / 86400)}d`;
+        if (s >= 3600) return `${Math.round(s / 3600)}h`;
+        return `${Math.max(1, Math.round(s / 60))}m`;
     }
 
     function fmtBytes(b) {
         const n = Number(b || 0);
         if (n >= 1048576) return `${(n / 1048576).toFixed(2)} MB`;
-        if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
-        return `${n} B`;
+        return n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`;
     }
+
+    const fmtCodec = (c) => (!c || c === 'none') ? 'raw' : (c === 'parquet_zstd_7' ? 'zstd lvl-7' : (c === 'tvpq_gzip' ? 'gzip binary' : c));
+    const REASON_LABELS = { initial_load: 'Initial Load', initial: 'Initial Load', scroll_back: 'Scroll Back', gap_fill: 'Gap Fill', bg_fill: 'Auto Preload', bg_extend: 'Auto Preload', live_tail: 'Live Tail', manual: 'Manual Fetch', force_refresh: 'Force Refresh' };
+    const fmtReason = (r) => REASON_LABELS[String(r || 'auto').toLowerCase()] || String(r || 'auto').replace(/_/g, ' ');
 
     function getCurrentChartTarget() {
         try {
-            const w = global.tvWidget;
-            const ch = w && typeof w.activeChart === 'function' ? w.activeChart() : null;
-            if (!ch) return { symbol: '', res: '' };
-            const sym = typeof ch.symbol === 'function' ? String(ch.symbol() || '') : '';
-            const res = typeof ch.resolution === 'function' ? String(ch.resolution() || '') : '';
-            return { symbol: sym.toUpperCase().trim(), res };
-        } catch (_) { return { symbol: '', res: '' }; }
+            const ch = global.tvWidget && typeof global.tvWidget.activeChart === 'function' ? global.tvWidget.activeChart() : null;
+            if (!ch) return { fullSymbol: '', bareSymbol: '', broker: '', chartRes: '', baseRes: '' };
+            const ext = typeof ch.symbolExt === 'function' ? ch.symbolExt() : null;
+            const rawSym = String((ext && (ext.full_name || ext.symbol || ext.ticker)) || (typeof ch.symbol === 'function' ? ch.symbol() : '') || '').toUpperCase().trim();
+            const exch = String((ext && ext.exchange) || (rawSym.includes(':') ? rawSym.split(':')[0] : '')).toUpperCase().trim();
+            const bareSymbol = rawSym.includes(':') ? rawSym.split(':').pop() : rawSym;
+            const fullSymbol = exch && !rawSym.includes(':') ? `${exch}:${bareSymbol}` : rawSym;
+            const broker = /^(NSE|BSE|MCX)$/.test(exch) ? 'FYERS' : (exch.includes('MT5') ? 'MT5' : '');
+            const chartRes = canonRes(typeof ch.resolution === 'function' ? ch.resolution() : '');
+            return { fullSymbol, bareSymbol, broker, chartRes, baseRes: chartRes ? resToBaseTF(chartRes) : '' };
+        } catch (_) { return { fullSymbol: '', bareSymbol: '', broker: '', chartRes: '', baseRes: '' }; }
+    }
+
+    function matchSeriesForChart(items, target) {
+        if (!Array.isArray(items) || !items.length || (!target?.fullSymbol && !target?.bareSymbol)) return null;
+        const cands = items.filter((it) => {
+            const s = String(it?.symbol || '').toUpperCase().trim();
+            return (target.fullSymbol && s === target.fullSymbol) || (target.bareSymbol && (s === target.bareSymbol || s.endsWith(`:${target.bareSymbol}`)));
+        });
+        if (!cands.length) return null;
+        return cands.find((c) => target.baseRes && canonRes(c.res) === target.baseRes)
+            || cands.find((c) => target.chartRes && canonRes(c.res) === target.chartRes)
+            || cands.find((c) => isBaseTF(c.res))
+            || cands[0];
     }
 
     async function fillSeriesGaps(broker, symbol, res) {
         const bc = global.TVBarCache;
         if (!bc) return { gapsFound: 0, gapsFilled: 0 };
-        const meta = await bc.getMeta(broker, symbol, res);
-        const rep = bc.getSeriesReport ? bc.getSeriesReport(meta) : null;
-        const raw = [...(rep?.internalGaps || []), ...(rep?.failedSpans || [])].filter((g) => g && g.to > g.from);
-        // Merge duplicate/overlapping todos cleanly
-        raw.sort((a, b) => a.from - b.from);
+        const rep = bc.getSeriesReport ? bc.getSeriesReport(await bc.getMeta(broker, symbol, res)) : null;
+        const raw = [...(rep?.internalGaps || []), ...(rep?.failedSpans || [])].filter((g) => g && g.to > g.from).sort((a, b) => a.from - b.from);
         const todos = [];
         for (const g of raw) {
             const prev = todos[todos.length - 1];
@@ -61,7 +107,7 @@
                 const bars = await global.MT5API.fetchBars(symbol, res, g.from, g.to, 5000, null, { noCacheFallback: true });
                 if (Array.isArray(bars)) filled++;
             } else if (global.FyersAPI?.getDeepHistory) {
-                const r = await global.FyersAPI.getDeepHistory(symbol, res, g.from, g.to);
+                const r = await global.FyersAPI.getDeepHistory(symbol, res, g.from, g.to, 'gap_fill');
                 if (!r?.hadError) filled++;
             }
         }
@@ -71,273 +117,237 @@
     async function fetchRangeForSeries(broker, symbol, res, fromSec, toSec, forceRefresh = false) {
         const bc = global.TVBarCache;
         if (!bc || !(toSec > fromSec)) return { ok: false };
-        if (forceRefresh && bc.resetSeriesCoverage) {
-            await bc.resetSeriesCoverage(broker, symbol, res, { fromSec, toSec });
-        }
+        if (forceRefresh && bc.resetSeriesCoverage) await bc.resetSeriesCoverage(broker, symbol, res, { fromSec, toSec });
         if (String(broker).toUpperCase() === 'MT5' && global.MT5API?.fetchBars) {
-            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 5000, null, { noCacheFallback: true });
-            return { ok: Array.isArray(bars) && bars.length > 0, count: (bars || []).length };
+            const bars = await global.MT5API.fetchBars(symbol, res, fromSec, toSec, 5000, null, { noCacheFallback: forceRefresh });
+            return { ok: Array.isArray(bars), barsCount: bars?.length || 0 };
         }
         if (global.FyersAPI?.getDeepHistory) {
-            const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec, { reason: forceRefresh ? 'force_refresh' : 'manual' });
-            return { ok: !r?.hadError, count: (r?.data || []).length, error: r?.errorMsg || '' };
+            const r = await global.FyersAPI.getDeepHistory(symbol, res, fromSec, toSec, forceRefresh ? 'force_refresh' : 'manual');
+            return { ok: !r?.hadError, barsCount: r?.data?.length || 0 };
         }
-        return { ok: false, error: 'api_unavailable' };
+        return { ok: false };
     }
 
-    function fmtDur(sec) {
-        const s = Math.max(0, Math.round(Number(sec || 0)));
-        if (s >= 86400) return `${(s / 86400).toFixed(1).replace(/\.0$/, '')}d`;
-        if (s >= 3600) return `${(s / 3600).toFixed(1).replace(/\.0$/, '')}h`;
-        return `${Math.round(s / 60)}m`;
+    async function purgeLegacyNonBaseSeries(bc, items) {
+        const targets = (items || []).filter((x) => !isBaseTF(x.res));
+        for (const t of targets) await bc.deleteSeries(t.broker, t.symbol, t.res);
+        return targets.length;
     }
 
-    function renderCallHistoryHtml(rep) {
-        const calls = rep?.callHistory || [];
-        if (!calls.length) return `<div style="font-size:10.5px;color:var(--fr-mut);padding:6px 0;">No tracked API calls yet for this series.</div>`;
-        return `<div style="max-height:145px;overflow:auto;border:1px solid var(--fr-bd);border-radius:6px;margin-top:6px;">
-            <table style="width:100%;border-collapse:collapse;font-size:10px;">
-                <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:4px 6px;">Time (IST)</th><th style="padding:4px 6px;">Requested Span</th><th style="padding:4px 6px;">Range vs Cache</th><th style="padding:4px 6px;">Source / Why</th><th style="padding:4px 6px;">Status</th><th style="padding:4px 6px;">Bars</th></tr></thead>
-                <tbody>${calls.slice(0, 15).map((c) => {
-                    const col = c.ok ? (c.outcome === 'no_data' ? '#d97706' : '#16a34a') : '#dc2626';
-                    const ovPct = Number(c.overlapPct || 0);
-                    const state = c.coverageState || (ovPct >= 99 ? 'duplicate' : (ovPct > 0 ? 'partial' : 'new'));
-                    const ovCol = state === 'duplicate' ? '#dc2626' : (state === 'partial' ? '#d97706' : '#16a34a');
-                    const ovText = state === 'duplicate' ? `100% CACHED (${fmtDur(c.reqSec)} wasted)` : (state === 'partial' ? `${ovPct}% cached · +${fmtDur(c.newSec)} new` : `100% New (${fmtDur(c.reqSec)})`);
-                    return `<tr style="border-top:1px solid var(--fr-bd);">
-                        <td style="padding:3px 6px;white-space:nowrap;">${esc(fmtIst(Math.floor((c.atMs || 0) / 1000)))}</td>
-                        <td style="padding:3px 6px;white-space:nowrap;">${esc(fmtIst(c.fromSec))} → ${esc(fmtIst(c.toSec))}</td>
-                        <td style="padding:3px 6px;font-weight:700;color:${ovCol};white-space:nowrap;">${ovText}</td>
-                        <td style="padding:3px 6px;color:var(--fr-mut);white-space:nowrap;">${esc(c.endpoint || '—')} · ${esc(c.reason || 'auto')}</td>
-                        <td style="padding:3px 6px;font-weight:700;color:${col};white-space:nowrap;">${c.status || 0} ${esc(c.outcome || '')}${c.error ? ` (${esc(c.error)})` : ''}</td>
-                        <td style="padding:3px 6px;">${c.bars ?? 0}</td>
-                    </tr>`;
-                }).join('')}</tbody>
-            </table>
-        </div>`;
+    function formatCallOutcome(c) {
+        if (!c.ok) return { cls: 'err', text: `Failed${c.status ? ` (HTTP ${c.status})` : ''}`, sub: c.error || 'retry pending' };
+        if (c.outcome === 'end_reached') return { cls: 'info', text: 'Server Start Reached', sub: 'No older data exists' };
+        if (c.outcome === 'no_data_200') return { cls: 'ok', text: 'Empty Span (200 OK)', sub: 'Verified closed/holiday' };
+        if (c.coverageState === 'duplicate') {
+            return c.reason === 'force_refresh'
+                ? { cls: 'info', text: 'Force Refreshed', sub: `${c.bars.toLocaleString()} bars` }
+                : { cls: 'err', text: 'Duplicate (100% Wasted)', sub: 'Already in DB' };
+        }
+        if (c.coverageState === 'partial') return { cls: 'warn', text: `Partial (${c.overlapPct}% overlap)`, sub: `+${fmtDur(c.newSec)} new` };
+        return { cls: 'ok', text: 'New Data (100%)', sub: `+${fmtDur(c.reqSec)} cached` };
     }
 
-    async function render(modal, fr, ctx = {}) {
+    const retentionLabel = (it) => it.tier === 'daily' ? 'Permanent (never expires)' : (it.tier === 'seconds' ? `30d cap · ${it.ttlInfo?.label || '30d left'}` : `7d idle · ${it.ttlInfo?.label || '7d left'}`);
+    function healthInfo(it) {
+        const g = (it.internalGaps || []).length, f = (it.failedSpans || []).length;
+        if (g || f) return { cls: 'warn', label: [g && `${g} Gap${g > 1 ? 's' : ''}`, f && `${f} Failed`].filter(Boolean).join(' · ') };
+        return (!it.barCount && !it.ranges?.length) ? { cls: 'mut', label: 'Empty' } : { cls: 'ok', label: it.isEndReached ? 'Complete (All History)' : 'Gapless' };
+    }
+
+    const CSS = `<style>
+        .tv-cm-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden;font-size:11.5px;}
+        .tv-cm-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+        .tv-cm-tool{padding:8px 12px;background:var(--fr-sub);border-bottom:1px solid var(--fr-bd);flex-shrink:0;}
+        .tv-cm-scroll{flex:1 1 auto;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;}
+        .tv-cm-card{border:1px solid var(--fr-bd);border-radius:8px;background:var(--fr-sub);padding:10px 12px;display:flex;flex-direction:column;gap:9px;}
+        .tv-cm-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;}
+        .tv-cm-kpi{background:var(--fr-bg);border:1px solid var(--fr-bd);border-radius:6px;padding:7px 9px;display:flex;flex-direction:column;gap:2px;}
+        .tv-cm-kl{font-size:9.5px;text-transform:uppercase;letter-spacing:0.04em;color:var(--fr-mut);font-weight:700;}
+        .tv-cm-kv{font-size:12px;font-weight:700;color:var(--fr-fg);}
+        .tv-cm-ks{font-size:10px;color:var(--fr-mut);line-height:1.3;}
+        .tv-cm-p{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:600;background:var(--fr-bg);border:1px solid var(--fr-bd);color:var(--fr-fg);}
+        .tv-cm-p.ok{color:var(--fr-ok);border-color:rgba(5,150,105,0.3);background:rgba(5,150,105,0.08);}
+        .tv-cm-p.warn{color:var(--fr-warn);border-color:rgba(217,119,6,0.35);background:rgba(217,119,6,0.10);}
+        .tv-cm-p.err{color:var(--fr-err);border-color:rgba(220,38,38,0.35);background:rgba(220,38,38,0.09);}
+        .tv-cm-p.info{color:var(--fr-acc);border-color:rgba(37,99,235,0.3);background:rgba(37,99,235,0.08);}
+        .tv-cm-p.mut{color:var(--fr-mut);}
+        .tv-cm-inp{padding:3px 7px;border:1px solid var(--fr-bds);border-radius:5px;background:var(--fr-bg);color:var(--fr-fg);font-size:11px;}
+        .tv-cm-tw{border:1px solid var(--fr-bd);border-radius:8px;overflow:auto;background:var(--fr-bg);}
+        .tv-cm-t{width:100%;border-collapse:collapse;font-size:11px;}
+        .tv-cm-t th{position:sticky;top:0;background:var(--fr-sub);padding:6px 9px;text-align:left;font-size:10px;font-weight:700;color:var(--fr-mut);border-bottom:1px solid var(--fr-bd);white-space:nowrap;}
+        .tv-cm-t td{padding:6px 9px;border-bottom:1px solid var(--fr-bd);vertical-align:middle;}
+        .tv-cm-t tr.cm-row{cursor:pointer;}.tv-cm-t tr.cm-row:hover{background:var(--fr-hov);}.tv-cm-t tr.cm-row.active{background:rgba(37,99,235,0.09);}
+        .tv-cm-calls{max-height:175px;overflow:auto;border:1px solid var(--fr-bd);border-radius:6px;background:var(--fr-bg);}
+    </style>`;
+
+    async function render(modal, fr, ctx) {
         const bc = global.TVBarCache;
-        const sizeBtnLabel = ctx.sizeBtnLabel || 'Size: Auto';
-        const tabsRibbonHtml = ctx.tabsRibbonHtml || '';
-        const crashHtml = ctx.crashHtml || '';
-        const curChart = getCurrentChartTarget();
-        const normCurSym = (global.FyersAPI?.normalizeSymbol ? global.FyersAPI.normalizeSymbol(curChart.symbol) : curChart.symbol) || '';
-
-        if (!bc || typeof bc.listAllCaches !== 'function') {
-            modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:12px;color:var(--fr-mut);">TVBarCache not loaded yet.</div>`;
-            return;
+        const items = bc ? await bc.listAllCaches() : [];
+        const target = getCurrentChartTarget();
+        const chartMatch = matchSeriesForChart(items, target);
+        if (!STATE.selectedKey || !items.some((x) => x.key === STATE.selectedKey)) {
+            STATE.selectedKey = chartMatch ? chartMatch.key : (items[0]?.key || '');
         }
+        const selected = items.find((x) => x.key === STATE.selectedKey) || null;
+        const totalBars = items.reduce((s, x) => s + x.barCount, 0);
+        const totalBytes = items.reduce((s, x) => s + x.compressedBytes, 0);
+        const gapSeries = items.filter((x) => x.internalGaps.length || x.failedSpans.length);
+        const legacySeries = items.filter((x) => !isBaseTF(x.res));
+        const legacyBytes = legacySeries.reduce((s, x) => s + x.compressedBytes, 0);
+        const totalDups = items.reduce((s, x) => s + Number(x.wasteStats?.duplicateCalls || 0), 0);
 
-        const nowMs = Date.now();
-        const items = await bc.listAllCaches(nowMs);
-        const curCanonRes = curChart.res ? bc.canonResolution(curChart.res) : '';
-        const currentRep = items.find((x) => (x.symbol === normCurSym || x.symbol === curChart.symbol) && (!curCanonRes || x.res === curCanonRes))
-            || (normCurSym ? { key: `FYERS|${normCurSym}|${curCanonRes || '5'}`, broker: 'FYERS', symbol: normCurSym, res: curCanonRes || '5', tier: bc.classifyResolution(curCanonRes || '5'), barCount: 0, compressedBytes: 0, codec: 'none', ranges: [], internalGaps: [], failedSpans: [], callHistory: [], isEndReached: false, ttlInfo: { label: 'Not cached yet' } } : null);
-
-        if (!STATE.selectedKey || (!items.some((i) => i.key === STATE.selectedKey) && !(currentRep && currentRep.key === STATE.selectedKey))) {
-            STATE.selectedKey = (currentRep && currentRep.key) || (items[0] && items[0].key) || '';
-        }
-        const selected = (currentRep && currentRep.key === STATE.selectedKey) ? currentRep : items.find((i) => i.key === STATE.selectedKey) || currentRep || items[0] || null;
-
-        const totalBytes = items.reduce((a, b) => a + (b.compressedBytes || 0), 0);
-        const totalBars = items.reduce((a, b) => a + (b.barCount || 0), 0);
-        const totalGaps = items.reduce((a, b) => a + (b.internalGaps?.length || 0) + (b.failedSpans?.length || 0), 0);
-        const aggWs = items.reduce((a, b) => {
-            const w = b.wasteStats || {};
-            a.calls += w.totalCalls || 0; a.dup += w.duplicateCalls || 0; a.partial += w.partialCalls || 0; a.req += w.totalReqSec || 0; a.ovl += w.totalOverlapSec || 0;
-            return a;
-        }, { calls: 0, dup: 0, partial: 0, req: 0, ovl: 0 });
-        const aggOvlPct = aggWs.req > 0 ? Math.round((aggWs.ovl / aggWs.req) * 100) : 0;
-
-        const q = STATE.search.trim().toUpperCase();
-        const filtered = items.filter((it) => {
-            if (q && !it.symbol.includes(q) && !it.broker.includes(q) && !it.res.includes(q)) return false;
-            if (STATE.filter === 'gaps') return (it.internalGaps.length + it.failedSpans.length) > 0;
-            if (STATE.filter === 'wasted') return ((it.wasteStats?.duplicateCalls || 0) + (it.wasteStats?.partialCalls || 0)) > 0;
-            if (STATE.filter === 'current') return it.symbol === normCurSym || it.symbol === curChart.symbol;
-            if (STATE.filter === 'intraday' || STATE.filter === 'daily' || STATE.filter === 'seconds') return it.tier === STATE.filter;
-            return true;
+        const q = STATE.search.trim().toLowerCase();
+        const filtered = items.filter((x) => {
+            if (STATE.filter === 'issues' && !x.internalGaps.length && !x.failedSpans.length) return false;
+            if (STATE.filter === 'legacy' && isBaseTF(x.res)) return false;
+            if (STATE.filter === 'current' && target.bareSymbol && !(x.symbol === target.fullSymbol || x.symbol === target.bareSymbol || x.symbol.endsWith(`:${target.bareSymbol}`))) return false;
+            if ((STATE.filter === 'intraday' || STATE.filter === 'daily' || STATE.filter === 'seconds') && x.tier !== STATE.filter) return false;
+            return !q || `${x.symbol} ${x.broker} ${x.res} ${fmtRes(x.res)}`.toLowerCase().includes(q);
         });
 
-        const nowSec = Math.floor(nowMs / 1000);
-        const defToDate = new Date(nowMs + 19800000).toISOString().slice(0, 10);
-        const defFromDate = new Date((selected?.spanStartSec ? (selected.spanStartSec * 1000 - 30 * 86400000) : (nowMs - 90 * 86400000)) + 19800000).toISOString().slice(0, 10);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const toDateVal = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+        const defFrom = toDateVal(selected?.spanStartSec || nowSec - 90 * 86400);
+        const defTo = toDateVal(selected?.spanEndSec || nowSec);
+        const chartPill = target.bareSymbol
+            ? `<span class="tv-cm-p info">Chart: ${esc(target.fullSymbol || target.bareSymbol)} (${esc(fmtRes(target.chartRes))}${target.baseRes !== target.chartRes ? ` → Base ${esc(fmtRes(target.baseRes))}` : ''})</span>`
+            : '';
 
-        const selectedHtml = selected ? `
-            <div style="border:1px solid var(--fr-bd);border-radius:8px;padding:10px 12px;background:var(--fr-sub);margin-bottom:10px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <div>
-                        <span style="font-weight:700;font-size:12.5px;">${esc(selected.broker)} · ${esc(selected.symbol)} (${esc(selected.res)})</span>
-                        <span style="margin-left:6px;padding:1px 6px;border-radius:999px;font-size:10px;background:rgba(37,99,235,0.12);color:var(--fr-acc);">${esc(selected.tier)}</span>
-                        <span style="margin-left:4px;font-size:10.5px;color:var(--fr-mut);">${selected.barCount.toLocaleString()} bars · ${esc(selected.codec)} · ${fmtBytes(selected.compressedBytes)} · <b>${esc(selected.ttlInfo?.label || '')}</b></span>
-                    </div>
-                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="fr-btn-sm" id="tv-cm-fill-gaps" style="color:var(--fr-acc);font-weight:600;">Fill Gaps (${(selected.internalGaps?.length || 0) + (selected.failedSpans?.length || 0)})</button>
-                        <button type="button" class="fr-btn-sm" id="tv-cm-reset-cov" title="Clear coverage flags while keeping bars so ranges re-verify">Re-verify Ranges</button>
-                        <button type="button" class="fr-btn-sm" id="tv-cm-del-sel" style="color:var(--fr-err);">Delete Cache</button>
-                    </div>
-                </div>
-                <div style="margin-top:7px;font-size:10.5px;display:flex;gap:14px;flex-wrap:wrap;color:var(--fr-mut);">
-                    <span>Coverage: <b>${selected.ranges?.length || 0}</b> block(s) [${esc(fmtIst(selected.spanStartSec))} → ${esc(fmtIst(selected.spanEndSec))}]</span>
-                    <span>End-of-Data (` + '`isEnd`' + `): <b style="color:${selected.isEndReached ? '#d97706' : '#16a34a'};">${selected.isEndReached ? 'Reached' : 'Open (can load older)'}</b></span>
-                    <span>Open Gaps: <b style="color:${selected.internalGaps?.length ? '#d97706' : '#16a34a'};">${selected.internalGaps?.length || 0}</b> · Failed Spans: <b style="color:${selected.failedSpans?.length ? '#dc2626' : '#16a34a'};">${selected.failedSpans?.length || 0}</b></span>
-                    <span>API Calls: <b>${selected.wasteStats?.totalCalls || 0}</b> (<b style="color:${selected.wasteStats?.duplicateCalls ? '#dc2626' : '#16a34a'};">${selected.wasteStats?.duplicateCalls || 0} dup</b> · <b>${selected.wasteStats?.partialCalls || 0} partial</b> · <b>${selected.wasteStats?.totalReqSec ? Math.round((selected.wasteStats.totalOverlapSec / selected.wasteStats.totalReqSec) * 100) : 0}% overlap</b>)</span>
-                </div>
-                ${(selected.internalGaps?.length || selected.failedSpans?.length) ? `<div style="margin-top:5px;font-size:10px;color:#dc2626;">
-                    ${selected.internalGaps.map((g) => `<span style="display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border-radius:4px;background:rgba(217,119,6,0.12);color:#d97706;">Gap: ${esc(fmtIst(g.from))} → ${esc(fmtIst(g.to))}</span>`).join('')}
-                    ${selected.failedSpans.map((f) => `<span style="display:inline-block;margin:2px 4px 0 0;padding:1px 6px;border-radius:4px;background:rgba(220,38,38,0.12);color:#dc2626;">Failed (${f.status || 0}×${f.attempts || 1}): ${esc(fmtIst(f.from))} → ${esc(fmtIst(f.to))}</span>`).join('')}
-                </div>` : ''}
-                <div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10.5px;">
-                    <span style="color:var(--fr-mut);">Manual Range:</span>
-                    <input id="tv-cm-from" type="date" value="${defFromDate}" style="padding:2px 5px;border-radius:4px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:10.5px;">
-                    <span>→</span>
-                    <input id="tv-cm-to" type="date" value="${defToDate}" style="padding:2px 5px;border-radius:4px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:10.5px;">
-                    <button type="button" class="fr-btn-sm" id="tv-cm-fetch-range">Fetch Range</button>
-                    <button type="button" class="fr-btn-sm" id="tv-cm-force-range" title="Re-download and overwrite coverage for selected range">Force Refresh</button>
-                    <button type="button" class="fr-btn-sm" data-cm-preset-days="90">+3M</button>
-                    <button type="button" class="fr-btn-sm" data-cm-preset-days="365">+1Y</button>
-                    <button type="button" class="fr-btn-sm" data-cm-preset-days="1825">+5Y</button>
-                </div>
-                ${renderCallHistoryHtml(selected)}
+        const renderInspector = (sel) => {
+            if (!sel) return `<div class="tv-cm-card"><div style="color:var(--fr-mut);text-align:center;padding:12px;">No cached series yet. Load a chart in live or replay mode to populate IndexedDB (only <strong>1m</strong>, <strong>1D</strong>, and <strong>5S</strong> base bars are saved).</div></div>`;
+            const h = healthInfo(sel), ws = sel.wasteStats || {}, totalReq = Number(ws.totalReqSec || 0);
+            const dupPct = totalReq > 0 ? Math.min(100, Math.round((Number(ws.totalOverlapSec || 0) / totalReq) * 100)) : 0;
+            const spanDays = sel.spanStartSec && sel.spanEndSec ? fmtDur(sel.spanEndSec - sel.spanStartSec) : '0d';
+            const todos = [...sel.internalGaps, ...sel.failedSpans];
+            const legacyTag = !isBaseTF(sel.res) ? `<span class="tv-cm-p warn">Legacy TF · TV converts from ${sel.tier === 'daily' ? '1D' : (sel.tier === 'seconds' ? '5S' : '1m')}</span>` : '';
+            const gapAlert = todos.length ? `<div class="tv-cm-bar" style="padding:6px 9px;border-radius:6px;background:rgba(217,119,6,0.10);border:1px solid rgba(217,119,6,0.3);">
+                <span style="color:var(--fr-warn);font-weight:600;">${sel.internalGaps.length} gap${sel.internalGaps.length === 1 ? '' : 's'}, ${sel.failedSpans.length} failed — ${esc(fmtIst(todos[0].from))} → ${esc(fmtIst(todos[0].to))} (${fmtDur(todos[0].to - todos[0].from)})</span>
+                <button type="button" data-cm-action="fill-gaps" class="fr-btn-pri">Fill ${todos.length} Now</button>
             </div>` : '';
+            const callsHtml = sel.callHistory?.length ? `<div class="tv-cm-calls"><table class="tv-cm-t">
+                <thead><tr><th>Time (IST)</th><th>Trigger</th><th>Requested Span</th><th>Bars</th><th>Efficiency vs DB</th></tr></thead>
+                <tbody>${sel.callHistory.slice(0, 12).map((c) => {
+                    const out = formatCallOutcome(c);
+                    return `<tr><td style="white-space:nowrap;color:var(--fr-mut);">${esc(fmtIst(Math.floor((c.atMs || 0) / 1000), true))}</td>
+                        <td><strong>${esc(fmtReason(c.reason))}</strong>${c.endpoint ? ` <span style="color:var(--fr-mut);">· ${esc(c.endpoint)}</span>` : ''}</td>
+                        <td style="white-space:nowrap;">${esc(fmtIst(c.fromSec))} → ${esc(fmtIst(c.toSec))} <span style="color:var(--fr-mut);">(${fmtDur(c.reqSec)})</span></td>
+                        <td>${Number(c.bars || 0).toLocaleString()}</td>
+                        <td><span class="tv-cm-p ${out.cls}">${esc(out.text)}</span> <span style="color:var(--fr-mut);font-size:10px;">${esc(out.sub)}</span></td></tr>`;
+                }).join('')}</tbody></table></div>` : `<div style="font-size:10.5px;color:var(--fr-mut);">No API requests recorded this session (loaded cleanly from IndexedDB).</div>`;
 
-        modal.innerHTML = `
-            <div class="fr-hd">
-                <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:12.5px;">
-                    <span>Console Logs &amp; Diagnostics — Cache DB</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:6px;">
-                    <button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${sizeBtnLabel}</button>
-                    <button id="tv-fr-btn-close-inspector" type="button" aria-label="Close" style="background:none;border:none;color:var(--fr-mut);width:28px;height:28px;cursor:pointer;">✕</button>
-                </div>
-            </div>
-            ${crashHtml}${tabsRibbonHtml}
-            <div style="padding:9px 12px;overflow:auto;flex:1 1 auto;min-height:0;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:11px;">
-                    <div><b>${items.length}</b> series · <b>${totalBars.toLocaleString()}</b> bars · <b>${fmtBytes(totalBytes)}</b> · <span style="color:${totalGaps ? '#dc2626' : '#16a34a'};font-weight:700;">${totalGaps} gap/failed</span> · Calls: <b>${aggWs.calls}</b> (<span style="color:${aggWs.dup ? '#dc2626' : '#16a34a'};font-weight:700;">${aggWs.dup} wasted</span> · <b>${aggOvlPct}% ovl</b>)</div>
+            return `<div class="tv-cm-card">
+                <div class="tv-cm-bar">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <strong style="font-size:13px;">${esc(sel.symbol)}</strong>
+                        <span class="tv-cm-p">${esc(sel.broker)} · ${esc(fmtRes(sel.res))}</span>
+                        <span class="tv-cm-p ${h.cls}">${esc(h.label)}</span>${legacyTag}
+                    </div>
                     <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        <button type="button" class="fr-btn-sm" id="tv-cm-refresh">⟳ Refresh</button>
-                        <button type="button" class="fr-btn-sm" id="tv-cm-prune">Clean Expired</button>
-                        <button type="button" class="fr-btn-sm" id="tv-cm-clear-all" style="color:var(--fr-err);">${STATE.confirmAll ? 'Confirm Flush ALL?' : 'Flush All DB'}</button>
+                        <button id="tv-cm-fill-gaps" data-cm-action="fill-gaps" type="button" class="${todos.length ? 'fr-btn-pri' : 'fr-btn-sm'}">Fill Gaps (${todos.length})</button>
+                        <button id="tv-cm-reset-cov" type="button" class="fr-btn-sm" title="Keep bars but clear range flags so next load re-checks gaps">Reset Flags</button>
+                        <button id="tv-cm-del-sel" type="button" class="fr-btn-sm" style="color:var(--fr-err);">Delete</button>
                     </div>
                 </div>
-                ${STATE.busyMsg ? `<div style="padding:5px 9px;margin-bottom:8px;border-radius:6px;background:rgba(37,99,235,0.12);color:var(--fr-acc);font-size:11px;font-weight:600;">${esc(STATE.busyMsg)}</div>` : ''}
-                ${selectedHtml}
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-                    <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                        ${[['all', 'All'], ['gaps', 'Gaps/Failed'], ['wasted', 'Wasted Calls'], ['current', 'Current Ticker'], ['intraday', 'Intraday'], ['daily', 'Daily+'], ['seconds', 'Seconds']].map(([k, l]) => `<button type="button" class="fr-chip ${STATE.filter === k ? 'active' : ''}" data-cm-filter="${k}">${l}</button>`).join('')}
+                <div class="tv-cm-kpis">
+                    <div class="tv-cm-kpi"><span class="tv-cm-kl">Cached Window</span><span class="tv-cm-kv">${sel.spanStartSec ? `${esc(fmtIst(sel.spanStartSec))} → ${esc(fmtIst(sel.spanEndSec))}` : 'None'}</span><span class="tv-cm-ks">${spanDays} span · ${sel.ranges.length} block${sel.ranges.length === 1 ? '' : 's'}</span></div>
+                    <div class="tv-cm-kpi"><span class="tv-cm-kl">Integrity &amp; Server Limit</span><span class="tv-cm-kv">${sel.internalGaps.length} Gaps · ${sel.failedSpans.length} Failed</span><span class="tv-cm-ks">${sel.isEndReached ? 'Earliest server history reached' : 'Older history available on scroll'}</span></div>
+                    <div class="tv-cm-kpi"><span class="tv-cm-kl">Storage &amp; Expiry</span><span class="tv-cm-kv">${sel.barCount.toLocaleString()} bars · ${fmtBytes(sel.compressedBytes)}</span><span class="tv-cm-ks">${esc(fmtCodec(sel.codec))} · ${esc(retentionLabel(sel))}</span></div>
+                    <div class="tv-cm-kpi"><span class="tv-cm-kl">API Efficiency</span><span class="tv-cm-kv">${ws.totalCalls || 0} calls · ${ws.duplicateCalls || 0} duplicate</span><span class="tv-cm-ks">${ws.totalCalls ? `${dupPct}% overlapped (${ws.newCalls || 0} new, ${ws.partialCalls || 0} partial)` : 'Zero wasted requests'}</span></div>
+                </div>
+                ${gapAlert}
+                <div class="tv-cm-bar">
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <span style="color:var(--fr-mut);font-weight:600;">Manual Range:</span>
+                        <input id="tv-cm-from" type="date" class="tv-cm-inp" value="${defFrom}" /><span style="color:var(--fr-mut);">→</span><input id="tv-cm-to" type="date" class="tv-cm-inp" value="${defTo}" />
+                        <button id="tv-cm-fetch-range" type="button" class="fr-btn-sm">Fetch Missing</button>
+                        <button id="tv-cm-force-range" type="button" class="fr-btn-sm">Force Refetch</button>
                     </div>
-                    <input id="tv-cm-search" type="search" value="${esc(STATE.search)}" placeholder="Filter symbol, broker, res…" style="padding:3px 7px;border-radius:5px;border:1px solid var(--fr-bds);background:var(--fr-bg);color:var(--fr-fg);font-size:11px;min-width:160px;">
-                </div>
-                <div style="border:1px solid var(--fr-bd);border-radius:7px;overflow:auto;max-height:260px;">
-                    <table style="width:100%;border-collapse:collapse;font-size:10.5px;">
-                        <thead><tr style="background:var(--fr-sub);color:var(--fr-mut);text-align:left;"><th style="padding:5px 7px;">Ticker</th><th style="padding:5px 7px;">Bars / Size</th><th style="padding:5px 7px;">Gaps / Failed</th><th style="padding:5px 7px;">API Waste</th><th style="padding:5px 7px;">TTL Left</th><th style="padding:5px 7px;">Last API</th><th style="padding:5px 7px;">Actions</th></tr></thead>
-                        <tbody>${filtered.length ? filtered.map((it) => {
-                            const gCnt = it.internalGaps.length + it.failedSpans.length;
-                            const activeRow = selected && selected.key === it.key;
-                            const lc = it.lastCall;
-                            const ws = it.wasteStats || {};
-                            const ovPct = ws.totalReqSec > 0 ? Math.round((ws.totalOverlapSec / ws.totalReqSec) * 100) : 0;
-                            const wCol = ws.duplicateCalls ? '#dc2626' : (ws.partialCalls ? '#d97706' : '#16a34a');
-                            return `<tr style="border-top:1px solid var(--fr-bd);${activeRow ? 'background:rgba(37,99,235,0.08);' : ''}">
-                                <td style="padding:5px 7px;"><b>${esc(it.symbol)}</b> <span style="color:var(--fr-mut);">(${esc(it.broker)} · ${esc(it.res)})</span></td>
-                                <td style="padding:5px 7px;white-space:nowrap;">${it.barCount.toLocaleString()} · ${fmtBytes(it.compressedBytes)}<div style="font-size:9.5px;color:var(--fr-mut);">${esc(it.codec)}</div></td>
-                                <td style="padding:5px 7px;font-weight:700;color:${gCnt ? '#dc2626' : '#16a34a'};">${gCnt ? `${it.internalGaps.length}g / ${it.failedSpans.length}f` : 'Gapless'}</td>
-                                <td style="padding:5px 7px;font-size:10px;font-weight:700;color:${wCol};white-space:nowrap;">${ws.totalCalls ? `${ws.totalCalls}c · ${ws.duplicateCalls} dup · ${ovPct}%` : '—'}</td>
-                                <td style="padding:5px 7px;white-space:nowrap;">${esc(it.ttlInfo.label)}</td>
-                                <td style="padding:5px 7px;font-size:10px;color:${lc ? (lc.ok ? '#16a34a' : '#dc2626') : 'var(--fr-mut)'};">${lc ? `${lc.status} ${esc(lc.outcome)}` : '—'}</td>
-                                <td style="padding:5px 7px;white-space:nowrap;">
-                                    <button type="button" class="fr-btn-sm" data-cm-select="${esc(it.key)}">Inspect</button>
-                                    <button type="button" class="fr-btn-sm" data-cm-fill="${esc(it.key)}">Fill</button>
-                                    <button type="button" class="fr-btn-sm" data-cm-del="${esc(it.key)}" style="color:var(--fr-err);">Del</button>
-                                </td>
-                            </tr>`;
-                        }).join('') : `<tr><td colspan="7" style="padding:14px;text-align:center;color:var(--fr-mut);">No matching cached tickers found.</td></tr>`}</tbody>
-                    </table>
-                </div>
+                    <div style="display:flex;align-items:center;gap:4px;"><span style="color:var(--fr-mut);font-size:10px;">Backfill:</span>
+                        <button type="button" class="fr-btn-sm" data-cm-preset-days="90">+3M</button>
+                        <button type="button" class="fr-btn-sm" data-cm-preset-days="365">+1Y</button>
+                        <button type="button" class="fr-btn-sm" data-cm-preset-days="1825">+5Y</button>
+                    </div>
+                </div>${callsHtml}
             </div>`;
-
-        const redraw = () => render(modal, fr, ctx);
-        modal.querySelectorAll('[data-fr-view]').forEach((b) => { b.onclick = () => ctx.onTabSwitch && ctx.onTabSwitch(b.getAttribute('data-fr-view')); });
-        const closeB = document.getElementById('tv-fr-btn-close-inspector');
-        if (closeB) closeB.onclick = () => fr.closeInspectorModal();
-        const sizeB = document.getElementById('tv-fr-btn-size-mode');
-        if (sizeB) sizeB.onclick = () => ctx.onCycleSize && ctx.onCycleSize();
-
-        const runBusy = async (label, fn) => {
-            STATE.busyMsg = label;
-            await redraw();
-            try { await fn(); } finally { STATE.busyMsg = ''; await redraw(); }
         };
 
+        const rowsHtml = filtered.length ? filtered.map((it) => {
+            const h = healthInfo(it), ws = it.wasteStats || {}, todos = it.internalGaps.length + it.failedSpans.length;
+            const tfBadge = isBaseTF(it.res) ? `<span class="tv-cm-p info">${esc(fmtRes(it.res))}</span>` : `<span class="tv-cm-p warn">${esc(fmtRes(it.res))} (Legacy)</span>`;
+            return `<tr class="cm-row ${it.key === STATE.selectedKey ? 'active' : ''}" data-cm-select="${esc(it.key)}">
+                <td><div style="font-weight:700;">${esc(it.symbol)}</div><div style="font-size:10px;color:var(--fr-mut);">${esc(it.broker)} · ${esc(it.tier)}</div></td>
+                <td>${tfBadge}<div style="font-size:10px;color:var(--fr-mut);margin-top:2px;">${esc(retentionLabel(it))}</div></td>
+                <td style="white-space:nowrap;">${it.spanStartSec ? `${esc(fmtIst(it.spanStartSec))} → ${esc(fmtIst(it.spanEndSec))}` : '—'}<div style="font-size:10px;color:var(--fr-mut);">${it.spanStartSec ? fmtDur(it.spanEndSec - it.spanStartSec) : ''}</div></td>
+                <td style="white-space:nowrap;"><strong>${it.barCount.toLocaleString()}</strong> <span style="color:var(--fr-mut);">bars</span><div style="font-size:10px;color:var(--fr-mut);">${fmtBytes(it.compressedBytes)} · ${esc(fmtCodec(it.codec))}</div></td>
+                <td><span class="tv-cm-p ${h.cls}">${esc(h.label)}</span></td>
+                <td style="white-space:nowrap;">${ws.totalCalls ? `${ws.totalCalls} calls · <strong style="color:${ws.duplicateCalls ? 'var(--fr-err)' : 'var(--fr-ok)'};">${ws.duplicateCalls} dup</strong>` : '<span style="color:var(--fr-mut);">cached</span>'}</td>
+                <td style="white-space:nowrap;text-align:right;" onclick="event.stopPropagation()">${todos ? `<button type="button" class="fr-btn-pri" data-cm-fill="${esc(it.key)}">Fill</button> ` : ''}<button type="button" class="fr-btn-sm" style="color:var(--fr-err);" data-cm-del="${esc(it.key)}">Del</button></td>
+            </tr>`;
+        }).join('') : `<tr><td colspan="7" style="padding:18px;text-align:center;color:var(--fr-mut);">No cached tickers match current filter.</td></tr>`;
+
+        modal.innerHTML = `${CSS}<div class="fr-hd"><span>Cache &amp; Gap Manager — Base-TF Engine</span>
+            <div style="display:flex;gap:6px;"><button id="tv-fr-btn-size-mode" type="button" class="fr-btn-sm">${ctx.sizeBtnLabel}</button><button id="tv-fr-btn-close-inspector" type="button" class="fr-btn-sm">Close</button></div></div>
+            ${ctx.crashHtml || ''}${ctx.tabsRibbonHtml}<div class="tv-cm-wrap">
+            <div class="tv-cm-tool tv-cm-bar">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <span class="tv-cm-p">${items.length} Series</span>
+                    <span class="tv-cm-p">${totalBars.toLocaleString()} Bars · ${fmtBytes(totalBytes)}</span>
+                    <span class="tv-cm-p ${gapSeries.length ? 'warn' : 'ok'}">${gapSeries.length ? `${gapSeries.length} With Gaps` : 'All Gapless ✓'}</span>
+                    ${totalDups ? `<span class="tv-cm-p err">${totalDups} Dup Calls</span>` : ''}${chartPill}
+                </div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    <button id="tv-cm-refresh" type="button" class="fr-btn-sm">↻ Refresh</button>
+                    ${legacySeries.length ? `<button id="tv-cm-clean-legacy" type="button" class="fr-btn-pri">Clean ${legacySeries.length} Legacy TF (${fmtBytes(legacyBytes)})</button>` : ''}
+                    <button id="tv-cm-prune" type="button" class="fr-btn-sm">Prune Expired</button>
+                    <button id="tv-cm-clear-all" type="button" class="fr-btn-sm" style="color:var(--fr-err);">${STATE.confirmAll ? 'Confirm Flush All?' : 'Flush DB'}</button>
+                </div>
+            </div>
+            ${STATE.busyMsg ? `<div style="padding:5px 12px;background:rgba(37,99,235,0.10);color:var(--fr-acc);font-weight:600;border-bottom:1px solid var(--fr-bd);flex-shrink:0;">⏳ ${esc(STATE.busyMsg)}</div>` : ''}
+            <div class="tv-cm-scroll">${renderInspector(selected)}
+                <div class="tv-cm-bar">
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${[['all', `All (${items.length})`], ['current', 'Active Chart'], ['issues', `Gaps/Failed (${gapSeries.length})`], ...(legacySeries.length ? [['legacy', `Legacy (${legacySeries.length})`]] : []), ['intraday', '1m Intraday'], ['daily', '1D Permanent'], ['seconds', '5S (30d)']].map(([k, l]) =>
+                            `<button type="button" class="fr-chip ${STATE.filter === k ? 'active' : ''}" data-cm-filter="${k}">${l}</button>`).join('')}
+                    </div>
+                    <input id="tv-cm-search" type="text" class="tv-cm-inp" value="${esc(STATE.search)}" placeholder="Search symbol, broker, TF…" style="width:190px;" />
+                </div>
+                <div class="tv-cm-tw"><table class="tv-cm-t">
+                    <thead><tr><th>Ticker</th><th>Base TF &amp; Retention</th><th>Cached Window</th><th>Bars &amp; Size</th><th>Integrity</th><th>API Audit</th><th style="text-align:right;">Actions</th></tr></thead>
+                    <tbody>${rowsHtml}</tbody></table></div>
+            </div></div>`;
+
+        const redraw = () => render(modal, fr, ctx);
+        const runBusy = async (label, fn) => { STATE.busyMsg = label; await redraw(); try { await fn(); } finally { STATE.busyMsg = ''; await redraw(); } };
+        modal.querySelectorAll('[data-fr-view]').forEach((b) => { b.onclick = () => ctx.onTabSwitch && ctx.onTabSwitch(b.getAttribute('data-fr-view')); });
+        document.getElementById('tv-fr-btn-close-inspector')?.addEventListener('click', () => fr.closeInspectorModal());
+        document.getElementById('tv-fr-btn-size-mode')?.addEventListener('click', () => ctx.onCycleSize && ctx.onCycleSize());
         const searchEl = document.getElementById('tv-cm-search');
         if (searchEl) searchEl.oninput = () => { STATE.search = searchEl.value; redraw(); };
         modal.querySelectorAll('[data-cm-filter]').forEach((b) => { b.onclick = () => { STATE.filter = b.getAttribute('data-cm-filter') || 'all'; redraw(); }; });
         modal.querySelectorAll('[data-cm-select]').forEach((b) => { b.onclick = () => { STATE.selectedKey = b.getAttribute('data-cm-select') || ''; redraw(); }; });
-
-        const parseKey = (k) => { const p = String(k || '').split('|'); return { broker: p[0] || 'FYERS', symbol: p[1] || '', res: p[2] || '5' }; };
-        modal.querySelectorAll('[data-cm-fill]').forEach((b) => {
-            b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-fill')); runBusy(`Filling gaps for ${t.symbol} (${t.res})…`, () => fillSeriesGaps(t.broker, t.symbol, t.res)); };
-        });
-        modal.querySelectorAll('[data-cm-del]').forEach((b) => {
-            b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-del')); runBusy(`Deleting ${t.symbol} (${t.res})…`, () => bc.deleteSeries(t.broker, t.symbol, t.res)); };
-        });
-
-        const refBtn = document.getElementById('tv-cm-refresh');
-        if (refBtn) refBtn.onclick = () => { STATE.confirmAll = 0; redraw(); };
-        const pruneBtn = document.getElementById('tv-cm-prune');
-        if (pruneBtn) pruneBtn.onclick = () => runBusy('Pruning expired caches…', () => bc.pruneStaleCaches(Date.now()));
-        const clearBtn = document.getElementById('tv-cm-clear-all');
-        if (clearBtn) clearBtn.onclick = () => {
+        const parseKey = (k) => { const p = String(k || '').split('|'); return { broker: p[0] || 'FYERS', symbol: p[1] || '', res: p[2] || '1' }; };
+        modal.querySelectorAll('[data-cm-fill]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-fill')); runBusy(`Filling gaps for ${t.symbol} (${fmtRes(t.res)})…`, () => fillSeriesGaps(t.broker, t.symbol, t.res)); }; });
+        modal.querySelectorAll('[data-cm-del]').forEach((b) => { b.onclick = () => { const t = parseKey(b.getAttribute('data-cm-del')); runBusy(`Deleting ${t.symbol} (${fmtRes(t.res)})…`, () => bc.deleteSeries(t.broker, t.symbol, t.res)); }; });
+        document.getElementById('tv-cm-refresh')?.addEventListener('click', () => { STATE.confirmAll = 0; redraw(); });
+        document.getElementById('tv-cm-clean-legacy')?.addEventListener('click', () => runBusy(`Removing ${legacySeries.length} legacy non-base TF caches…`, () => purgeLegacyNonBaseSeries(bc, items)));
+        document.getElementById('tv-cm-prune')?.addEventListener('click', () => runBusy('Pruning expired (>7d unused / >30d 5S) caches…', () => bc.pruneStaleCaches(Date.now())));
+        document.getElementById('tv-cm-clear-all')?.addEventListener('click', () => {
             if (!STATE.confirmAll) { STATE.confirmAll = 1; redraw(); return; }
-            STATE.confirmAll = 0;
-            runBusy('Flushing entire IndexedDB bar cache…', () => bc.clearAllCaches());
-        };
-
+            STATE.confirmAll = 0; runBusy('Flushing entire IndexedDB bar cache…', () => bc.clearAllCaches());
+        });
         if (selected) {
-            const fgBtn = document.getElementById('tv-cm-fill-gaps');
-            if (fgBtn) fgBtn.onclick = () => runBusy(`Filling gaps & retrying failed calls for ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res));
-            const rvBtn = document.getElementById('tv-cm-reset-cov');
-            if (rvBtn) rvBtn.onclick = () => runBusy(`Resetting range flags for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res));
-            const dsBtn = document.getElementById('tv-cm-del-sel');
-            if (dsBtn) dsBtn.onclick = () => runBusy(`Deleting ${selected.symbol}…`, () => bc.deleteSeries(selected.broker, selected.symbol, selected.res));
-            const parseDateInput = (id, endOfDay) => {
-                const v = document.getElementById(id)?.value;
-                if (!v) return 0;
-                const d = Date.parse(`${v}T${endOfDay ? '23:59:59' : '00:00:00'}+05:30`);
-                return Number.isFinite(d) ? Math.floor(d / 1000) : 0;
-            };
-            const doManualRange = (force) => {
-                const fSec = parseDateInput('tv-cm-from', false);
-                const tSec = Math.min(nowSec, parseDateInput('tv-cm-to', true) || nowSec);
-                if (!(tSec > fSec)) return;
-                runBusy(`${force ? 'Force-refreshing' : 'Fetching'} ${selected.symbol} range…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force));
-            };
-            const frBtn = document.getElementById('tv-cm-fetch-range');
-            if (frBtn) frBtn.onclick = () => doManualRange(false);
-            const forceBtn = document.getElementById('tv-cm-force-range');
-            if (forceBtn) forceBtn.onclick = () => doManualRange(true);
-            modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => {
-                b.onclick = () => {
-                    const days = Number(b.getAttribute('data-cm-preset-days') || 90);
-                    runBusy(`Backfilling ${days}d for ${selected.symbol} (${selected.res})…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false));
-                };
-            });
+            modal.querySelectorAll('[data-cm-action="fill-gaps"]').forEach((b) => { b.onclick = () => runBusy(`Filling gaps for ${selected.symbol}…`, () => fillSeriesGaps(selected.broker, selected.symbol, selected.res)); });
+            document.getElementById('tv-cm-reset-cov')?.addEventListener('click', () => runBusy(`Resetting range flags for ${selected.symbol}…`, () => bc.resetSeriesCoverage(selected.broker, selected.symbol, selected.res)));
+            document.getElementById('tv-cm-del-sel')?.addEventListener('click', () => runBusy(`Deleting ${selected.symbol}…`, () => bc.deleteSeries(selected.broker, selected.symbol, selected.res)));
+            const parseDate = (id, eod) => { const v = document.getElementById(id)?.value; const d = v ? Date.parse(`${v}T${eod ? '23:59:59' : '00:00:00'}+05:30`) : NaN; return Number.isFinite(d) ? Math.floor(d / 1000) : 0; };
+            const doManual = (force) => { const fSec = parseDate('tv-cm-from', false), tSec = Math.min(nowSec, parseDate('tv-cm-to', true) || nowSec); if (tSec > fSec) runBusy(`${force ? 'Force-refreshing' : 'Fetching'} ${selected.symbol}…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, fSec, tSec, force)); };
+            document.getElementById('tv-cm-fetch-range')?.addEventListener('click', () => doManual(false));
+            document.getElementById('tv-cm-force-range')?.addEventListener('click', () => doManual(true));
+            modal.querySelectorAll('[data-cm-preset-days]').forEach((b) => { b.onclick = () => { const days = Number(b.getAttribute('data-cm-preset-days') || 90); runBusy(`Backfilling +${days}d for ${selected.symbol} (${fmtRes(selected.res)})…`, () => fetchRangeForSeries(selected.broker, selected.symbol, selected.res, nowSec - days * 86400, nowSec, false)); }; });
         }
     }
 
-    function open() {
-        const fr = global.TVFlightRecorder;
-        if (!fr || typeof fr.openInspectorModal !== 'function') return;
-        fr.openInspectorModal('cache');
-    }
-
-    global.TVCacheManagerUI = {
-        render,
-        open,
-        fillSeriesGaps,
-        fetchRangeForSeries
-    };
+    const open = () => global.TVFlightRecorder?.openInspectorModal?.('cache');
+    global.TVCacheManagerUI = { render, open, fillSeriesGaps, fetchRangeForSeries, resToBaseTF, isBaseTF, getCurrentChartTarget, matchSeriesForChart, purgeLegacyNonBaseSeries };
 })(typeof window !== 'undefined' ? window : globalThis);

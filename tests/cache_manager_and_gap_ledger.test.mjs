@@ -145,3 +145,69 @@ test('Call ledger tracks failedSpans until HTTP 200 ok/no_data, interior gaps fe
     await sb.TVBarCache.deleteSeries('FYERS', sym, '5');
     assert.equal((await sb.TVBarCache.listAllCaches()).length, 0);
 });
+
+test('Base-TF resolution policy (1m, 1D, 5S 30d), active chart prefix matching, and legacy TF purge work accurately', async () => {
+    const dfSrc = fs.readFileSync(path.join(ROOT, 'public/datafeed.js'), 'utf8');
+    // Both MT5 and Indian/FYERS blocks must advertise official TV aggregation from base TFs 1m and 1D (plus 5S)
+    const intraMatches = dfSrc.match(/intraday_multipliers:\s*\[[^\]]+\]/g) || [];
+    const dailyMatches = dfSrc.match(/daily_multipliers:\s*\[[^\]]+\]/g) || [];
+    assert.equal(intraMatches.length, 2);
+    for (const m of intraMatches) assert.match(m, /\['1'\]/);
+    assert.equal(dailyMatches.length, 2);
+    for (const m of dailyMatches) assert.match(m, /\['1'\]/);
+    assert.match(dfSrc, /has_weekly_and_monthly:\s*false,[\s\S]{0,320}seconds_multipliers:\s*\['5'\]/);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const sb = {
+        window: {},
+        indexedDB: makeFakeIndexedDb(),
+        tvWidget: {
+            activeChart: () => ({
+                symbol: () => 'GOLDM26DEC121000PE',
+                symbolExt: () => ({ full_name: 'MCX:GOLDM26DEC121000PE', exchange: 'MCX', symbol: 'GOLDM26DEC121000PE' }),
+                resolution: () => '5'
+            })
+        },
+        setTimeout, clearTimeout, console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/cache_manager/ui.js'), 'utf8'), sb);
+
+    // Active chart with bare ch.symbol() + 5m chart resolution resolves full MCX symbol & baseRes '1'
+    const target = sb.TVCacheManagerUI.getCurrentChartTarget();
+    assert.equal(target.fullSymbol, 'MCX:GOLDM26DEC121000PE');
+    assert.equal(target.chartRes, '5');
+    assert.equal(target.baseRes, '1');
+    assert.equal(sb.TVCacheManagerUI.resToBaseTF('60'), '1');
+    assert.equal(sb.TVCacheManagerUI.resToBaseTF('1W'), 'D');
+    assert.equal(sb.TVCacheManagerUI.resToBaseTF('15S'), '5S');
+    assert.equal(sb.TVCacheManagerUI.isBaseTF('1'), true);
+    assert.equal(sb.TVCacheManagerUI.isBaseTF('D'), true);
+    assert.equal(sb.TVCacheManagerUI.isBaseTF('5S'), true);
+    assert.equal(sb.TVCacheManagerUI.isBaseTF('5'), false);
+
+    // Save legacy 5m + base 1m + base D + 5S (>30d old bar trimmed to 30d window!)
+    await sb.TVBarCache.saveBars('FYERS', 'MCX:GOLDM26DEC121000PE', '5', [{ time: (nowSec - 3600) * 1000, open: 1, high: 1, low: 1, close: 1, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 300, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', 'MCX:GOLDM26DEC121000PE', '1', [{ time: (nowSec - 3600) * 1000, open: 2, high: 2, low: 2, close: 2, volume: 1 }], { fromSec: nowSec - 7200, toSec: nowSec - 60, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', 'D', [{ time: (nowSec - 86400 * 400) * 1000, open: 10, high: 11, low: 9, close: 10, volume: 1 }], { fromSec: nowSec - 86400 * 400, toSec: nowSec - 86400, verifiedHttp200: true });
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:NIFTY50-INDEX', '5S', [
+        { time: (nowSec - 45 * 86400) * 1000, open: 10, high: 10, low: 10, close: 10, volume: 1 },
+        { time: (nowSec - 600) * 1000, open: 11, high: 11, low: 11, close: 11, volume: 1 }
+    ], { fromSec: nowSec - 45 * 86400, toSec: nowSec - 30, verifiedHttp200: true });
+
+    const secRead = await sb.TVBarCache.readBars('FYERS', 'NSE:NIFTY50-INDEX', '5S', nowSec - 60 * 86400, nowSec);
+    assert.equal(secRead.bars.length, 1); // >30d 5S bar strictly evicted on save
+
+    const list = await sb.TVBarCache.listAllCaches();
+    const matched = sb.TVCacheManagerUI.matchSeriesForChart(list, target);
+    assert.equal(matched?.symbol, 'MCX:GOLDM26DEC121000PE');
+    assert.equal(matched?.res, '1');
+
+    // Legacy non-base purge removes ::5 while keeping ::1, ::D, ::5S
+    const removed = await sb.TVCacheManagerUI.purgeLegacyNonBaseSeries(sb.TVBarCache, list);
+    assert.equal(removed, 1);
+    const remaining = await sb.TVBarCache.listAllCaches();
+    assert.equal(remaining.length, 3);
+    assert.equal(remaining.some((x) => x.res === '5'), false);
+});

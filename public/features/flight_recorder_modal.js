@@ -211,7 +211,7 @@
 
     function computeAutoSizeClass(logs) {
         if (STATE.sizeMode === 'compact') return 'fr-size-compact';
-        if (STATE.sizeMode === 'wide') return 'fr-size-wide';
+        if (STATE.sizeMode === 'wide' || STATE.tab === 'cache' || STATE.tab === 'ram') return 'fr-size-wide';
         if (!logs.length) return 'fr-size-empty';
         if (STATE.expandedIds.size >= 1) return 'fr-size-wide';
         return 'fr-size-medium';
@@ -238,7 +238,7 @@
             #tv-fr-inspector-modal.fr-size-empty { width:370px; }
             #tv-fr-inspector-modal.fr-size-compact { width:440px; }
             #tv-fr-inspector-modal.fr-size-medium { width:clamp(500px, 58vw, 720px); }
-            #tv-fr-inspector-modal.fr-size-wide { width:clamp(680px, 78vw, 980px); }
+            #tv-fr-inspector-modal.fr-size-wide { width:clamp(740px, 84vw, 1060px); }
             #tv-fr-inspector-modal[data-theme="dark"] {
                 --fr-bg:#131722; --fr-sub:#1e222d; --fr-card:#242937; --fr-bd:#2a2e39; --fr-bds:#363c4e;
                 --fr-fg:#e2e8f0; --fr-mut:#94a3b8; --fr-acc:#60a5fa; --fr-ok:#34d399; --fr-warn:#fbbf24; --fr-err:#f87171;
@@ -418,7 +418,7 @@
             const ready = isRam ? (window.TVMemoryDiagMath && window.TVMemoryDiagPanel && window.TVMemoryBootDiff && window.TVMemoryLiveTracker) : Boolean(window.TVCacheManagerUI);
             if (!ready) {
                 modal.innerHTML = `<div class="fr-hd"><span>Console Logs &amp; Diagnostics</span></div>${tabsRibbonHtml}<div style="padding:18px;font-size:11.5px;color:var(--fr-mut);">Loading ${isRam ? 'RAM Breakdown analyzer' : 'Cache &amp; Gap Manager'}…</div>`;
-                const reqs = isRam ? ['features/diagnostics/memory_math.js?v=20261217mem5', 'features/diagnostics/boot_diff.js?v=20261217mem5', 'features/diagnostics/live_tracker.js?v=20261217mem5', 'features/diagnostics/memory_panel_ui.js?v=20261217mem5'] : ['features/cache_manager/ui.js?v=20261219cm2'];
+                const reqs = isRam ? ['features/diagnostics/memory_math.js?v=20261217mem5', 'features/diagnostics/boot_diff.js?v=20261217mem5', 'features/diagnostics/live_tracker.js?v=20261217mem5', 'features/diagnostics/memory_panel_ui.js?v=20261217mem5'] : ['features/cache_manager/ui.js?v=20261219cm3'];
                 Promise.all(reqs.map(loadScript))
                     .then(() => { if (document.body.contains(modal) && STATE.tab === (isRam ? 'ram' : 'cache')) renderInspectorContents(fr, modal); })
                     .catch(() => { if (document.body.contains(modal)) modal.textContent = 'Failed to load diagnostics module.'; });
