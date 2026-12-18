@@ -1124,7 +1124,7 @@ const _tvAppBootOnLoad = function() {
             window.TVLazyLoadFeature('features/pnl_analytics.js?v=20261219pnl18'),
             window.TVLazyLoadFeature('features/fyers_history_reconcile.js?v=20261219fhr3', { immediate: true })
                 .then(() => Promise.all([
-                    window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss1', { immediate: true }),
+                    window.TVLazyLoadFeature('features/fyers_symbol_spec.js?v=20261219fss2', { immediate: true }),
                     window.TVLazyLoadFeature('features/fyers_account_stream.js?v=20261219fyers23', { immediate: true })
                 ]))
                 .then(() => window.TVLazyLoadFeature('features/broker_panel.js?v=20261219pool3')),

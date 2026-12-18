@@ -581,3 +581,118 @@ test('FyersSymbolSpec loads public segment specs, openBrokerSymbolChart switches
     });
     assert.deepEqual(jumped, ['T123']);
 });
+
+test('FyersSymbolSpec queries indus multiSymbols with raw webuiAccessToken (no Bearer) and preserves IDB cache when offline', async () => {
+    const idbSym = new Map();
+    const idbSeg = new Map();
+    const fetchCalls = [];
+    let apiDown = false;
+
+    const fakeDb = {
+        objectStoreNames: { contains: () => true },
+        transaction: (store) => ({
+            objectStore: () => {
+                const m = store === 'symbols' ? idbSym : idbSeg;
+                return {
+                    get: (k) => { const req = { result: m.get(k) || null }; queueMicrotask(() => req.onsuccess && req.onsuccess()); return req; },
+                    getAll: () => { const req = { result: Array.from(m.values()) }; queueMicrotask(() => req.onsuccess && req.onsuccess()); return req; },
+                    put: (v) => { m.set(v.symbol || v.segKey, v); const req = { result: true }; queueMicrotask(() => req.onsuccess && req.onsuccess()); return req; }
+                };
+            }
+        })
+    };
+    const fakeIdb = {
+        open: () => {
+            const req = { result: fakeDb };
+            queueMicrotask(() => req.onsuccess && req.onsuccess({ target: { result: fakeDb } }));
+            return req;
+        }
+    };
+
+    const makeSb = () => {
+        const sb = {
+            window: {},
+            document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+            console,
+            AbortSignal,
+            indexedDB: fakeIdb,
+            setTimeout: (fn) => 0,
+            clearTimeout: () => {},
+            fetch: async (url, init = {}) => {
+                fetchCalls.push({ url: String(url), headers: init.headers || {} });
+                if (apiDown) throw new Error('Network offline');
+                if (String(url).includes('/indus/data/v1/multiSymbols')) {
+                    return {
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            code: 200,
+                            s: 'ok',
+                            data: [
+                                {
+                                    code: 200,
+                                    s: 'ok',
+                                    value: [{
+                                        symbol: 'NSE:NIFTY26DECFUT',
+                                        lot_size: 65,
+                                        qty_mul: 1,
+                                        tick_size: 0.1,
+                                        minmov: 10,
+                                        price_scale: 100,
+                                        vol_freeze_qty: 1755,
+                                        upper_circuit: 28277.1,
+                                        lower_circuit: 23135.9,
+                                        session: '0915-1545|1815-1915:'
+                                    }]
+                                },
+                                {
+                                    code: 200,
+                                    s: 'ok',
+                                    value: [{
+                                        symbol: 'MCX:GOLDM26DEC121000PE',
+                                        lot_size: 1,
+                                        qty_mul: 10,
+                                        tick_size: 0.5,
+                                        minmov: 50,
+                                        price_scale: 100,
+                                        vol_freeze_qty: 100
+                                    }]
+                                }
+                            ]
+                        })
+                    };
+                }
+                return { ok: false, status: 404 };
+            },
+            FyersAPI: {
+                getActiveAccount: () => ({ id: 'acc1', webuiAccessToken: 'eyJhb.dummy_webui_jwt' }),
+                getDecryptedAccount: async (a) => a
+            }
+        };
+        sb.window = sb;
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_history_reconcile.js'), 'utf8'), sb);
+        vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8'), sb);
+        return sb;
+    };
+
+    const sb1 = makeSb();
+    const resMap = await sb1.window.FyersAPI.ensureMultiSymbolSpecs(['NSE:NIFTY26DECFUT', 'MCX:GOLDM26DEC121000PE']);
+    const multiCall = fetchCalls.find((c) => c.url.includes('/indus/data/v1/multiSymbols'));
+    assert.ok(multiCall);
+    assert.equal(multiCall.headers.authorization, 'eyJhb.dummy_webui_jwt', 'Must send raw webui token without Bearer prefix');
+    assert.equal(resMap['NSE:NIFTY26DECFUT'].lot_size, 65);
+    assert.equal(resMap['NSE:NIFTY26DECFUT'].tick_size, 0.1);
+    assert.equal(resMap['NSE:NIFTY26DECFUT'].vol_freeze_qty, 1755);
+    assert.equal(resMap['MCX:GOLDM26DEC121000PE'].qty_multiplier, 10);
+    assert.equal(resMap['MCX:GOLDM26DEC121000PE'].tick_size, 0.5);
+    assert.ok(idbSym.has('NSE:NIFTY26DECFUT'), 'Must persist live spec into IDB symbols store');
+
+    // Reload with API unavailable -> must still serve cached rich multiSymbols spec from IDB
+    apiDown = true;
+    const sb2 = makeSb();
+    const cachedSpec = await sb2.window.FyersAPI.ensureSymbolSpec('NSE:NIFTY26DECFUT');
+    assert.equal(cachedSpec.lot_size, 65);
+    assert.equal(cachedSpec.tick_size, 0.1);
+    assert.equal(cachedSpec.vol_freeze_qty, 1755);
+    assert.equal(cachedSpec.source, 'fyers_indus_multiSymbols');
+});

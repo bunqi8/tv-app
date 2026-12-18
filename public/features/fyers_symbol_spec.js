@@ -1,26 +1,26 @@
 /**
- * FYERS Symbol Specifications (minLotSize, qtyMultiplier, tickSize, qtyFreeze)
+ * FYERS Symbol Specifications (indus/data/v1/multiSymbols + sym_details + IDB Cache)
  * ---------------------------------------------------------------------------
- * Official FYERS API v3 exposes symbol specs (equivalent to MT5 symbol_info)
- * via public, CORS-enabled, unauthenticated sym_details files:
- *   - https://public.fyers.in/sym_details/MCX_COM_sym_master.json
- *   - https://public.fyers.in/sym_details/NSE_FO.csv
- *   - https://public.fyers.in/sym_details/BSE_FO.csv
- *   - https://public.fyers.in/sym_details/NSE_CM.csv
- *   - https://public.fyers.in/sym_details/BSE_CM.csv
- *   - https://public.fyers.in/sym_details/NSE_CD.csv
- *
- * Loads strictly per-segment on demand (never on initial boot), caches compact
- * tuples in IndexedDB (fyers_sym_master_v1, 12h TTL), and exposes
- * FyersAPI.getSymbolSpec(sym) / FyersAPI.ensureSymbolSpec(sym).
+ * Resolves full per-symbol contract specs (lot_size, qty_mul, tick_size, minmov,
+ * price_scale, vol_freeze_qty, circuits, session, expiry) using:
+ *   1. Authenticated FYERS WebUI endpoint (batched multi-symbol lookup, no Bearer prefix):
+ *        GET https://api-t1.fyers.in/indus/data/v1/multiSymbols?symbol=SYM1,SYM2,...
+ *      Updates local IndexedDB ('fyers_sym_master_v1' / 'symbols') whenever online.
+ *   2. Offline / API-unavailable fallback:
+ *        Previously persisted IndexedDB 'symbols' cache -> public CORS sym_details
+ *        (MCX_COM_sym_master.json / NSE_FO.csv / BSE_FO.csv / NSE_CM.csv) -> built-in MCX defaults.
  */
 (function (global) {
     'use strict';
 
     const DB_NAME = 'fyers_sym_master_v1';
-    const STORE_NAME = 'segments';
+    const DB_VERSION = 2;
+    const SYM_STORE = 'symbols';
+    const SEG_STORE = 'segments';
+    const SYM_TTL_MS = 4 * 60 * 60 * 1000;
     const SEG_TTL_MS = 12 * 60 * 60 * 1000;
     const MAX_MEM_SPECS = 800;
+    const MULTI_URL = 'https://api-t1.fyers.in/indus/data/v1/multiSymbols';
 
     const SEGMENT_URLS = {
         MCX_COM: { url: 'https://public.fyers.in/sym_details/MCX_COM_sym_master.json', kind: 'mcx_json' },
@@ -34,62 +34,88 @@
     const _specCache = new Map();
     const _loadedSegments = new Set();
     const _inFlightSegments = new Map();
+    const _inFlightSymbols = new Map();
     let _dbPromise = null;
+    let _idbHydrated = false;
+    let _idbHydratePromise = null;
 
     function openDb() {
         if (typeof indexedDB === 'undefined') return Promise.resolve(null);
         if (_dbPromise) return _dbPromise;
         _dbPromise = new Promise((resolve) => {
             try {
-                const req = indexedDB.open(DB_NAME, 1);
+                const req = indexedDB.open(DB_NAME, DB_VERSION);
                 req.onupgradeneeded = (e) => {
                     const db = e.target.result;
-                    if (!db.objectStoreNames.contains(STORE_NAME)) {
-                        db.createObjectStore(STORE_NAME, { keyPath: 'segKey' });
-                    }
+                    if (!db.objectStoreNames.contains(SEG_STORE)) db.createObjectStore(SEG_STORE, { keyPath: 'segKey' });
+                    if (!db.objectStoreNames.contains(SYM_STORE)) db.createObjectStore(SYM_STORE, { keyPath: 'symbol' });
                 };
                 req.onsuccess = (e) => resolve(e.target.result);
                 req.onerror = () => resolve(null);
-            } catch (_) {
-                resolve(null);
-            }
+            } catch (_) { resolve(null); }
         });
         return _dbPromise;
     }
 
-    async function idbGetSeg(segKey) {
+    async function idbGet(storeName, key) {
         const db = await openDb();
         if (!db) return null;
         return new Promise((resolve) => {
             try {
-                const tx = db.transaction(STORE_NAME, 'readonly');
-                const req = tx.objectStore(STORE_NAME).get(segKey);
+                const tx = db.transaction(storeName, 'readonly');
+                const req = tx.objectStore(storeName).get(key);
                 req.onsuccess = () => resolve(req.result || null);
                 req.onerror = () => resolve(null);
-            } catch (_) {
-                resolve(null);
-            }
+            } catch (_) { resolve(null); }
         });
     }
 
-    async function idbPutSeg(record) {
+    async function idbPut(storeName, record) {
         const db = await openDb();
         if (!db || !record) return false;
         return new Promise((resolve) => {
             try {
-                const tx = db.transaction(STORE_NAME, 'readwrite');
-                const req = tx.objectStore(STORE_NAME).put(record);
+                const tx = db.transaction(storeName, 'readwrite');
+                const req = tx.objectStore(storeName).put(record);
                 req.onsuccess = () => resolve(true);
                 req.onerror = () => resolve(false);
-            } catch (_) {
-                resolve(false);
-            }
+            } catch (_) { resolve(false); }
         });
+    }
+
+    async function hydrateSymbolsFromIdb() {
+        if (_idbHydrated) return true;
+        if (_idbHydratePromise) return await _idbHydratePromise;
+        _idbHydratePromise = (async () => {
+            const db = await openDb();
+            if (!db) { _idbHydrated = true; return false; }
+            try {
+                const rows = await new Promise((resolve) => {
+                    const tx = db.transaction(SYM_STORE, 'readonly');
+                    const req = tx.objectStore(SYM_STORE).getAll();
+                    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                    req.onerror = () => resolve([]);
+                });
+                let loaded = 0;
+                for (let i = 0; i < rows.length && i < MAX_MEM_SPECS; i++) {
+                    const r = rows[i];
+                    if (r && r.symbol) { setMemSpec(r.symbol, buildNormalizedSpec(r.symbol, r)); loaded++; }
+                }
+                _idbHydrated = true;
+                if (loaded > 0 && typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+                    global.dispatchEvent(new global.CustomEvent('fyers_symbol_specs_updated', { detail: { count: loaded, source: 'idb' } }));
+                }
+                return loaded > 0;
+            } catch (_) { _idbHydrated = true; return false; }
+        })();
+        return await _idbHydratePromise;
     }
 
     function setMemSpec(sym, spec) {
         if (!sym || !spec) return;
         const k = String(sym).toUpperCase().trim();
+        const prev = _specCache.get(k);
+        if (prev && prev.source === 'fyers_indus_multiSymbols' && spec.source !== 'fyers_indus_multiSymbols') return;
         if (_specCache.size >= MAX_MEM_SPECS && !_specCache.has(k)) {
             const firstKey = _specCache.keys().next().value;
             if (firstKey) _specCache.delete(firstKey);
@@ -99,21 +125,48 @@
 
     function buildNormalizedSpec(sym, raw = {}) {
         const tickSize = Number(raw.tick_size ?? raw.tickSize ?? 0.05) || 0.05;
-        const minLot = Math.max(1, Number(raw.min_lot ?? raw.minLotSize ?? 1) || 1);
-        const qtyMult = Math.max(1, Number(raw.qty_multiplier ?? raw.qtyMultiplier ?? raw.qtyMulti_com ?? 1) || 1);
+        const minLot = Math.max(1, Number(raw.min_lot ?? raw.lot_size ?? raw.minLotSize ?? 1) || 1);
+        const qtyMult = Math.max(1, Number(raw.qty_multiplier ?? raw.qty_mul ?? raw.qtyMultiplier ?? raw.qtyMulti_com ?? 1) || 1);
         const tickStr = tickSize.toString();
         const digits = tickStr.includes('.') ? Math.min(6, tickStr.split('.')[1].length) : 2;
+        const fullSym = String(raw.symbol || sym || '').toUpperCase().trim();
         return {
-            symbol: String(sym || raw.symbol || '').toUpperCase().trim(),
+            symbol: fullSym,
             min_lot: minLot,
             lot_step: minLot,
+            lot_size: minLot,
             qty_multiplier: qtyMult,
+            qty_mul: qtyMult,
             tick_size: tickSize,
             point: tickSize,
+            minmov: Number(raw.minmov || 0) || Math.round(tickSize * (Number(raw.price_scale || 100) || 100)),
+            price_scale: Number(raw.price_scale || 100) || 100,
             digits,
-            qty_freeze: Number(raw.qty_freeze ?? raw.qtyFreeze ?? 0) || 0,
+            qty_freeze: Number(raw.vol_freeze_qty ?? raw.qty_freeze ?? raw.qtyFreeze ?? 0) || 0,
+            vol_freeze_qty: Number(raw.vol_freeze_qty ?? raw.qty_freeze ?? raw.qtyFreeze ?? 0) || 0,
+            upper_circuit: Number(raw.upper_circuit ?? raw.upperPrice ?? 0) || 0,
+            lower_circuit: Number(raw.lower_circuit ?? raw.lowerPrice ?? 0) || 0,
             contract_size: qtyMult > 1 ? qtyMult : minLot,
-            exchange: String(sym || '').includes(':') ? String(sym).split(':')[0].toUpperCase() : (raw.exchange || 'NSE'),
+            exchange: String(raw.exchange || (fullSym.includes(':') ? fullSym.split(':')[0] : 'NSE')).toUpperCase(),
+            segment: Number(raw.segment || 0) || 0,
+            segment_name: String(raw.segment_name || ''),
+            description: String(raw.description || ''),
+            short_name: String(raw.short_name || ''),
+            fy_token: String(raw.fy_token || raw.fyToken || ''),
+            ex_token: raw.ex_token ?? raw.exToken ?? null,
+            expiry_date: String(raw.expiry_date || raw.expiryDate || ''),
+            expiry_session: String(raw.expiry_session || ''),
+            session: String(raw.session || ''),
+            sessionV2: String(raw.sessionV2 || ''),
+            mcx_unit: String(raw.mcx_unit || ''),
+            underlying_symbol: String(raw.underlying_symbol || ''),
+            underlying_ticker: String(raw.underlying_ticker || ''),
+            option_type: String(raw.option_type || ''),
+            strike_price: raw.strike_price != null ? Number(raw.strike_price) : null,
+            leverage: Number(raw.leverage || 1) || 1,
+            mtf_margin: Number(raw.mtf_margin || 0) || 0,
+            smart_order_allowed: Array.isArray(raw.smart_order_allowed) ? raw.smart_order_allowed : [],
+            updatedAt: Number(raw.updatedAt || Date.now()),
             source: raw.source || 'fyers_sym_master'
         };
     }
@@ -134,11 +187,10 @@
         if (!sym) return null;
         const R = global.TVFyersHistoryReconcile;
         const qtyMult = R ? R.getFyersContractMultiplier(sym, positions) : 1;
-        const isMcx = sym.startsWith('MCX:') || qtyMult > 1;
         return buildNormalizedSpec(sym, {
             min_lot: 1,
             qty_multiplier: qtyMult,
-            tick_size: isMcx ? 0.05 : 0.05,
+            tick_size: 0.05,
             source: qtyMult > 1 ? 'fyers_mcx_builtin' : 'fyers_default'
         });
     }
@@ -167,13 +219,81 @@
             if (!v || typeof v !== 'object') continue;
             const sym = String(v.symTicker || k || '').toUpperCase().trim();
             if (!sym) continue;
-            const minLot = Math.max(1, Number(v.minLotSize || 1) || 1);
-            const qtyMult = Math.max(1, Number(v.qtyMultiplier || 1) || 1);
-            const tickSz = Number(v.tickSize || 0.05) || 0.05;
-            const freeze = Number(v.qtyFreeze || 0) || 0;
-            mapObj[sym] = [minLot, qtyMult, tickSz, freeze];
+            mapObj[sym] = [
+                Math.max(1, Number(v.minLotSize || 1) || 1),
+                Math.max(1, Number(v.qtyMultiplier || 1) || 1),
+                Number(v.tickSize || 0.05) || 0.05,
+                Number(v.qtyFreeze || 0) || 0
+            ];
         }
         return mapObj;
+    }
+
+    async function getWebuiToken() {
+        const api = global.FyersAPI;
+        if (!api || typeof api.getActiveAccount !== 'function') return '';
+        let acc = api.getActiveAccount();
+        if (!acc && typeof api.getAccounts === 'function') {
+            const list = api.getAccounts();
+            acc = (Array.isArray(list) && list.find((a) => a && a.webuiAccessToken)) || null;
+        }
+        if (!acc || !acc.webuiAccessToken) return '';
+        if (typeof api.getDecryptedAccount === 'function') {
+            try { acc = await api.getDecryptedAccount(acc); } catch (_) {}
+        } else if (typeof api.decryptSensitive === 'function' && String(acc.webuiAccessToken).startsWith('enc:v1:')) {
+            try { acc = { ...acc, webuiAccessToken: await api.decryptSensitive(acc.webuiAccessToken) }; } catch (_) {}
+        }
+        return String((acc && acc.webuiAccessToken) || '').trim().replace(/^\./, '');
+    }
+
+    async function fetchMultiSymbolsFromApi(symbols = []) {
+        const cleanList = Array.from(new Set((symbols || []).map((s) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+        if (!cleanList.length) return {};
+        let tok = await getWebuiToken();
+        if (!tok) return {};
+
+        const out = {};
+        const chunkSize = 25;
+        const doFetch = async (url, tokenStr) => fetch(url, {
+            method: 'GET',
+            headers: { authorization: tokenStr },
+            signal: AbortSignal.timeout(8000)
+        });
+
+        for (let i = 0; i < cleanList.length; i += chunkSize) {
+            const batch = cleanList.slice(i, i + chunkSize);
+            const url = `${MULTI_URL}?symbol=${encodeURIComponent(batch.join(','))}`;
+            try {
+                let res = await doFetch(url, tok);
+                if (res && res.status === 401 && global.FyersAPI && typeof global.FyersAPI.refreshAccountToken === 'function') {
+                    const act = global.FyersAPI.getActiveAccount && global.FyersAPI.getActiveAccount();
+                    if (act && act.id && !(global.FyersAPI.isRefreshExpired && global.FyersAPI.isRefreshExpired(act))) {
+                        const rf = await global.FyersAPI.refreshAccountToken(act.id, false).catch(() => null);
+                        if (rf && rf.success) {
+                            const nextTok = await getWebuiToken();
+                            if (nextTok) { tok = nextTok; res = await doFetch(url, tok); }
+                        }
+                    }
+                }
+                if (!res || !res.ok) continue;
+                const json = await res.json();
+                if (!json || json.s !== 'ok' || !Array.isArray(json.data)) continue;
+                for (const item of json.data) {
+                    if (!item || item.s !== 'ok' || !Array.isArray(item.value) || !item.value[0]) continue;
+                    const v = item.value[0];
+                    const sym = String(v.symbol || '').toUpperCase().trim();
+                    if (!sym) continue;
+                    const norm = buildNormalizedSpec(sym, { ...v, updatedAt: Date.now(), source: 'fyers_indus_multiSymbols' });
+                    setMemSpec(sym, norm);
+                    out[sym] = norm;
+                    await idbPut(SYM_STORE, norm);
+                }
+            } catch (_) {}
+        }
+        if (Object.keys(out).length > 0 && typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+            global.dispatchEvent(new global.CustomEvent('fyers_symbol_specs_updated', { detail: { symbols: Object.keys(out), source: 'multiSymbols' } }));
+        }
+        return out;
     }
 
     async function loadSegment(segKey, force = false) {
@@ -185,15 +305,12 @@
         const job = (async () => {
             try {
                 if (!force) {
-                    const cached = await idbGetSeg(segKey);
+                    const cached = await idbGet(SEG_STORE, segKey);
                     if (cached && cached.entries && cached.savedAt && (Date.now() - Number(cached.savedAt)) < SEG_TTL_MS) {
                         for (const [sym, arr] of Object.entries(cached.entries)) {
                             setMemSpec(sym, buildNormalizedSpec(sym, {
-                                min_lot: arr[0],
-                                qty_multiplier: arr[1],
-                                tick_size: arr[2],
-                                qty_freeze: arr[3],
-                                source: 'fyers_idb_sym_master'
+                                min_lot: arr[0], qty_multiplier: arr[1], tick_size: arr[2], qty_freeze: arr[3],
+                                updatedAt: cached.savedAt, source: 'fyers_idb_sym_master'
                             }));
                         }
                         _loadedSegments.add(segKey);
@@ -202,35 +319,24 @@
                 }
                 const res = await fetch(cfg.url, { signal: AbortSignal.timeout(15000) });
                 if (!res.ok) return false;
-                let entries = {};
-                if (cfg.kind === 'mcx_json') {
-                    const j = await res.json();
-                    entries = parseMcxJsonToMap(j);
-                } else {
-                    const txt = await res.text();
-                    entries = parseCompactCsvToMap(txt);
-                }
+                const entries = cfg.kind === 'mcx_json'
+                    ? parseMcxJsonToMap(await res.json())
+                    : parseCompactCsvToMap(await res.text());
                 const count = Object.keys(entries).length;
                 if (count > 0) {
+                    const now = Date.now();
                     for (const [sym, arr] of Object.entries(entries)) {
                         setMemSpec(sym, buildNormalizedSpec(sym, {
-                            min_lot: arr[0],
-                            qty_multiplier: arr[1],
-                            tick_size: arr[2],
-                            qty_freeze: arr[3],
-                            source: 'fyers_live_sym_master'
+                            min_lot: arr[0], qty_multiplier: arr[1], tick_size: arr[2], qty_freeze: arr[3],
+                            updatedAt: now, source: 'fyers_live_sym_master'
                         }));
                     }
                     _loadedSegments.add(segKey);
-                    await idbPutSeg({ segKey, savedAt: Date.now(), count, entries });
+                    await idbPut(SEG_STORE, { segKey, savedAt: now, count, entries });
                     return true;
                 }
                 return false;
-            } catch (_) {
-                return false;
-            } finally {
-                _inFlightSegments.delete(segKey);
-            }
+            } catch (_) { return false; } finally { _inFlightSegments.delete(segKey); }
         })();
 
         _inFlightSegments.set(segKey, job);
@@ -249,28 +355,72 @@
         return getFallbackSpec(symbol, positions);
     }
 
-    async function ensureSymbolSpec(symbol, positions = null) {
-        const cached = getCachedOnly(symbol);
-        if (cached) return cached;
-        const seg = classifySegmentForSymbol(symbol);
-        if (seg) await loadSegment(seg);
-        return getSymbolSpec(symbol, positions);
+    async function ensureMultiSymbolSpecs(symbols = [], positions = null, force = false) {
+        await hydrateSymbolsFromIdb();
+        const normalized = Array.from(new Set((symbols || []).map((s) => String(s || '').toUpperCase().trim()).filter(Boolean)));
+        if (!normalized.length) return {};
+
+        const result = {};
+        const needApi = [];
+        const now = Date.now();
+        for (const sym of normalized) {
+            let cached = getCachedOnly(sym);
+            if (!cached) {
+                const row = await idbGet(SYM_STORE, sym);
+                if (row && row.symbol) { cached = buildNormalizedSpec(sym, row); setMemSpec(sym, cached); }
+            }
+            const isFreshMulti = Boolean(cached && cached.source === 'fyers_indus_multiSymbols' && cached.updatedAt && (now - cached.updatedAt) < SYM_TTL_MS);
+            if (force || !isFreshMulti) needApi.push(sym);
+            if (cached) result[sym] = cached;
+        }
+
+        if (needApi.length > 0) {
+            const apiHits = await fetchMultiSymbolsFromApi(needApi);
+            for (const [sym, spec] of Object.entries(apiHits)) result[sym] = spec;
+            const stillMissing = needApi.filter((s) => !result[s]);
+            if (stillMissing.length > 0) {
+                const segs = Array.from(new Set(stillMissing.map(classifySegmentForSymbol).filter(Boolean)));
+                await Promise.all(segs.map((seg) => loadSegment(seg)));
+            }
+        }
+
+        for (const sym of normalized) {
+            if (!result[sym]) result[sym] = getSymbolSpec(sym, positions);
+        }
+        return result;
+    }
+
+    async function ensureSymbolSpec(symbol, positions = null, force = false) {
+        const sym = String(symbol || '').toUpperCase().trim();
+        if (!sym) return null;
+        if (!force && _inFlightSymbols.has(sym)) return await _inFlightSymbols.get(sym);
+        const job = (async () => {
+            const map = await ensureMultiSymbolSpecs([sym], positions, force);
+            return map[sym] || getSymbolSpec(sym, positions);
+        })();
+        _inFlightSymbols.set(sym, job);
+        try { return await job; } finally { _inFlightSymbols.delete(sym); }
     }
 
     function bindToFyersApi() {
         if (!global.FyersAPI) return;
         global.FyersAPI.getSymbolSpec = (sym, pos) => getSymbolSpec(sym, pos);
-        global.FyersAPI.ensureSymbolSpec = (sym, pos) => ensureSymbolSpec(sym, pos);
+        global.FyersAPI.ensureSymbolSpec = (sym, pos, force) => ensureSymbolSpec(sym, pos, force);
+        global.FyersAPI.ensureMultiSymbolSpecs = (syms, pos, force) => ensureMultiSymbolSpecs(syms, pos, force);
     }
 
     bindToFyersApi();
+    hydrateSymbolsFromIdb().catch(() => {});
 
     global.FyersSymbolSpec = {
+        MULTI_URL,
         SEGMENT_URLS,
         classifySegmentForSymbol,
         getCachedOnly,
         getSymbolSpec,
         ensureSymbolSpec,
+        ensureMultiSymbolSpecs,
+        fetchMultiSymbolsFromApi,
         loadSegment,
         parseCompactCsvToMap,
         parseMcxJsonToMap,

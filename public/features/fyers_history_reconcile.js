@@ -666,13 +666,24 @@
                 };
             }
         });
-        if (brokerKey === 'fyers' && global.FyersSymbolSpec && typeof global.FyersSymbolSpec.ensureSymbolSpec === 'function' && !slot._tvFyersSpecWarm) {
-            slot._tvFyersSpecWarm = true;
-            const syms = new Set();
+        if (brokerKey === 'fyers' && global.FyersSymbolSpec) {
+            const syms = [];
             [snap && snap.positions, snap && snap.orders, snap && snap.trades, snap && snap.holdings].forEach((arr) => {
-                for (const r of (arr || [])) if (r && r.symbol) syms.add(r.symbol);
+                for (const r of (arr || [])) {
+                    if (r && r.symbol && !global.FyersSymbolSpec.getCachedOnly(r.symbol) && !syms.includes(r.symbol)) {
+                        syms.push(r.symbol);
+                    }
+                }
             });
-            Promise.all(Array.from(syms).slice(0, 12).map((s) => global.FyersSymbolSpec.ensureSymbolSpec(s, snap && snap.positions))).catch(() => {});
+            const list = syms.slice(0, 25);
+            if (list.length) {
+                const fn = typeof global.FyersSymbolSpec.ensureMultiSymbolSpecs === 'function'
+                    ? () => global.FyersSymbolSpec.ensureMultiSymbolSpecs(list, snap && snap.positions)
+                    : () => Promise.all(list.map((s) => global.FyersSymbolSpec.ensureSymbolSpec(s, snap && snap.positions)));
+                Promise.resolve(fn()).then((specs) => {
+                    if (specs && panel && typeof panel.renderOrPatch === 'function') panel.renderOrPatch(brokerKey, true);
+                }).catch(() => {});
+            }
         }
     }
 
