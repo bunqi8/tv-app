@@ -215,3 +215,116 @@ test('Bridge relay encrypts auth+token_id with AES-256-GCM E2E, omits token_id f
     const truncRead = await sb.TVBarCache.readBars('FYERS', 'NSE:SBIN-EQ', '5', truncFrom, truncTo);
     assert.equal(truncRead.ranges.some((r) => r.start <= truncTo - 3 * 86400), false);
 });
+
+test('Expired F&O routes straight to Expired endpoint without calling Indus, bridge Failed to fetch fails over to full 95d Data API, and short no_data never triggers false isEnd', async () => {
+    const reqs = [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    let activeEndpointUrl = 'https://dead-tunnel.example.com/gw_1';
+    let bridgeThrows = false;
+    let backupCalls = 0;
+
+    const jwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_TID2', exp: nowSec + 10800 });
+    const webcrypto = crypto.webcrypto;
+    const ls = new Map();
+    const dec09_2025 = Math.floor(Date.UTC(2025, 11, 9, 9, 15, 0) / 1000);
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        crypto: webcrypto,
+        TextEncoder,
+        TextDecoder,
+        Uint8Array,
+        URL,
+        URLSearchParams,
+        btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        localStorage: { getItem: (k) => ls.get(k) ?? null, setItem: (k, v) => ls.set(k, String(v)) },
+        indexedDB: makeFakeIndexedDb(),
+        fetch: async (url) => {
+            const u = String(url);
+            reqs.push(u);
+            if (u.includes('dead-tunnel') && bridgeThrows) throw new TypeError('Failed to fetch');
+            if (u.includes('/data/history/fno/expired/historical-data')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', code: 200, candles: [[dec09_2025 - 3600, 110, 120, 105, 118, 900]] }) };
+            }
+            if (u.includes('/api/fyers-relay/history')) {
+                if (u.includes('NSE%3AHOLIDAY-EQ')) {
+                    return { ok: true, status: 200, json: async () => ({ s: 'no_data' }) };
+                }
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', candles: [[nowSec - 1800, 300, 305, 298, 302, 40]] }) };
+            }
+            return { ok: false, status: 404, json: async () => ({}) };
+        },
+        MT5API: {
+            getActiveEndpoint: () => ({ url: activeEndpointUrl, status: 'online', enabled: true, apiKey: 'k1' }),
+            getReqHeaders: (ep) => ({ 'X-Bridge-Key': ep.apiKey })
+        },
+        FyersAPI: {
+            token: 'APP:TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }],
+            getActiveAccount: () => ({ id: 'FY1', webuiAccessToken: jwt, webuiExpiresAt: nowSec + 10800 }),
+            isWebuiExpired: () => false,
+            isRefreshExpired: () => false,
+            getHistory: async () => [],
+            getDeepHistory: async (_sym, _res, f, t) => {
+                backupCalls++;
+                const fullStart = t - 95 * 86400;
+                const oldBar = { time: (t - 85 * 86400) * 1000, open: 200, high: 210, low: 195, close: 205, volume: 50 };
+                const curBar = { time: (f + 300) * 1000, open: 250, high: 255, low: 248, close: 252, volume: 60 };
+                return { data: [curBar], fullData: [oldBar, curBar], fetchedFromSec: fullStart, verifiedHttp200: true, isEnd: false, hadError: false };
+            }
+        },
+        CustomEvent: function (n, d) { return { n, d }; },
+        dispatchEvent: () => {},
+        Intl,
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // 1. Expired F&O NSE:NIFTY25D0925900CE bypasses /indus/history completely & marks post-expiry covered
+    assert.equal(sb.FyersExpiredFno.isKnownExpiredFno('NSE:NIFTY25D0925900CE', nowSec), true);
+    const exp1 = await sb.FyersAPI.getDeepHistory('NSE:NIFTY25D0925900CE', '5', nowSec - 5 * 86400, nowSec - 60);
+    assert.equal(exp1.data.length, 1);
+    assert.equal(exp1.isEnd, false);
+    assert.equal(reqs.some((u) => u.includes('/api/fyers-relay/history')), false);
+    assert.equal(reqs.filter((u) => u.includes('/expired/historical-data')).length, 1);
+    const expReload = await sb.FyersAPI.getDeepHistory('NSE:NIFTY25D0925900CE', '5', nowSec - 5 * 86400, nowSec - 60);
+    assert.equal(reqs.filter((u) => u.includes('/expired/historical-data')).length, 1);
+    assert.equal(expReload.nextBarTimeSec > 0 && expReload.nextBarTimeSec <= dec09_2025, true);
+
+    // 2. Short 2-day holiday gap after existing cached range returning no_data on Indus must NEVER set isEnd=true
+    await sb.TVBarCache.saveBars('FYERS', 'NSE:HOLIDAY-EQ', '5', [{ time: (nowSec - 20 * 86400) * 1000, open: 10, high: 11, low: 9, close: 10.5, volume: 1 }], { fromSec: nowSec - 30 * 86400, toSec: nowSec - 10 * 86400, verifiedHttp200: true });
+    const hol = await sb.FyersAPI.getDeepHistory('NSE:HOLIDAY-EQ', '5', nowSec - 10 * 86400, nowSec - 8 * 86400);
+    assert.equal(hol.isEnd, false);
+
+    // 3. Bridge "Failed to fetch" falls back cleanly to Data API, saves full 95d fullData into TVBarCache, then recovers immediately when tunnel URL rotates
+    bridgeThrows = true;
+    const fb = await sb.FyersAPI.getDeepHistory('MCX:GOLDM26DEC121000PE', '5', nowSec - 5 * 86400, nowSec - 120);
+    assert.equal(backupCalls, 1);
+    assert.equal(fb.hadError, false);
+    const cachedOld = await sb.FyersAPI.getDeepHistory('MCX:GOLDM26DEC121000PE', '5', nowSec - 90 * 86400, nowSec - 80 * 86400);
+    assert.equal(backupCalls, 1);
+    assert.equal(cachedOld.data.length, 1);
+    assert.equal(cachedOld.data[0].close, 205);
+
+    activeEndpointUrl = 'https://fresh-tunnel.example.com/gw_2';
+    const rec = await sb.FyersAPI.getDeepHistory('NSE:RELIANCE-EQ', '5', nowSec - 3600, nowSec - 60);
+    assert.equal(rec.data.length, 1);
+    assert.equal(reqs.some((u) => u.includes('fresh-tunnel.example.com/gw_2/api/fyers-relay/history')), true);
+
+    // 4. Coalescing multiple nearby gaps in planGapRequests keeps calls to 1
+    const coalesced = sb.TVBarCache.planGapRequests(
+        [{ from: 1000, to: 5000 }, { from: 10000, to: 15000 }],
+        { windowSec: 95 * 86400, liveTailSec: 600, nowSec }
+    );
+    assert.equal(coalesced.length, 1);
+    assert.equal(coalesced[0].from, 1000);
+    assert.equal(coalesced[0].to, 15000);
+});

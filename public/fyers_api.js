@@ -366,9 +366,9 @@ class FyersEngine {
     async _ensureBarHistoryHooks() {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
-            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef2', { immediate: true }))
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih12', { immediate: true })));
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc4', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef3', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih13', { immediate: true })));
         } catch (_) {}
     }
 
@@ -1944,12 +1944,13 @@ class FyersEngine {
         if (!symbol) return { data: [], isEnd: false };
         if (this._unsupportedDataResolutions?.has(String(resolution || '').toUpperCase())) return { data: [], isEnd: true, hadError: false };
         const inv=this._invalidSymbols?.get(symbol),maxRangeSec=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400,symbol_res=`${symbol}_${resolution}`,db=await this.dbPromise;
-        let currentTo=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
+        let currentTo=to,fetchStartMin=to,globalIsEnd=Boolean(inv),hadError=Boolean(inv),lastErrorMsg=inv?inv.msg:'',allHttp200=false;
         while (!inv && currentTo > from) {
             let currentFrom = Math.max(from, currentTo - maxRangeSec);
             if (currentTo - currentFrom < maxRangeSec) {
                 currentFrom = currentTo - maxRangeSec;
             }
+            if (currentFrom < fetchStartMin) fetchStartMin = currentFrom;
             
             const ranges = await new Promise(r => {
                 const tx = db.transaction('deep_history_ranges', 'readonly');
@@ -1987,7 +1988,7 @@ class FyersEngine {
                             break;
                         }
                         if (res.status === 200 && data && (data.s === 'no_data' || /no data/i.test(data.message || ''))) {
-                            chunkIsEnd = true;
+                            if ((currentTo - currentFrom) >= maxRangeSec * 0.5) chunkIsEnd = true;
                             chunkFetchedOk = true;
                             chunkHttp200 = true;
                             allHttp200 = true;
@@ -2051,20 +2052,22 @@ class FyersEngine {
             currentTo = currentFrom;
         }
         
-        const resultBars = await new Promise(resolve => {
+        const allFetched = [];
+        await new Promise(resolve => {
             const tx = db.transaction('deep_history_bars', 'readonly');
             const index = tx.objectStore('deep_history_bars').index('symbol_res');
             const req = index.getAll(IDBKeyRange.only(symbol_res));
             req.onsuccess = () => {
                 const all = req.result || [];
-                const filtered = all.filter(b => b.time >= from * 1000 && b.time <= to * 1000);
-                filtered.sort((a, b) => a.time - b.time);
-                resolve(filtered);
+                const rangeLo = Math.min(from, fetchStartMin) * 1000;
+                const filtered = all.filter(b => b.time >= rangeLo && b.time <= to * 1000).sort((a, b) => a.time - b.time);
+                for (const b of filtered) allFetched.push(b);
+                resolve();
             };
-            req.onerror = () => resolve([]);
+            req.onerror = () => resolve();
         });
-        
-        return { data: resultBars, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg, verifiedHttp200: !hadError && allHttp200 };
+        const resultBars = allFetched.filter(b => b.time >= from * 1000 && b.time <= to * 1000);
+        return { data: resultBars, fullData: allFetched, fetchedFromSec: fetchStartMin, isEnd: globalIsEnd, invalidSymbol: Boolean(this._invalidSymbols?.has(symbol)), hadError, errorMsg: lastErrorMsg, verifiedHttp200: !hadError && allHttp200 };
     }
 
     

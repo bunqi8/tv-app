@@ -2512,14 +2512,14 @@ const Datafeed = {
                     }
                 }
             }
-            let isEnd = false, deepHadError = false, deepErrMsg = '';
+            let isEnd = false, deepHadError = false, deepErrMsg = '', deepNextBarSec = 0;
             const isIndianSymbol = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
             const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API?.isMt5Symbol(symbolInfo.name));
+            const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
+            const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
             if (!duckdbHit && isIndianSymbol && isNotMt5 && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.() || window.TVBarCache?.hasCachedSymbol?.('FYERS', fyersSymbol, fetchRes))) {
-                const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
-                const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
                 const res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);
-                isEnd = Boolean(res?.isEnd); deepHadError = Boolean(res?.hadError); deepErrMsg = res?.errorMsg || '';
+                isEnd = Boolean(res?.isEnd); deepHadError = Boolean(res?.hadError); deepErrMsg = res?.errorMsg || ''; deepNextBarSec = Number(res?.nextBarTimeSec || 0);
                 finalBars = alignFyersDwmTime(Array.isArray(res) ? res : (res.data || []), fetchRes);
                 if (_isReplaying && fetchRes !== resolution && _rb?.convertBarsForChartTf) finalBars = _rb.convertBarsForChartTf(finalBars, resolution, _rb.getCutoffSec());
             }
@@ -2593,9 +2593,9 @@ const Datafeed = {
                 return onHistoryCallback([], { noData: true });
             }
             
-            // Tell TV to look one day earlier (in milliseconds as per TV docs)
-            DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date((rawFrom - 86400) * 1000).toISOString()}`);
-            return onHistoryCallback([], { noData: true, nextTime: (rawFrom - 86400) * 1000 });
+            const nextJumpSec = (deepNextBarSec > 0 && deepNextBarSec < rawFrom) ? deepNextBarSec : (rawFrom - 86400);
+            DFLog.info('getBars', `No data in range. Sending nextTime = ${new Date(nextJumpSec * 1000).toISOString()}`);
+            return onHistoryCallback([], { noData: true, nextTime: nextJumpSec * 1000 });
 
         } catch (error) {
             if (conn) { try { await conn.close(); } catch (_) {} }

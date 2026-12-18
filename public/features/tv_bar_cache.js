@@ -258,6 +258,42 @@
         return findUncoveredGaps(ranges, fromSec, toSec).length === 0;
     }
 
+    function planGapRequests(gaps = [], opts = {}) {
+        if (!Array.isArray(gaps) || gaps.length === 0) return [];
+        const nowSec = Number(opts.nowSec || Math.floor(Date.now() / 1000));
+        const liveTailSec = Math.max(0, Number(opts.liveTailSec || 0));
+        const updatedAtMs = Number(opts.updatedAtMs || 0);
+        const windowSec = Math.max(3600, Number(opts.windowSec || 86400));
+        const freshTailCooldownMs = Math.max(10000, Math.min(45000, liveTailSec * 1000));
+        if (gaps.length === 1 && liveTailSec > 0 && gaps[0].from >= nowSec - liveTailSec * 2 && updatedAtMs > 0 && (Date.now() - updatedAtMs) < freshTailCooldownMs) {
+            return [];
+        }
+        const sorted = gaps.slice().sort((a, b) => a.from - b.from);
+        const groups = [];
+        for (const g of sorted) {
+            const prev = groups[groups.length - 1];
+            if (prev && (g.to - prev.from) <= windowSec) {
+                prev.to = Math.max(prev.to, g.to);
+            } else {
+                groups.push({ from: g.from, to: g.to });
+            }
+        }
+        return groups;
+    }
+
+    function findNextEarlierBarSec(bars = [], beforeSec = 0) {
+        if (!Array.isArray(bars) || bars.length === 0) return 0;
+        const limitMs = Math.floor(Number(beforeSec) || 0) * 1000;
+        let lo = 0, hi = bars.length - 1, ans = 0;
+        while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            const t = Number(bars[mid] && bars[mid].time);
+            if (t < limitMs) { ans = t; lo = mid + 1; }
+            else hi = mid - 1;
+        }
+        return ans > 0 ? Math.floor(ans / 1000) : 0;
+    }
+
     function packColumnar(bars) {
         const n = bars.length;
         const arr = new Float64Array(n * 6);
@@ -484,7 +520,7 @@
         const covered = (fromSec != null && toSec != null)
             ? isRangeCovered(ranges, fromSec, Number(toSec))
             : false;
-        return { bars: filtered, allBars: bars, ranges, tier: meta.tier, covered, codec: meta.codec };
+        return { bars: filtered, allBars: bars, ranges, tier: meta.tier, covered, codec: meta.codec, updatedAt: Number(meta.updatedAt || 0) };
     }
 
     async function getMeta(broker, symbol, res) {
@@ -593,6 +629,8 @@
         computeSafeCoveredRange,
         findUncoveredGaps,
         isRangeCovered,
+        planGapRequests,
+        findNextEarlierBarSec,
         saveBars,
         readBars,
         getMeta,

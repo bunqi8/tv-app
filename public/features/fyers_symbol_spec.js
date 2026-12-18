@@ -276,9 +276,14 @@
     }
 
     let _bridgeRelayCooldownUntil = 0;
+    let _bridgeRelayFailedUrl = '';
+
+    function noteBridgeRelayFail(tr) {
+        _bridgeRelayFailedUrl = (tr && tr.cleanUrl) || '';
+        _bridgeRelayCooldownUntil = Date.now() + 30000;
+    }
 
     function resolveBridgeRelay() {
-        if (Date.now() < _bridgeRelayCooldownUntil) return null;
         const mt5 = global.MT5API;
         if (!mt5) return null;
         const ep = (typeof mt5.getActiveEndpoint === 'function' ? mt5.getActiveEndpoint() : null)
@@ -286,11 +291,12 @@
         if (!ep || ep.status !== 'online' || !ep.url) return null;
         const clean = String(ep.url).trim().replace(/\/+$/, '');
         if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
+        if (Date.now() < _bridgeRelayCooldownUntil && clean === _bridgeRelayFailedUrl) return null;
         const epApiKey = (typeof mt5._getCleanSecret === 'function' ? mt5._getCleanSecret(ep.apiKey || '') : String(ep.apiKey || '').trim());
         const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
         delete hdrs.Authorization;
         delete hdrs['Content-Type'];
-        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
+        return { kind: 'bridge', cleanUrl: clean, base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
     }
 
     function resolveSpecTransports() {
@@ -399,7 +405,7 @@
                 try {
                     let res = await doFetch(tr, url, tok);
                     if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status >= 500)) {
-                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        noteBridgeRelayFail(tr);
                         continue;
                     }
                     if (res && res.status === 401 && global.FyersAPI) {
@@ -431,7 +437,7 @@
                     }
                     break;
                 } catch (err) {
-                    if (tr.kind === 'bridge') { _bridgeRelayCooldownUntil = Date.now() + 120000; continue; }
+                    if (tr.kind === 'bridge') { noteBridgeRelayFail(tr); continue; }
                     if (err && err.name === 'TypeError' && tr.kind === 'direct') { _indusCorsBlockedUntil = Date.now() + 60000; }
                     break;
                 }

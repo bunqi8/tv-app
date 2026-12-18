@@ -29,6 +29,7 @@
     let _indusCorsBlockedUntil = 0;
     let _verifyCorsBlockedUntil = 0;
     let _bridgeRelayCooldownUntil = 0;
+    let _bridgeRelayFailedUrl = '';
     let _corsNoticeShown = false;
     let _verifiedTokenSig = '';
     let _verifiedTokenOkAt = 0;
@@ -44,13 +45,17 @@
     async function ensureExpiredFnoLoaded() {
         if (global.FyersExpiredFno) return global.FyersExpiredFno;
         if (typeof global.TVLazyLoadFeature === 'function') {
-            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef2', { immediate: true }); } catch (_) {}
+            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef3', { immediate: true }); } catch (_) {}
         }
         return global.FyersExpiredFno || null;
     }
 
+    function noteBridgeRelayFail(tr) {
+        _bridgeRelayFailedUrl = (tr && tr.cleanUrl) || '';
+        _bridgeRelayCooldownUntil = Date.now() + 30000;
+    }
+
     function resolveBridgeRelay() {
-        if (Date.now() < _bridgeRelayCooldownUntil) return null;
         const mt5 = global.MT5API;
         if (!mt5) return null;
         const ep = (typeof mt5.getActiveEndpoint === 'function' ? mt5.getActiveEndpoint() : null)
@@ -58,11 +63,12 @@
         if (!ep || ep.status !== 'online' || !ep.url) return null;
         const clean = String(ep.url).trim().replace(/\/+$/, '');
         if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
+        if (Date.now() < _bridgeRelayCooldownUntil && clean === _bridgeRelayFailedUrl) return null;
         const epApiKey = (typeof mt5._getCleanSecret === 'function' ? mt5._getCleanSecret(ep.apiKey || '') : String(ep.apiKey || '').trim());
         const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
         delete hdrs.Authorization;
         delete hdrs['Content-Type'];
-        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
+        return { kind: 'bridge', cleanUrl: clean, base: `${clean}/api/fyers-relay`, headers: hdrs, epApiKey, mt5Api: mt5 };
     }
 
     async function buildBridgeFyersAuthHeaders(tr, rawWebui, tokenId = '') {
@@ -344,11 +350,12 @@
         return res.tokenId || '';
     }
 
-    function parseIndusHistoryPayload(data) {
+    function parseIndusHistoryPayload(data, spanSec = 0, minCoverageForEnd = 0) {
         if (!data || typeof data !== 'object') return { ok: false, bars: [], error: 'invalid_json' };
         if (data.s === 'no_data') {
             const nextTime = data.nextTime != null ? Number(data.nextTime) : null;
-            return { ok: true, bars: [], noData: true, isEnd: !nextTime, nextTime };
+            const trueEnd = !nextTime && minCoverageForEnd > 0 && spanSec >= minCoverageForEnd;
+            return { ok: true, bars: [], noData: true, isEnd: trueEnd, nextTime };
         }
         if (data.s !== 'ok') {
             return { ok: false, bars: [], code: data.code, error: String(data.message || data.s || 'indus_error') };
@@ -434,7 +441,7 @@
                     const json = await res.json().catch(() => null);
                     const isFyersTokenErr = res && (res.status === 401 || res.status === 403 || (json && /token|expired|unauthori/i.test(String(json.message || '')))) && !(tr.kind === 'bridge' && res.status === 403);
                     if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status === 502 || res.status === 503)) {
-                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        noteBridgeRelayFail(tr);
                         break; // Fall over cleanly to Worker / Direct
                     }
                     if (isFyersTokenErr && !authRetried) {
@@ -449,11 +456,11 @@
                     if (!res || res.status !== 200) {
                         return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
                     }
-                    const parsed = parseIndusHistoryPayload(json);
+                    const parsed = parseIndusHistoryPayload(json, Number(opts.toSec || 0) - Number(opts.fromSec || 0), Number(opts.minCoverageForEnd || 0));
                     return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
                 } catch (e) {
                     if (tr.kind === 'bridge') {
-                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        noteBridgeRelayFail(tr);
                         lastErr = { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'bridge_relay_unreachable' };
                         break;
                     }
@@ -492,156 +499,125 @@
             const bc = global.TVBarCache;
             const nowSec = Math.floor(Date.now() / 1000);
             const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
-            const preRead = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], ranges: [] };
-            if (inv) {
-                return { data: preRead.bars || [], isEnd: true, invalidSymbol: true, hadError: false, errorMsg: '' };
-            }
+            const preRead = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], allBars: [], ranges: [], updatedAt: 0 };
+            if (inv) return { data: preRead.bars || [], isEnd: true, invalidSymbol: true, hadError: false, errorMsg: '' };
+            const windowSec = getMaxChunkWindowSec(resolution);
+            const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
             if (bc) {
                 const preGaps = bc.findUncoveredGaps(preRead.ranges, from, to, { nowSec, intervalSec, liveTailSec: intervalSec * 2 });
-                if (preGaps.length === 0) {
-                    return { data: preRead.bars || [], isEnd: Boolean((preRead.ranges || []).some((r) => r.isEnd && r.start <= from)), invalidSymbol: false, hadError: false, errorMsg: '' };
+                const plannedPre = bc.planGapRequests ? bc.planGapRequests(preGaps, { nowSec, liveTailSec: intervalSec * 2, updatedAtMs: preRead.updatedAt, windowSec }) : preGaps;
+                if (plannedPre.length === 0) {
+                    return { data: preRead.bars || [], isEnd: Boolean((preRead.ranges || []).some((r) => r.isEnd && r.start <= from)), nextBarTimeSec: bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(preRead.allBars, from) : 0, invalidSymbol: false, hadError: false, errorMsg: '' };
                 }
             }
 
             const lockKey = `${normSym}|${bc ? bc.canonResolution(resolution) : String(resolution || '').toUpperCase().trim()}`;
             const prevLock = _historyLocks.get(lockKey) || Promise.resolve();
             const runTask = prevLock.catch(() => {}).then(async () => {
-                const existing = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], ranges: [] };
-                const gaps = bc
-                    ? bc.findUncoveredGaps(existing.ranges, from, to, { nowSec: Math.floor(Date.now() / 1000), intervalSec, liveTailSec: intervalSec * 2 })
-                    : [{ from, to }];
-
+                const tNow = Math.floor(Date.now() / 1000);
+                const existing = bc ? await bc.readBars('FYERS', normSym, resolution, from, to) : { bars: [], allBars: [], ranges: [], updatedAt: 0 };
+                const rawGaps = bc ? bc.findUncoveredGaps(existing.ranges, from, to, { nowSec: tNow, intervalSec, liveTailSec: intervalSec * 2 }) : [{ from, to }];
                 const canIndus = hasWebuiHistoryAuth(this);
-                const windowSec = getMaxChunkWindowSec(resolution);
-                const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
-                let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym));
+                let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym, tNow));
+                const backupWin = /^\d*(D|W|M)$/.test(String(resolution || '').toUpperCase()) ? 360 * SEC_PER_DAY : 95 * SEC_PER_DAY;
+                const activeWin = (useExpiredFno && expMod) ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
+                const gaps = bc && bc.planGapRequests ? bc.planGapRequests(rawGaps, { nowSec: tNow, liveTailSec: intervalSec * 2, updatedAtMs: existing.updatedAt, windowSec: activeWin }) : rawGaps;
                 let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
-                let hadError = false;
-                let errorMsg = '';
-                let expiredRecoveredBars = [];
+                let hadError = false, errorMsg = '', expiredRecoveredBars = [];
 
                 if ((canIndus || this.token) && gaps.length > 0) {
                     const sortedRanges = (existing.ranges || []).slice().sort((a, b) => a.start - b.start);
+                    const minCoverageForEnd = Math.min(windowSec * 0.5, /^\d*(S|T)$/.test(String(resolution || '').toUpperCase()) ? 7 * SEC_PER_DAY : 30 * SEC_PER_DAY);
                     for (let gi = gaps.length - 1; gi >= 0; gi--) {
-                        let curTo = gaps[gi].to;
-                        const gapFrom = gaps[gi].from;
-                        let prevCoveredEnd = 0;
-                        for (const sr of sortedRanges) {
-                            if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end);
-                        }
-                        const effectiveFrom = (canIndus && canUseIndusDirect() && !useExpiredFno)
-                            ? Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - windowSec))
-                            : gapFrom;
+                        let curTo = gaps[gi].to, gapFrom = gaps[gi].from, prevCoveredEnd = 0;
+                        for (const sr of sortedRanges) { if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end); }
+                        const approxExpEnd = isFno && expMod ? expMod.inferFnoApproxEndSec(normSym) : 0;
+                        const effectiveFrom = useExpiredFno ? gapFrom : Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - activeWin));
+                        let jumpedToExpiry = false, emptyExpChunks = 0;
 
-                        let jumpedToExpiry = false;
                         while (curTo > effectiveFrom) {
-                            const indusFrom = Math.max(effectiveFrom, curTo - windowSec);
-                            const backupFrom = Math.max(gapFrom, curTo - windowSec);
-                            let curFrom = indusFrom;
-                            let chunkBars = [];
-                            let chunkOk = false;
-                            let chunkHttp200 = false;
-                            let chunkIsEnd = false;
-                            let verifiedStartSec = curFrom;
-                            let indusCorsFail = false;
+                            const chunkWin = useExpiredFno && expMod ? expMod.getExpiredFnoChunkWindowSec(resolution) : ((canIndus && canUseIndusDirect()) ? windowSec : backupWin);
+                            let curFrom = Math.max(effectiveFrom, curTo - chunkWin);
+                            let chunkBars = [], chunkOk = false, chunkHttp200 = false, chunkIsEnd = false, verifiedStartSec = curFrom, coverageToSec = curTo, nextJumpToSec = 0, indusCorsFail = false;
 
                             if (canIndus && canUseIndusDirect() && !useExpiredFno) {
                                 const countback = Math.min(50000, Math.max(500, Math.ceil((curTo - curFrom) / Math.max(1, intervalSec)) + 20));
-                                const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback }, this);
+                                const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback, minCoverageForEnd }, this);
                                 if (r.ok && r.verifiedHttp200) {
-                                    chunkOk = true;
-                                    chunkHttp200 = true;
-                                    chunkBars = r.bars;
-                                    chunkIsEnd = Boolean(r.isEnd);
-                                    if (r.noData && r.nextTime && r.nextTime > curFrom && r.nextTime < curTo) {
-                                        verifiedStartSec = r.nextTime;
-                                    } else if (chunkBars.length >= 400 && !chunkIsEnd) {
-                                        const firstBarSec = Math.floor(Number(chunkBars[0].time) / 1000);
-                                        if (firstBarSec > curFrom + Math.max(7 * 86400, intervalSec * 200) && firstBarSec < curTo) {
-                                            verifiedStartSec = firstBarSec;
+                                    if (isFno && expMod && this.token && r.noData && r.bars.length === 0 && !(existing.allBars || []).length && (!approxExpEnd || tNow > approxExpEnd - 7 * SEC_PER_DAY)) {
+                                        useExpiredFno = true;
+                                        expMod.markExpiredFnoSymbol(normSym);
+                                    } else {
+                                        chunkOk = true; chunkHttp200 = true; chunkBars = r.bars; chunkIsEnd = Boolean(r.isEnd);
+                                        if (r.noData && r.nextTime) {
+                                            if (r.nextTime > curFrom && r.nextTime < curTo) verifiedStartSec = r.nextTime;
+                                            else if (r.nextTime <= curFrom) { chunkIsEnd = false; nextJumpToSec = r.nextTime + Math.max(60, intervalSec); }
+                                        } else if (chunkBars.length >= 400 && !chunkIsEnd) {
+                                            const firstBarSec = Math.floor(Number(chunkBars[0].time) / 1000);
+                                            if (firstBarSec > curFrom + Math.max(7 * SEC_PER_DAY, intervalSec * 200) && firstBarSec < curTo) verifiedStartSec = firstBarSec;
                                         }
                                     }
                                 } else {
                                     if (r.corsBlocked) indusCorsFail = true;
                                     errorMsg = r.error || errorMsg;
                                     if (isFno && expMod && this.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
-                                        useExpiredFno = true;
-                                        expMod.markExpiredFnoSymbol(normSym);
+                                        useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
                                     } else if (markInvalidSymbol(this, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
-                                        isEnd = true;
-                                        hadError = false;
-                                        break;
+                                        isEnd = true; hadError = false; break;
                                     }
                                 }
                             }
 
-                            // Backup fallback to official /data/history only when Indus unavailable/failed (skip for expired F&O)
                             if (!chunkOk && !isEnd && !useExpiredFno && origGetDeepHistory && this.token && curTo > gapFrom) {
-                                curFrom = backupFrom;
+                                curFrom = Math.max(gapFrom, curTo - backupWin);
                                 verifiedStartSec = curFrom;
                                 const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
-                                chunkBars = Array.isArray(bRes) ? bRes : (bRes.data || []);
-                                chunkOk = !bRes?.hadError;
-                                chunkHttp200 = Boolean(bRes?.verifiedHttp200);
-                                chunkIsEnd = Boolean(bRes?.isEnd);
+                                chunkBars = (Array.isArray(bRes?.fullData) && bRes.fullData.length >= (bRes?.data?.length || 0)) ? bRes.fullData : (Array.isArray(bRes) ? bRes : (bRes.data || []));
+                                if (Number.isFinite(bRes?.fetchedFromSec) && bRes.fetchedFromSec < verifiedStartSec) verifiedStartSec = bRes.fetchedFromSec;
+                                chunkOk = !bRes?.hadError; chunkHttp200 = Boolean(bRes?.verifiedHttp200 || chunkBars.length > 0); chunkIsEnd = Boolean(bRes?.isEnd);
                                 if (bRes?.errorMsg) errorMsg = bRes.errorMsg;
                                 if (!chunkOk && isFno && expMod && isInvalidSymbolErr({ message: errorMsg }, 422)) {
-                                    useExpiredFno = true;
-                                    expMod.markExpiredFnoSymbol(normSym);
+                                    useExpiredFno = true; expMod.markExpiredFnoSymbol(normSym);
                                 } else if (bRes?.invalidSymbol) { isEnd = true; hadError = false; break; }
                             }
 
-                            // Official FYERS Expired F&O endpoint (/data/history/fno/expired/historical-data)
                             if (!chunkOk && !isEnd && useExpiredFno && expMod && this.token) {
                                 const expWin = expMod.getExpiredFnoChunkWindowSec(resolution);
-                                const approxEnd = expMod.inferFnoApproxEndSec(normSym);
                                 const minEpoch = expMod.getExpiredFnoMinEpochSec(normSym);
                                 let eTo = curTo;
-                                if (!jumpedToExpiry && approxEnd > minEpoch && eTo > approxEnd + 5 * SEC_PER_DAY) {
-                                    eTo = approxEnd;
+                                if (!jumpedToExpiry && approxExpEnd > minEpoch && eTo > approxExpEnd + 5 * SEC_PER_DAY) {
+                                    coverageToSec = curTo;
+                                    eTo = approxExpEnd;
                                     jumpedToExpiry = true;
                                 }
                                 curFrom = Math.max(minEpoch, eTo - expWin);
                                 verifiedStartSec = curFrom;
                                 const eRes = await expMod.fetchExpiredFnoChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: eTo }, this);
                                 if (eRes.ok && eRes.verifiedHttp200) {
-                                    chunkOk = true;
-                                    chunkHttp200 = true;
-                                    chunkBars = eRes.bars || [];
-                                    curTo = eTo;
-                                    if (curFrom <= minEpoch) chunkIsEnd = eRes.bars.length === 0;
+                                    chunkOk = true; chunkHttp200 = true; chunkBars = eRes.bars || []; curTo = eTo;
+                                    emptyExpChunks = chunkBars.length === 0 ? emptyExpChunks + 1 : 0;
+                                    if (curFrom <= minEpoch || emptyExpChunks >= 2) chunkIsEnd = emptyExpChunks > 0;
                                     if (chunkBars.length > 0 && eTo < from) expiredRecoveredBars = chunkBars.concat(expiredRecoveredBars);
                                 } else {
                                     errorMsg = eRes.error || errorMsg;
                                     if (markInvalidSymbol(this, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) {
-                                        isEnd = true;
-                                        hadError = false;
-                                        break;
+                                        isEnd = true; hadError = false; break;
                                     }
                                 }
                             }
 
                             if (indusCorsFail && !chunkOk && !isEnd) notifyIndusCorsOnce(resolution);
                             if (isEnd) break;
-
-                            if (!chunkOk) {
-                                if (curFrom < gapFrom && curTo <= gapFrom) break;
-                                hadError = true;
-                                break;
-                            }
+                            if (!chunkOk) { if (curFrom < gapFrom && curTo <= gapFrom) break; hadError = true; break; }
 
                             if (bc && (chunkHttp200 || chunkBars.length > 0)) {
                                 await bc.saveBars('FYERS', normSym, resolution, chunkBars, {
-                                    fromSec: verifiedStartSec,
-                                    toSec: curTo,
-                                    isEnd: chunkIsEnd,
-                                    verifiedHttp200: chunkHttp200,
-                                    maxBarsInChunk: 50000
+                                    fromSec: verifiedStartSec, toSec: coverageToSec, isEnd: chunkIsEnd, verifiedHttp200: chunkHttp200, maxBarsInChunk: 50000
                                 });
                             }
                             if (chunkIsEnd) { isEnd = true; break; }
-                            curTo = verifiedStartSec > curFrom ? verifiedStartSec : curFrom;
-                            if (curTo <= gapFrom && (!(canIndus && canUseIndusDirect()) || useExpiredFno)) break;
+                            curTo = nextJumpToSec > 0 ? Math.min(curFrom, nextJumpToSec) : (verifiedStartSec > curFrom ? verifiedStartSec : curFrom);
+                            if (curTo <= gapFrom) break;
                         }
                         if (hadError || isEnd) break;
                     }
@@ -650,15 +626,12 @@
                 const isInvalidSym = Boolean(checkInvalidSymbol(this, normSym));
                 if (bc) {
                     const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
-                    if (finalRead.bars.length > 0) {
-                        return { data: finalRead.bars, isEnd, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '' };
-                    }
-                    if (expiredRecoveredBars.length > 0) {
-                        return { data: expiredRecoveredBars, isEnd: true, invalidSymbol: false, hadError: false, errorMsg: '' };
-                    }
-                    return { data: [], isEnd, invalidSymbol: isInvalidSym, hadError, errorMsg };
+                    const nextBarTimeSec = bc.findNextEarlierBarSec ? bc.findNextEarlierBarSec(finalRead.allBars, from) : 0;
+                    if (finalRead.bars.length > 0) return { data: finalRead.bars, isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '' };
+                    if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd, nextBarTimeSec, invalidSymbol: false, hadError: false, errorMsg: '' };
+                    return { data: [], isEnd, nextBarTimeSec, invalidSymbol: isInvalidSym, hadError, errorMsg };
                 }
-                if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd: true, invalidSymbol: false, hadError: false, errorMsg: '' };
+                if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd, invalidSymbol: false, hadError: false, errorMsg: '' };
                 if (origGetDeepHistory && this.token && !useExpiredFno) return await origGetDeepHistory(normSym, resolution, from, to);
                 return { data: [], isEnd, hadError, errorMsg };
             });

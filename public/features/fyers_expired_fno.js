@@ -74,13 +74,19 @@
         return _expiredFnoCache;
     }
 
-    function isKnownExpiredFno(sym) {
+    function isKnownExpiredFno(sym, nowSec = Math.floor(Date.now() / 1000)) {
         const s = String(sym || '').toUpperCase().trim();
-        if (!s) return false;
+        if (!s || !isFnoContractSymbol(s)) return false;
         const map = loadExpiredFnoCache();
         const hit = map.get(s);
-        if (hit && hit.expiresAt && Date.now() > hit.expiresAt) { map.delete(s); return false; }
-        return Boolean(hit);
+        if (hit && (!hit.expiresAt || Date.now() <= hit.expiresAt)) return true;
+        if (hit && hit.expiresAt && Date.now() > hit.expiresAt) map.delete(s);
+        const approxEnd = inferFnoApproxEndSec(s);
+        if (approxEnd > 0 && Number(nowSec) > approxEnd) {
+            markExpiredFnoSymbol(s);
+            return true;
+        }
+        return false;
     }
 
     function markExpiredFnoSymbol(sym) {
