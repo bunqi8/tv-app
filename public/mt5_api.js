@@ -1804,6 +1804,7 @@
                 : (Array.isArray(acc.orders) ? acc.orders : []);
             return {
                 ...acc,
+                async_bridge: acc.async_bridge ?? (oldAcc ? oldAcc.async_bridge : null) ?? null,
                 endpointId: ep.id,
                 endpointName: ep.name,
                 endpointUrl: ep.url,
@@ -5553,7 +5554,7 @@
 
                             if (msg.req_id && this._wsPendingRequests && this._wsPendingRequests.has(msg.req_id)) {
                                 const pending = this._wsPendingRequests.get(msg.req_id);
-                                if (msg.type === 'order_close_all_progress') {
+                                if (msg.type === 'order_close_all_progress' || msg.type === 'order_place_batch_progress') {
                                     pending.resetTimer?.();
                                     try { pending.onProgress?.(msg); } catch (_) {}
                                     return;
@@ -6355,7 +6356,10 @@
             }
         }
 
-        async closePosition({ ticket, lots = null, accountId = null }) {
+        async closePosition({ ticket, lots = null, accountId = null, optimistic = false }) {
+            if (optimistic && window.TVMt5BulkClose?.closePositionFast) {
+                return await window.TVMt5BulkClose.closePositionFast(this, { ticket, lots, accountId, optimistic: true });
+            }
             try {
                 const targetAcc = accountId || this.activeAccountId;
                 const ep = this.getEndpointForAccount(targetAcc);
@@ -6436,6 +6440,10 @@
         async closeAllPositions(opts = {}) {
             if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
             return window.TVMt5BulkClose?.closeAllPositions ? await window.TVMt5BulkClose.closeAllPositions(this, opts) : { success: false, error: 'Bulk close module unavailable', closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
+        }
+        async placeBatchOrders(opts = {}) {
+            if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
+            return window.TVMt5BulkClose?.placeBatchOrders ? await window.TVMt5BulkClose.placeBatchOrders(this, opts) : { success: false, error: 'Batch order module unavailable', placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
         }
 
         _normalizeSymbolSpec(raw) {

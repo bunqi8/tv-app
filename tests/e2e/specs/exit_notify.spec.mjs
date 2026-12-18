@@ -46,7 +46,7 @@ export const cases = [
           const pre = window.TVExitAllSlippage.snapshotPositions(ui, pos);
           const resps = pos.map((p, i) => ({ success: true, ticket: p.ticket, fill_price: i >= 6 ? 3650.31 : 3650.61, point: 0.01, realized_profit: i >= 6 ? -0.69 : -0.39 }));
           const slip = window.TVExitAllSlippage.summarizeSlippage(ui, { preSnapshots: pre, closeResponses: resps, currencySym: '$' });
-          const receipt = { closed: 12, failed: 0, cancelled: 0, accBadgeLabel: 'Deriv-Demo', currencySym: '$', slippage: slip, timing: { calledAtMs: 1700000000100, executedAtMs: 1700000004350, diffMs: 4250, serverExecMs: 3900 } };
+          const receipt = { closed: 12, failed: 0, cancelled: 0, accBadgeLabel: 'Deriv-Demo', currencySym: '$', slippage: slip, timing: { calledAtMs: 1700000000100, executedAtMs: 1700000004350, diffMs: 4250, serverExecMs: 3900, execTransport: 'mql5_async', ratePerSec: 38.4 } };
           window.TVExitAllSlippage.renderReceiptModal(ui, receipt);
           window.TVExitAllSlippage.showPersistentNotice(ui, 'Exited 12 trades · Slippage Cost', slip, receipt);
 
@@ -62,13 +62,15 @@ export const cases = [
             barText: bar._rawMsg,
             cardRect: { left: cardRect.left, right: cardRect.right, width: cardRect.width },
             hasOverlapExitBar: Boolean(barDuringModal),
-            hasTimingText: /Diff 4\.25s/.test(modal.innerHTML)
+            hasTimingText: /Diff 4\.25s/.test(modal.innerHTML),
+            hasAsyncPill: /⚡ MQL5 Async · 38\/s/.test(modal.innerHTML)
           };
         });
 
         assert.equal(metrics.hubZ < metrics.modalZ, true, `Expected notice hub z-index (${metrics.hubZ}) < modal z-index (${metrics.modalZ})`);
         assert.equal(metrics.hasOverlapExitBar, false, 'Exit summary bar must not overlap open Receipt modal');
         assert.equal(metrics.hasTimingText, true, 'Timing Diff 4.25s missing from modal');
+        assert.equal(metrics.hasAsyncPill, true, 'MQL5 Async rate pill missing from receipt modal');
         assert.equal(metrics.barRect.right <= vp.width + 1, true, `Toast right ${metrics.barRect.right} exceeded viewport ${vp.width}`);
         assert.equal(metrics.barRect.height <= 90, true, `Merged 183-close toast too tall (${metrics.barRect.height}px)`);
         const rightGap = vp.width - metrics.cardRect.right;

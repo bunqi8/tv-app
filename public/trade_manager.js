@@ -160,6 +160,10 @@
                     if (!window.MT5API) return { success: false, closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };
                     return await window.MT5API.closeAllPositions(params);
                 },
+                placeBatchOrders: async (params) => {
+                    if (!window.MT5API) return { success: false, placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+                    return await window.MT5API.placeBatchOrders(params);
+                },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
                     const buffer = (position.type === 'BUY' ? 0.10 : -0.10) * (position.symbol.includes('JPY') ? 0.01 : 0.0001);
@@ -466,6 +470,25 @@
                 else failed.push(v);
             });
             return { success: failed.length === 0, closed, failed, cancelled: [], results: [...closed, ...failed], closed_count: closed.length, failed_count: failed.length, cancelled_count: 0 };
+        }
+
+        async placeBatchOrders(params = {}) {
+            const orders = Array.isArray(params.orders) ? params.orders : [];
+            if (!orders.length) return { success: true, placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+            const adapter = this.getActiveAdapter(orders[0]?.symbol);
+            if (!adapter) return { success: false, error: 'No active broker adapter.', placed: [], failed: [], results: [], placed_count: 0, failed_count: orders.length };
+            if (typeof adapter.placeBatchOrders === 'function') {
+                return await adapter.placeBatchOrders(params);
+            }
+            const placed = [];
+            const failed = [];
+            const settled = await Promise.allSettled(orders.map((o) => this.placeOrder({ ...o, orderType: o.orderType || 'market' })));
+            settled.forEach((s, idx) => {
+                const v = (s.status === 'fulfilled' && s.value) ? s.value : { success: false, symbol: orders[idx]?.symbol };
+                if (v.success !== false) placed.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, placed, failed, results: [...placed, ...failed], placed_count: placed.length, failed_count: failed.length, transport: 'concurrent_pool' };
         }
 
         async moveBreakEven(position) {

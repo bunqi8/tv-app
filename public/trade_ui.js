@@ -5198,6 +5198,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             let failed = 0;
             let cancelled = 0;
             let serverExecMs = null;
+            let execTransport = '';
+            let ratePerSec = null;
+            let eaWallUs = null;
             const closeResponses = [];
             try {
                 if (openPositions.length > 0 && typeof window.TradingEngine.closeAllPositions === 'function' && accDisp.activeBrokerKey === 'mt5') {
@@ -5208,13 +5211,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         includePending: Boolean(includePending && rawOrders.length > 0),
                         onProgress: (prog) => {
                             if (prog && prog.total > 0 && window.TVNotify && typeof window.TVNotify.show === 'function') {
-                                window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', execKind: 'none', durationMs: 0, message: `Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accDisp.accBadgeLabel || 'Account'}…` });
+                                const tag = (window.TVMt5BulkClose && window.TVMt5BulkClose.formatExecTag) ? window.TVMt5BulkClose.formatExecTag(prog.transport) : '';
+                                const extra = (tag && tag !== 'WS') ? ` · ${tag}` : '';
+                                window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', execKind: 'none', durationMs: 0, message: `Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accDisp.accBadgeLabel || 'Account'}${extra}…` });
                             }
                         }
                     });
                     if (batchRes && batchRes.serverExecMs != null && Number.isFinite(Number(batchRes.serverExecMs))) {
                         serverExecMs = Number(batchRes.serverExecMs);
                     }
+                    if (batchRes && batchRes.execTransport) execTransport = String(batchRes.execTransport);
+                    if (batchRes && batchRes.ratePerSec != null && Number.isFinite(Number(batchRes.ratePerSec))) ratePerSec = Number(batchRes.ratePerSec);
+                    if (batchRes && batchRes.eaWallUs != null && Number.isFinite(Number(batchRes.eaWallUs))) eaWallUs = Number(batchRes.eaWallUs);
                     const byTkt = new Map(((batchRes && batchRes.results) || []).filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
                     for (const pos of openPositions) {
                         const r = byTkt.get(String(pos.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: pos.ticket };
@@ -5265,7 +5273,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const balFromResp = closeResponses.reduce((accB, r) => (r && r.balance_after != null && Number.isFinite(Number(r.balance_after)) ? Number(r.balance_after) : accB), NaN);
                 const postBalance = (accAfterDisp && accAfterDisp.closedBalance != null) ? Number(accAfterDisp.closedBalance) : balFromResp;
                 const slippageInfo = closed > 0 ? this._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: accDisp.currencySym || '$', balanceBefore: preBalance, balanceAfter: postBalance }) : null;
-                const receipt = (closed > 0 && slippageInfo) ? { closed, failed, cancelled, accBadgeLabel: accDisp.accBadgeLabel || 'Account', currencySym: accDisp.currencySym || '$', slippage: slippageInfo, timing: { calledAtMs, executedAtMs, diffMs, serverExecMs } } : null;
+                const receipt = (closed > 0 && slippageInfo) ? { closed, failed, cancelled, accBadgeLabel: accDisp.accBadgeLabel || 'Account', currencySym: accDisp.currencySym || '$', slippage: slippageInfo, timing: { calledAtMs, executedAtMs, diffMs, serverExecMs, execTransport: execTransport || undefined, ratePerSec: ratePerSec || undefined, eaWallUs: eaWallUs || undefined } } : null;
                 this._exitAllReceipt = receipt;
                 if (receipt) { this._lastExitAllReceipt = receipt; this._lastExitAllReceiptAt = Date.now(); }
                 this.syncNativeChartLines();
@@ -5273,10 +5281,12 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
                 this.updateBottomLauncherBadge();
                 if (receipt) this._renderExitAllReceiptModal(receipt); else this.closeExitAllConfirmModal();
-                if (slippageInfo && typeof this.logActivity === 'function') this.logActivity('Exit All Slippage', `${diffLabel} · ${slippageInfo.toastClause}${slippageInfo.breakdownText ? ' — ' + slippageInfo.breakdownText : ''}`, accDisp.accBadgeLabel || 'Broker');
+                const rateBadge = ratePerSec ? ` · ${ratePerSec >= 10 ? Math.round(ratePerSec) : ratePerSec.toFixed(1)}/s` : '';
+                if (slippageInfo && typeof this.logActivity === 'function') this.logActivity('Exit All Slippage', `${diffLabel}${rateBadge} · ${slippageInfo.toastClause}${slippageInfo.breakdownText ? ' — ' + slippageInfo.breakdownText : ''}`, accDisp.accBadgeLabel || 'Broker');
                 const parts = [];
-                if (closed > 0) parts.push(`Exited ${closed} trade${closed === 1 ? '' : 's'} (${diffLabel})`);
+                if (closed > 0) parts.push(`Exited ${closed} trade${closed === 1 ? '' : 's'} (${diffLabel}${rateBadge})`);
                 if (slippageInfo) parts.push(slippageInfo.toastClause);
+                if (execTransport === 'mql5_async') parts.push('⚡ MQL5 Async');
                 if (cancelled > 0) parts.push(`cancelled ${cancelled} pending`);
                 if (failed > 0) parts.push(`${failed} failed`);
                 const summaryMsg = parts.join(' · ') || 'Exit All completed';
@@ -8735,6 +8745,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                     ticket: curPos.ticket,
                     accountId: curPos.account_id,
                     requestedPrice: closeAskBid,
+                    optimistic: true,
                     exitOrderType: (pending && pending._lastForceMarketConfirm) ? 'MARKET CLOSE (Forced)' : 'MARKET CLOSE'
                 });
                 if (res && res.success === false) {
@@ -14223,6 +14234,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                                 <input type="checkbox" id="tv-ticket-stealth-check" ${(this._ticketStealthOverride != null ? this._ticketStealthOverride : this._isGlobalStealthEnabled()) ? 'checked' : ''} style="accent-color:#0d9488;width:14px;height:14px;cursor:pointer;" />
                             </label>
                         ` : ''}
+                        ${(window.TVMt5BatchTicket && typeof window.TVMt5BatchTicket.renderControlHtml === 'function') ? window.TVMt5BatchTicket.renderControlHtml(this, theme) : ''}
                         <button id="tv-ticket-btn-execute" data-name="place-and-modify-button" type="button" ${this._getTradeAvailability(this.currentSymbol).enabled ? '' : 'disabled aria-disabled="true"'} class="button-mLEhCrVw xlarge-mLEhCrVw primary-mLEhCrVw" title="${this._escHtml(this._getTradeAvailability(this.currentSymbol).reason || '')}" style="
                             width: 100%;
                             height: 52px;
@@ -15287,6 +15299,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 };
             }
 
+            if (window.TVMt5BatchTicket && typeof window.TVMt5BatchTicket.bindEvents === 'function') {
+                window.TVMt5BatchTicket.bindEvents(this, panel);
+            }
+
             // Execute button
             const btnExecute = panel.querySelector('#tv-ticket-btn-execute');
             if (btnExecute) {
@@ -15438,6 +15454,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         getExecuteButtonTitle(isBuy) {
+            const batchTitle = window.TVMt5BatchTicket?.formatTitle?.(this, isBuy);
+            if (batchTitle) return batchTitle;
             const action = isBuy ? 'Buy' : 'Sell';
             if (this.orderType === 'market') return `${action} Market`;
             if (this.orderType === 'limit') return `${action} Limit`;
@@ -15446,6 +15464,8 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
         }
 
         getExecuteButtonSubtitle(isBuy, displaySymbol, bidFormatted, askFormatted) {
+            const batchSub = window.TVMt5BatchTicket?.formatSubtitle?.(this, isBuy, displaySymbol, bidFormatted, askFormatted);
+            if (batchSub) return batchSub;
             const refPrice = this.orderType === 'market' 
                 ? (isBuy ? askFormatted : bidFormatted)
                 : (this.limitPrice ? this.formatPrice(this.limitPrice) : (isBuy ? askFormatted : bidFormatted));
@@ -16817,6 +16837,14 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             if (this.isSlEnabled) sl = this.calculateExitMetrics('sl').price || 0.0;
             if (this.isTpEnabled) tp = this.calculateExitMetrics('tp').price || 0.0;
             const useStealthTicket = (this._ticketStealthOverride != null) ? Boolean(this._ticketStealthOverride) : this._isGlobalStealthEnabled();
+            if (window.TVMt5BatchTicket && typeof window.TVMt5BatchTicket.executeIfBatch === 'function') {
+                const batchOut = await window.TVMt5BatchTicket.executeIfBatch(this, {
+                    symbol: this.currentSymbol, type, lots, sl, tp,
+                    hideSl: useStealthTicket && sl > 0, hideTp: useStealthTicket && tp > 0,
+                    entryTimeframe: this._getActiveChartResolution(), btn
+                });
+                if (batchOut) return;
+            }
 
             const brokerName = window.TradingEngine ? window.TradingEngine.getActiveAdapter(this.currentSymbol).name : 'Broker';
             const res = await window.TradingEngine.placeOrder({

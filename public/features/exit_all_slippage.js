@@ -384,11 +384,17 @@
         const execMs = Number(tInfo.executedAtMs || 0);
         const diffMs = (calledMs > 0 && execMs >= calledMs) ? (execMs - calledMs) : (Number.isFinite(Number(tInfo.diffMs)) ? Number(tInfo.diffMs) : null);
         const srvMs = Number(tInfo.serverExecMs || 0);
+        const execT = String(tInfo.execTransport || '').toLowerCase();
+        const rateNum = Number(tInfo.ratePerSec || 0);
+        const transportPillHtml = execT === 'mql5_async'
+            ? `<span style="padding:1px 7px;border-radius:999px;font-weight:800;background:rgba(8,153,129,0.14);color:#089981;">⚡ MQL5 Async${rateNum > 0 ? ` · ${rateNum >= 10 ? Math.round(rateNum) : rateNum.toFixed(1)}/s` : ''}</span>`
+            : (execT === 'mt5_sync' ? `<span style="padding:1px 7px;border-radius:999px;font-weight:700;background:${rowBg};border:1px solid ${border};color:${muted};">MT5 Sync${rateNum > 0 ? ` · ${rateNum >= 10 ? Math.round(rateNum) : rateNum.toFixed(1)}/s` : ''}</span>` : '');
         const timingHtml = (calledMs > 0 || diffMs != null) ? `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 14px;border-bottom:1px solid ${border};background:${cardBg};font-size:10.5px;font-variant-numeric:tabular-nums;">
                 <span style="color:${muted};">Called <strong style="color:${fg};">${esc(fmtClockMs(calledMs))}</strong></span>
                 <span style="color:${muted};">Executed <strong style="color:${fg};">${esc(fmtClockMs(execMs))}</strong></span>
                 <span style="display:inline-flex;align-items:center;gap:6px;">
+                    ${transportPillHtml}
                     <span style="padding:1px 7px;border-radius:999px;font-weight:800;background:${diffMs != null && diffMs > 5000 ? 'rgba(245,158,11,0.16)' : 'rgba(41,98,255,0.12)'};color:${diffMs != null && diffMs > 5000 ? '#d97706' : '#2962ff'};">Diff ${esc(fmtDur(diffMs))}</span>
                     ${srvMs > 0 ? `<span style="color:${muted};">MT5 ${esc(fmtDur(srvMs))}</span>` : ''}
                 </span>

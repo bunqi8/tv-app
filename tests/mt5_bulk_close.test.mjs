@@ -207,3 +207,147 @@ test('executeTrackedBatchClose routes 208 cluster orders via single closeAllPosi
     assert.match(mainSrc, /TVLazyLoadFeature\(['"]features\/mt5_bulk_close\.js/);
     assert.match(hpsSrc, /await _ensureBulkCloseMod\(\)/);
 });
+
+test('placeBatchOrders & executeTrackedBatchPlace stream WS order_place_batch progress, rate, and fallback cleanly', async () => {
+    const win = { WebSocket: { OPEN: 1 }, TradingEngine: null, TVNotify: null };
+    win.window = win;
+    const notices = [];
+    win.TVNotify = { show: (n) => notices.push(n) };
+    const sent = [];
+    const fetchCalls = [];
+    const placeCalls = [];
+    const api = {
+        activeAccountId: 'acc1',
+        activeResolution: '5',
+        wsSockets: new Map([['ep1', { readyState: 1 }]]),
+        getEndpointForAccount: () => ({ id: 'ep1', url: 'https://bridge.example' }),
+        waitForWebSocketReady: async () => true,
+        wsRequest: async (_epId, payload, timeoutMs, rqOpts) => {
+            sent.push({ payload, timeoutMs });
+            rqOpts?.onProgress?.({ done: 5, total: 10, succeeded: 5, failed_count: 0, elapsed_ms: 250, transport: 'mql5_async' });
+            return {
+                success: true,
+                transport: 'mql5_async',
+                rate_per_sec: 42.5,
+                ea_wall_us: 235000,
+                elapsed_ms: 240,
+                placed_count: 10,
+                failed_count: 0,
+                placed: Array.from({ length: 10 }, (_, i) => ({ success: true, ticket: 5000 + i }))
+            };
+        },
+        _fetchOrderWithGistRetry: async (_ep, p, init) => {
+            const body = JSON.parse(init.body);
+            fetchCalls.push({ path: p, body });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    transport: 'mql5_async',
+                    placed: body.orders.map((_, i) => ({ success: true, ticket: 7000 + i })),
+                    failed: [],
+                    placed_count: body.orders.length,
+                    failed_count: 0,
+                    elapsed_ms: 100
+                })
+            };
+        },
+        placeOrder: async (o) => {
+            placeCalls.push(o);
+            return { success: true, ticket: 8000 + placeCalls.length };
+        }
+    };
+    win.TradingEngine = {
+        placeBatchOrders: (opts) => win.TVMt5BulkClose.placeBatchOrders(api, opts)
+    };
+    vm.runInNewContext(BULK_SRC, {
+        window: win, globalThis: win, WebSocket: win.WebSocket,
+        Array, Set, Map, Number, String, Boolean, Math, Promise, Object, Date, Error
+    });
+
+    const ui = {
+        currentSymbol: 'EURUSD',
+        _getLiveAccountStatusDisplay: () => ({ accBadgeLabel: 'Deriv-Demo' }),
+        playExecutionSound: () => {},
+        logActivity: () => {},
+        syncNativeChartLines: () => {}
+    };
+    const orders10 = Array.from({ length: 10 }, () => ({ symbol: 'EURUSD', type: 'BUY', lots: 0.01 }));
+    const res = await win.TVMt5BulkClose.executeTrackedBatchPlace(ui, { orders: orders10 });
+    assert.equal(res.placed_count, 10);
+    assert.equal(res.execTransport, 'mql5_async');
+    assert.equal(res.ratePerSec, 42.5);
+    assert.equal(sent[0].payload.action, 'order_place_batch');
+    assert.equal(notices.some(n => /Placing 5\/10/.test(n.message) && /⚡ MQL5 Async/.test(n.message)), true);
+    assert.equal(notices.some(n => /Placed ×10 BUY EURUSD/.test(n.message) && /⚡ MQL5 Async/.test(n.message)), true);
+
+    // Offline WS -> HTTP batch chunking at 60 orders
+    api.wsSockets.clear();
+    api.waitForWebSocketReady = async () => false;
+    const orders75 = Array.from({ length: 75 }, () => ({ symbol: 'EURUSD', type: 'SELL', lots: 0.01 }));
+    const httpRes = await win.TVMt5BulkClose.placeBatchOrders(api, { orders: orders75 });
+    assert.equal(httpRes.transport, 'http_batch');
+    assert.equal(httpRes.placed_count, 75);
+    assert.deepEqual(fetchCalls.map(c => c.body.orders.length), [60, 15]);
+});
+
+test('TVMt5BatchTicket formats Split ×N titles, subtitles, and dispatches batch place only when count > 1', async () => {
+    const ticketSrc = fs.readFileSync(path.join(REPO, 'public/features/mt5_batch_ticket.js'), 'utf8');
+    const win = { TradingEngine: { getActiveBrokerKey: () => 'mt5', getExecutionMode: () => 'mt5' }, MT5API: { getActiveAccount: () => ({ trade_allowed: true, async_bridge: { ready: true } }) } };
+    win.window = win;
+    const placedBatches = [];
+    win.TVMt5BulkClose = {
+        executeTrackedBatchPlace: async (_ui, opts) => {
+            placedBatches.push(opts.orders);
+            return { success: true, placed_count: opts.orders.length, failed_count: 0 };
+        }
+    };
+    vm.runInNewContext(ticketSrc, { window: win, globalThis: win, Array, Set, Map, Number, String, Boolean, Math, Promise, Object });
+
+    const ui = { currentSymbol: 'EURUSD', orderType: 'market', lots: 0.01, _ticketBatchCount: 25, isOrderTicketOpen: false, _getActiveChartResolution: () => '5' };
+    assert.equal(win.TVMt5BatchTicket.formatTitle(ui, true), 'Buy 25× Market');
+    assert.equal(win.TVMt5BatchTicket.formatSubtitle(ui, true, 'EURUSD', '1.06900', '1.06920'), '25 × 0.01 EURUSD (0.25 total) @ 1.06920 MKT');
+    const html = win.TVMt5BatchTicket.renderControlHtml(ui, { border: '#ddd', inputBg: '#fff', text: '#111', textMuted: '#666' });
+    assert.match(html, /⚡ MQL5 Async/);
+    const out = await win.TVMt5BatchTicket.executeIfBatch(ui, { symbol: 'EURUSD', type: 'BUY', lots: 0.01 });
+    assert.equal(out.placed_count, 25);
+    assert.equal(placedBatches[0].length, 25);
+    assert.equal(ui._ticketBatchCount, 1);
+
+    const singleOut = await win.TVMt5BatchTicket.executeIfBatch(ui, { symbol: 'EURUSD', type: 'BUY', lots: 0.01 });
+    assert.equal(singleOut, null);
+
+    // Ensure mt5_api handles order_place_batch_progress without early resolve
+    const mt5Src = fs.readFileSync(path.join(REPO, 'public/mt5_api.js'), 'utf8');
+    assert.match(mt5Src, /order_place_batch_progress/);
+
+    // Verify closePositionFast deduplicates duplicate clicks and rolls back optimistic removal on failure
+    const fastSrc = fs.readFileSync(path.join(REPO, 'public/features/mt5_bulk_close.js'), 'utf8');
+    const winFast = { WebSocket: { OPEN: 1 } };
+    winFast.window = winFast;
+    vm.runInNewContext(fastSrc, { window: winFast, globalThis: winFast, WebSocket: winFast.WebSocket, Array, Set, Map, Number, String, Boolean, Math, Promise, Object, Date, Error });
+    let failMode = false;
+    let notifyCount = 0;
+    const fastApi = {
+        activeAccountId: 'acc1',
+        positions: [{ ticket: 301, account_id: 'acc1' }, { ticket: 302, account_id: 'acc1' }],
+        accounts: [{ id: 'acc1', positions: [{ ticket: 301, account_id: 'acc1' }, { ticket: 302, account_id: 'acc1' }] }],
+        _intentionalCloseTickets: new Set(),
+        notifyPositionListeners: () => { notifyCount++; },
+        closePosition: async ({ ticket }) => failMode ? { success: false, error: 'Rejected', ticket } : { success: true, ticket }
+    };
+    const [r1, rDup] = await Promise.all([
+        winFast.TVMt5BulkClose.closePositionFast(fastApi, { ticket: 301, optimistic: true }),
+        winFast.TVMt5BulkClose.closePositionFast(fastApi, { ticket: 301, optimistic: true })
+    ]);
+    assert.equal(r1.success, true);
+    assert.equal(rDup.alreadyClosing, true);
+    assert.deepEqual(fastApi.positions.map(p => p.ticket), [302]);
+
+    failMode = true;
+    const rFail = await winFast.TVMt5BulkClose.closePositionFast(fastApi, { ticket: 302, optimistic: true });
+    assert.equal(rFail.success, false);
+    assert.deepEqual(fastApi.positions.map(p => p.ticket), [302]);
+    assert.equal(notifyCount >= 3, true);
+});

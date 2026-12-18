@@ -4603,9 +4603,10 @@
                 `;
             } else if (brokerKey === 'mt5') {
                 const isAlgoOn = Boolean(tAcc && tAcc.trade_allowed);
+                const isAsyncReady = Boolean(isAlgoOn && tAcc && tAcc.async_bridge && tAcc.async_bridge.ready);
                 const canToggleAlgo = Boolean(tAcc && tAcc.connected !== false && tAcc.is_connected !== false);
                 const algoBtnHtml = canToggleAlgo
-                    ? `<button type="button" aria-pressed="${isAlgoOn ? 'true' : 'false'}" class="tv-bp-btn ${isAlgoOn ? 'tv-bp-btn-ok' : 'tv-bp-btn-danger'} tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? 'MT5 Algo Trading is ON — click to disable' : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}">${svgBolt}<span>${isAlgoOn ? 'Algo ON' : 'Algo OFF'}</span></button>`
+                    ? `<button type="button" aria-pressed="${isAlgoOn ? 'true' : 'false'}" class="tv-bp-btn ${isAlgoOn ? 'tv-bp-btn-ok' : 'tv-bp-btn-danger'} tv-bp-algo-toggle" data-account="${escHtml(targetId)}" data-enabled="${isAlgoOn ? '1' : '0'}" title="${isAlgoOn ? (isAsyncReady ? 'MT5 Algo Trading ON · MQL5 Async EA Ready' : 'MT5 Algo Trading is ON — click to disable') : 'MT5 Algo Trading is OFF (blocks orders & SL/TP drag) — click to enable'}">${svgBolt}<span>${isAlgoOn ? (isAsyncReady ? 'Algo ON · ⚡ Async' : 'Algo ON') : 'Algo OFF'}</span></button>`
                     : '';
                 controlsRight = `
                     ${renderExecModeSegHtml('mt5', curBrokerExec, targetId)}
@@ -9633,32 +9634,19 @@
             });
 
             slot.querySelectorAll('.tv-bp-pos-close-confirm').forEach((btn) => {
-                btn.onclick = async (e) => {
+                btn.onclick = (e) => {
                     e.stopPropagation();
+                    if (window.TVMt5BulkClose?.handleRowCloseConfirm) {
+                        return window.TVMt5BulkClose.handleRowCloseConfirm(this, ui, brokerKey, btn);
+                    }
                     const ticket = Number(btn.getAttribute('data-ticket'));
                     const lots = Number(btn.getAttribute('data-lots')) || null;
                     const accountId = btn.getAttribute('data-account') || null;
                     this.confirmActionKey = null;
                     btn.disabled = true;
-                    try {
-                        if (brokerKey === 'mt5' && window.MT5API) {
-                            await window.MT5API.closePosition({ ticket, lots, accountId });
-                            if (typeof window.MT5API.fetchFleetMirrorSnapshot === 'function') {
-                                setTimeout(() => window.MT5API.fetchFleetMirrorSnapshot().catch(() => {}), 250);
-                            }
-                        } else if (brokerKey === 'paper' && window.PaperTrading) {
-                            window.PaperTrading.closePosition(ticket, lots);
-                        } else if (window.TradingEngine) {
-                            await window.TradingEngine.closePosition({ ticket, lots, accountId });
-                        }
-                        if (ui) {
-                            ui.logActivity('Position Closed', `Ticket #${ticket} closed`);
-                            ui.syncNativeChartLines();
-                        }
-                    } finally {
-                        this.scheduleRefresh(brokerKey);
-                        this.syncBadgesToDock();
-                    }
+                    const done = () => { this.scheduleRefresh(brokerKey); this.syncBadgesToDock(); };
+                    if (brokerKey === 'paper' && window.PaperTrading) { window.PaperTrading.closePosition(ticket, lots); done(); }
+                    else if (window.TradingEngine) window.TradingEngine.closePosition({ ticket, lots, accountId, optimistic: !lots }).finally(done);
                 };
             });
 
@@ -10661,6 +10649,9 @@
                     : [];
                 let closeResponses = [];
                 let serverExecMs = null;
+                let execTransport = '';
+                let ratePerSec = null;
+                let eaWallUs = null;
                 if (typeof window.MT5API.closeAllPositions === 'function') {
                     const batchRes = await window.MT5API.closeAllPositions({
                         accountId: String(acc.id),
@@ -10669,13 +10660,18 @@
                         includePending: ords.length > 0,
                         onProgress: (prog) => {
                             if (prog && prog.total > 0) {
-                                updateBarMsg(`Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accLabel}…`);
+                                const tag = (window.TVMt5BulkClose && window.TVMt5BulkClose.formatExecTag) ? window.TVMt5BulkClose.formatExecTag(prog.transport) : '';
+                                const extra = (tag && tag !== 'WS') ? ` · ${tag}` : '';
+                                updateBarMsg(`Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accLabel}${extra}…`);
                             }
                         }
                     });
                     if (batchRes && batchRes.serverExecMs != null && Number.isFinite(Number(batchRes.serverExecMs))) {
                         serverExecMs = Number(batchRes.serverExecMs);
                     }
+                    if (batchRes && batchRes.execTransport) execTransport = String(batchRes.execTransport);
+                    if (batchRes && batchRes.ratePerSec != null && Number.isFinite(Number(batchRes.ratePerSec))) ratePerSec = Number(batchRes.ratePerSec);
+                    if (batchRes && batchRes.eaWallUs != null && Number.isFinite(Number(batchRes.eaWallUs))) eaWallUs = Number(batchRes.eaWallUs);
                     const rawResList = Array.isArray(batchRes && batchRes.results) ? batchRes.results : [];
                     const byTkt = new Map(rawResList.filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
                     closeResponses = pos.map(p => byTkt.get(String(p.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: p.ticket });
@@ -10709,6 +10705,8 @@
                     ui.logActivity('MT5 Exit All', `Exited ${pos.length} pos, ${ords.length} ord on ${accLabel} in ${diffLabel}${slip ? ` · ${slip.toastClause}` : ''}`);
                     ui.syncNativeChartLines();
                     if (closedOk > 0 && slip) {
+                        const rateBadge = ratePerSec ? ` · ${ratePerSec >= 10 ? Math.round(ratePerSec) : ratePerSec.toFixed(1)}/s` : '';
+                        const asyncTag = execTransport === 'mql5_async' ? ' · ⚡ MQL5 Async' : '';
                         const receipt = {
                             closed: closedOk,
                             failed: failedCnt,
@@ -10716,14 +10714,14 @@
                             accBadgeLabel: accLabel,
                             currencySym: curSym,
                             slippage: slip,
-                            timing: { calledAtMs, executedAtMs, diffMs, serverExecMs }
+                            timing: { calledAtMs, executedAtMs, diffMs, serverExecMs, execTransport: execTransport || undefined, ratePerSec: ratePerSec || undefined, eaWallUs: eaWallUs || undefined }
                         };
                         ui._exitAllReceipt = receipt;
                         ui._lastExitAllReceipt = receipt;
                         ui._lastExitAllReceiptAt = Date.now();
                         if (typeof ui._renderExitAllReceiptModal === 'function') ui._renderExitAllReceiptModal(receipt);
                         if (typeof ui._showPersistentExitSlippageNotice === 'function') {
-                            ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} (${diffLabel}) · ${slip.toastClause}`, slip, receipt);
+                            ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} (${diffLabel}${rateBadge}) · ${slip.toastClause}${asyncTag}`, slip, receipt);
                             showedFinalBar = true;
                         }
                     } else if (ords.length > 0 && window.TVNotify && typeof window.TVNotify.show === 'function') {

@@ -131,13 +131,14 @@ test('exit_all_slippage computes worst-slippage stats, liveQuotes fallback, timi
     const receipt = {
         closed: 6, failed: 0, cancelled: 0, accBadgeLabel: 'Deriv-Demo', currencySym: '$',
         slippage: sum,
-        timing: { calledAtMs: 1700000000100, executedAtMs: 1700000004350, diffMs: 4250, serverExecMs: 3900 }
+        timing: { calledAtMs: 1700000000100, executedAtMs: 1700000004350, diffMs: 4250, serverExecMs: 3900, execTransport: 'mql5_async', ratePerSec: 38.4 }
     };
     win.TVExitAllSlippage.renderReceiptModal(ui, receipt);
     assert.equal(dismissed.includes('tv-exit-all-slippage-bar'), true);
     const modal = byId.get('tv-exit-all-confirm-modal');
     assert.match(modal.style.cssText, /width:\s*100%/);
     assert.match(modal.innerHTML, /Diff 4\.25s/);
+    assert.match(modal.innerHTML, /⚡ MQL5 Async · 38\/s/);
     assert.match(modal.innerHTML, /MT5 3\.90s/);
     assert.match(modal.innerHTML, /Sort: Worst Slip/);
     const listHtml = modal._listEl.innerHTML;
