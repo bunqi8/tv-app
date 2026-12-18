@@ -53,10 +53,6 @@
         const primaryInk = isDark ? '#60a5fa' : '#1d4ed8';
 
         return `
-            @keyframes tvFmIn {
-                from { opacity: 0; transform: scale(0.97) translateY(8px); }
-                to { opacity: 1; transform: scale(1) translateY(0); }
-            }
             #mt5-fleet-modal, #mt5-fleet-modal *, #mt5-fleet-modal *::before, #mt5-fleet-modal *::after {
                 box-sizing: border-box !important;
             }
@@ -68,7 +64,6 @@
                 border-radius: 12px; width: min(880px, 95vw); max-height: 90vh;
                 display: flex; flex-direction: column; box-shadow: 0 16px 48px rgba(0,0,0,0.22);
                 overflow: hidden; font-family: ${FONT_STACK};
-                animation: tvFmIn 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
             }
             .tv-fm-header {
                 display: flex; align-items: center; justify-content: space-between;
@@ -93,7 +88,6 @@
                 white-space: nowrap; font-family: inherit; user-select: none; touch-action: manipulation;
             }
             .tv-fm-tab:hover { color: ${theme.text}; background: ${tabHover}; }
-            .tv-fm-tab:active { transform: scale(0.97); }
             .tv-fm-tab.is-active {
                 background: ${surfSubtle}; color: ${theme.primary}; border-color: ${theme.border};
                 box-shadow: 0 1px 3px rgba(0,0,0,0.06);
@@ -108,11 +102,10 @@
                 display: inline-flex; align-items: center; justify-content: center; gap: 5px;
                 height: 26px; padding: 0 9px; border-radius: 6px; font-size: 11px; font-weight: 600;
                 cursor: pointer; border: 1px solid ${theme.border}; background: ${surfSubtle}; color: ${theme.textMuted};
-                transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+                transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
                 white-space: nowrap; font-family: inherit; user-select: none; touch-action: manipulation; outline: none;
             }
             .tv-fm-btn:hover:not(:disabled) { background: ${tabHover}; color: ${theme.text}; border-color: ${borderHover}; }
-            .tv-fm-btn:active:not(:disabled) { transform: scale(0.97); }
             .tv-fm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
             .tv-fm-btn-primary {
                 background: ${primarySoft}; color: ${primaryInk}; border-color: ${primaryBorder};
@@ -154,7 +147,6 @@
                 user-select: none; font-family: inherit;
             }
             .tv-fm-filter-chip:hover { background: ${tabHover}; color: ${theme.text}; border-color: ${borderHover}; }
-            .tv-fm-filter-chip:active { transform: scale(0.97); }
             .tv-fm-filter-chip.is-active {
                 background: ${theme.primary}; color: #ffffff; border-color: ${theme.primary}; font-weight: 600;
             }
@@ -226,18 +218,16 @@
                 .tv-fm-tab { flex: 1 0 auto; justify-content: center; padding: 6px 9px; font-size: 11.5px; }
                 .tv-fm-body { padding: 10px 12px 16px 12px; gap: 9px; }
                 .tv-fm-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+                .tv-fm-kpi-val { font-size: 12px; white-space: normal; word-break: break-word; line-height: 1.25; }
                 .tv-fm-grid-3, .tv-fm-grid-2 { grid-template-columns: 1fr !important; }
                 .tv-fm-search-wrap { max-width: none; flex: 1 1 100%; }
-                .tv-fm-action-bar { width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; touch-action: pan-x; }
-                .tv-fm-action-bar::-webkit-scrollbar { display: none; }
+                .tv-fm-action-bar { width: 100%; flex-wrap: wrap; gap: 5px; }
                 .tv-fm-acc-actions {
-                    width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; touch-action: pan-x;
-                    padding-top: 2px;
+                    width: 100%; flex-wrap: wrap; gap: 5px; padding-top: 4px;
                 }
-                .tv-fm-acc-actions::-webkit-scrollbar { display: none; }
                 .tv-fm-input { font-size: 14px; height: 36px; }
-                .tv-fm-btn { height: 30px; flex-shrink: 0; }
-                .tv-fm-btn-sm { height: 28px; }
+                .tv-fm-btn { height: 29px; flex-shrink: 0; }
+                .tv-fm-btn-sm { height: 27px; }
             }
         `;
     }

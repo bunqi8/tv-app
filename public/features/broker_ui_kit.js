@@ -45,10 +45,6 @@
         const dangerInk = '#ef4444';
 
         return `
-            @keyframes tvBmIn {
-                from { opacity: 0; transform: scale(0.97) translateY(8px); }
-                to { opacity: 1; transform: scale(1) translateY(0); }
-            }
             #broker-manager-modal, #broker-manager-modal *, #broker-manager-modal *::before, #broker-manager-modal *::after {
                 box-sizing: border-box !important;
             }
@@ -57,7 +53,6 @@
                 border-radius: 12px; width: 640px; max-width: 95vw; max-height: 90vh;
                 display: flex; flex-direction: column; overflow: hidden;
                 box-shadow: 0 16px 48px rgba(0,0,0,0.22); font-family: ${FONT_STACK};
-                animation: tvBmIn 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
             }
             .tv-bm-header {
                 display: flex; align-items: center; justify-content: space-between;
@@ -81,7 +76,6 @@
                 background: ${cardBg}; color: ${primary}; border-color: ${border};
                 box-shadow: 0 1px 3px rgba(0,0,0,0.05);
             }
-            .tv-bm-tab:active { transform: scale(0.97); }
             .tv-bm-body {
                 padding: 14px 16px; overflow-y: auto; overflow-x: hidden; flex: 1;
                 -webkit-overflow-scrolling: touch; touch-action: pan-y;
@@ -92,11 +86,11 @@
                 display: inline-flex; align-items: center; justify-content: center; gap: 5px;
                 height: 28px; padding: 0 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
                 cursor: pointer; border: 1px solid ${border}; background: ${subtleSurface}; color: ${textMuted};
-                transition: all 0.12s ease; white-space: nowrap; font-family: inherit; user-select: none;
+                transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+                white-space: nowrap; font-family: inherit; user-select: none;
                 touch-action: manipulation; outline: none; text-decoration: none;
             }
             .tv-bm-btn:hover:not(:disabled) { background: ${hoverBg}; color: ${text}; border-color: ${borderHover}; }
-            .tv-bm-btn:active:not(:disabled) { transform: scale(0.97); }
             .tv-bm-btn:disabled { opacity: 0.55; cursor: not-allowed; }
             .tv-bm-btn-primary {
                 background: ${primarySoft}; color: ${primaryInk}; border-color: ${primaryBorder};
@@ -122,7 +116,6 @@
                 align-items: center; justify-content: center; transition: all 0.12s ease;
             }
             .tv-bm-btn-close:hover { background: ${hoverBg}; color: ${text}; border-color: ${border}; }
-            .tv-bm-btn-close:active { transform: scale(0.95); }
             .tv-bm-card {
                 background: ${isDark ? '#181c27' : '#ffffff'}; border: 1px solid ${border};
                 border-radius: 9px; padding: 12px 14px; margin-bottom: 10px;
@@ -162,11 +155,9 @@
                 .tv-bm-body { padding: 12px; }
                 .tv-bm-card { padding: 11px 12px; }
                 .tv-bm-acc-actions {
-                    width: 100%; overflow-x: auto; flex-wrap: nowrap; padding-top: 4px;
-                    scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: pan-x;
+                    width: 100%; flex-wrap: wrap; gap: 5px; padding-top: 4px;
                 }
-                .tv-bm-acc-actions::-webkit-scrollbar { display: none; }
-                .tv-bm-btn { height: 31px; padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
+                .tv-bm-btn { height: 30px; padding: 0 10px; font-size: 11.5px; flex-shrink: 0; }
                 .tv-bm-btn-danger { width: 31px; padding: 0; }
                 .tv-bm-input { height: 38px; font-size: 14px; }
             }

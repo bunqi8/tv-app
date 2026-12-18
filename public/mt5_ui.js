@@ -3640,11 +3640,12 @@
                 modal.querySelectorAll(qDot).forEach(el => {
                     const isPaused = window.MT5API ? window.MT5API.isAccountPaused(accId) : false;
                     const innerDot = el.querySelector('span');
+                    const col = isPaused ? theme.textMuted : (anyConnected ? theme.success : theme.warning);
                     if (innerDot) {
-                        const col = isPaused ? theme.textMuted : (anyConnected ? theme.success : theme.warning);
                         innerDot.style.background = col;
-                        innerDot.style.boxShadow = anyConnected && !isPaused ? `0 0 6px ${col}` : 'none';
                         el.style.color = col;
+                    } else if (el.style.borderRadius === '50%') {
+                        el.style.background = col;
                     } else {
                         el.textContent = isPaused ? '⚪' : (anyConnected ? '🟢' : '🟡');
                     }

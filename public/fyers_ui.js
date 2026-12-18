@@ -400,8 +400,17 @@ class FyersUI {
             contentHtml = this.getEngineViewHtml(theme, SVG);
         }
 
+        let styleInline = '';
+        if (typeof document !== 'undefined' && document.head) {
+            let st = document.getElementById('tv-bm-head-style');
+            if (!st) { st = document.createElement('style'); st.id = 'tv-bm-head-style'; document.head.appendChild(st); }
+            if (st.textContent !== cssText) st.textContent = cssText;
+        } else {
+            styleInline = `<style>${cssText}</style>`;
+        }
+
         modal.innerHTML = `
-            <style>${cssText}</style>
+            ${styleInline}
             <div class="tv-bm-shell">
                 <div class="tv-bm-header">
                     <div style="display:flex;align-items:center;gap:9px;min-width:0;">

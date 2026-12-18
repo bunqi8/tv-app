@@ -198,13 +198,16 @@ test('TVBrokerUIKit and FyersUI render minimal Indicators-style buttons, hover/a
     const fyersCss = sb.window.TVBrokerUIKit.buildFyersCss(theme);
     assert.ok(fyersCss.includes('@media (max-width: 768px)'));
     assert.ok(fyersCss.includes('.tv-bm-btn-primary:hover'));
-    assert.ok(fyersCss.includes('.tv-bm-btn:active'));
+    assert.ok(fyersCss.includes('.tv-bm-btn:hover:not(:disabled)'));
     assert.ok(fyersCss.includes('.tv-bm-btn-danger:hover'));
 
     const mt5Css = fs.readFileSync(path.join(ROOT, 'public/features/mt5_fleet/styles.js'), 'utf8');
     assert.ok(mt5Css.includes('@media (max-width: 768px)'));
     assert.ok(mt5Css.includes('.tv-fm-filter-chip'));
-    assert.ok(mt5Css.includes('.tv-fm-btn:active'));
+    assert.equal(mt5Css.includes('@keyframes tvFmIn'), false);
+    assert.equal(fyersCss.includes('@keyframes tvBmIn'), false);
+    assert.equal(mt5Css.includes('scale(0.97)'), false);
+    assert.equal(fyersCss.includes('scale(0.97)'), false);
 
     // Pagination helper renders when total > shown and hides when complete
     const pagerHtml = sb.window.TVBrokerUIKit.renderTablePagerHtml(200, 16182, 'tv-bp-hist-more', 'tv-bp-hist-all', theme);
@@ -213,6 +216,51 @@ test('TVBrokerUIKit and FyersUI render minimal Indicators-style buttons, hover/a
     assert.ok(pagerHtml.includes('tv-bp-hist-more'));
     assert.ok(pagerHtml.includes('tv-bp-hist-all'));
     assert.equal(sb.window.TVBrokerUIKit.renderTablePagerHtml(50, 50, 'a', 'b', theme), '');
+});
+
+test('MT5Client.deleteAccount archives complete TVBrokerPanel array & IDB history into TVAccountArchiveDB', async () => {
+    const store = new Map();
+    const fullHistory = [
+        { ticket: 1, symbol: 'XAUUSD', profit: 12.5, swap: 0, commission: -0.5, fee: 0, time: 1797610000000 },
+        { ticket: 2, symbol: 'EURUSD', profit: -2.0, swap: 0, commission: 0, fee: 0, time: 1797610005000 },
+    ];
+    let archivedCall = null;
+    const sb = {
+        window: {},
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        navigator: { onLine: true },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        console,
+        setTimeout: (fn, ms, ...a) => { const id = setTimeout(fn, ms, ...a); id.unref?.(); return id; },
+        clearTimeout,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        performance,
+        AbortController,
+        AbortSignal,
+        TVBrokerPanel: { historyCache: new Map([['acc1', fullHistory]]) },
+        TVAccountArchiveDB: {
+            getRecords: async () => ({ history: fullHistory }),
+            archiveAccount: async (broker, meta, recs) => { archivedCall = { broker, meta, recs }; },
+        },
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ accounts: [] }) }),
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8'), sb);
+    const api = sb.window.MT5API;
+    api.endpoints = [{ id: 'ep1', name: 'oracle', url: 'https://your-live-bridge.trycloudflare.com/gw_1', enabled: true, status: 'online', apiKey: 'k' }];
+    api.accounts = [{ id: 'acc1', endpointId: 'ep1', login: 202905108, server: 'Deriv-Demo', balance: 12877.9, equity: 12877.9, is_connected: true }];
+    api.activeAccountId = 'acc1';
+    api.syncAccounts = async () => {};
+
+    await api.deleteAccount('acc1', ['ep1']);
+    assert.ok(archivedCall);
+    assert.equal(archivedCall.broker, 'mt5');
+    assert.equal(archivedCall.recs.history.length, 2);
+    assert.equal(archivedCall.meta.summary.netPnl, 10);
 });
 
 test('MT5Client.fetchOrderHistory fetches unlimited deals (limit=0), prefers IndexedDB cache, and caps localStorage at 300', async () => {

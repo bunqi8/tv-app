@@ -4361,16 +4361,24 @@
                     } catch (_) {}
                 }
 
-                // Preserve account history, ledger & P&L summary in IndexedDB before removing active account/vault
+                // Preserve complete account history, ledger & P&L summary in IndexedDB before removing active account/vault
                 if (targetAcc && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.archiveAccount === 'function') {
-                    let cachedDeals = this.getStoredTradeHistory(targetAcc.id);
+                    let cachedDeals = [];
                     try {
-                        const rawM = localStorage.getItem(`mt5_history_cache_${targetAcc.id}`);
-                        const pM = rawM ? JSON.parse(rawM) : [];
-                        if (Array.isArray(pM) && pM.length > cachedDeals.length) cachedDeals = pM;
+                        const idbPrev = await window.TVAccountArchiveDB.getRecords('mt5', String(targetAcc.id));
+                        if (idbPrev && Array.isArray(idbPrev.history) && idbPrev.history.length > 0) cachedDeals = idbPrev.history;
                     } catch (_) {}
                     const bpHist = (window.TVBrokerPanel && window.TVBrokerPanel.historyCache && window.TVBrokerPanel.historyCache.get(String(targetAcc.id))) || null;
-                    if (bpHist && Array.isArray(bpHist.rows) && bpHist.rows.length > cachedDeals.length) cachedDeals = bpHist.rows;
+                    const bpRows = Array.isArray(bpHist) ? bpHist : (bpHist && Array.isArray(bpHist.rows) ? bpHist.rows : []);
+                    if (bpRows.length > cachedDeals.length) cachedDeals = bpRows;
+                    if (cachedDeals.length === 0) {
+                        try {
+                            const fetched = await this.fetchOrderHistory(targetAcc.id).catch(() => []);
+                            if (Array.isArray(fetched) && fetched.length > 0) cachedDeals = fetched;
+                        } catch (_) {}
+                    }
+                    const localHist = this.getStoredTradeHistory(targetAcc.id);
+                    if (localHist.length > cachedDeals.length) cachedDeals = localHist;
                     await window.TVAccountArchiveDB.archiveAccount('mt5', {
                         accountId: String(targetAcc.id),
                         canonId: targetLogin ? `${targetLogin}_${targetAcc.server || ''}` : String(targetAcc.id),
@@ -4381,7 +4389,7 @@
                         summary: {
                             balance: Number(targetAcc.balance || 0),
                             equity: Number(targetAcc.equity || targetAcc.balance || 0),
-                            netPnl: cachedDeals.reduce((s, d) => s + Number(d.profit || 0) + Number(d.swap || 0) + Number(d.commission || 0), 0)
+                            netPnl: cachedDeals.reduce((s, d) => s + Number(d.profit || 0) + Number(d.swap || 0) + Number(d.commission || 0) + Number(d.fee || 0), 0)
                         }
                     }, { history: cachedDeals }).catch(() => {});
                 }

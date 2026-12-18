@@ -6209,7 +6209,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -6262,7 +6262,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -6298,7 +6298,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -6337,7 +6337,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -6440,7 +6440,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -7314,7 +7314,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -7358,7 +7358,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -7494,7 +7494,7 @@
                                 </td></tr>
                             ` : ''}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -7620,7 +7620,7 @@
                                 </td></tr>
                             ` : ''}
                         </tbody>
-                    </table>${histPager}
+                    </table>
                 `;
             }
 
@@ -7833,7 +7833,7 @@
                             </tr>
                         `).join('')}
                     </tbody>
-                </table>${histPager}
+                </table>
             `;
         }
 

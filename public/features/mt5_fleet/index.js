@@ -55,6 +55,18 @@
         };
     }
 
+    function ensureHeadStyle(cssText) {
+        if (typeof document === 'undefined' || !document.head) return false;
+        let st = document.getElementById('tv-fm-head-style');
+        if (!st) {
+            st = document.createElement('style');
+            st.id = 'tv-fm-head-style';
+            document.head.appendChild(st);
+        }
+        if (st.textContent !== cssText) st.textContent = cssText;
+        return true;
+    }
+
     function buildModalHtml(ctx, theme, accounts, activeAcc, endpoints, discoveryAuthors) {
         const S = global.TVMt5FleetStyles;
         const { SVG, buildCss } = S;
@@ -73,8 +85,11 @@
             bodyHtml = global.TVMt5FleetBridgesView.renderBridgesHtml(ctx, theme);
         }
 
+        const cssText = buildCss(theme);
+        const inlineStyleTag = ensureHeadStyle(cssText) ? '' : `<style>${cssText}</style>`;
+
         return `
-            <style>${buildCss(theme)}</style>
+            ${inlineStyleTag}
             <div class="tv-fm-shell">
                 <div class="tv-fm-header">
                     <div class="tv-fm-brand">
