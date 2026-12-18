@@ -6176,13 +6176,15 @@
                                     feedbackEl.style.color = '#10b981';
                                     feedbackEl.textContent = '✓ Broker verified! Password permanently saved to Bridge DPAPI and Local Vault.';
                                 }
-                                this.showFloatingSwitchToast('Password Verified', `Account #${login} secured with broker & saved to Bridge DPAPI`, 100, true);
+                                const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                                this.showFloatingSwitchToast('Password Verified', `${accLbl} secured with broker & saved to Bridge DPAPI`, 100, true);
                             } else if (res.staged_offline) {
                                 if (feedbackEl) {
                                     feedbackEl.style.color = '#ff9800';
                                     feedbackEl.textContent = '⚠️ Bridge offline. Password staged offline in Browser Vault. Will auto-verify once bridge connects.';
                                 }
-                                this.showFloatingSwitchToast('Staged Offline', `Account #${login} staged in Browser Vault (awaiting bridge connection)`, 100, true);
+                                const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                                this.showFloatingSwitchToast('Staged Offline', `${accLbl} staged in Browser Vault (awaiting bridge connection)`, 100, true);
                             }
                             setTimeout(() => {
                                 if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
@@ -6222,10 +6224,11 @@
                     try {
                         const res = await window.MT5API.verifyAndSaveLocalPassword(login, server, cleanPass);
                         if (res && res.success) {
+                            const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
                             if (res.verified) {
-                                this.showFloatingSwitchToast('Broker Verified & Saved', `Account #${login} verified with broker & secured in Browser Vault + Bridge DPAPI!`, 100, true);
+                                this.showFloatingSwitchToast('Broker Verified & Saved', `${accLbl} verified with broker & secured in Browser Vault + Bridge DPAPI!`, 100, true);
                             } else if (res.staged_offline) {
-                                this.showFloatingSwitchToast('Staged Offline', `Account #${login} saved to Browser Vault (Unverified). Will verify once bridge connects.`, 100, true);
+                                this.showFloatingSwitchToast('Staged Offline', `${accLbl} saved to Browser Vault (Unverified). Will verify once bridge connects.`, 100, true);
                             }
                             if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
                         } else {
@@ -6263,7 +6266,8 @@
                     try {
                         const res = await window.MT5API.verifyAndSaveLocalPassword(login, server, pass.trim());
                         if (res && res.verified) {
-                            this.showFloatingSwitchToast('Auto-Heal Success', `Account #${login} verified with broker & vaulted in Bridge DPAPI!`, 100, true);
+                            const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(login, login) : `Account #${login}`;
+                            this.showFloatingSwitchToast('Auto-Heal Success', `${accLbl} verified with broker & vaulted in Bridge DPAPI!`, 100, true);
                             setTimeout(() => {
                                 if (this.detailsAccountId) this.openAccountDetails(this.detailsAccountId, true);
                             }, 500);
@@ -6496,12 +6500,13 @@
                     const res = await window.MT5API.setAutoTrading(id, !curOn);
                     btn.disabled = false;
                     btn.style.opacity = '1';
+                    const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(id, id) : `#${id}`;
                     if (res && res.success) {
                         if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
-                            window.FyersAPI.showToast(`MT5 Algo Trading ${res.trade_allowed ? 'ENABLED' : 'DISABLED'}`, res.trade_allowed ? 'success' : 'info');
+                            window.FyersAPI.showToast(`${accLbl} · MT5 Algo Trading ${res.trade_allowed ? 'ENABLED' : 'DISABLED'}`, res.trade_allowed ? 'success' : 'info');
                         }
                     } else if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
-                        window.FyersAPI.showToast(`Algo Trading toggle failed: ${(res && res.error) || 'Unknown error'}`, 'error');
+                        window.FyersAPI.showToast(`${accLbl} · Algo Trading toggle failed: ${(res && res.error) || 'Unknown error'}`, 'error');
                     }
                     this.renderModal();
                 };
@@ -6513,7 +6518,7 @@
                     const id = e.currentTarget.getAttribute('data-id');
                     if (id && window.MT5API) {
                         const targetAcc = window.MT5API.accounts.find(a => String(a.id) === String(id));
-                        const accName = targetAcc ? targetAcc.nickname : id;
+                        const accName = window.MT5API.formatAccountLabel ? window.MT5API.formatAccountLabel(targetAcc || id, id) : (targetAcc ? targetAcc.nickname : id);
 
                         // 0ms instant switch!
                         await window.MT5API.setActiveAccount(id);
@@ -6791,7 +6796,8 @@
                         this.viewMode = 'list';
                         this.renderModal();
                         const syncNote = res.syncedFromBridge ? ` (Synced from ${res.syncedFromBridge})` : '';
-                        this.showFloatingSwitchToast('🔗 Bridge Routing Updated', `Allowed bridges updated for ${this.routingAccount.nickname || this.routingAccount.login}${syncNote}!`, 100, true);
+                        const accLbl = (window.MT5API && window.MT5API.formatAccountLabel) ? window.MT5API.formatAccountLabel(this.routingAccount, this.routingAccount.login) : (this.routingAccount.nickname || this.routingAccount.login);
+                        this.showFloatingSwitchToast('🔗 Bridge Routing Updated', `Allowed bridges updated for ${accLbl}${syncNote}!`, 100, true);
                     } else {
                         btnSaveRouting.disabled = false;
                         btnSaveRouting.innerText = 'Save Bridge Routing';

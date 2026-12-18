@@ -1476,6 +1476,17 @@ class FyersEngine {
         } catch (_) {}
     }
 
+    formatAccountLabel(accOrId = null) {
+        let acc = (accOrId && typeof accOrId === 'object') ? accOrId : null;
+        if (!acc && accOrId != null) acc = this.getAccounts().find(a => String(a.id) === String(accOrId) || String(a.fyId) === String(accOrId)) || null;
+        if (!acc) acc = this.getActiveAccount();
+        if (!acc) return 'FYERS';
+        const name = String(acc.displayName || acc.name || '').trim();
+        const fid = String(acc.fyId || acc.fy_id || '').trim();
+        if (name && fid && name !== fid && !name.includes(fid)) return `${name} (${fid})`;
+        return fid || name || String(acc.id || 'FYERS');
+    }
+
     async refreshAccountToken(accountId = null, isManual = false, customPin = null, opts = {}) {
         if (this._isRefreshing) {
             const msg = "Token refresh already in progress...";
@@ -1496,14 +1507,16 @@ class FyersEngine {
                 return { success: false, error: err };
             }
 
+            const accLbl = this.formatAccountLabel(account);
+
             if (!account.webuiRefreshToken) {
-                const err = `Account "${account.displayName}" has no WebUI Refresh Token. Refresh token is required to generate new access tokens.`;
+                const err = `${accLbl}: No WebUI Refresh Token stored.`;
                 if (isManual) this.showToast(err, 'warning');
                 return { success: false, error: err };
             }
 
             if (this.isRefreshExpired(account)) {
-                const err = `WebUI Refresh Token for "${account.displayName}" has expired. Please replace it with a fresh refresh token.`;
+                const err = `${accLbl}: WebUI Refresh Token has expired. Please replace it with a fresh refresh token.`;
                 this.showToast(err, 'error');
                 return { success: false, error: err };
             }
@@ -1511,20 +1524,20 @@ class FyersEngine {
             // Load or fetch private engine
             const engineRes = await this.loadPrivateEngine(false);
             if (!engineRes.success) {
-                const err = `Cannot refresh token: ${engineRes.error}`;
+                const err = `${accLbl}: Cannot refresh token: ${engineRes.error}`;
                 if (isManual) this.showToast(err, 'error');
                 return { success: false, error: err };
             }
 
             const engine = window.FyersPrivateEngine;
             if (!engine || typeof engine.refreshToken !== 'function') {
-                const err = "Private engine refreshToken() method is not defined.";
+                const err = `${accLbl}: Private engine refreshToken() method is not defined.`;
                 if (isManual) this.showToast(err, 'error');
                 return { success: false, error: err };
             }
 
             if (isManual) {
-                this.showToast(`Requesting fresh access token for ${account.displayName}...`, 'info', 2000);
+                this.showToast(`Requesting fresh access token for ${accLbl}...`, 'info', 2000);
             }
 
             // Decrypt ALL credentials and tokens in memory before passing to engine
@@ -1593,7 +1606,7 @@ class FyersEngine {
 
             if (!res || !res.success) {
                 const err = (res && res.error) ? res.error : "Private engine failed to refresh tokens.";
-                if (isManual) this.showToast(`Token refresh failed: ${err}`, 'error');
+                if (isManual) this.showToast(`${accLbl}: Token refresh failed: ${err}`, 'error');
                 return { success: false, error: err };
             }
 
@@ -1681,10 +1694,10 @@ class FyersEngine {
                 this._setAutoRenewGuard(account.id, { lastToastKey: toastKey });
                 if (res.apiAccessToken) {
                     const expStr = this.formatExpiry(account.apiExpiresAt);
-                    this.showToast(`⚡ All tokens refreshed for ${account.displayName || account.fyId}! Valid ${expStr}.`, 'success', 5000);
+                    this.showToast(`⚡ All tokens refreshed for ${accLbl}! Valid ${expStr}.`, 'success', 5000);
                 } else {
                     const webExpStr = account.webuiExpiresAt ? this.formatExpiry(account.webuiExpiresAt) : 'Active';
-                    this.showToast(`⚡ WebUI session refreshed for ${account.displayName || account.fyId}! WebUI token valid ${webExpStr}.`, 'success', 5000);
+                    this.showToast(`⚡ WebUI session refreshed for ${accLbl}! WebUI token valid ${webExpStr}.`, 'success', 5000);
                 }
             } else {
                 console.log(`[FyersEngine] Background refresh completed silently for ${account.displayName || account.fyId} (apiExp=${newApiExp}, webuiExp=${newWebuiExp}, expAdvanced=${expAdvanced}).`);

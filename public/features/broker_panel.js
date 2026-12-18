@@ -2709,26 +2709,10 @@
                 const historyCharges = rs && Array.isArray(rs.historyCharges) ? rs.historyCharges : [];
                 const historyRealisedPnl = rs && Array.isArray(rs.historyRealisedPnl) ? rs.historyRealisedPnl : [];
                 const reportsSummary = (rs && rs.reportsSummary) || { realised: null, charges: null, ledger: null, byFy: {} };
-                // Merge today's /tradebook fills + historical /trade-history into one chronological execution ledger
-                // so FIFO round-trip pairing works seamlessly across historical and intraday legs.
-                const histMap = new Map();
-                for (const t of [...trades, ...historyTrades]) {
-                    if (!t) continue;
-                    const key = String(t.tradeNumber || t.id || t.ticket || `${t.orderNumber || ''}_${t.time || t.updatedAtMs || ''}`);
-                    if (!key) continue;
-                    const prev = histMap.get(key);
-                    const merged = prev ? { ...prev, ...t } : { ...t };
-                    if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
-                    if (!merged.closeTime) merged.closeTime = merged.time;
-                    if (merged.price == null) merged.price = Number(merged.tradePrice || merged.close_price || 0);
-                    if (merged.volume == null) merged.volume = Number(merged.lots ?? merged.tradedQty ?? 0);
-                    if (merged.lots == null) merged.lots = merged.volume;
-                    if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
-                    merged.isExecutionFill = true;
-                    merged.open_price = 0;
-                    histMap.set(key, merged);
-                }
-                const unifiedHistory = Array.from(histMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+                // Merge today's /tradebook fills (scaling MCX lots by qtyMulti_com) + historical /trade-history into one chronological ledger
+                const unifiedHistory = (fApi && typeof fApi.buildUnifiedExecutionHistory === 'function')
+                    ? fApi.buildUnifiedExecutionHistory(positions, trades, historyTrades)
+                    : [];
                 const historyMeta = (rs && rs.historyMeta) || { fromDate: '', toDate: '', pageNo: 1, pageSize: 100, loading: false, loadedOnce: false, hasMoreTrades: false, hasMoreOrders: false, error: '' };
                 return {
                     brokerKey: 'fyers',

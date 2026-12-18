@@ -107,6 +107,7 @@ test('MT5Client.fetchOrderHistory resolves canonId IDB key, fetches incremental 
         localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)) },
         document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
         navigator: { onLine: true },
+        indexedDB: { open: () => ({}) },
         addEventListener: () => {},
         dispatchEvent: () => {},
         console,
@@ -243,4 +244,88 @@ test('TVMt5Ledger builds reconciled chronological ledger filtering Deposits, Wit
     assert.ok(html.includes('Withdrawal'));
     assert.ok(html.includes('Trade Settlement'));
     assert.ok(html.includes('9,547.00'));
+});
+
+test('Fyers buildUnifiedExecutionHistory scales MCX /tradebook lots by qtyMulti_com so overnight trades close properly', () => {
+    const sb = {
+        window: {},
+        localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+        console,
+        setTimeout: (fn) => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+    };
+    sb.window = sb;
+    sb.window.FyersAPI = {
+        getAccounts: () => [],
+        getActiveAccount: () => null,
+        getActiveAccountId: () => '',
+        addAccountUpdatedListener: () => {},
+        rateLimiter: {},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/prop_audit.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_account_stream.js'), 'utf8'), sb);
+
+    const positions = [{ symbol: 'MCX:GOLDM26DEC121000PE', productType: 'MARGIN', netQty: 0, qtyMulti_com: 10, realized_profit: 1200 }];
+    const trades = [{
+        id: 'tb_1', tradeNumber: '26121800001038-870000528', orderNumber: '26121800001038',
+        symbol: 'MCX:GOLDM26DEC121000PE', productType: 'MARGIN', type: 'SELL', side: -1,
+        tradedQty: 1, lots: 1, volume: 1, tradePrice: 718, price: 718, tradeValue: 718,
+        time: Date.UTC(2026, 11, 18, 3, 30, 9), updatedAtMs: Date.UTC(2026, 11, 18, 3, 30, 9),
+    }];
+    const historyTrades = [{
+        id: 'ht_1', tradeNumber: '26121700009999-111', orderNumber: '26121700009999',
+        symbol: 'MCX:GOLDM26DEC121000PE', productType: 'MARGIN', type: 'BUY', side: 1,
+        tradedQty: 10, lots: 10, volume: 10, tradePrice: 598, price: 598, tradeValue: 5980,
+        time: Date.UTC(2026, 11, 17, 18, 13, 24), updatedAtMs: Date.UTC(2026, 11, 17, 18, 13, 24),
+    }];
+
+    const unified = sb.window.FyersAPI.buildUnifiedExecutionHistory(positions, trades, historyTrades);
+    assert.equal(unified.length, 2);
+    const sellLeg = unified.find(x => x.type === 'SELL');
+    assert.equal(sellLeg.tradedQty, 10);
+    assert.equal(sellLeg.tradeValue, 7180);
+
+    const campaigns = sb.window.TVPropAudit.buildZeroToZeroCampaigns(unified, { mode: 'zero_to_zero' });
+    assert.equal(campaigns.length, 1);
+    assert.equal(campaigns[0].isOpenInventory, false);
+    assert.equal(campaigns[0].gross_profit, 1200);
+    assert.equal(campaigns[0].time, trades[0].time);
+});
+
+test('MT5API and FyersAPI formatAccountLabel include both Nickname/Name and ID', () => {
+    const store = new Map();
+    const sb = {
+        window: {},
+        localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        navigator: { onLine: true },
+        indexedDB: { open: () => ({}) },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        console,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        performance,
+        AbortController,
+        AbortSignal,
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ status: 'online' }) }),
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8'), sb);
+    sb.window.MT5API.accounts = [{ id: 'acc_m', login: 41350805, nickname: 'Deriv-Demo', server: 'Deriv-Demo' }];
+    assert.equal(sb.window.MT5API.formatAccountLabel('acc_m'), 'Deriv-Demo (#41350805)');
+    assert.equal(sb.window.MT5API.formatAccountLabel(41350805), 'Deriv-Demo (#41350805)');
+
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/fyers_api.js'), 'utf8'), sb);
+    const fy = sb.window.FyersAPI;
+    assert.equal(fy.formatAccountLabel({ id: 'fy1', fyId: 'YA11841', displayName: 'ABHINAV UPADHYAY' }), 'ABHINAV UPADHYAY (YA11841)');
 });

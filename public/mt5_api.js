@@ -2661,7 +2661,8 @@
 
                         if (window.MT5UI && typeof window.MT5UI.showFloatingSwitchToast === 'function') {
                             const toastTitle = isStagedOffline ? 'Offline Password Verified' : 'Auto-Healed Account';
-                            const toastMsg = `Account #${targetLogin} broker verified & secured in Bridge DPAPI`;
+                            const accLbl = this.formatAccountLabel(matchingAcc || vaultEntry, targetLogin);
+                            const toastMsg = `${accLbl} broker verified & secured in Bridge DPAPI`;
                             window.MT5UI.showFloatingSwitchToast(toastTitle, toastMsg, 100, true);
                         }
                         this.notifyAccountListeners();
@@ -8200,6 +8201,18 @@
             });
         }
 
+        formatAccountLabel(accOrId, fallbackLogin = '') {
+            let acc = (accOrId && typeof accOrId === 'object') ? accOrId : null;
+            if (!acc && accOrId != null) {
+                const key = String(accOrId).replace(/^mt5_/, '');
+                acc = (this.accounts || []).find(a => String(a.id) === String(accOrId) || String(a.login) === key);
+            }
+            const login = String((acc && acc.login) || fallbackLogin || (typeof accOrId === 'string' || typeof accOrId === 'number' ? accOrId : '') || '').replace(/^mt5_/, '');
+            const nick = String((acc && (acc.nickname || acc.label || acc.broker)) || '').trim();
+            if (nick && login && nick !== login && nick !== `#${login}` && !nick.includes(`#${login}`)) return `${nick} (#${login})`;
+            return nick || (login ? `#${login}` : 'MT5 Account');
+        }
+
         processPositionDiff(accountId, newPositions = [], opts = {}) {
             const safeIncoming = Array.isArray(newPositions) ? newPositions : [];
             const cleanId = String(accountId || '').replace(/^mt5_/, '');
@@ -8209,7 +8222,7 @@
             }
             const targetId = acc ? String(acc.id) : String(accountId || 'default');
             const accKey = this._getCanonicalAccountKey(acc, targetId);
-            const accName = acc ? (acc.nickname || `Account #${acc.login || targetId}`) : `Account #${accountId || ''}`;
+            const accName = this.formatAccountLabel(acc || accountId, targetId);
 
             if (!this._accountPositionsMap) this._accountPositionsMap = new Map();
             let prevPositions = this._accountPositionsMap.get(targetId);

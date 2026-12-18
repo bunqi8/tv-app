@@ -3652,6 +3652,70 @@
             }
         }
 
+        buildUnifiedExecutionHistory(positions = [], trades = [], historyTrades = []) {
+            const multBySym = new Map();
+            for (const p of (positions || [])) {
+                if (!p) continue;
+                const m = Number(p.qtyMulti_com || 1);
+                if (m > 1 && p.symbol) {
+                    const u = String(p.symbol).toUpperCase().trim();
+                    multBySym.set(u, m);
+                    multBySym.set(cleanSymKey(u), m);
+                }
+            }
+            const keyOf = (t) => String(t.tradeNumber || t.id || t.ticket || `${t.orderNumber || ''}_${t.time || t.updatedAtMs || ''}`);
+            const histMap = new Map();
+            const histIdSet = new Set();
+            for (const t of (historyTrades || [])) {
+                if (!t) continue;
+                const key = keyOf(t);
+                if (!key) continue;
+                histIdSet.add(key);
+                const merged = { ...t };
+                if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
+                if (!merged.closeTime) merged.closeTime = merged.time;
+                if (merged.price == null) merged.price = Number(merged.tradePrice || merged.close_price || 0);
+                if (merged.volume == null) merged.volume = Number(merged.lots ?? merged.tradedQty ?? 0);
+                if (merged.lots == null) merged.lots = merged.volume;
+                if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
+                merged.isExecutionFill = true;
+                merged.open_price = 0;
+                histMap.set(key, merged);
+            }
+            for (const t of (trades || [])) {
+                if (!t) continue;
+                const key = keyOf(t);
+                if (!key || histIdSet.has(key)) continue;
+                const merged = { ...t };
+                if (!merged.time) merged.time = Number(merged.closeTime || merged.updatedAtMs || 0);
+                if (!merged.closeTime) merged.closeTime = merged.time;
+                const px = Number(merged.tradePrice ?? merged.price ?? merged.close_price ?? 0);
+                if (merged.price == null) merged.price = px;
+                let q = Number(merged.tradedQty ?? merged.lots ?? merged.volume ?? 0);
+                let tv = Number(merged.tradeValue ?? (q * px));
+                const uSym = String(merged.symbol || '').toUpperCase().trim();
+                const mult = multBySym.get(uSym) || multBySym.get(cleanSymKey(uSym)) || 1;
+                // Fyers /tradebook returns MCX quantities in lots (1 * px) whereas /trade-history returns contract units (lots * qtyMulti_com * px)
+                if (mult > 1 && !merged._qtyMultiApplied && q > 0 && px > 0 && Math.abs(tv - (q * px)) <= Math.max(1, px * 0.05)) {
+                    q = Math.round(q * mult * 10000) / 10000;
+                    tv = Math.round(tv * mult * 100) / 100;
+                    merged.tradedQty = q;
+                    merged.lots = q;
+                    merged.volume = q;
+                    merged.tradeValue = tv;
+                    merged._qtyMultiApplied = mult;
+                } else {
+                    if (merged.volume == null) merged.volume = q;
+                    if (merged.lots == null) merged.lots = q;
+                }
+                if (!merged.ticket) merged.ticket = String(merged.tradeNumber || merged.orderNumber || merged.id || '');
+                merged.isExecutionFill = true;
+                merged.open_price = 0;
+                histMap.set(key, merged);
+            }
+            return Array.from(histMap.values()).sort((a, b) => Number(b.time || 0) - Number(a.time || 0));
+        }
+
         _recomputePositionsOverall() {
             this.state.positionsOverall = {
                 count_total: this.state.positions.length,
@@ -4068,6 +4132,7 @@
                 resumeHistorySync: () => this.resumeHistorySync(),
                 getReadOnlySnapshot: () => this.getReadOnlySnapshot(),
                 getReadOnlyAccountSummary: () => this.getReadOnlyAccountSummary(),
+                buildUnifiedExecutionHistory: (positions, trades, historyTrades) => this.buildUnifiedExecutionHistory(positions, trades, historyTrades),
                 getRateLimitStats: () => this.rateLimiter.getStats(),
                 getRatePlan: () => this.rateLimiter.getPlan(),
                 setRatePlan: (plan) => {
