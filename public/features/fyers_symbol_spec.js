@@ -47,7 +47,7 @@
     const _inFlightSegments = new Map();
     const _inFlightSymbols = new Map();
     const _attemptedToday = new Set();
-    let _indusCorsBlocked = false;
+    let _indusCorsBlockedUntil = 0;
     let _dbPromise = null;
     let _idbHydrated = false;
     let _idbHydratePromise = null;
@@ -268,7 +268,7 @@
 
     function canUseIndusDirect() {
         if (global.TV_FYERS_INDUS_PROXY) return true;
-        return !_indusCorsBlocked;
+        return Date.now() >= _indusCorsBlockedUntil;
     }
 
     function parseMcxJsonToMap(jsonObj) {
@@ -363,7 +363,7 @@
                 }
             } catch (err) {
                 if (err && err.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) {
-                    _indusCorsBlocked = true;
+                    _indusCorsBlockedUntil = Date.now() + 60000;
                     break;
                 }
             }

@@ -1222,6 +1222,8 @@ const Datafeed = {
                         }
                     } catch (_) {}
                 }
+                const extraFno = window.FyersIndusHistory?.getSearchFallbackSymbols?.(query, exchange, symbolType);
+                if (Array.isArray(extraFno) && extraFno.length) results.push(...extraFno);
             }
         } catch(e) {
             console.error("Search error", e);
@@ -1287,7 +1289,7 @@ const Datafeed = {
         let session = '0915-1530'; // Standard NSE/BSE trading hours
         
         let isLive = false;
-        let actualName = symbolName;
+        let actualName = String(symbolName || '').replace(/^FYERS:/i, '').trim();
         if (symbolName.includes('|LIVE')) {
             isLive = true;
             actualName = symbolName.split('|')[0];

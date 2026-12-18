@@ -391,10 +391,11 @@ test('Expired WebUI token refreshes to get athash for Indus, Spot Index defaults
     assert.match(tui, /isLiveSpot \? 0 :/);
 });
 
-test('at_hash JWT claim, /gk/verify_token assurance, and expired-symbol zero-spam guard work cleanly', async () => {
+test('at_hash JWT claim, /gk/verify_token WebUI-only guard, CORS isolation, and invalid non-F&O zero-spam work cleanly', async () => {
     const jwtWithAtHash = makeJwt({ account_status: 'ACTIVE', appType: '', at_hash: 'gAAA_TEST_AT_HASH', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const jwtApiToken = makeJwt({ fy_id: 'ID1', app_id: 'APP123', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const jwtRefreshToken = makeJwt({ fy_id: 'ID1', token_type: 'refresh', exp: Math.floor(Date.now() / 1000) + 864000 });
     const calls = [];
-    const invalidMap = new Map();
     const sb = {
         window: {},
         indexedDB: makeFakeIndexedDb(),
@@ -416,11 +417,6 @@ test('at_hash JWT claim, /gk/verify_token assurance, and expired-symbol zero-spa
             getActiveAccount: () => ({ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }),
             isWebuiExpired: () => false,
             isRefreshExpired: () => true,
-            isSymbolHistoryInvalid: (s) => invalidMap.get(s) || null,
-            _markSymbolInvalid: (s, d, st) => {
-                if (Number(d?.code) === -300 || st === 422) { invalidMap.set(s, { invalid: true, msg: d?.message }); return true; }
-                return false;
-            },
             getHistory: async () => [],
             getDeepHistory: async () => ({ data: [], hadError: true })
         },
@@ -430,21 +426,120 @@ test('at_hash JWT claim, /gk/verify_token assurance, and expired-symbol zero-spa
     };
     sb.window = sb;
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
     vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
 
+    // /gk/verify_token rejects API access tokens and WebUI refresh tokens locally (never calls endpoint)
+    const beforeVerifyCalls = calls.length;
+    const apiChk = await sb.FyersIndusHistory.verifyWebuiToken(`APP123:${jwtApiToken}`);
+    const refChk = await sb.FyersIndusHistory.verifyWebuiToken(jwtRefreshToken);
+    assert.equal(apiChk.unsupportedTokenType, true);
+    assert.equal(refChk.unsupportedTokenType, true);
+    assert.equal(calls.length, beforeVerifyCalls);
+
+    // Valid WebUI access token (with at_hash) succeeds via /gk/verify_token
     const vRes = await sb.FyersIndusHistory.verifyWebuiToken(jwtWithAtHash);
     assert.equal(vRes.ok, true);
     assert.equal(sb.FyersIndusHistory.extractTokenIdFromJwt(jwtWithAtHash), 'gAAA_TEST_AT_HASH');
 
     const nowSec = Math.floor(Date.now() / 1000);
-    // Call 1: expired contract hits Indus once -> marked invalid (-300), skips /data/history backup!
-    const r1 = await sb.FyersAPI.getDeepHistory('MCX:EXPIRED26NOVFUT', '1', nowSec - 86400, nowSec - 60);
+    // Call 1: expired contract returns -300 on Indus AND -300 on expired F&O fallback -> marked invalid, 0 repeat calls!
+    const r1 = await sb.FyersAPI.getDeepHistory('MCX:BOGUS26NOVFUT', '1', nowSec - 86400, nowSec - 60);
     assert.equal(r1.invalidSymbol, true);
     assert.equal(r1.isEnd, true);
     assert.equal(r1.hadError, false);
     const callsAfterFirst = calls.length;
-    // Call 2: zero network calls for same expired contract
-    const r2 = await sb.FyersAPI.getDeepHistory('MCX:EXPIRED26NOVFUT', '5', nowSec - 86400, nowSec - 60);
+    const r2 = await sb.FyersAPI.getDeepHistory('MCX:BOGUS26NOVFUT', '5', nowSec - 86400, nowSec - 60);
     assert.equal(r2.invalidSymbol, true);
     assert.equal(calls.length, callsAfterFirst);
+});
+
+test('CORS rules.json covers github.io + *.hf.space and FyersExpiredFno fetches expired F&O contracts cleanly', async () => {
+    const rules = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/fyers-browser-cors-ext/rules.json'), 'utf8'));
+    assert.equal(rules.length >= 2, true);
+    for (const r of rules) {
+        assert.equal(r.condition.initiatorDomains.includes('hf.space'), true);
+        assert.equal(r.condition.initiatorDomains.includes('bunqi8.github.io'), true);
+        assert.equal(r.action.responseHeaders.some((h) => h.header === 'Access-Control-Expose-Headers'), true);
+    }
+
+    const jwtWithAtHash = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_EXP_TEST', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const urls = [];
+    let indusCalls = 0;
+    const marchBarSec = Math.floor(Date.UTC(2025, 2, 26, 9, 15, 0) / 1000);
+    const sb = {
+        window: {},
+        indexedDB: makeFakeIndexedDb(),
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            const u = String(url);
+            urls.push(u);
+            if (u.includes('/indus/history')) {
+                indusCalls++;
+                return { ok: false, status: 422, json: async () => ({ s: 'error', code: -300, message: 'Please provide a valid symbol' }) };
+            }
+            if (u.includes('/data/history/fno/expired/historical-data')) {
+                assert.equal(u.includes('include_greeks=1'), false);
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        s: 'ok',
+                        code: 200,
+                        columns: ['timestamp', 'open', 'high', 'low', 'close', 'volume', 'open_interest'],
+                        candles: [[marchBarSec, 120, 130, 115, 125, 5000, 90000]]
+                    })
+                };
+            }
+            if (u.includes('/data/history/fno/expired/expiry-dates')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', data: { expiry_dates: { options: ['2025-03-27'], futures: ['2025-03-27'] } } }) };
+            }
+            if (u.includes('/data/history/fno/expired/underlying-symbols')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', data: { contracts: { options: ['NSE:NIFTY25MAR22000CE'], futures: ['NSE:NIFTY25MARFUT'] } } }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ s: 'no_data', candles: [] }) };
+        },
+        FyersAPI: {
+            token: 'APP123:API_TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }],
+            getActiveAccount: () => ({ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }),
+            isWebuiExpired: () => false,
+            isRefreshExpired: () => true,
+            getHistory: async () => [],
+            getDeepHistory: async () => ({ data: [], hadError: true })
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // Opened in Dec 2026 for a contract that expired in March 2025 -> jumps directly to March 2025 window and returns bars!
+    const dec2026Sec = Math.floor(Date.UTC(2026, 11, 18, 12, 0, 0) / 1000);
+    const res1 = await sb.FyersAPI.getDeepHistory('NSE:NIFTY25MAR22000CE', '60', dec2026Sec - 30 * 86400, dec2026Sec);
+    assert.equal(res1.hadError, false);
+    assert.equal(res1.data.length, 1);
+    assert.equal(res1.data[0].time, marchBarSec * 1000);
+    assert.equal(res1.data[0].close, 125);
+    assert.equal(sb.FyersExpiredFno.isKnownExpiredFno('NSE:NIFTY25MAR22000CE'), true);
+
+    // Second fetch routes straight to Expired F&O endpoint (0 wasted Indus error calls)
+    const indusBefore = indusCalls;
+    await sb.FyersAPI.getDeepHistory('NSE:NIFTY25MAR22000CE', '15', marchBarSec - 86400, marchBarSec + 86400);
+    assert.equal(indusCalls, indusBefore);
+
+    const expDates = await sb.FyersExpiredFno.getExpiredFnoExpiryDates('NSE:NIFTY50-INDEX', '2025-03-01', '2025-03-31', sb.FyersAPI);
+    assert.deepEqual(expDates.data.expiry_dates.options, ['2025-03-27']);
+    const contracts = await sb.FyersExpiredFno.getExpiredFnoContracts('NSE:NIFTY50-INDEX', '2025-03-27', sb.FyersAPI);
+    assert.equal(contracts.data.contracts.options[0], 'NSE:NIFTY25MAR22000CE');
+    const searchHits = sb.FyersExpiredFno.getSearchFallbackSymbols('NSE:NIFTY25MAR22000CE', '', '');
+    assert.equal(searchHits.length, 1);
+    assert.equal(searchHits[0].type, 'option');
 });

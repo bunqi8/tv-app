@@ -11,7 +11,8 @@
       "responseHeaders": [
         { "header": "Access-Control-Allow-Origin", "operation": "set", "value": "*" },
         { "header": "Access-Control-Allow-Methods", "operation": "set", "value": "GET, POST, OPTIONS" },
-        { "header": "Access-Control-Allow-Headers", "operation": "set", "value": "Authorization, Content-Type, Accept" },
+        { "header": "Access-Control-Allow-Headers", "operation": "set", "value": "Authorization, authorization, Content-Type, Accept, Cache-Control, X-Requested-With, Origin, Referer" },
+        { "header": "Access-Control-Expose-Headers", "operation": "set", "value": "*" },
         { "header": "Access-Control-Allow-Credentials", "operation": "remove" }
       ]
     },
@@ -19,13 +20,16 @@
       "urlFilter": "||api-t1.fyers.in/indus/",
       "initiatorDomains": [
         "bunqi8.github.io",
-        "bunqi8-tv-app.hf.space",
+        "github.io",
+        "hf.space",
+        "static.hf.space",
         "huggingface.co",
         "localhost",
         "127.0.0.1"
       ],
       "resourceTypes": [
-        "xmlhttprequest"
+        "xmlhttprequest",
+        "other"
       ]
     }
   },
@@ -41,7 +45,8 @@
       "responseHeaders": [
         { "header": "Access-Control-Allow-Origin", "operation": "set", "value": "*" },
         { "header": "Access-Control-Allow-Methods", "operation": "set", "value": "GET, POST, OPTIONS" },
-        { "header": "Access-Control-Allow-Headers", "operation": "set", "value": "Authorization, Content-Type, Accept" },
+        { "header": "Access-Control-Allow-Headers", "operation": "set", "value": "Authorization, authorization, Content-Type, Accept, Cache-Control, X-Requested-With, Origin, Referer" },
+        { "header": "Access-Control-Expose-Headers", "operation": "set", "value": "*" },
         { "header": "Access-Control-Allow-Credentials", "operation": "remove" }
       ]
     },
@@ -49,13 +54,16 @@
       "urlFilter": "||api-t1.fyers.in/gk/",
       "initiatorDomains": [
         "bunqi8.github.io",
-        "bunqi8-tv-app.hf.space",
+        "github.io",
+        "hf.space",
+        "static.hf.space",
         "huggingface.co",
         "localhost",
         "127.0.0.1"
       ],
       "resourceTypes": [
-        "xmlhttprequest"
+        "xmlhttprequest",
+        "other"
       ]
     }
   }

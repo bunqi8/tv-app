@@ -367,7 +367,8 @@ class FyersEngine {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih6', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef1', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih7', { immediate: true })));
         } catch (_) {}
     }
 
@@ -1890,11 +1891,11 @@ class FyersEngine {
     }
 
     isSymbolHistoryInvalid(s) {
-        if (typeof window !== 'undefined' && window.FyersIndusHistory?.checkInvalidSymbol) return window.FyersIndusHistory.checkInvalidSymbol(this, s);
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.checkInvalidSymbol) return Boolean(window.FyersIndusHistory.checkInvalidSymbol(this, s) || window.FyersIndusHistory.isKnownExpiredFno?.(s));
         const n = this.normalizeSymbol(s); return (n && this._invalidSymbols?.get(n)) || null;
     }
-    _markSymbolInvalid(s, d, st) {
-        if (typeof window !== 'undefined' && window.FyersIndusHistory?.markInvalidSymbol) return window.FyersIndusHistory.markInvalidSymbol(this, s, d, st);
+    _markSymbolInvalid(s, d, st, o) {
+        if (typeof window !== 'undefined' && window.FyersIndusHistory?.markInvalidSymbol) return window.FyersIndusHistory.markInvalidSymbol(this, s, d, st, o);
         const m = String(d?.message || `HTTP ${st || 422}`); if (!s || (Number(d?.code) !== -300 && !/invalid symbol|expired/i.test(m))) return false;
         this._invalidSymbols ||= new Map(); this._invalidSymbols.set(s, { invalid: true, msg: m }); return true;
     }

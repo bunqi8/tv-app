@@ -21,27 +21,55 @@
     const WINDOW_DAILY_SEC = 20 * 365 * SEC_PER_DAY;
     const WINDOW_INTRADAY_SEC = 365 * SEC_PER_DAY;
     const WINDOW_SECONDS_SEC = 30 * SEC_PER_DAY;
+    const CORS_COOLDOWN_MS = 45 * 1000;
 
     let _cachedTokenAccId = '';
     let _cachedTokenId = '';
-    let _indusCorsBlocked = false;
+    let _indusCorsBlockedUntil = 0;
+    let _verifyCorsBlockedUntil = 0;
     let _corsNoticeShown = false;
     let _verifiedTokenSig = '';
     let _verifiedTokenOkAt = 0;
 
-    function notifyIndusCorsOnce() {
+    function getExpiredMod() {
+        return global.FyersExpiredFno || null;
+    }
+
+    async function ensureExpiredFnoLoaded() {
+        if (global.FyersExpiredFno) return global.FyersExpiredFno;
+        if (typeof global.TVLazyLoadFeature === 'function') {
+            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef1', { immediate: true }); } catch (_) {}
+        }
+        return global.FyersExpiredFno || null;
+    }
+
+    function isCorsBlocked() {
+        return !global.TV_FYERS_INDUS_PROXY && Date.now() < _indusCorsBlockedUntil;
+    }
+
+    function resetCorsState() {
+        _indusCorsBlockedUntil = 0;
+        _verifyCorsBlockedUntil = 0;
+        _corsNoticeShown = false;
+    }
+
+    function notifyIndusCorsOnce(resolution = '') {
+        const res = String(resolution || '').toUpperCase().trim();
+        const needsIndusOnly = /^\d*(S|T)$/.test(res);
+        const isTouchOnly = Boolean(typeof global.matchMedia === 'function' && global.matchMedia('(pointer: coarse)').matches && !global.matchMedia('(pointer: fine)').matches);
         if (_corsNoticeShown) return;
         _corsNoticeShown = true;
-        const msg = 'FYERS Indus API (/indus/history for 5S & 1Y/20Y) is blocked by browser CORS. Load tv-app/tools/fyers-browser-cors-ext in Chrome/Brave extensions (100% browser-only) and reload.';
+        const msg = 'FYERS Indus API (/indus/history for 5S & 1Y/20Y) is blocked by browser CORS. Load or reload tv-app/tools/fyers-browser-cors-ext in Chrome/Brave extensions (100% browser-only).';
+        console.warn('[FyersIndus]', msg);
+        if (!needsIndusOnly || isTouchOnly) return;
         try {
-            if (global.FyersAPI && typeof global.FyersAPI.showToast === 'function') global.FyersAPI.showToast(msg, 'warning', 9000);
-            else if (global.TVNotify && typeof global.TVNotify.show === 'function') global.TVNotify.show({ message: msg, type: 'warning', duration: 9000 });
+            if (global.FyersAPI && typeof global.FyersAPI.showToast === 'function') global.FyersAPI.showToast(msg, 'warning', 8000);
+            else if (global.TVNotify && typeof global.TVNotify.show === 'function') global.TVNotify.show({ message: msg, type: 'warning', duration: 8000 });
         } catch (_) {}
     }
 
     function canUseIndusDirect() {
-        if (global.TV_FYERS_INDUS_PROXY) return true;
-        return !_indusCorsBlocked;
+        return !isCorsBlocked();
     }
 
     function getMaxChunkWindowSec(resolution) {
@@ -94,9 +122,24 @@
         return false;
     }
 
+    function isWebuiAccessJwt(token) {
+        const raw = String(token || '').trim().replace(/^\./, '');
+        if (!raw || (raw.includes(':') && raw.split(':').length === 2)) return false;
+        const p = decodeJwtPayload(raw);
+        if (!p || typeof p !== 'object') return false;
+        const d = p.data && typeof p.data === 'object' ? p.data : null;
+        return Boolean(p.at_hash || p.athash || (d && d.athash));
+    }
+
     async function verifyWebuiToken(rawWebui) {
         const tok = String(rawWebui || '').trim().replace(/^\./, '');
-        if (!tok || _indusCorsBlocked) return { ok: false, inconclusive: true };
+        if (!tok) return { ok: false, inconclusive: true };
+        if (!isWebuiAccessJwt(tok)) {
+            return { ok: false, unsupportedTokenType: true, error: 'verify_token_webui_access_only' };
+        }
+        if (!global.TV_FYERS_INDUS_PROXY && Date.now() < _verifyCorsBlockedUntil) {
+            return { ok: false, inconclusive: true };
+        }
         const sig = tok.slice(-24);
         if (_verifiedTokenSig === sig && (Date.now() - _verifiedTokenOkAt) < 15 * 60 * 1000) {
             return { ok: true, cached: true };
@@ -118,7 +161,7 @@
             }
             return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
         } catch (e) {
-            if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _indusCorsBlocked = true;
+            if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _verifyCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
             return { ok: false, inconclusive: true };
         }
     }
@@ -271,7 +314,10 @@
                 const parsed = parseIndusHistoryPayload(json);
                 return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
             } catch (e) {
-                if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) _indusCorsBlocked = true;
+                if (e && e.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) {
+                    _indusCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
+                    return { ok: false, bars: [], verifiedHttp200: false, corsBlocked: true, error: (e && e.message) || 'indus_cors_origin_restricted' };
+                }
                 return { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'network_error' };
             }
         }
@@ -295,7 +341,7 @@
         api.getDeepHistory = async function (symbol, resolution, from, to) {
             const normSym = typeof this.normalizeSymbol === 'function' ? this.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
             if (!normSym) return { data: [], isEnd: false };
-            const inv = typeof this.isSymbolHistoryInvalid === 'function' ? this.isSymbolHistoryInvalid(normSym) : this._invalidSymbols?.get(normSym);
+            const inv = checkInvalidSymbol(this, normSym);
             const bc = global.TVBarCache;
             const nowSec = Math.floor(Date.now() / 1000);
             const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
@@ -309,24 +355,28 @@
 
             const canIndus = hasWebuiHistoryAuth(this);
             const windowSec = getMaxChunkWindowSec(resolution);
+            const expMod = await ensureExpiredFnoLoaded();
+            const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
+            let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym));
             let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
             let hadError = false;
             let errorMsg = '';
+            let expiredRecoveredBars = [];
 
             if ((canIndus || this.token) && gaps.length > 0) {
                 const sortedRanges = (existing.ranges || []).slice().sort((a, b) => a.start - b.start);
                 for (let gi = gaps.length - 1; gi >= 0; gi--) {
                     let curTo = gaps[gi].to;
                     const gapFrom = gaps[gi].from;
-                    // For Indus (20y daily / 1y intraday / 30d seconds), prefetch up to full windowSec without overlapping older covered blocks
                     let prevCoveredEnd = 0;
                     for (const sr of sortedRanges) {
                         if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end);
                     }
-                    const effectiveFrom = (canIndus && canUseIndusDirect())
+                    const effectiveFrom = (canIndus && canUseIndusDirect() && !useExpiredFno)
                         ? Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - windowSec))
                         : gapFrom;
 
+                    let jumpedToExpiry = false;
                     while (curTo > effectiveFrom) {
                         const indusFrom = Math.max(effectiveFrom, curTo - windowSec);
                         const backupFrom = Math.max(gapFrom, curTo - windowSec);
@@ -336,8 +386,9 @@
                         let chunkHttp200 = false;
                         let chunkIsEnd = false;
                         let verifiedStartSec = curFrom;
+                        let indusCorsFail = false;
 
-                        if (canIndus && canUseIndusDirect()) {
+                        if (canIndus && canUseIndusDirect() && !useExpiredFno) {
                             const countback = Math.min(50000, Math.max(500, Math.ceil((curTo - curFrom) / Math.max(1, intervalSec)) + 20));
                             const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback }, this);
                             if (r.ok && r.verifiedHttp200) {
@@ -349,9 +400,12 @@
                                     verifiedStartSec = r.nextTime;
                                 }
                             } else {
-                                if (_indusCorsBlocked) notifyIndusCorsOnce();
+                                if (r.corsBlocked) indusCorsFail = true;
                                 errorMsg = r.error || errorMsg;
-                                if (typeof this._markSymbolInvalid === 'function' && this._markSymbolInvalid(normSym, { code: r.code, message: r.error }, r.status)) {
+                                if (isFno && expMod && this.token && isInvalidSymbolErr({ code: r.code, message: r.error }, r.status)) {
+                                    useExpiredFno = true;
+                                    expMod.markExpiredFnoSymbol(normSym);
+                                } else if (markInvalidSymbol(this, normSym, { code: r.code, message: r.error }, r.status, { expiredFnoChecked: !isFno })) {
                                     isEnd = true;
                                     hadError = false;
                                     break;
@@ -359,8 +413,8 @@
                             }
                         }
 
-                        // Backup fallback to official /data/history only when Indus unavailable or failed (skip if symbol already marked invalid)
-                        if (!chunkOk && !isEnd && origGetDeepHistory && this.token && curTo > gapFrom) {
+                        // Backup fallback to official /data/history only when Indus unavailable/failed (skip for expired F&O)
+                        if (!chunkOk && !isEnd && !useExpiredFno && origGetDeepHistory && this.token && curTo > gapFrom) {
                             curFrom = backupFrom;
                             verifiedStartSec = curFrom;
                             const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
@@ -369,8 +423,43 @@
                             chunkHttp200 = Boolean(bRes?.verifiedHttp200);
                             chunkIsEnd = Boolean(bRes?.isEnd);
                             if (bRes?.errorMsg) errorMsg = bRes.errorMsg;
-                            if (bRes?.invalidSymbol) { isEnd = true; hadError = false; break; }
+                            if (!chunkOk && isFno && expMod && isInvalidSymbolErr({ message: errorMsg }, 422)) {
+                                useExpiredFno = true;
+                                expMod.markExpiredFnoSymbol(normSym);
+                            } else if (bRes?.invalidSymbol) { isEnd = true; hadError = false; break; }
                         }
+
+                        // Official FYERS Expired F&O endpoint (/data/history/fno/expired/historical-data)
+                        if (!chunkOk && !isEnd && useExpiredFno && expMod && this.token) {
+                            const expWin = expMod.getExpiredFnoChunkWindowSec(resolution);
+                            const approxEnd = expMod.inferFnoApproxEndSec(normSym);
+                            const minEpoch = expMod.getExpiredFnoMinEpochSec(normSym);
+                            let eTo = curTo;
+                            if (!jumpedToExpiry && approxEnd > minEpoch && eTo > approxEnd + 5 * SEC_PER_DAY) {
+                                eTo = approxEnd;
+                                jumpedToExpiry = true;
+                            }
+                            curFrom = Math.max(minEpoch, eTo - expWin);
+                            verifiedStartSec = curFrom;
+                            const eRes = await expMod.fetchExpiredFnoChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: eTo }, this);
+                            if (eRes.ok && eRes.verifiedHttp200) {
+                                chunkOk = true;
+                                chunkHttp200 = true;
+                                chunkBars = eRes.bars || [];
+                                curTo = eTo;
+                                if (curFrom <= minEpoch) chunkIsEnd = eRes.bars.length === 0;
+                                if (chunkBars.length > 0 && eTo < from) expiredRecoveredBars = chunkBars.concat(expiredRecoveredBars);
+                            } else {
+                                errorMsg = eRes.error || errorMsg;
+                                if (markInvalidSymbol(this, normSym, { code: eRes.code, message: eRes.error }, eRes.status, { expiredFnoChecked: true })) {
+                                    isEnd = true;
+                                    hadError = false;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (indusCorsFail && !chunkOk && !isEnd) notifyIndusCorsOnce(resolution);
                         if (isEnd) break;
 
                         if (!chunkOk) {
@@ -390,21 +479,25 @@
                         }
                         if (chunkIsEnd) { isEnd = true; break; }
                         curTo = curFrom;
-                        if (curTo <= gapFrom && !(canIndus && canUseIndusDirect())) break;
+                        if (curTo <= gapFrom && (!(canIndus && canUseIndusDirect()) || useExpiredFno)) break;
                     }
                     if (hadError || isEnd) break;
                 }
             }
 
-            const isInvalidSym = Boolean(typeof this.isSymbolHistoryInvalid === 'function' ? this.isSymbolHistoryInvalid(normSym) : this._invalidSymbols?.has(normSym));
+            const isInvalidSym = Boolean(checkInvalidSymbol(this, normSym));
             if (bc) {
                 const finalRead = await bc.readBars('FYERS', normSym, resolution, from, to);
                 if (finalRead.bars.length > 0) {
                     return { data: finalRead.bars, isEnd, invalidSymbol: isInvalidSym, hadError: false, errorMsg: '' };
                 }
+                if (expiredRecoveredBars.length > 0) {
+                    return { data: expiredRecoveredBars, isEnd: true, invalidSymbol: false, hadError: false, errorMsg: '' };
+                }
                 return { data: [], isEnd, invalidSymbol: isInvalidSym, hadError, errorMsg };
             }
-            if (origGetDeepHistory && this.token) return await origGetDeepHistory(normSym, resolution, from, to);
+            if (expiredRecoveredBars.length > 0) return { data: expiredRecoveredBars, isEnd: true, invalidSymbol: false, hadError: false, errorMsg: '' };
+            if (origGetDeepHistory && this.token && !useExpiredFno) return await origGetDeepHistory(normSym, resolution, from, to);
             return { data: [], isEnd, hadError, errorMsg };
         };
     }
@@ -437,6 +530,12 @@
         } catch (_) {}
     }
 
+    function isInvalidSymbolErr(d, st) {
+        const m = String(d?.message || d?.errmsg || d?.error || `HTTP ${st || 422}`);
+        const c = Number(d?.code);
+        return c !== -50 && (c === -300 || c === -310 || st === 404 || /invalid symbol|valid symbol|does not exist|not found|expired|no such symbol/i.test(m));
+    }
+
     function checkInvalidSymbol(api, s) {
         const n = api && typeof api.normalizeSymbol === 'function' ? api.normalizeSymbol(s) : String(s || '').toUpperCase().trim();
         if (!n || !api) return null;
@@ -444,20 +543,29 @@
             api._invalidSymbolsHydrated = true;
             api._invalidSymbols = loadInvalidSymbols(api._invalidSymbols);
         }
+        const expMod = getExpiredMod();
         const hit = api._invalidSymbols?.get(n);
-        if (hit && hit.expiresAt && Date.now() > hit.expiresAt) { api._invalidSymbols.delete(n); return null; }
+        if (hit && ((hit.expiresAt && Date.now() > hit.expiresAt) || (expMod && expMod.isFnoContractSymbol(n) && api.token && !hit.expiredFnoChecked))) {
+            api._invalidSymbols.delete(n);
+            return null;
+        }
         return hit || null;
     }
 
-    function markInvalidSymbol(api, s, d, st) {
+    function markInvalidSymbol(api, s, d, st, opts = {}) {
         const n = api && typeof api.normalizeSymbol === 'function' ? api.normalizeSymbol(s) : String(s || '').toUpperCase().trim();
         const m = String(d?.message || d?.errmsg || d?.error || `HTTP ${st || 422}`);
         const c = Number(d?.code);
-        if (!n || !api || c === -50 || !(c === -300 || c === -310 || st === 404 || /invalid symbol|valid symbol|does not exist|not found|expired|no such symbol/i.test(m))) return false;
+        const expMod = getExpiredMod();
+        if (!n || !api || !isInvalidSymbolErr(d, st)) return false;
+        if (expMod && expMod.isFnoContractSymbol(n) && api.token && !opts.expiredFnoChecked) {
+            expMod.markExpiredFnoSymbol(n);
+            return false;
+        }
         checkInvalidSymbol(api, n);
         api._invalidSymbols ||= new Map();
         if (!api._invalidSymbols.has(n)) {
-            api._invalidSymbols.set(n, { invalid: true, code: c || -300, at: Date.now(), expiresAt: Date.now() + 43200000, msg: `${m} (expired/unavailable symbol)` });
+            api._invalidSymbols.set(n, { invalid: true, code: c || -300, at: Date.now(), expiresAt: Date.now() + 43200000, expiredFnoChecked: Boolean(opts.expiredFnoChecked), msg: `${m} (expired/unavailable symbol)` });
             saveInvalidSymbols(api._invalidSymbols);
             console.warn(`[FyersEngine] Skipping repeat calls for ${n}: ${m}`);
         }
@@ -467,7 +575,19 @@
     global.FyersIndusHistory = {
         INDUS_HISTORY_URL,
         VERIFY_TOKEN_URL,
+        isCorsBlocked,
+        resetCorsState,
+        isWebuiAccessJwt,
         verifyWebuiToken,
+        get isFnoContractSymbol() { return getExpiredMod()?.isFnoContractSymbol; },
+        get inferFnoApproxEndSec() { return getExpiredMod()?.inferFnoApproxEndSec; },
+        get isKnownExpiredFno() { return getExpiredMod()?.isKnownExpiredFno; },
+        get markExpiredFnoSymbol() { return getExpiredMod()?.markExpiredFnoSymbol; },
+        get parseExpiredFnoPayload() { return getExpiredMod()?.parseExpiredFnoPayload; },
+        get fetchExpiredFnoChunk() { return getExpiredMod()?.fetchExpiredFnoChunk; },
+        get getExpiredFnoExpiryDates() { return getExpiredMod()?.getExpiredFnoExpiryDates; },
+        get getExpiredFnoContracts() { return getExpiredMod()?.getExpiredFnoContracts; },
+        get getSearchFallbackSymbols() { return getExpiredMod()?.getSearchFallbackSymbols; },
         loadInvalidSymbols,
         saveInvalidSymbols,
         checkInvalidSymbol,
