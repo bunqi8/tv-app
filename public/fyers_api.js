@@ -355,19 +355,19 @@ class FyersEngine {
             appId: payload.app_id || payload.client_id || payload.aud || null,
             exp: payload.exp ? Number(payload.exp) : null,
             iat: payload.iat ? Number(payload.iat) : null,
-            tokenId: payload.athash || payload.token_id || payload.tokenId || null
+            tokenId: payload.athash || payload.at_hash || payload.token_id || payload.tokenId || null
         };
     }
 
     hasWebuiHistoryAuth() {
-        return (this.getAccounts() || []).some((a) => a && a.webuiAccessToken && !this.isWebuiExpired(a));
+        return (this.getAccounts() || []).some((a) => a && ((a.webuiAccessToken && !this.isWebuiExpired(a)) || (a.webuiRefreshToken && !this.isRefreshExpired(a))));
     }
 
     async _ensureBarHistoryHooks() {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih4', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih5', { immediate: true })));
         } catch (_) {}
     }
 

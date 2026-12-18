@@ -75,7 +75,8 @@
     function extractTokenIdFromJwt(webuiAccessToken) {
         const p = decodeJwtPayload(webuiAccessToken);
         if (!p || typeof p !== 'object') return '';
-        return String(p.athash || p.token_id || p.tokenId || p.tid || '').trim();
+        const d = p.data && typeof p.data === 'object' ? p.data : null;
+        return String(p.athash || p.at_hash || p.token_id || p.tokenId || p.tid || (d && (d.athash || d.token_id)) || '').trim();
     }
 
     function hasWebuiHistoryAuth(api = global.FyersAPI) {
@@ -83,9 +84,9 @@
         const active = typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null;
         const candidates = active ? [active, ...(api.getAccounts() || [])] : (api.getAccounts() || []);
         for (const acc of candidates) {
-            if (acc && acc.webuiAccessToken && !(typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc))) {
-                return true;
-            }
+            if (!acc) continue;
+            if (acc.webuiAccessToken && !(typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc))) return true;
+            if (acc.webuiRefreshToken && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) return true;
         }
         return false;
     }
@@ -123,7 +124,25 @@
             try { rawWebui = await api.decryptSensitive(rawWebui); } catch (_) {}
         }
 
-        const tid = extractTokenIdFromJwt(String(rawWebui || '').trim().replace(/^\./, ''));
+        let tid = extractTokenIdFromJwt(String(rawWebui || '').trim().replace(/^\./, ''));
+        if (!tid && !forceRefresh && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
+            try {
+                const rf = await api.refreshAccountToken(acc.id, false);
+                if (rf && rf.success) {
+                    const refreshedAcc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
+                    let raw2 = refreshedAcc.webuiAccessToken || '';
+                    if (typeof api.getDecryptedAccount === 'function') {
+                        const dec2 = await api.getDecryptedAccount(refreshedAcc).catch(() => null);
+                        if (dec2 && dec2.webuiAccessToken) raw2 = dec2.webuiAccessToken;
+                    }
+                    tid = extractTokenIdFromJwt(String(raw2).trim().replace(/^\./, ''));
+                }
+            } catch (_) {}
+        }
+        if (!tid && rawWebui) {
+            const p = decodeJwtPayload(String(rawWebui).trim().replace(/^\./, ''));
+            console.warn('[FyersIndus] Missing athash/token_id in WebUI JWT; keys:', p ? Object.keys(p).join(',') : 'unparseable');
+        }
         if (tid) {
             _cachedTokenAccId = String(acc.id || '');
             _cachedTokenId = tid;

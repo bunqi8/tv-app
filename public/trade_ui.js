@@ -289,10 +289,10 @@
             const specMap = (this.settings && this.settings.symbolLots) || {};
             const hasExplicit = symKey && Object.prototype.hasOwnProperty.call(specMap, symKey) && Number(specMap[symKey]) > 0;
             const spec = this._getSymbolVolumeSpec(symbol);
-            const desired = hasExplicit ? this._snapLotsToSpec(specMap[symKey], symbol) : this._snapLotsToSpec(spec.min_lot, symbol);
-            if (!opts.onlyIfAuto || !hasExplicit) {
-                this.lots = desired;
-            }
+            const isLiveSpot = Boolean(spec.is_spot_index && window.TradingEngine?.getActiveBrokerKey?.(symbol) === 'fyers');
+            const desired = isLiveSpot ? 0 : (hasExplicit ? this._snapLotsToSpec(specMap[symKey], symbol) : this._snapLotsToSpec(spec.min_lot, symbol));
+            const curInvalid = isLiveSpot ? (this.lots !== 0) : (this.lots < (spec.min_lot || 1) || Math.abs((this.lots / (spec.lot_step || 1)) - Math.round(this.lots / (spec.lot_step || 1))) > 1e-6);
+            if (!opts.onlyIfAuto || !hasExplicit || curInvalid) this.lots = desired;
             if (opts.fetchIfMissing !== false && window.MT5API && typeof window.MT5API.ensureSymbolSpec === 'function' && window.MT5API.isMt5Symbol(symbol)) {
                 const cachedSpec = typeof window.MT5API.getSymbolSpec === 'function' ? window.MT5API.getSymbolSpec(symbol) : null;
                 if (!cachedSpec) {
@@ -2133,10 +2133,10 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                             </button>
                         </div>
                         <div class="tv-dock-ctrl-row">
-                            <div class="tv-legend-lot-wrap" title="Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})">
-                                <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" title="Decrease by ${volSpec.lot_step}">−</button>
-                                <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" value="${this.lots}" aria-label="Order Lots">
-                                <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" title="Increase by ${volSpec.lot_step}">+</button>
+                            <div class="tv-legend-lot-wrap" title="${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? 'Spot Index (Lot 0 — View Only on FYERS)' : `Order Volume (Min ${volSpec.min_lot}, Step ${volSpec.lot_step})`}" style="${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? 'opacity:0.45;' : ''}">
+                                <button id="tv-native-lot-dec" type="button" class="tv-legend-lot-step" ${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? 'disabled' : ''} title="Decrease by ${volSpec.lot_step}">−</button>
+                                <input id="tv-native-lot-input" type="text" class="tv-legend-lot-input" ${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? 'disabled' : ''} value="${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? '0' : this.lots}" aria-label="Order Lots">
+                                <button id="tv-native-lot-inc" type="button" class="tv-legend-lot-step" ${volSpec.is_spot_index && accDisp.activeBrokerKey === 'fyers' ? 'disabled' : ''} title="Increase by ${volSpec.lot_step}">+</button>
                             </div>
                             <button id="tv-native-btn-guard" type="button" class="tv-dock-mini-btn ${isOrderGuard ? 'tv-dock-mini-btn-guard-on' : ''}" aria-label="${isOrderGuard ? 'Hold Guard ON' : '1-Tap Mode'}" title="${isOrderGuard ? 'Hold 0.3s · Tap again on touch to execute' : '1-Tap Immediate Execution'}">
                                 ${lockSvg}

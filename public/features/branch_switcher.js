@@ -282,6 +282,7 @@
                     cache: 'no-store',
                     credentials: 'omit',
                     mode: 'cors',
+                    _tvFrSilent: true,
                     ...(ctl ? { signal: ctl.signal } : {})
                 });
                 return { ok: Boolean(res && res.ok), status: res ? res.status : 0 };
@@ -664,7 +665,7 @@
 
         async refreshHfSpacesVisibility(force = false) {
             const now = Date.now();
-            if (!force && this._hfVisAt && (now - this._hfVisAt) < 20000) return this._hfVisMap;
+            if (!force && this._hfVisAt && (now - this._hfVisAt) < 60000) return this._hfVisMap;
             const tok = await this._getDecryptedHfToken();
             const hdrs = tok ? { Authorization: `Bearer ${tok}` } : undefined;
             const map = { ...(this._hfVisMap || {}) };
@@ -673,7 +674,7 @@
                 const staticUrl = `https://${sub}.static.hf.space/build_info.json?_=${now}`;
                 try {
                     if (tok) {
-                        const r = await fetch(`https://huggingface.co/api/spaces/${sp}?_=${now}`, { cache: 'no-store', headers: hdrs }).catch(() => null);
+                        const r = await fetch(`https://huggingface.co/api/spaces/${sp}?_=${now}`, { cache: 'no-store', headers: hdrs, _tvFrSilent: true }).catch(() => null);
                         if (r && r.ok) {
                             const j = await r.json().catch(() => null);
                             if (j && typeof j.private === 'boolean') {
@@ -684,8 +685,10 @@
                             map[sp] = `err:${r.status}`;
                             return;
                         }
+                    } else if (!force && map[sp] === 'private') {
+                        return;
                     }
-                    const sr = await fetch(staticUrl, { method: 'GET', cache: 'no-store', credentials: 'omit', mode: 'cors' }).catch(() => null);
+                    const sr = await fetch(staticUrl, { method: 'GET', cache: 'no-store', credentials: 'omit', mode: 'cors', _tvFrSilent: true }).catch(() => null);
                     if (sr && sr.ok) {
                         map[sp] = 'public';
                     } else if (sr && (sr.status === 401 || sr.status === 403)) {

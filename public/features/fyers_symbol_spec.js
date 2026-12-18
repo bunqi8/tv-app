@@ -226,7 +226,14 @@
         if (!sym) return null;
         const R = global.TVFyersHistoryReconcile;
         const qtyMult = R ? R.getFyersContractMultiplier(sym, positions) : 1;
+        const isSpot = sym.endsWith('-INDEX');
         return buildNormalizedSpec(sym, {
+            raw_lot_size: isSpot ? 0 : 1,
+            instrument_type: isSpot ? 10 : 0,
+            is_spot_index: isSpot,
+            has_futures: isSpot,
+            has_options: isSpot,
+            session: isSpot ? '0915-1540' : '',
             min_lot: 1,
             qty_multiplier: qtyMult,
             tick_size: 0.05,

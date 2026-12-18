@@ -376,3 +376,17 @@ test('FyersSymbolSpec avoids CORS spam on third-party origins, loads *_sym_maste
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(renderCalls, 0);
 });
+
+test('Expired WebUI token refreshes to get athash for Indus, Spot Index defaults to raw_lot_size=0, and HF 401 probes are _tvFrSilent', () => {
+    const fih = fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8');
+    const bs = fs.readFileSync(path.join(ROOT, 'public/features/branch_switcher.js'), 'utf8');
+    const fss = fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8');
+    const tui = fs.readFileSync(path.join(ROOT, 'public/trade_ui.js'), 'utf8');
+
+    assert.match(fih, /isRefreshExpired/);
+    assert.match(fih, /p\.at_hash/);
+    assert.match(bs, /_tvFrSilent:\s*true/);
+    assert.match(bs, /else if \(!force && map\[sp\] === 'private'\)/);
+    assert.match(fss, /isSpot\s*=\s*sym\.endsWith\('-INDEX'\)/);
+    assert.match(tui, /isLiveSpot \? 0 :/);
+});
