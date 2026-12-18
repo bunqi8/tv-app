@@ -24,6 +24,17 @@
     let _cachedTokenAccId = '';
     let _cachedTokenId = '';
     let _indusCorsBlocked = false;
+    let _corsNoticeShown = false;
+
+    function notifyIndusCorsOnce() {
+        if (_corsNoticeShown) return;
+        _corsNoticeShown = true;
+        const msg = 'FYERS Indus API (/indus/history for 5S & 1Y/20Y) is blocked by browser CORS. Load tv-app/tools/fyers-browser-cors-ext in Chrome/Brave extensions (100% browser-only) and reload.';
+        try {
+            if (global.FyersAPI && typeof global.FyersAPI.showToast === 'function') global.FyersAPI.showToast(msg, 'warning', 9000);
+            else if (global.TVNotify && typeof global.TVNotify.show === 'function') global.TVNotify.show({ message: msg, type: 'warning', duration: 9000 });
+        } catch (_) {}
+    }
 
     function canUseIndusDirect() {
         if (global.TV_FYERS_INDUS_PROXY) return true;
@@ -217,43 +228,9 @@
         const origGetDeepHistory = typeof api.getDeepHistory === 'function' ? api.getDeepHistory.bind(api) : null;
 
         api.getHistory = async function (symbol, resolution, from, to) {
-            const normSym = typeof this.normalizeSymbol === 'function' ? this.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
-            if (!normSym || this._invalidSymbols?.has(normSym)) return [];
-
-            const bc = global.TVBarCache;
-            const nowSec = Math.floor(Date.now() / 1000);
-            const intervalSec = bc ? bc.getResolutionIntervalSec(resolution) : 60;
-            if (bc) {
-                const cached = await bc.readBars('FYERS', normSym, resolution, from, to);
-                if (cached.covered && cached.bars.length > 0) return cached.bars;
-            }
-
-            const approxCount = Math.max(300, Math.ceil((Number(to) - Number(from)) / Math.max(1, intervalSec)) + 10);
-            const indusRes = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: from, toSec: to, countback: approxCount }, this);
-            if (indusRes.ok && indusRes.verifiedHttp200 && !indusRes.error) {
-                if (bc) {
-                    await bc.saveBars('FYERS', normSym, resolution, indusRes.bars, {
-                        fromSec: from, toSec: to, isEnd: indusRes.isEnd, verifiedHttp200: true, maxBarsInChunk: 50000
-                    });
-                }
-                return indusRes.bars.filter((b) => b.time >= from * 1000 && b.time <= to * 1000);
-            }
-
-            // Fallback to official Data API (/data/history) only if Indus unavailable/failed
-            if (origGetHistory && this.token) {
-                const backupBars = await origGetHistory(normSym, resolution, from, to);
-                if (bc && Array.isArray(backupBars) && backupBars.length > 0) {
-                    await bc.saveBars('FYERS', normSym, resolution, backupBars, { fromSec: from, toSec: to, isEnd: false, verifiedHttp200: true, maxBarsInChunk: 50000 });
-                }
-                if (Array.isArray(backupBars) && backupBars.length > 0) return backupBars;
-            }
-
-            // Offline resilience fallback: return whatever compressed cache bars exist
-            if (bc) {
-                const cached = await bc.readBars('FYERS', normSym, resolution, from, to);
-                if (cached.bars.length > 0) return cached.bars;
-            }
-            return [];
+            const res = await this.getDeepHistory(symbol, resolution, from, to);
+            const list = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
+            return list;
         };
 
         api.getDeepHistory = async function (symbol, resolution, from, to) {
@@ -277,18 +254,30 @@
             let errorMsg = '';
 
             if ((canIndus || this.token) && gaps.length > 0) {
+                const sortedRanges = (existing.ranges || []).slice().sort((a, b) => a.start - b.start);
                 for (let gi = gaps.length - 1; gi >= 0; gi--) {
                     let curTo = gaps[gi].to;
                     const gapFrom = gaps[gi].from;
-                    while (curTo > gapFrom) {
-                        const curFrom = Math.max(gapFrom, curTo - windowSec);
+                    // For Indus (20y daily / 1y intraday / 30d seconds), prefetch up to full windowSec without overlapping older covered blocks
+                    let prevCoveredEnd = 0;
+                    for (const sr of sortedRanges) {
+                        if (sr.end <= gapFrom) prevCoveredEnd = Math.max(prevCoveredEnd, sr.end);
+                    }
+                    const effectiveFrom = (canIndus && canUseIndusDirect())
+                        ? Math.max(prevCoveredEnd, Math.min(gapFrom, curTo - windowSec))
+                        : gapFrom;
+
+                    while (curTo > effectiveFrom) {
+                        const indusFrom = Math.max(effectiveFrom, curTo - windowSec);
+                        const backupFrom = Math.max(gapFrom, curTo - windowSec);
+                        let curFrom = indusFrom;
                         let chunkBars = [];
                         let chunkOk = false;
                         let chunkHttp200 = false;
                         let chunkIsEnd = false;
                         let verifiedStartSec = curFrom;
 
-                        if (canIndus) {
+                        if (canIndus && canUseIndusDirect()) {
                             const countback = Math.min(50000, Math.max(500, Math.ceil((curTo - curFrom) / Math.max(1, intervalSec)) + 20));
                             const r = await fetchIndusChunk({ symbol: normSym, resolution, fromSec: curFrom, toSec: curTo, countback }, this);
                             if (r.ok && r.verifiedHttp200) {
@@ -300,12 +289,15 @@
                                     verifiedStartSec = r.nextTime;
                                 }
                             } else {
+                                if (_indusCorsBlocked) notifyIndusCorsOnce();
                                 errorMsg = r.error || errorMsg;
                             }
                         }
 
                         // Backup fallback to official /data/history only when Indus unavailable or failed
-                        if (!chunkOk && origGetDeepHistory && this.token) {
+                        if (!chunkOk && origGetDeepHistory && this.token && curTo > gapFrom) {
+                            curFrom = backupFrom;
+                            verifiedStartSec = curFrom;
                             const bRes = await origGetDeepHistory(normSym, resolution, curFrom, curTo);
                             chunkBars = Array.isArray(bRes) ? bRes : (bRes.data || []);
                             chunkOk = !bRes?.hadError;
@@ -315,7 +307,11 @@
                             if (bRes?.invalidSymbol) { isEnd = true; hadError = true; break; }
                         }
 
-                        if (!chunkOk) { hadError = true; break; }
+                        if (!chunkOk) {
+                            if (curFrom < gapFrom && curTo <= gapFrom) break;
+                            hadError = true;
+                            break;
+                        }
 
                         if (bc && (chunkHttp200 || chunkBars.length > 0)) {
                             await bc.saveBars('FYERS', normSym, resolution, chunkBars, {
@@ -328,6 +324,7 @@
                         }
                         if (chunkIsEnd) { isEnd = true; break; }
                         curTo = curFrom;
+                        if (curTo <= gapFrom && !(canIndus && canUseIndusDirect())) break;
                     }
                     if (hadError || isEnd) break;
                 }

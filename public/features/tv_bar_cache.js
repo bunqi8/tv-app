@@ -16,6 +16,7 @@
     const META_STORE = 'meta';
     const BLOB_STORE = 'blobs';
     const ONE_DAY_MS = 86400 * 1000;
+    const SECONDS_RETENTION_MS = 30 * ONE_DAY_MS;
     const INTRADAY_IDLE_TTL_MS = 7 * ONE_DAY_MS;
     const MAX_MEM_META = 400;
 
@@ -168,7 +169,7 @@
     }
 
     function applySecondsRetention(bars, ranges, nowMs = Date.now()) {
-        const cutoffMs = nowMs - ONE_DAY_MS;
+        const cutoffMs = nowMs - SECONDS_RETENTION_MS;
         const cutoffSec = Math.floor(cutoffMs / 1000);
         const keptBars = bars.filter((b) => b.time >= cutoffMs);
         const keptRanges = [];
@@ -518,7 +519,7 @@
                 removed++;
                 continue;
             }
-            if (m.tier === 'seconds' && m.earliestMs > 0 && m.earliestMs < nowMs - ONE_DAY_MS) {
+            if (m.tier === 'seconds' && m.earliestMs > 0 && m.earliestMs < nowMs - SECONDS_RETENTION_MS) {
                 const blob = await idbGet(BLOB_STORE, m.key);
                 if (blob) {
                     const bars = await decodeBars(blob, m.key);

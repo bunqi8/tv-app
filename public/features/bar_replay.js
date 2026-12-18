@@ -1614,7 +1614,7 @@
             let hadError = false;
             let errorMsg = '';
 
-            if (isIndian && window.FyersAPI?.token && typeof window.FyersAPI.getDeepHistory === 'function') {
+            if (isIndian && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.()) && typeof window.FyersAPI.getDeepHistory === 'function') {
                 try {
                     const fySym = sym.includes(':') ? sym : (window.FyersAPI.normalizeSymbol?.(sym) || sym);
                     const invInfo = window.FyersAPI.isSymbolHistoryInvalid?.(fySym);

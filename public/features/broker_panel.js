@@ -11375,7 +11375,7 @@
 
             // 5. Single API verification call (cached straight into window._barsCache so TV Datafeed doesn't refetch)
             if (isFyersSym) {
-                if (!window.FyersAPI || !window.FyersAPI.token || typeof window.FyersAPI.getHistory !== 'function') {
+                if (!window.FyersAPI || (!window.FyersAPI.token && !window.FyersAPI.hasWebuiHistoryAuth?.()) || typeof window.FyersAPI.getHistory !== 'function') {
                     return { ok: false, reason: `No local chart data for ${targetSym} (FYERS API is not connected).` };
                 }
                 const isIntraday = /^\d+$/.test(String(resStr));

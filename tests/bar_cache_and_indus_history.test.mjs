@@ -191,15 +191,17 @@ test('TVBarCache encodes Parquet ZSTD level 7 via DuckDB, enforces 1d seconds / 
     assert.equal(badSave.confirmedDb, true);
     assert.equal(badSave.ranges.length, 0);
 
-    // 2. Verify Seconds keeps max last 1 day
+    // 2. Verify Seconds keeps max 30 days (not 35 days) and still respects 7-day unused cleanup
     const secBars = [
-        { time: (nowSec - 2 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 5 },
+        { time: (nowSec - 35 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 5 },
+        { time: (nowSec - 10 * 86400) * 1000, open: 100.5, high: 101.5, low: 99.5, close: 101, volume: 6 },
         { time: (nowSec - 600) * 1000, open: 101, high: 102, low: 100, close: 101.5, volume: 8 }
     ];
-    await bc.saveBars('FYERS', 'NSE:NIFTY26DECFUT', '5S', secBars, { fromSec: nowSec - 2 * 86400, toSec: nowSec - 60, verifiedHttp200: true });
+    await bc.saveBars('FYERS', 'NSE:NIFTY26DECFUT', '5S', secBars, { fromSec: nowSec - 35 * 86400, toSec: nowSec - 60, verifiedHttp200: true });
     const secRead = await bc.readBars('FYERS', 'NSE:NIFTY26DECFUT', '5S');
-    assert.equal(secRead.bars.length, 1);
-    assert.equal(secRead.bars[0].close, 101.5);
+    assert.equal(secRead.bars.length, 2);
+    assert.equal(secRead.bars[0].close, 101);
+    assert.equal(secRead.bars[1].close, 101.5);
 
     // 3. Verify Intraday +7d eviction cleans old intraday ONLY, preserving Daily forever
     await bc.saveBars('MT5', 'EURUSD', '5', [{ time: (nowSec - 7200) * 1000, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 20 }], { fromSec: nowSec - 10000, toSec: nowSec - 3600, verifiedHttp200: true });
@@ -236,12 +238,16 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
             if (indusShouldFail) return { ok: false, status: 500, json: async () => ({ s: 'error', message: 'upstream down' }) };
             const u = new URL(url);
             const fromSec = Number(u.searchParams.get('from'));
+            const toSec = Number(u.searchParams.get('to'));
             return {
                 ok: true,
                 status: 200,
                 json: async () => ({
                     s: 'ok',
-                    candles: [[fromSec + 60, 25600, 25620, 25590, 25615, 500]]
+                    candles: [
+                        [fromSec + 120, 25580, 25600, 25570, 25590, 400],
+                        [toSec - 120, 25600, 25620, 25590, 25615, 500]
+                    ]
                 })
             };
         },
@@ -279,11 +285,24 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     assert.match(indusCalls[0], /token_id=mock_athash_token_id/);
     assert.match(indusCalls[0], /currencyCode=INR/);
     assert.match(indusCalls[0], /resolution=5S/);
+    // Verify 30-day full prefetch expansion for 5S (single call covers full 30 days)
+    const u5s = new URL(indusCalls[0]);
+    assert.equal(Number(u5s.searchParams.get('to')) - Number(u5s.searchParams.get('from')), 30 * 86400);
 
-    // Subsequent call for same covered 5S range uses local TVBarCache with ZERO API calls
-    const cachedRes5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 3600, nowSec - 60);
-    assert.equal(cachedRes5s.data.length, 1);
+    // Subsequent call for earlier 5S range (e.g. 5 days ago) uses local TVBarCache with ZERO API calls
+    const cachedRes5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 30 * 86400, nowSec - 60);
+    assert.equal(cachedRes5s.data.length, 2);
     assert.equal(indusCalls.length, 1);
+
+    // Verify 1-year full prefetch expansion for Intraday via getHistory
+    const intraBars = await sb.FyersAPI.getHistory('NSE:NIFTY26DECFUT', '5', nowSec - 86400, nowSec - 60);
+    assert.equal(intraBars.length, 1);
+    const uIntra = new URL(indusCalls[1]);
+    assert.equal(Number(uIntra.searchParams.get('to')) - Number(uIntra.searchParams.get('from')), 365 * 86400);
+    // Scroll back 6 months later -> ZERO extra API calls!
+    const intraScrolled = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5', nowSec - 200 * 86400, nowSec - 190 * 86400);
+    assert.equal(indusCalls.length, 2);
+    assert.ok(Array.isArray(intraScrolled.data));
 
     // Backup official Data API kicks in cleanly ONLY when Indus fails
     indusShouldFail = true;

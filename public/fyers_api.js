@@ -366,8 +366,8 @@ class FyersEngine {
     async _ensureBarHistoryHooks() {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
-            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc2', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih3', { immediate: true })));
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih4', { immediate: true })));
         } catch (_) {}
     }
 
@@ -1968,7 +1968,7 @@ class FyersEngine {
                 let fetchedBars = [];
                 for (let attempt = 0; attempt < 3; attempt++) {
                     try {
-                        const res = await fetch(url, { headers: { 'Authorization': this.token } });
+                        const res = await fetch(url, { headers: { 'Authorization': this.token }, _tvFrSilent: String(resolution || '').toUpperCase().includes('S') });
                         const data = await res.json().catch(() => null);
                         if (res.status === 200 && data?.s === 'ok' && data.candles) {
                             fetchedBars = data.candles.map(c => ({ id: `${symbol_res}_${c[0] * 1000}`, symbol_res, time: c[0] * 1000, open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] }));
