@@ -216,18 +216,18 @@
         }
 
         whenAccountsReady(timeoutMs = 6000) {
-            if (this.accounts && this.accounts.length > 0) {
-                return Promise.resolve(this.accounts);
+            const hasEnabled = (this.endpoints || []).some(e => e && e.enabled && e.status !== 'unauthorized' && (e.gistId || !this._isPlaceholderEndpointUrl(e.url)));
+            const hasOnline = (this.endpoints || []).some(e => e && e.enabled && e.status === 'online');
+            if (!hasEnabled || (this.accounts && this.accounts.length > 0 && (hasOnline || this._initialSyncCompleted))) {
+                return Promise.resolve(this.accounts || []);
             }
-            if (!this._accountsReadyPromise) {
-                this._accountsReadyPromise = new Promise((resolve) => {
-                    this._resolveAccountsReady = resolve;
-                    setTimeout(() => {
-                        resolve(this.accounts || []);
-                    }, timeoutMs);
-                });
-            }
-            return this._accountsReadyPromise;
+            return new Promise((resolve) => {
+                let done = false;
+                const finish = () => { if (!done) { done = true; clearTimeout(tid); resolve(this.accounts || []); } };
+                const tid = setTimeout(finish, timeoutMs);
+                (this._accountsReadyWaiters || (this._accountsReadyWaiters = [])).push(finish);
+                Promise.resolve(this._bootGistGatePromise).then(() => this._activeSyncPromise).then(finish, finish);
+            });
         }
 
         // Backward compatibility getters/setters for legacy single-endpoint callers
@@ -1692,7 +1692,7 @@
             const url = String(ep && ep.url || '');
             if (!url.includes('.trycloudflare.com') || typeof window === 'undefined') return { ok: true };
             if (!window.TVMt5TunnelGuard && typeof window.TVLazyLoadFeature === 'function') {
-                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261218tg1', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
+                try { await Promise.race([window.TVLazyLoadFeature('features/mt5_tunnel_guard.js?v=20261218tg2', { immediate: true }), new Promise(r => setTimeout(r, 800))]); } catch (_) {}
             }
             return window.TVMt5TunnelGuard ? window.TVMt5TunnelGuard.checkQuickTunnelDns(url, { force }) : { ok: true };
         }
@@ -2008,6 +2008,11 @@
             const wasPreviouslyConnected = this.isConnected;
             this.accounts = allAccounts;
             this.isConnected = anyOnline;
+            this._initialSyncCompleted = true;
+            if (Array.isArray(this._accountsReadyWaiters)) {
+                const waiters = this._accountsReadyWaiters.splice(0);
+                waiters.forEach(fn => { try { fn(this.accounts); } catch (_) {} });
+            }
             if (typeof this._resolveAccountsReady === 'function') {
                 this._resolveAccountsReady(this.accounts);
                 this._resolveAccountsReady = null;
@@ -2044,8 +2049,11 @@
             if ((!wasPreviouslyConnected && anyOnline) || (curConnectedCount > prevConnectedCount)) {
                 const onlineBridges = enabledEndpoints.filter(e => e.status === 'online').length;
                 console.log(`[MT5API] ✓ Bridge Fleet Connected (${onlineBridges} bridge online, ${curConnectedCount} accounts active)! Auto-syncing live chart & quotes...`);
+                this._lastChartResetAt = 0;
                 this.ensureWebSocket();
-                this.refreshActiveChart();
+                this.refreshActiveChart(false, { bypassCooldown: true });
+            } else if (anyOnline && curConnectedCount > 0 && typeof window !== 'undefined' && window.TVMt5TunnelGuard && !window.TVMt5TunnelGuard.hasRenderedChartBars()) {
+                window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, {});
             }
 
             // Chart-First: defer full symbol catalog, multi-account preload & trading state syncs until chart ready
@@ -2097,75 +2105,44 @@
             }
         }
 
-        async refreshActiveChart(forceReset = false) {
-            if (typeof window !== 'undefined' && (window.__tvChartReady === false || window.TVBarReplay?.isActive?.())) return;
-            let chart = null;
-            let currentSymbol = null;
+        async refreshActiveChart(forceReset = false, opts = {}) {
+            if (typeof window !== 'undefined' && window.TVBarReplay?.isActive?.()) return;
+            let chart = null, currentSymbol = null;
             if (window.tvWidget && typeof window.tvWidget.activeChart === 'function') {
-                try {
-                    chart = window.tvWidget.activeChart();
-                    if (chart && typeof chart.symbol === 'function') {
-                        currentSymbol = chart.symbol();
-                    }
-                } catch (_) {}
+                try { chart = window.tvWidget.activeChart(); currentSymbol = chart && typeof chart.symbol === 'function' ? chart.symbol() : null; } catch (_) {}
             }
-
-            if (!chart || !currentSymbol || !this._isChartModelReady(chart)) return;
-
-            const cleanTicker = currentSymbol.split(':').pop().toUpperCase().trim();
-            const activeAcc = this.getActiveAccount();
-            const brokerExchange = this.getCleanBrokerExchange(activeAcc);
-            const isMt5 = this.isMt5Symbol(cleanTicker) || currentSymbol.startsWith('MT5:') || (brokerExchange && currentSymbol.includes(brokerExchange));
-
-            if (!isMt5) {
+            if ((typeof window !== 'undefined' && window.__tvChartReady === false) || !chart || !currentSymbol || !this._isChartModelReady(chart)) {
+                if ((this.isConnected || forceReset || (opts && opts.bypassCooldown)) && !this._deferredChartRefreshQueued) {
+                    this._deferredChartRefreshQueued = true;
+                    this._afterChartReady(() => { this._deferredChartRefreshQueued = false; this.refreshActiveChart(forceReset, opts); }, 4000);
+                }
                 return;
             }
-
+            const cleanTicker = currentSymbol.split(':').pop().toUpperCase().trim();
+            const activeAcc = this.getActiveAccount(), brokerExchange = this.getCleanBrokerExchange(activeAcc);
+            const isMt5 = this.isMt5Symbol(cleanTicker) || currentSymbol.startsWith('MT5:') || (brokerExchange && currentSymbol.includes(brokerExchange));
+            if (!isMt5) return;
             this.ensureWebSocket();
-
-            // Check whether bars are ALREADY rendered on the live chart canvas.
-            // Never wipe a rendered chart white with resetData()/resetCache() during auto-heal or tab wake;
-            // let live WebSocket ticks + silent gap backfill update candles in-place without losing UI state.
             let chartHasRenderedBars = false;
             try {
-                const ms = chart._chartWidget?.model?.()?.mainSeries?.();
-                const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
-                if (bars && typeof bars.size === 'function' && bars.size() > 0) {
-                    chartHasRenderedBars = true;
-                }
+                const bars = chart._chartWidget?.model?.()?.mainSeries?.()?.bars?.();
+                if (bars && typeof bars.size === 'function' && bars.size() > 0) chartHasRenderedBars = true;
             } catch (_) {}
             let curRes = this.activeResolution || '1';
-            try {
-                if (typeof chart.resolution === 'function') {
-                    const r = chart.resolution();
-                    if (r) curRes = r;
-                }
-            } catch (_) {}
-            const unifiedKey = `${cleanTicker}_${curRes}`;
-            const altUnifiedKey = `${cleanTicker}_${this.activeResolution || curRes}`;
-            const hasBar = chartHasRenderedBars || !!(window._tvLastBar && (window._tvLastBar[unifiedKey] || window._tvLastBar[altUnifiedKey]));
-            const pendingStitch = Boolean(
-                window._tvPendingTailStitch && (
-                    window._tvPendingTailStitch[unifiedKey] ||
-                    window._tvPendingTailStitch[altUnifiedKey] ||
-                    Object.keys(window._tvPendingTailStitch).some(k => k.endsWith(`_${cleanTicker}_${curRes}`) && window._tvPendingTailStitch[k])
-                )
-            );
+            try { const r = typeof chart.resolution === 'function' && chart.resolution(); if (r) curRes = r; } catch (_) {}
+            const unifiedKey = `${cleanTicker}_${curRes}`, altUnifiedKey = `${cleanTicker}_${this.activeResolution || curRes}`;
             const lastBarObj = window._tvLastBar && (window._tvLastBar[unifiedKey] || window._tvLastBar[altUnifiedKey]);
+            const hasBar = chartHasRenderedBars || !!lastBarObj;
+            const pendingStitch = Boolean(window._tvPendingTailStitch && (window._tvPendingTailStitch[unifiedKey] || window._tvPendingTailStitch[altUnifiedKey] || Object.keys(window._tvPendingTailStitch).some(k => k.endsWith(`_${cleanTicker}_${curRes}`) && window._tvPendingTailStitch[k])));
             const isSeverelyStaleBar = Boolean(hasBar && lastBarObj && lastBarObj.time && ((Date.now() - Number(lastBarObj.time)) > 3600 * 1000));
-
-            if (!hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
-                const nowMs = Date.now();
-                if (this._lastChartResetAt && (nowMs - this._lastChartResetAt) < 5000) {
-                    return;
-                }
-                this._lastChartResetAt = nowMs;
+            if (!chartHasRenderedBars || !hasBar || pendingStitch || (forceReset && isSeverelyStaleBar)) {
+                const nowMs = Date.now(), bypass = Boolean(opts && opts.bypassCooldown);
+                if (!bypass && this._lastChartResetAt && (nowMs - this._lastChartResetAt) < 5000) return;
+                if (this.isConnected || chartHasRenderedBars) this._lastChartResetAt = nowMs;
                 if (window._tvPendingTailStitch) {
                     delete window._tvPendingTailStitch[unifiedKey];
                     delete window._tvPendingTailStitch[altUnifiedKey];
-                    for (const k of Object.keys(window._tvPendingTailStitch)) {
-                        if (k.endsWith(`_${cleanTicker}_${curRes}`)) delete window._tvPendingTailStitch[k];
-                    }
+                    for (const k of Object.keys(window._tvPendingTailStitch)) if (k.endsWith(`_${cleanTicker}_${curRes}`)) delete window._tvPendingTailStitch[k];
                 }
                 if (!chartHasRenderedBars) {
                     console.log(`[MT5API] 🔄 Recovering empty/error chart for ${currentSymbol} cleanly via series re-mount...`);
@@ -2173,19 +2150,13 @@
                 } else {
                     console.log(`[MT5API] 🔄 ${pendingStitch ? 'Stitching offline Parquet tail with live MT5' : 'Refreshing stale chart'} for ${currentSymbol} via resetData()...`);
                     try {
-                        if (typeof chart.resetData === 'function') {
-                            chart.resetData();
-                        } else if (typeof chart.setSymbol === 'function' && this._isChartModelReady(chart)) {
-                            Promise.resolve(chart.setSymbol(currentSymbol)).catch(() => {});
-                        }
+                        if (typeof chart.resetData === 'function') chart.resetData();
+                        else if (typeof chart.setSymbol === 'function' && this._isChartModelReady(chart)) Promise.resolve(chart.setSymbol(currentSymbol)).catch(() => {});
                     } catch (_) {}
                 }
             } else {
-                // Silent in-place wake: ensure live tick stream is active (datafeed.js backfills any missed gap bars silently)
                 this.triggerSelfHealingTickRecovery();
-                if (this.activeAccountId) {
-                    this.fetchPositions(this.activeAccountId).catch(() => {});
-                }
+                if (this.activeAccountId) this.fetchPositions(this.activeAccountId).catch(() => {});
             }
         }
 
@@ -2262,6 +2233,13 @@
                 } catch (_) { return false; }
             };
 
+            if (!hasBarsRendered() && typeof window !== 'undefined' && window._tvLastBar) {
+                const clean = String(curSym).split(':').pop().toUpperCase().trim();
+                delete window._tvLastBar[`${clean}_${curRes}`];
+                for (const k of Object.keys(window._tvLastBar)) {
+                    if (k.endsWith(`_${clean}_${curRes}`)) delete window._tvLastBar[k];
+                }
+            }
             try {
                 if (typeof window.tvWidget.resetCache === 'function') window.tvWidget.resetCache();
             } catch (_) {}
@@ -4812,13 +4790,22 @@
         async fetchBars(symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
             const isFastBoot = Boolean(opts && opts.fastBoot);
             const cleanSym = (symbol || 'EURUSD').split(':').pop();
-            const acc = accountId 
+            let acc = accountId
                 ? (this.accounts.find(a => String(a.id) === String(accountId)) || this.getActiveAccount())
                 : this.getActiveAccount();
+            let targetAccId = acc ? acc.id : null;
+            let ep = this.getEndpointForAccount(targetAccId);
+            if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false, allowUnknown: isFastBoot })) {
+                const syncWait = (this._bootGistGatePromise && !this._bootGistGateSettled)
+                    ? Promise.resolve(this._bootGistGatePromise).then(() => this._activeSyncPromise)
+                    : this._activeSyncPromise;
+                if (syncWait) await Promise.race([syncWait, new Promise(r => setTimeout(r, isFastBoot ? 2200 : 3000))]).catch(() => {});
+                acc = accountId ? (this.accounts.find(a => String(a.id) === String(accountId)) || this.getActiveAccount()) : this.getActiveAccount();
+                targetAccId = acc ? acc.id : null;
+                ep = this.getEndpointForAccount(targetAccId);
+                if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false, allowUnknown: isFastBoot })) return [];
+            }
             if (!acc) return [];
-            const targetAccId = acc ? acc.id : null;
-            const ep = this.getEndpointForAccount(targetAccId);
-            if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false })) return [];
             const wsSock = this.wsSockets && this.wsSockets.get(ep.id);
             const wsOpen = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN);
 
@@ -4893,6 +4880,16 @@
                 }
                 return data.bars || [];
             } catch (e) {
+                if (ep && ep.gistId && !this._isPlaceholderEndpointUrl(ep.url) && (!navigator || navigator.onLine !== false)) {
+                    try {
+                        const sync = await Promise.race([this.syncEndpointFromGist(ep.id, false).catch(() => null), new Promise(r => setTimeout(() => r(null), 2200))]);
+                        if (sync && sync.changed && sync.url) {
+                            this.ensureWebSocket();
+                            const r2 = await fetch(`${String(sync.url).replace(/\/+$/, '')}${pathAndQuery}`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(isFastBoot ? 4500 : 8000) });
+                            if (r2.ok) { const d2 = await r2.json(); ep.status = 'online'; return d2.bars || []; }
+                        }
+                    } catch (_) {}
+                }
                 console.warn('[MT5API] fetchBars failed, using fallback:', e);
                 return [];
             }
@@ -5339,19 +5336,22 @@
                         }
                         if (!targetAcc) targetAcc = this.getActiveAccount();
                         const ep = this.getEndpointForAccount(targetAcc ? targetAcc.id : null);
-                        if (!ep || !ep.url || !ep.enabled || ep.status !== 'online') continue;
-
+                        if (!this._canFetchResource(ep, targetAcc ? targetAcc.id : null, { requireConnectedAccount: false })) continue;
                         const accParam = targetAcc ? `&account_id=${encodeURIComponent(targetAcc.id)}` : '';
                         const url = `${ep.url}/api/tick?symbol=${encodeURIComponent(target.symbol)}&resolution=${encodeURIComponent(this.activeResolution || '1')}${accParam}`;
-                        const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
-                        if (res.ok) {
-                            const data = await res.json();
-                            if (data && data.success) {
-                                ep.status = 'online';
-                                this._lastTickReceivedTime = Date.now();
-                                const tickMsg = { type: 'tick', endpointId: ep ? ep.id : null, ...data };
-                                this._dispatchTickToListeners(tickMsg, ep ? ep.id : null);
+                        try {
+                            const res = await fetch(url, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(3000) });
+                            if (res.ok) {
+                                ep._tickFailCount = 0;
+                                const data = await res.json();
+                                if (data && data.success) { ep.status = 'online'; this._lastTickReceivedTime = Date.now(); this._dispatchTickToListeners({ type: 'tick', endpointId: ep ? ep.id : null, ...data }, ep ? ep.id : null); }
+                            } else if (res.status >= 500 || res.status === 404) {
+                                ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                                if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, `HTTP ${res.status}`); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
                             }
+                        } catch (_) {
+                            ep._tickFailCount = (ep._tickFailCount || 0) + 1;
+                            if (ep._tickFailCount >= 2) { this._noteEndpointFailure(ep, 'Tick poll unreachable'); window.TVMt5TunnelGuard?.fastRecoverEndpoints?.(this, { manual: false }); }
                         }
                     } catch (_) {}
                 }
@@ -5525,6 +5525,9 @@
                         ep.error = null;
                         if (wasEpOffline || !this.isConnected) {
                             this.syncAccounts(true).catch(() => {});
+                        }
+                        if (typeof window !== 'undefined' && window.TVMt5TunnelGuard && !window.TVMt5TunnelGuard.hasRenderedChartBars()) {
+                            window.TVMt5TunnelGuard.onBridgeOnlineTransition(this, { bypassCooldown: true });
                         }
 
                         // Send instant ping and schedule continuous 2.5s live ping heartbeat

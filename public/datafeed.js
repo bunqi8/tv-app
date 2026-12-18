@@ -1941,9 +1941,9 @@ const Datafeed = {
                 return;
             }
 
-            // Ensure MT5 accounts are loaded before resolving target account (bounded fast-boot wait)
+            // Ensure MT5 accounts and initial bridge endpoints are settled before resolving target account
             if (window.MT5API && typeof window.MT5API.whenAccountsReady === 'function') {
-                await window.MT5API.whenAccountsReady(firstDataRequest ? 1500 : 2500);
+                await window.MT5API.whenAccountsReady(firstDataRequest ? 2200 : 2500);
             }
 
             const cleanSym = symbolInfo.name.split(':').pop().toUpperCase().trim();
@@ -2188,11 +2188,12 @@ const Datafeed = {
                     if (staleCachedBars && staleCachedBars.length >= 15) {
                         mt5Bars = staleCachedBars;
                     } else {
-                        console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest (${mt5EpOnline ? 'syncing' : 'bridge offline'}).`);
+                        console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest (${(mt5EpOnline || window.MT5API?.isConnected) ? 'syncing' : 'bridge offline'}).`);
+                        window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
                         if (targetAcc && !targetAcc.is_connected) {
                             window.MT5UI?.showChartConnectingBanner?.(targetAcc);
-                            if (mt5EpOnline) window.MT5API?.startAccountConnectingWatcher?.(targetAcc.id);
-                        } else if (mt5EpOnline && window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
+                            if (mt5EpOnline || window.MT5API?.isConnected) window.MT5API?.startAccountConnectingWatcher?.(targetAcc.id);
+                        } else if ((mt5EpOnline || window.MT5API?.isConnected) && window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
                             window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
                         }
                         if (typeof onErrorCallback === 'function') {
@@ -2339,6 +2340,7 @@ const Datafeed = {
                 console.warn('[datafeed] MT5 fetchBars error:', err);
                 if (_rpErr(err)) return;
                 if (firstDataRequest && typeof onErrorCallback === 'function') {
+                    window.TVMt5TunnelGuard?.scheduleChartAutoHeal?.(window.MT5API, { symbol: cleanSym, resolution, accountId: accId });
                     onErrorCallback(err.message || 'MT5 server reconnecting');
                 } else if (rawTo > earliestTimeSec) {
                     const fallbackNextTime = Math.max(earliestTimeSec, rawTo - 86400);
@@ -2802,6 +2804,7 @@ const Datafeed = {
                 const brokerCandleTime = (isMatchingCandle && tick.candle && tick.candle.time) ? alignTime(Number(tick.candle.time)) : null;
 
                 if (!lastBar) {
+                    if (window.TVMt5TunnelGuard?.shouldDeferEmptySeriesTick?.(window.MT5API, symbolInfo, resolution)) return;
                     lastBar = {
                         time: brokerCandleTime || barTime,
                         open: (isMatchingCandle && tick.candle && tick.candle.open) ? Number(tick.candle.open) : price,

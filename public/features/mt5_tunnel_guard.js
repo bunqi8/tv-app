@@ -178,7 +178,8 @@
 
         const sock = api && api.wsSockets && api.wsSockets.get(ep.id);
         const wsOpen = Boolean(sock && sock.readyState === 1);
-        if (ep.status !== 'online' && !(opts.allowConnectingWs && wsOpen)) return false;
+        const allowUnknown = Boolean(opts.allowUnknown && ep.status === 'unknown');
+        if (ep.status !== 'online' && !allowUnknown && !(opts.allowConnectingWs && wsOpen)) return false;
         if (ep._nextRetryAt && Date.now() < ep._nextRetryAt && !wsOpen) return false;
 
         const cachedDns = peekQuickTunnelDns(ep.url);
@@ -285,6 +286,173 @@
         return null; // Caller falls through to live /health + /api/accounts HTTP check
     }
 
+    const CHART_HEAL_DELAYS_MS = [1200, 2000, 3500, 5000, 8000, 12000];
+    let _chartHealState = { timer: null, attempts: 0, lastAttemptAt: 0, sym: '', res: '', accId: null };
+
+    function _getActiveChartAndMeta(api, chartArg = null) {
+        if (typeof window === 'undefined' || !window.tvWidget) return null;
+        let chart = chartArg;
+        let symbol = '';
+        let resolution = (api && api.activeResolution) || '5';
+        try {
+            if (!chart && typeof window.tvWidget.activeChart === 'function') chart = window.tvWidget.activeChart();
+            if (chart && typeof chart.symbol === 'function') symbol = String(chart.symbol() || '').trim();
+            if (chart && typeof chart.resolution === 'function') resolution = String(chart.resolution() || resolution);
+        } catch (_) {}
+        return chart ? { chart, symbol, resolution } : null;
+    }
+
+    function hasRenderedChartBars(chartArg = null) {
+        try {
+            const chart = chartArg || window.tvWidget?.activeChart?.();
+            const ms = chart?._chartWidget?.model?.()?.mainSeries?.();
+            const bars = ms && typeof ms.bars === 'function' ? ms.bars() : null;
+            return Boolean(bars && typeof bars.size === 'function' && bars.size() > 0);
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function _isMt5ChartSymbol(api, symbol) {
+        if (!api || !symbol) return false;
+        const clean = String(symbol).split(':').pop().toUpperCase().trim();
+        const activeAcc = typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null;
+        const brokerEx = typeof api.getCleanBrokerExchange === 'function' ? api.getCleanBrokerExchange(activeAcc) : '';
+        return Boolean(
+            (typeof api.isMt5Symbol === 'function' && api.isMt5Symbol(clean)) ||
+            String(symbol).startsWith('MT5:') ||
+            (brokerEx && String(symbol).includes(brokerEx))
+        );
+    }
+
+    function _clearEmptySeriesLastBarCache(symbol, resolution) {
+        if (typeof window === 'undefined' || !window._tvLastBar || !symbol) return;
+        const clean = String(symbol).split(':').pop().toUpperCase().trim();
+        const res = String(resolution || '').trim();
+        if (!clean || !res) return;
+        delete window._tvLastBar[`${clean}_${res}`];
+        const suffix = `_${clean}_${res}`;
+        for (const k of Object.keys(window._tvLastBar)) {
+            if (k.endsWith(suffix)) delete window._tvLastBar[k];
+        }
+    }
+
+    function stopChartAutoHeal() {
+        if (_chartHealState.timer) {
+            clearTimeout(_chartHealState.timer);
+            _chartHealState.timer = null;
+        }
+        _chartHealState.attempts = 0;
+    }
+
+    function _hasViableOnlineAccountForChart(api, preferredAccId = null) {
+        if (!api) return false;
+        const eps = (api.endpoints || []).filter(e => e && e.enabled && e.status === 'online');
+        if (eps.length === 0) return false;
+        const acc = preferredAccId
+            ? ((api.accounts || []).find(a => String(a.id) === String(preferredAccId)) || api.getActiveAccount?.())
+            : api.getActiveAccount?.();
+        if (!acc) return true;
+        if (typeof api.isAccountPaused === 'function' && api.isAccountPaused(acc.id)) return false;
+        return acc.is_connected !== false;
+    }
+
+    function onBridgeOnlineTransition(api, opts = {}) {
+        if (!api || typeof window === 'undefined' || window.TVBarReplay?.isActive?.()) return false;
+        if (window.__tvChartReady === false) {
+            if (!api._deferredOnlineHealBound) {
+                api._deferredOnlineHealBound = true;
+                window.addEventListener('tv:chartReady', () => {
+                    api._deferredOnlineHealBound = false;
+                    onBridgeOnlineTransition(api, { bypassCooldown: true });
+                }, { once: true });
+            }
+            return false;
+        }
+        const meta = _getActiveChartAndMeta(api);
+        if (!meta || !meta.symbol || !_isMt5ChartSymbol(api, meta.symbol)) return false;
+        if (api._isChartModelReady && !api._isChartModelReady(meta.chart)) return false;
+        if (hasRenderedChartBars(meta.chart)) {
+            stopChartAutoHeal();
+            return false;
+        }
+        if (window._tvGetBarsInFlight > 0) {
+            scheduleChartAutoHeal(api, { symbol: meta.symbol, resolution: meta.resolution, delayMs: 900, resetAttempts: true });
+            return false;
+        }
+        if (!_hasViableOnlineAccountForChart(api, opts.accountId)) {
+            scheduleChartAutoHeal(api, { symbol: meta.symbol, resolution: meta.resolution, accountId: opts.accountId });
+            return false;
+        }
+        const now = Date.now();
+        if (!opts.bypassCooldown && _chartHealState.lastAttemptAt && (now - _chartHealState.lastAttemptAt) < 2200) {
+            return false;
+        }
+        _chartHealState.lastAttemptAt = now;
+        _clearEmptySeriesLastBarCache(meta.symbol, meta.resolution);
+        api._lastChartResetAt = 0;
+        api.recoverEmptyChartSeries?.(meta.chart, meta.symbol, meta.resolution);
+        scheduleChartAutoHeal(api, { symbol: meta.symbol, resolution: meta.resolution, accountId: opts.accountId, delayMs: CHART_HEAL_DELAYS_MS[Math.min(_chartHealState.attempts, CHART_HEAL_DELAYS_MS.length - 1)] });
+        return true;
+    }
+
+    function scheduleChartAutoHeal(api, info = {}) {
+        if (!api || typeof window === 'undefined' || window.TVBarReplay?.isActive?.()) return;
+        const cleanSym = String(info.symbol || api.activeSymbol || '').split(':').pop().toUpperCase().trim();
+        const res = String(info.resolution || api.activeResolution || '5').trim();
+        if (_chartHealState.sym !== cleanSym || _chartHealState.res !== res || info.resetAttempts) {
+            _chartHealState.sym = cleanSym;
+            _chartHealState.res = res;
+            _chartHealState.attempts = 0;
+        }
+        if (info.accountId) _chartHealState.accId = info.accountId;
+
+        if (_chartHealState.timer) {
+            clearTimeout(_chartHealState.timer);
+            _chartHealState.timer = null;
+        }
+
+        if (_chartHealState.attempts >= 12) return;
+        const delayMs = Number.isFinite(info.delayMs)
+            ? Math.max(400, info.delayMs)
+            : CHART_HEAL_DELAYS_MS[Math.min(_chartHealState.attempts, CHART_HEAL_DELAYS_MS.length - 1)];
+
+        _chartHealState.timer = setTimeout(() => {
+            _chartHealState.timer = null;
+            if (typeof document !== 'undefined' && document.hidden) {
+                scheduleChartAutoHeal(api, { symbol: cleanSym, resolution: res, delayMs: 4000 });
+                return;
+            }
+            if (window.TVBarReplay?.isActive?.()) {
+                stopChartAutoHeal();
+                return;
+            }
+            if (hasRenderedChartBars()) {
+                stopChartAutoHeal();
+                return;
+            }
+            if (_hasViableOnlineAccountForChart(api, _chartHealState.accId) && !(window._tvGetBarsInFlight > 0)) {
+                _chartHealState.attempts++;
+                onBridgeOnlineTransition(api, { accountId: _chartHealState.accId, bypassCooldown: true });
+            } else {
+                scheduleChartAutoHeal(api, { symbol: cleanSym, resolution: res, delayMs: 2500 });
+            }
+        }, delayMs);
+    }
+
+    function shouldDeferEmptySeriesTick(api, symbolInfo, resolution) {
+        if (!api || typeof window === 'undefined' || window.TVBarReplay?.isActive?.()) return false;
+        if (window.__tvChartReady === false || (window._tvGetBarsInFlight > 0)) return false;
+        const meta = _getActiveChartAndMeta(api);
+        if (!meta || !meta.symbol || (api._isChartModelReady && !api._isChartModelReady(meta.chart))) return false;
+        const sym = String((symbolInfo && symbolInfo.name) || meta.symbol).split(':').pop().toUpperCase().trim();
+        const activeClean = meta.symbol.split(':').pop().toUpperCase().trim();
+        if (sym !== activeClean) return false;
+        if (hasRenderedChartBars(meta.chart)) return false;
+        onBridgeOnlineTransition(api, {});
+        return true;
+    }
+
     global.TVMt5TunnelGuard = {
         isQuickTunnelHost,
         extractQuickTunnelHost,
@@ -295,5 +463,16 @@
         canFetchEndpointResource,
         fastRecoverEndpoints,
         testSingleEndpointSmart,
+        hasRenderedChartBars,
+        onBridgeOnlineTransition,
+        scheduleChartAutoHeal,
+        stopChartAutoHeal,
+        shouldDeferEmptySeriesTick,
     };
+
+    if (global.MT5API && typeof window !== 'undefined') {
+        setTimeout(() => {
+            if (!hasRenderedChartBars()) onBridgeOnlineTransition(global.MT5API, {});
+        }, 50);
+    }
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -8,10 +8,17 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 
 function loadSandbox(extra = {}) {
     const store = new Map();
+    const timers = new Set();
     const ls = {
         getItem: (k) => (store.has(k) ? store.get(k) : null),
         setItem: (k, v) => store.set(k, String(v)),
         removeItem: (k) => store.delete(k),
+    };
+    const trackedSetTimeout = (fn, ms, ...args) => {
+        const id = setTimeout(() => { timers.delete(id); fn(...args); }, ms);
+        id.unref?.();
+        timers.add(id);
+        return id;
     };
     const sb = {
         window: {},
@@ -23,8 +30,8 @@ function loadSandbox(extra = {}) {
         removeEventListener: () => {},
         dispatchEvent: () => {},
         console,
-        setTimeout,
-        clearTimeout,
+        setTimeout: trackedSetTimeout,
+        clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
         setInterval: () => 0,
         clearInterval: () => {},
         URL,
