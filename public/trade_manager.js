@@ -482,18 +482,10 @@
 
         async flatten(symbol = null) {
             const targetSymbol = symbol || (window.TradeUI ? window.TradeUI.currentSymbol : null);
-            const adapter = this.getActiveAdapter(targetSymbol);
-            if (!adapter || typeof adapter.getPositions !== 'function') return { success: false };
-            const positions = await adapter.getPositions();
             const cleanSym = targetSymbol ? targetSymbol.split(':').pop().toUpperCase() : null;
-            const targetPos = cleanSym ? positions.filter(p => p.symbol.split(':').pop().toUpperCase() === cleanSym) : positions;
-            let count = 0;
-            for (const pos of targetPos) {
-                await this.closePosition({ ticket: pos.ticket, symbol: pos.symbol, lots: pos.lots });
-                count++;
-            }
+            const res = await this.closeAllPositions({ symbols: cleanSym ? [cleanSym] : null });
             this.notifyPositionListeners();
-            return { success: true, count };
+            return { success: res?.success !== false, count: Number(res?.closed_count || 0), ...res };
         }
 
         async cancelAllOrders(symbol = null) {

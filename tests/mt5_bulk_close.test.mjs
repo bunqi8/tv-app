@@ -147,3 +147,57 @@ test('closeAllPositions chunks HTTP /api/orders/close_all at 60 tickets and fall
     assert.equal(hLeg.closeCalls.length, 12);
     assert.equal(hLeg.cancelCalls.length, 1);
 });
+
+test('executeTrackedBatchClose routes 208 cluster orders via single closeAllPositions batch and renders Exit All Receipt', async () => {
+    const win = { WebSocket: { OPEN: 1 }, TradingEngine: null };
+    win.window = win;
+    let wsTimeoutSeen = 0;
+    const batchCalls = [];
+    let modalReceipt = null;
+    let noticeSummary = null;
+    let suppressDuringCall = false;
+    win.TradingEngine = {
+        closeAllPositions: async (opts) => {
+            suppressDuringCall = Number(ui._suppressMt5CloseNotifUntil || 0) > Date.now();
+            batchCalls.push(opts);
+            return {
+                success: true,
+                closed_count: opts.tickets.length,
+                failed_count: 0,
+                serverExecMs: 1234,
+                results: opts.tickets.map(t => ({ success: true, ticket: t, fill_price: 3648.0, realized_profit: -0.5 }))
+            };
+        },
+        closePosition: async () => { throw new Error('Must NOT fan out 208 individual closePosition calls'); }
+    };
+    vm.runInNewContext(BULK_SRC, {
+        window: win, globalThis: win, WebSocket: win.WebSocket,
+        Array, Set, Map, Number, String, Boolean, Math, Promise, Object, Date, Error
+    });
+
+    const ui = {
+        _suppressMt5CloseNotifUntil: 0,
+        _getLiveAccountStatusDisplay: () => ({ accBadgeLabel: 'Deriv-Demo', currencySym: '$', activeMt5Acc: { id: 'acc1' }, activeBrokerKey: 'mt5' }),
+        _snapshotPositionsForExit: (ps) => ps.map(p => ({ ticket: String(p.ticket), symbol: 'XAUUSD', isBuy: true, lots: 0.01, expectedExitPx: 3648.2, expectedGrossPnl: -0.3 })),
+        _summarizeExitAllSlippage: ({ closeResponses }) => ({ measuredCount: closeResponses.length, totalSlippageMoney: -2.0, toastClause: 'Slippage Cost: -$2.00', items: [] }),
+        _renderExitAllReceiptModal: (r) => { modalReceipt = r; },
+        _showPersistentExitSlippageNotice: (txt) => { noticeSummary = txt; },
+        logActivity: () => {}
+    };
+
+    const pos208 = Array.from({ length: 208 }, (_, i) => ({ ticket: 993000 + i, account_id: 'acc1', symbol: 'XAUUSD', lots: 0.01 }));
+    const out = await win.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: pos208 });
+    assert.equal(suppressDuringCall, true);
+    assert.equal(batchCalls.length, 1);
+    assert.equal(batchCalls[0].tickets.length, 208);
+    assert.equal(out.closed, 208);
+    assert.equal(modalReceipt.closed, 208);
+    assert.equal(modalReceipt.timing.serverExecMs, 1234);
+    assert.match(noticeSummary, /^Exited 208 trades/);
+
+    // Verify dynamic WS timeout scaling in closeAllPositions (> 35000ms for 208 positions)
+    const hWs = createHarness({ wsOpen: true, positions: pos208 });
+    hWs.api.wsRequest = async (_id, _p, timeoutMs) => { wsTimeoutSeen = timeoutMs; return { success: true, closed: [], results: [], closed_count: 0 }; };
+    await hWs.Bulk.closeAllPositions(hWs.api, { accountId: 'acc1' });
+    assert.equal(wsTimeoutSeen >= 140000, true);
+});

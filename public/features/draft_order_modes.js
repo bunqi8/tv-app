@@ -6977,7 +6977,9 @@
             const tickets = mt.tickets || [];
             delete map[String(id)];
             this._save(key, map);
-            if (adapter && typeof adapter.closePosition === 'function') {
+            if (tickets.length > 1 && typeof engine.closeAllPositions === 'function') {
+                await engine.closeAllPositions({ tickets: tickets.map(Number), accountId });
+            } else if (adapter && typeof adapter.closePosition === 'function') {
                 await Promise.all(tickets.map(t => adapter.closePosition({ ticket: t, accountId }).catch(() => null)));
             }
             return { success: true, closedCount: tickets.length };

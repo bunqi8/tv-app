@@ -1089,25 +1089,25 @@
     async function _closeClusterOrders(ui, bundle) {
         if (!ui || !bundle || !Array.isArray(bundle.members) || bundle.members.length === 0) return;
         try {
-            // Pipelined 4-worker pool keeps MT5 terminal saturated without bursting 98 x 15s WS timeouts simultaneously
-            await _runConcurrentPool(bundle.members, 4, async (m) => {
-                const d = m.data;
+            const posItems = [];
+            const pendItems = [];
+            for (const m of bundle.members) {
+                const d = m && m.data;
                 const memPend = Boolean(m.isPending || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
-                if (memPend && d && d.ord) {
-                    if (window.TradingEngine && typeof window.TradingEngine.cancelOrder === 'function') {
-                        return window.TradingEngine.cancelOrder({ ticket: d.ord.ticket, accountId: d.ord.account_id });
-                    }
-                    if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
-                        return window.PaperTrading.cancelOrder(d.ord.ticket);
-                    }
-                } else if (d && d.pos && window.TradingEngine && typeof window.TradingEngine.closePosition === 'function') {
-                    return window.TradingEngine.closePosition({ ticket: d.pos.ticket, accountId: d.pos.account_id });
-                }
-                return null;
-            });
-            if (typeof ui.logActivity === 'function') {
-                ui.logActivity(bundle.isPending ? 'Orders Cancelled' : 'Batch Closed', `×${bundle.count}`);
+                if (memPend && d && d.ord) pendItems.push(d.ord);
+                else if (d && d.pos) posItems.push(d.pos);
             }
+            if (posItems.length > 0 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
+                await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: posItems, orders: pendItems });
+            } else {
+                await _runConcurrentPool(bundle.members, 4, async (m) => {
+                    const d = m.data;
+                    const memPend = Boolean(m.isPending || bundle.isPending || (d && d.isPendingOrderData && d.ord && !d.pos));
+                    if (memPend && d && d.ord) return window.TradingEngine?.cancelOrder ? window.TradingEngine.cancelOrder({ ticket: d.ord.ticket, accountId: d.ord.account_id }) : window.PaperTrading?.cancelOrder?.(d.ord.ticket);
+                    return (d && d.pos && window.TradingEngine?.closePosition) ? window.TradingEngine.closePosition({ ticket: d.pos.ticket, accountId: d.pos.account_id }) : null;
+                });
+            }
+            if (posItems.length < 2 && typeof ui.logActivity === 'function') ui.logActivity(bundle.isPending ? 'Orders Cancelled' : 'Batch Closed', `×${bundle.count}`);
             ui._mobileClusterKey = null;
             ui._hoveredClusterKey = null;
             ui._touchHoverPinned = false;
@@ -1133,36 +1133,48 @@
         }
         try {
             if (window.TradingEngine) {
-                await _runConcurrentPool(bundle.members, 4, async (m) => {
+                const batchPos = [];
+                const batchOrd = [];
+                const otherMembers = [];
+                for (const m of bundle.members) {
                     const md = m && m.data;
-                    const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
-                    if (!mp) return null;
                     const mRole = _getMemberRole(bundle, m);
                     if (mRole === 'pos') {
                         const memPend = Boolean(m.isPending || bundle.isPending || (md && md.isPendingOrderData && md.ord && !md.pos));
-                        if (memPend && md && md.ord) {
-                            if (typeof window.TradingEngine.cancelOrder === 'function') {
-                                return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                        if (memPend && md && md.ord) batchOrd.push(md.ord);
+                        else if (md && md.pos) batchPos.push(md.pos);
+                    } else {
+                        otherMembers.push(m);
+                    }
+                }
+                if (batchPos.length >= 2 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
+                    await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: batchPos, orders: batchOrd });
+                } else {
+                    otherMembers.unshift(...bundle.members.filter(m => _getMemberRole(bundle, m) === 'pos'));
+                }
+                if (otherMembers.length > 0) {
+                    await _runConcurrentPool(otherMembers, 4, async (m) => {
+                        const md = m && m.data;
+                        const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
+                        if (!mp) return null;
+                        const mRole = _getMemberRole(bundle, m);
+                        if (mRole === 'pos') {
+                            const memPend = Boolean(m.isPending || bundle.isPending || (md && md.isPendingOrderData && md.ord && !md.pos));
+                            if (memPend && md && md.ord) {
+                                if (typeof window.TradingEngine.cancelOrder === 'function') return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                                if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') return window.PaperTrading.cancelOrder(md.ord.ticket);
+                            } else if (md && md.pos && typeof window.TradingEngine.closePosition === 'function') {
+                                return window.TradingEngine.closePosition({ ticket: md.pos.ticket, accountId: md.pos.account_id });
                             }
-                            if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
-                                return window.PaperTrading.cancelOrder(md.ord.ticket);
-                            }
-                        } else if (md && md.pos && typeof window.TradingEngine.closePosition === 'function') {
-                            return window.TradingEngine.closePosition({ ticket: md.pos.ticket, accountId: md.pos.account_id });
+                            return null;
                         }
-                        return null;
-                    }
-                    if (md && md.isMergedTargetEntry && md.mergedTarget && typeof window.TradingEngine.deleteMergedTarget === 'function') {
-                        return window.TradingEngine.deleteMergedTarget({ id: md.mergedTarget.id, symbol: md.mergedTarget.symbol, accountId: md.mergedTarget.account_id || md.mergedTarget.accountId });
-                    }
-                    if (md && md.isPendingOrderData && md.ord && md.ord.reduceOnly && (md.ord.netExitRole === 'tp' || md.ord.netExitRole === 'sl')) {
-                        if (typeof window.TradingEngine.cancelOrder === 'function') {
-                            return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                        if (md && md.isMergedTargetEntry && md.mergedTarget && typeof window.TradingEngine.deleteMergedTarget === 'function') {
+                            return window.TradingEngine.deleteMergedTarget({ id: md.mergedTarget.id, symbol: md.mergedTarget.symbol, accountId: md.mergedTarget.account_id || md.mergedTarget.accountId });
                         }
-                        if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') {
-                            return window.PaperTrading.cancelOrder(md.ord.ticket);
+                        if (md && md.isPendingOrderData && md.ord && md.ord.reduceOnly && (md.ord.netExitRole === 'tp' || md.ord.netExitRole === 'sl')) {
+                            if (typeof window.TradingEngine.cancelOrder === 'function') return window.TradingEngine.cancelOrder({ ticket: md.ord.ticket, accountId: md.ord.account_id });
+                            if (window.PaperTrading && typeof window.PaperTrading.cancelOrder === 'function') return window.PaperTrading.cancelOrder(md.ord.ticket);
                         }
-                    }
                     if (mRole === 'tp' || mRole === 'sl') {
                         const patch = mRole === 'tp' ? { tp: 0 } : { sl: 0 };
                         if (md && md.isPendingOrderData && md.ord && typeof window.TradingEngine.modifyOrder === 'function') {
@@ -1175,6 +1187,7 @@
                     }
                     return null;
                 });
+                }
             }
             const tag = _formatClusterRoleTag(bundle) || role.toUpperCase();
             if (typeof ui.logActivity === 'function') ui.logActivity('Batch Cluster Clear', `×${bundle.count} ${tag}`);
@@ -1715,7 +1728,15 @@
         ui._renderTargetConfirmBar();
 
         try {
-            const tasks = bundle.members.map(async (m) => {
+            const batchClosePositions = (!isModifyTargetAction && (!actionStr || actionStr === 'close_position') && !bundle.isPending)
+                ? bundle.members.map(m => (m && m.data && m.data.pos) || null).filter(Boolean)
+                : [];
+            let tasks;
+            if (batchClosePositions.length >= 2 && window.TVMt5BulkClose && typeof window.TVMt5BulkClose.executeTrackedBatchClose === 'function') {
+                const batchRes = await window.TVMt5BulkClose.executeTrackedBatchClose(ui, { positions: batchClosePositions });
+                tasks = (batchRes && Array.isArray(batchRes.results)) ? batchRes.results.map(r => Promise.resolve(r)) : [Promise.resolve(batchRes)];
+            } else {
+            tasks = bundle.members.map(async (m) => {
                 const md = m && m.data;
                 const mp = (md && md.pos) ? md.pos : ((md && md.ord) ? ui._asPositionLikeForOrd(md.ord) : (m && m.pos));
                 if (!mp) return null;
@@ -1768,6 +1789,7 @@
                 }
                 return null;
             });
+            }
             const settled = await Promise.allSettled(tasks);
             let okCount = 0;
             const failMsgs = [];
