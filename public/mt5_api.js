@@ -1037,6 +1037,10 @@
         async testSingleEndpoint(endpointId, retry = false, opts = {}) {
             const ep = this.endpoints.find(e => e.id === endpointId);
             if (!ep) return { success: false, error: 'Endpoint not found' };
+            if (typeof window !== 'undefined' && window.TVMt5TunnelGuard?.testSingleEndpointSmart) {
+                const pre = await window.TVMt5TunnelGuard.testSingleEndpointSmart(this, endpointId, retry, opts);
+                if (pre) return pre;
+            }
 
             const isFreshQuickTunnel = Boolean(
                 opts.waitForTunnel ||
@@ -1079,53 +1083,30 @@
             }
 
             if (lastErr) {
-                // If offline and bridge has Gist configured, attempt Auto-Discovery recovery
                 if (ep.gistId && !retry) {
                     try {
                         const sync = await this.syncEndpointFromGist(endpointId);
-                        if (sync.success && sync.changed) {
-                            return this.testSingleEndpoint(endpointId, true, { waitForTunnel: true });
-                        }
+                        if (sync.success && sync.changed) return this.testSingleEndpoint(endpointId, true, { waitForTunnel: true });
                     } catch (_) {}
                 }
-                ep.status = 'offline';
-                ep.error = lastErr.message;
-                this.saveConfig();
+                ep.status = 'offline'; ep.error = lastErr.message; this.saveConfig();
                 return { success: false, error: lastErr.message };
             }
 
             try {
-                ep.ping = ping;
-                ep.status = 'online';
-                ep.error = null;
-
-                // Validate API key and sync accounts for this endpoint
+                ep.ping = ping; ep.status = 'online'; ep.error = null; ep._offlineReason = null; this._resetEndpointBackoff(ep);
                 try {
-                    const accRes = await fetch(`${ep.url}/api/accounts`, {
-                        headers: this.getReqHeaders(ep),
-                        signal: AbortSignal.timeout(6000)
-                    });
+                    const accRes = await fetch(`${ep.url}/api/accounts`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(6000) });
                     if (accRes.status === 401 || accRes.status === 403) {
-                        ep.error = 'Invalid API Key (HTTP 401 Unauthorized)';
-                        this.saveConfig();
-                        return {
-                            success: false,
-                            error: 'Authentication Failed (HTTP 401): The Bridge API Key is incorrect. Please click Edit and enter the strong API Key.'
-                        };
+                        ep.error = 'Invalid API Key (HTTP 401 Unauthorized)'; this.saveConfig();
+                        return { success: false, error: 'Authentication Failed (HTTP 401): The Bridge API Key is incorrect. Please click Edit and enter the strong API Key.' };
                     }
-                    if (accRes.ok) {
-                        await this.syncAccounts(true);
-                    }
-                } catch (authErr) {
-                    console.warn('[MT5API] Could not sync accounts during test:', authErr);
-                }
-
+                    if (accRes.ok) await this.syncAccounts(true);
+                } catch (authErr) { console.warn('[MT5API] Could not sync accounts during test:', authErr); }
                 this.saveConfig();
                 return { success: true, ping, data };
             } catch (err) {
-                ep.status = 'offline';
-                ep.error = err.message;
-                this.saveConfig();
+                ep.status = 'offline'; ep.error = err.message; this.saveConfig();
                 return { success: false, error: err.message };
             }
         }
@@ -1489,20 +1470,19 @@
             });
 
             if (this.syncTimer) clearInterval(this.syncTimer);
-            // Adaptive poll: retry every 3s while bridge is still offline, 15s when WebSocket is down afterward
             this._lastFastSyncAt = 0;
             this.syncTimer = setInterval(() => {
                 if (!this._bootGistGateSettled) return;
                 const eps = (this.endpoints || []).filter(e => e && e.enabled && e.status !== 'unauthorized');
-                const hasOfflineEp = eps.some(e => e.status !== 'online' && this._canProbeEndpoint(e, false));
+                const offlineEps = eps.filter(e => e.status !== 'online');
+                const hasOfflineGist = offlineEps.some(e => e.gistId);
+                const hasProbeableOffline = offlineEps.some(e => this._canProbeEndpoint(e, false));
                 const anyWsClosed = eps.some(e => e.status === 'online' && (!this.wsSockets.get(e.id) || this.wsSockets.get(e.id).readyState !== WebSocket.OPEN));
                 const now = Date.now();
-                if (hasOfflineEp) {
-                    this._lastFastSyncAt = now;
-                    this.syncAccounts();
-                } else if (anyWsClosed && (now - (this._lastFastSyncAt || 0) >= 15000)) {
-                    this._lastFastSyncAt = now;
-                    this.syncAccounts();
+                if (hasOfflineGist && typeof window !== 'undefined' && window.TVMt5TunnelGuard?.fastRecoverEndpoints) {
+                    this._lastFastSyncAt = now; window.TVMt5TunnelGuard.fastRecoverEndpoints(this, { manual: false });
+                } else if (hasProbeableOffline || (anyWsClosed && (now - (this._lastFastSyncAt || 0) >= 15000))) {
+                    this._lastFastSyncAt = now; this.syncAccounts();
                 }
             }, 3000);
         }
@@ -1749,6 +1729,11 @@
         }
         _canProbeEndpoint(ep, force = false) {
             return Boolean(ep && ep.enabled && ep.status !== 'unauthorized' && (force || !ep._nextRetryAt || Date.now() >= ep._nextRetryAt));
+        }
+        _canFetchResource(ep, accId = null, opts = {}) {
+            const g = typeof window !== 'undefined' ? window.TVMt5TunnelGuard : null;
+            if (g && g.canFetchEndpointResource) return g.canFetchEndpointResource(this, ep, accId, opts);
+            return Boolean(ep && ep.enabled && ep.url && ep.status === 'online');
         }
 
         _fetchAccountsWithHedge(ep, totalTimeoutMs = 9500, hedgeAfterMs = 2800) {
@@ -2400,9 +2385,12 @@
             const maxAttempts = 18; // 18 * 2.5s = 45s max
             this._accountConnectingWatcherTimer = setInterval(async () => {
                 attempts++;
-                try {
-                    await this.syncAccounts(true);
-                } catch (_) {}
+                const watchEp = this.getEndpointForAccount(targetId);
+                if (watchEp && watchEp.status === 'offline') {
+                    clearInterval(this._accountConnectingWatcherTimer); this._accountConnectingWatcherTimer = null;
+                    return;
+                }
+                try { await this.syncAccounts(false); } catch (_) {}
 
                 acc = findAcc();
                 const isNowConnected = Boolean(acc && acc.is_connected);
@@ -4468,7 +4456,7 @@
                     } catch (_) {}
 
                     // 2. HTTP REST fallback
-                    if (!ep.url) return this.getMockSymbols();
+                    if (!this._canFetchResource(ep, acc ? acc.id : null, { requireConnectedAccount: false })) return this.getMockSymbols();
                     const accParam = acc ? `?account_id=${encodeURIComponent(acc.id)}` : '';
                     const fetchSyms = (base) => fetch(`${String(base).replace(/\/+$/, '')}/api/symbols${accParam}`, { headers: this.getReqHeaders(ep), signal: AbortSignal.timeout(8000) });
                     let res = await fetchSyms(ep.url);
@@ -4550,7 +4538,7 @@
                     } catch (_) {}
 
                     // HTTP fallback
-                    if (ep.url) {
+                    if (this._canFetchResource(ep, accId)) {
                         const res = await fetch(`${ep.url}/api/symbols?account_id=${encodeURIComponent(accId)}`, {
                             headers: this.getReqHeaders(ep),
                             signal: AbortSignal.timeout(25000)
@@ -4830,10 +4818,9 @@
             if (!acc) return [];
             const targetAccId = acc ? acc.id : null;
             const ep = this.getEndpointForAccount(targetAccId);
-            if (!ep || !ep.enabled || ep.status === 'unauthorized') return [];
+            if (!this._canFetchResource(ep, targetAccId, { allowConnectingWs: true, requireConnectedAccount: false })) return [];
             const wsSock = this.wsSockets && this.wsSockets.get(ep.id);
             const wsOpen = Boolean(wsSock && wsSock.readyState === WebSocket.OPEN);
-            if (ep.status === 'offline' && !wsOpen) return [];
 
             // 1. Try WebSocket RPC first
             if (ep && wsOpen) {
@@ -4915,7 +4902,7 @@
             if (window.MT5_HF_SYNC_ENABLED !== true) return { success: false, disabled: true };
             try {
                 const ep = this.getActiveEndpoint();
-                if (!ep || !ep.url) return;
+                if (!this._canFetchResource(ep, null, { requireConnectedAccount: false })) return;
                 const cleanSym = String(symbol || '').split(':').pop().toUpperCase().trim();
                 const headers = this.getReqHeaders(ep);
                 await fetch(`${ep.url}/api/hf/sync`, {
@@ -5920,7 +5907,7 @@
                 } catch (_) {}
 
                 // 2. HTTP REST fallback (skip when endpoint is known offline/unauthorized unless forced)
-                if (ep.url && ((opts && opts.force) || (ep.status !== 'offline' && ep.status !== 'unauthorized'))) {
+                if (this._canFetchResource(ep, accountId, opts || {})) {
                     try {
                         const accParam = `?account_id=${encodeURIComponent(accountId)}`;
                         const res = await fetch(`${ep.url}/api/positions${accParam}`, {
@@ -5965,7 +5952,7 @@
                 } catch (_) {}
 
                 // HTTP fallback
-                if (ep.url) {
+                if (this._canFetchResource(ep)) {
                     try {
                         const res = await fetch(`${ep.url}/api/positions`, {
                             headers: this.getReqHeaders(ep),
@@ -6609,7 +6596,7 @@
         async fetchOrders(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return this.orders || [];
+            if (!this._canFetchResource(ep, targetAcc)) return this.orders || [];
 
             const applyList = (orders) => {
                 const clean = Array.isArray(orders) ? orders : [];
@@ -7068,7 +7055,7 @@
         async fetchDynamicSlRules(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return { success: false, rules: [] };
+            if (!this._canFetchResource(ep, targetAcc, { requireConnectedAccount: false })) return { success: false, rules: [] };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -7521,7 +7508,7 @@
                 }
             } catch (_) {}
 
-            if (!ep.url) return { success: false, logs: this.getStealthLogs(ticket) };
+            if (!this._canFetchResource(ep, accountId)) return { success: false, logs: this.getStealthLogs(ticket) };
             try {
                 const qs = new URLSearchParams();
                 if (accountId) qs.set('account_id', String(accountId));
@@ -7540,7 +7527,7 @@
         async fetchStealthTargets(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc);
-            if (!ep) return { success: false, targets: [] };
+            if (!this._canFetchResource(ep, targetAcc)) return { success: false, targets: [] };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -7885,7 +7872,7 @@
         async fetchCopierLinks(accountId = null) {
             const targetAcc = accountId || this.activeAccountId;
             const ep = this.getEndpointForAccount(targetAcc) || (this.endpoints || []).find(e => e.enabled && e.url);
-            if (!ep) return { success: false, links: {} };
+            if (!this._canFetchResource(ep, targetAcc)) return { success: false, links: {} };
             try {
                 const sock = this.wsSockets && this.wsSockets.get(ep.id);
                 if (sock && sock.readyState === WebSocket.OPEN) {
@@ -8074,10 +8061,8 @@
         }
 
         async fetchFleetMirrorSnapshot(opts = {}) {
-            const activeEp = this.getEndpointForAccount(this.activeAccountId) || (this.endpoints || []).find(e => e.enabled && e.url);
-            const eps = (this.endpoints || []).filter(e => e.enabled && (e.url || (this.wsSockets && this.wsSockets.has(e.id))));
-            const targets = eps.length > 0 ? eps : (activeEp ? [activeEp] : []);
-            if (targets.length === 0) return { success: false, error: 'No endpoints configured' };
+            const targets = (this.endpoints || []).filter(e => this._canFetchResource(e, null, { allowConnectingWs: true, requireConnectedAccount: false, force: Boolean(opts && opts.force) }));
+            if (targets.length === 0) return { success: false, error: 'Bridge offline or no endpoints configured' };
 
             const results = await Promise.all(targets.map(async (ep) => {
                 try {

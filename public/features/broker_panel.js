@@ -3412,13 +3412,17 @@
                 });
             } else {
                 const mt5OffIdent = buildMt5Identity(activeAcc);
+                const offEp = activeAcc && window.MT5API?.getEndpointForAccount?.(activeAcc.id) || (window.MT5API?.endpoints || []).find(e => e && e.enabled);
+                const isDnsPending = Boolean(offEp && offEp._offlineReason === 'tunnel_dns_nxdomain');
+                const offStatusText = mt5HasAnyData ? (isDnsPending ? 'Tunnel DNS' : 'Offline') : '';
+                const offTip = isDnsPending ? `${mt5OffIdent.fullTip} · Quick Tunnel DNS offline/propagating — auto-recovery active` : (activeAcc ? `${mt5OffIdent.fullTip} · Account/Bridge Offline — click Sync to recover` : 'No MT5 account added — click to connect');
                 dock.updateTabLiveText('mt5', {
                     title: mt5OffIdent.tabLabel,
-                    liveText: mt5HasAnyData ? 'Offline' : '',
-                    openLiveText: 'Offline',
-                    closedLiveText: mt5HasAnyData ? 'Offline' : '',
-                    liveColor: theme.muted,
-                    liveTitle: activeAcc ? `${mt5OffIdent.fullTip} · Account Offline — click to inspect or reconnect` : 'No MT5 account added — click to connect',
+                    liveText: offStatusText,
+                    openLiveText: isDnsPending ? 'Tunnel DNS' : 'Offline',
+                    closedLiveText: offStatusText,
+                    liveColor: isDnsPending ? '#ff9800' : theme.muted,
+                    liveTitle: offTip,
                     badge: mt5BadgeText,
                     otherActiveCount: otherActiveAccCount,
                     subBadge: '',
@@ -8737,16 +8741,26 @@
             }
 
             const refreshBtn = slot.querySelector('.tv-bp-refresh');
-            if (refreshBtn && window.MT5API && snap.targetAccount) {
+            if (refreshBtn && window.MT5API) {
                 refreshBtn.onclick = async () => {
-                    const id = String(snap.targetAccount.id);
                     refreshBtn.textContent = 'Syncing...';
-                    await Promise.allSettled([
-                        window.MT5API.fetchPositions(id),
-                        window.MT5API.fetchOrders(id)
-                    ]);
-                    this.renderOrPatch('mt5', true);
-                    this.syncBadgesToDock();
+                    refreshBtn.disabled = true;
+                    try {
+                        if (window.TVMt5TunnelGuard?.fastRecoverEndpoints) {
+                            await window.TVMt5TunnelGuard.fastRecoverEndpoints(window.MT5API, { manual: true });
+                        } else {
+                            await window.MT5API.syncAllEndpointsFromGist?.(false).catch(() => null);
+                            await window.MT5API.syncAccounts?.(true).catch(() => null);
+                        }
+                        if (snap.targetAccount) {
+                            const id = String(snap.targetAccount.id);
+                            await Promise.allSettled([window.MT5API.fetchPositions(id), window.MT5API.fetchOrders(id)]);
+                        }
+                    } finally {
+                        refreshBtn.disabled = false;
+                        this.renderOrPatch('mt5', true);
+                        this.syncBadgesToDock();
+                    }
                 };
             }
 

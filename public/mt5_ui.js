@@ -2253,6 +2253,8 @@
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(255,152,0,0.15); color: #ff9800; border: 1px solid rgba(255,152,0,0.4); font-weight: 600;" title="${ep.error || '401 Unauthorized: Invalid API Key. Click Edit to update key.'}">🔑 401 Key Invalid</span>`;
                 } else if (isOnline) {
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(8,153,129,0.12); color: #089981; border: 1px solid rgba(8,153,129,0.25); font-weight: 600;">🟢 Online (${ep.ping || 0}ms)</span>`;
+                } else if (isOffline && ep._offlineReason === 'tunnel_dns_nxdomain') {
+                    statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(255,152,0,0.14); color: #ff9800; border: 1px solid rgba(255,152,0,0.35); font-weight: 600;" title="${ep.error || 'Quick Tunnel DNS propagating — auto-recovery active'}">🟡 DNS Auto-Recover</span>`;
                 } else if (isOffline) {
                     statusBadge = `<span class="mt5-ping-badge" data-id="${ep.id}" style="font-size: 9.5px; padding: 1px 6px; border-radius: 3px; background: rgba(242,54,69,0.12); color: #f23645; border: 1px solid rgba(242,54,69,0.25); font-weight: 600;" title="${ep.error || 'Connection failed'}">🔴 Offline</span>`;
                 } else {
@@ -7429,11 +7431,9 @@
                     btn.innerText = 'Pinging...';
                     if (id && window.MT5API) {
                         const res = await window.MT5API.testSingleEndpoint(id);
-                        if (res.success) {
-                            alert(`✓ Bridge Online! Ping latency: ${res.ping}ms`);
-                        } else {
-                            alert(`✕ Connection Failed: ${res.error}`);
-                        }
+                        const msg = res.success ? `✓ Bridge Online! Ping latency: ${res.ping}ms` : `✕ Connection Check: ${res.error}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-ping', type: res.success ? 'success' : (res.nxdomain ? 'warning' : 'error'), durationMs: 4500, message: msg });
+                        else alert(msg);
                         this.renderModal();
                     }
                 };
@@ -7450,9 +7450,14 @@
                     if (res.success) {
                         btn.innerText = 'Checking...';
                         const testRes = await window.MT5API.testSingleEndpoint(id, false, { waitForTunnel: true });
-                        alert(`✓ Gist Sync Succeeded!\nEndpoint URL: ${window.MT5API.endpoints.find(x => x.id === id)?.url || ''}\nStatus: ${testRes.success ? `Online (${testRes.ping}ms ping)` : `Offline (${testRes.error})`}`);
+                        const epUrl = window.MT5API.endpoints.find(x => x.id === id)?.url || '';
+                        const summary = `Gist Synced (${epUrl}) — ${testRes.success ? `Online (${testRes.ping}ms)` : (testRes.nxdomain ? 'Tunnel DNS propagating (auto-recovering)' : testRes.error)}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-gist', type: testRes.success ? 'success' : 'warning', durationMs: 5500, message: summary });
+                        else alert(summary);
                     } else {
-                        alert(`✕ Gist Sync Failed: ${res.reason || res.error}`);
+                        const err = `Gist Sync Failed: ${res.reason || res.error}`;
+                        if (window.TVNotify) window.TVNotify.show({ id: 'mt5-ep-gist', type: 'error', durationMs: 5000, message: err });
+                        else alert(err);
                     }
                     this.renderModal();
                 };
@@ -8042,16 +8047,23 @@
 
         showChartConnectingBanner(acc = null) {
             const target = acc || (window.MT5API ? window.MT5API.getActiveAccount() : null);
+            const ep = target && window.MT5API ? window.MT5API.getEndpointForAccount(target.id) : null;
+            const bridgeDown = Boolean(window.MT5API && !(window.MT5API.endpoints || []).some(e => e && e.enabled && e.status === 'online'));
             const login = target ? (target.login || target.id || '') : '';
             const server = target ? (target.server || target.broker_name || 'MT5 Broker') : 'MT5 Broker';
             const nick = target ? (target.nickname || `Account #${login}`) : 'Account';
+            const bannerMsg = bridgeDown
+                ? (ep && ep._offlineReason === 'tunnel_dns_nxdomain'
+                    ? `Bridge Tunnel DNS propagating — auto-recovering in background (cached chart active)`
+                    : `MT5 Bridge offline — auto-reconnecting in background (cached chart active)`)
+                : `Connecting to ${nick} (#${login} · ${server}) — downloading candles…`;
             if (window.TVNotify) {
                 window.TVNotify.show({
                     id: 'mt5-chart-conn',
                     type: 'warning',
                     icon: '⏳',
-                    durationMs: 0,
-                    message: `Connecting to ${nick} (#${login} · ${server}) — downloading candles…`
+                    durationMs: bridgeDown ? 6000 : 0,
+                    message: bannerMsg
                 });
                 return;
             }

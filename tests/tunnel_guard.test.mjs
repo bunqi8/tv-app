@@ -202,3 +202,80 @@ test('MT5Client uses DoH NXDOMAIN skip + Gist auto-recovery and make-before-brea
     clearTimeout(api._wsPendingRequests.get('req_1').timer);
     api._wsPendingRequests.clear();
 });
+
+test('TVMt5TunnelGuard resource gating, fast Gist recovery, and DoH-first Ping prevent offline error floods', async () => {
+    const netUrls = [];
+    let dohStatus = 3;
+    let gistUrl = 'https://your-dead-bridge.trycloudflare.com/gw_1';
+
+    const sb = loadSandbox({
+        fetch: async (url) => {
+            const u = String(url);
+            netUrls.push(u);
+            if (u.startsWith('https://cloudflare-dns.com/')) {
+                return { ok: true, status: 200, json: async () => (dohStatus === 3 ? { Status: 3 } : { Status: 0, Answer: [{ data: '198.51.100.1' }] }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ status: 'online', accounts: [{ id: 'acc1', login: 202905108, is_connected: true }] }) };
+        },
+    });
+    const g = sb.window.TVMt5TunnelGuard;
+    const ep = { id: 'ep1', url: 'https://your-dead-bridge.trycloudflare.com/gw_1', enabled: true, status: 'offline', gistId: 'g1' };
+    let ensureWsCalls = 0;
+    let syncAccForced = 0;
+    const mockApi = {
+        endpoints: [ep],
+        accounts: [
+            { id: 'acc1', endpointId: 'ep1', is_connected: true },
+            { id: 'acc_off', endpointId: 'ep1', is_connected: false },
+            { id: 'acc_paused', endpointId: 'ep1', is_connected: true },
+        ],
+        wsSockets: new Map(),
+        isAccountPaused: (id) => id === 'acc_paused',
+        _isPlaceholderEndpointUrl: () => false,
+        _resetEndpointBackoff: (e) => { e._nextRetryAt = 0; e._failCount = 0; },
+        _noteEndpointFailure: (e, err) => { e.status = 'offline'; e.error = err; e._nextRetryAt = Date.now() + 30000; },
+        _canProbeEndpoint: () => true,
+        saveConfig: () => {},
+        notifyAccountListeners: () => {},
+        ensureWebSocket: () => { ensureWsCalls++; },
+        syncEndpointFromGist: async () => {
+            const changed = ep.url !== gistUrl;
+            ep.url = gistUrl;
+            return { success: true, changed, url: gistUrl };
+        },
+        syncAccounts: async (force) => {
+            if (force) syncAccForced++;
+            ep.status = 'online';
+            ep._offlineReason = null;
+        },
+    };
+
+    // Offline endpoint blocks non-sync resource calls cleanly
+    assert.equal(g.canFetchEndpointResource(mockApi, ep, 'acc1'), false);
+
+    // Online endpoint blocks paused or disconnected accounts while allowing healthy connected account
+    ep.status = 'online';
+    assert.equal(g.canFetchEndpointResource(mockApi, ep, 'acc1'), true);
+    assert.equal(g.canFetchEndpointResource(mockApi, ep, 'acc_off'), false);
+    assert.equal(g.canFetchEndpointResource(mockApi, ep, 'acc_paused'), false);
+    ep.status = 'offline';
+
+    // Manual Ping when DNS is NXDOMAIN must NOT hit dead endpoint HTTP /health
+    netUrls.length = 0;
+    const pingDead = await g.testSingleEndpointSmart(mockApi, 'ep1', false, {});
+    assert.equal(pingDead.success, false);
+    assert.equal(pingDead.nxdomain, true);
+    assert.equal(ep._offlineReason, 'tunnel_dns_nxdomain');
+    assert.equal(netUrls.some(u => u.includes('/health')), false);
+
+    // When Gist delivers a live healthy URL, fastRecoverEndpoints wakes immediately without dead-URL fetches
+    gistUrl = 'https://your-healthy-bridge.trycloudflare.com/gw_2';
+    dohStatus = 0;
+    netUrls.length = 0;
+    const rec = await g.fastRecoverEndpoints(mockApi, { manual: false });
+    assert.equal(rec.recovered, 1);
+    assert.equal(syncAccForced, 1);
+    assert.equal(ensureWsCalls, 1);
+    assert.equal(ep.status, 'online');
+    assert.equal(ep._offlineReason, null);
+});

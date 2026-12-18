@@ -1830,6 +1830,7 @@ const Datafeed = {
         // Ensure global bars cache is initialized
         if (!window._barsCache) window._barsCache = {};
 
+        let staleCachedBars = null;
         // FAST PATH: If firstDataRequest and we already have cached bars in memory that are STILL FRESH (less than 1.5 candle periods old)
         if (!_isReplaying && firstDataRequest && window._barsCache[generalCacheKey] && window._barsCache[generalCacheKey].length >= 15) {
             let cachedBars = window._barsCache[generalCacheKey];
@@ -1869,7 +1870,9 @@ const Datafeed = {
             if (hasCacheGap) {
                 console.log(`[datafeed] Detected data gap inside cached bars for ${generalCacheKey}. Purging stale cache for fresh Parquet+Live stitch.`);
                 delete window._barsCache[generalCacheKey];
-            } else if (isFresh) {
+            } else {
+                staleCachedBars = cachedBars;
+                if (isFresh) {
                 if (window.BarLimitManager) {
                     window.BarLimitManager.setBarCount(generalCacheKey, cachedBars.length);
                     if (cachedBars.length > 0) {
@@ -1884,27 +1887,28 @@ const Datafeed = {
                 const unifiedKey = `${cleanSym}_${resolution}`;
                 if (!window._tvLastBar) window._tvLastBar = {};
                 const last = cachedBars[cachedBars.length - 1];
-                if (last) {
-                    const lastBarObj = {
-                        time: last.time,
-                        open: Number(last.open),
-                        high: Number(last.high),
-                        low: Number(last.low),
-                        close: Number(last.close),
-                        volume: Number(last.volume)
-                    };
-                    window._tvLastBar[cacheKey] = lastBarObj;
-                    window._tvLastBar[unifiedKey] = lastBarObj;
-                    if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
-                    window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
-                    window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
-                }
+                    if (last) {
+                        const lastBarObj = {
+                            time: last.time,
+                            open: Number(last.open),
+                            high: Number(last.high),
+                            low: Number(last.low),
+                            close: Number(last.close),
+                            volume: Number(last.volume)
+                        };
+                        window._tvLastBar[cacheKey] = lastBarObj;
+                        window._tvLastBar[unifiedKey] = lastBarObj;
+                        if (!window._tvMaxChartTime) window._tvMaxChartTime = {};
+                        window._tvMaxChartTime[cacheKey] = Math.max(Number(window._tvMaxChartTime[cacheKey] || 0), last.time);
+                        window._tvMaxChartTime[unifiedKey] = Math.max(Number(window._tvMaxChartTime[unifiedKey] || 0), last.time);
+                    }
 
-                console.log(`[datafeed] Fast cache hit for fresh ${generalCacheKey}: returning ${cachedBars.length} bars directly.`);
-                setTimeout(() => {
-                    onHistoryCallback(cachedBars, { noData: false });
-                }, 0);
-                return;
+                    console.log(`[datafeed] Fast cache hit for fresh ${generalCacheKey}: returning ${cachedBars.length} bars directly.`);
+                    setTimeout(() => {
+                        onHistoryCallback(cachedBars, { noData: false });
+                    }, 0);
+                    return;
+                }
             }
         }
 
@@ -2018,11 +2022,12 @@ const Datafeed = {
                 return;
             }
 
+            const mt5EpOnline = Boolean(window.MT5API && (window.MT5API.endpoints || []).some(e => e && e.enabled && e.status === 'online'));
             if (targetAcc && !targetAcc.is_connected && parquetBars.length === 0) {
                 if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
                     window.MT5UI.showChartConnectingBanner(targetAcc);
                 }
-                if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
+                if (mt5EpOnline && window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
                     window.MT5API.startAccountConnectingWatcher(targetAcc.id);
                 }
             }
@@ -2166,39 +2171,37 @@ const Datafeed = {
                     });
                 }
 
-                // If fetchBars returned empty on firstDataRequest and didn't already burn the fast-boot budget, try one quick retry before handing off to background sync watcher
-                if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest) {
+                // If fetchBars returned empty on firstDataRequest while bridge is online, try one quick retry
+                if ((!mt5Bars || mt5Bars.length === 0) && firstDataRequest && mt5EpOnline) {
                     const bootWaitElapsed = (typeof firstBarReqStartMs === 'number') ? (Date.now() - firstBarReqStartMs) : 0;
                     if (bootWaitElapsed < 3500) {
                         await new Promise(r => setTimeout(r, 400));
                         mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, Math.min(400, countBack || 400), accId, { fastBoot: true });
                     }
-                } else if ((!mt5Bars || mt5Bars.length === 0) && window.MT5API && window.MT5API.wasDisconnected) {
+                } else if ((!mt5Bars || mt5Bars.length === 0) && mt5EpOnline && window.MT5API && window.MT5API.wasDisconnected) {
                     await new Promise(r => setTimeout(r, 350));
                     mt5Bars = await window.MT5API.fetchBars(cleanSym, resolution, rawFrom, rawTo, countBack || 500, accId);
                 }
 
-                // If still empty on firstDataRequest, show clear feedback & start background auto-healing watcher
+                // If still empty on firstDataRequest, preserve cached chart bars cleanly if available while auto-recovering
                 if (firstDataRequest && (!mt5Bars || mt5Bars.length === 0)) {
-                    console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest. Reporting synchronizing state & starting self-healer.`);
-
-                    if (targetAcc && !targetAcc.is_connected) {
-                        if (window.MT5UI && typeof window.MT5UI.showChartConnectingBanner === 'function') {
-                            window.MT5UI.showChartConnectingBanner(targetAcc);
+                    if (staleCachedBars && staleCachedBars.length >= 15) {
+                        mt5Bars = staleCachedBars;
+                    } else {
+                        console.warn(`[datafeed] MT5 bridge returned 0 bars for ${cleanSym} on firstDataRequest (${mt5EpOnline ? 'syncing' : 'bridge offline'}).`);
+                        if (targetAcc && !targetAcc.is_connected) {
+                            window.MT5UI?.showChartConnectingBanner?.(targetAcc);
+                            if (mt5EpOnline) window.MT5API?.startAccountConnectingWatcher?.(targetAcc.id);
+                        } else if (mt5EpOnline && window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
+                            window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
                         }
-                        if (window.MT5API && typeof window.MT5API.startAccountConnectingWatcher === 'function') {
-                            window.MT5API.startAccountConnectingWatcher(targetAcc.id);
+                        if (typeof onErrorCallback === 'function') {
+                            onErrorCallback(mt5EpOnline ? 'Syncing broker history — chart will auto-render shortly' : 'MT5 bridge offline — auto-reconnecting in background');
+                            return;
                         }
-                    } else if (window.MT5API && typeof window.MT5API.startSymbolSyncWatcher === 'function') {
-                        window.MT5API.startSymbolSyncWatcher(cleanSym, resolution, accId);
-                    }
-
-                    if (typeof onErrorCallback === 'function') {
-                        onErrorCallback('Syncing broker history — chart will auto-render shortly');
+                        onHistoryCallback([], { noData: false });
                         return;
                     }
-                    onHistoryCallback([], { noData: false });
-                    return;
                 }
 
                 // If still empty when scrolling back (not firstDataRequest), look back up to 4 days prior to bridge weekend gap

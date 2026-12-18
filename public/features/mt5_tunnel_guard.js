@@ -167,6 +167,124 @@
         return p;
     }
 
+    /**
+     * Unified guard for non-sync endpoint/account callers (orders, positions, symbols, bars, stealth, copier).
+     * Prevents offline/paused/NXDOMAIN error floods without blocking manual forced probes or trade commands.
+     */
+    function canFetchEndpointResource(api, ep, accountId = null, opts = {}) {
+        if (!ep || !ep.enabled || !ep.url || ep.status === 'unauthorized') return false;
+        if (api && typeof api._isPlaceholderEndpointUrl === 'function' && api._isPlaceholderEndpointUrl(ep.url)) return false;
+        if (opts.force) return true;
+
+        const sock = api && api.wsSockets && api.wsSockets.get(ep.id);
+        const wsOpen = Boolean(sock && sock.readyState === 1);
+        if (ep.status !== 'online' && !(opts.allowConnectingWs && wsOpen)) return false;
+        if (ep._nextRetryAt && Date.now() < ep._nextRetryAt && !wsOpen) return false;
+
+        const cachedDns = peekQuickTunnelDns(ep.url);
+        if (cachedDns && cachedDns.nxdomain) return false;
+
+        if (accountId && api) {
+            if (typeof api.isAccountPaused === 'function' && api.isAccountPaused(accountId)) return false;
+            if (opts.requireConnectedAccount !== false && Array.isArray(api.accounts)) {
+                const acc = api.accounts.find(a => String(a.id) === String(accountId) || String(a.login) === String(accountId));
+                if (acc && acc.is_connected === false) return false;
+            }
+        }
+        return true;
+    }
+
+    let _fastRecoverPromise = null;
+    /**
+     * Fast recovery path for offline/stale endpoints:
+     * Queries Gist independently of dead-URL backoff, verifies Quick Tunnel DNS via DoH before probing,
+     * and wakes sockets + accounts + active chart the moment any bridge becomes reachable.
+     */
+    async function fastRecoverEndpoints(api, opts = {}) {
+        if (!api || _fastRecoverPromise) return _fastRecoverPromise || { recovered: 0 };
+        const manual = Boolean(opts.manual);
+        const run = async () => {
+            const now = Date.now();
+            const eps = (api.endpoints || []).filter(e => e && e.enabled && e.status !== 'unauthorized');
+            const targetEps = manual ? eps : eps.filter(e => e.status !== 'online');
+            if (targetEps.length === 0) return { recovered: 0, nxdomainCount: 0 };
+
+            let anyReadyToProbe = false;
+            let nxdomainCount = 0;
+            for (const ep of targetEps) {
+                if (manual) api._resetEndpointBackoff?.(ep);
+                const gistCool = manual ? 0 : ((typeof document !== 'undefined' && document.hidden) ? 10000 : 4000);
+                if (ep.gistId && (manual || !ep._lastFastGistPollAt || (now - ep._lastFastGistPollAt >= gistCool))) {
+                    ep._lastFastGistPollAt = now;
+                    const gRes = await api.syncEndpointFromGist?.(ep.id, false).catch(() => null);
+                    if (gRes && gRes.changed) invalidateDnsCache(ep.url);
+                }
+                if (isQuickTunnelHost(extractQuickTunnelHost(ep.url))) {
+                    const dns = await checkQuickTunnelDns(ep.url, { force: true });
+                    if (dns && dns.nxdomain) {
+                        nxdomainCount++;
+                        ep._offlineReason = 'tunnel_dns_nxdomain';
+                        api._noteEndpointFailure?.(ep, 'Quick Tunnel DNS offline / propagating (NXDOMAIN)');
+                        continue;
+                    }
+                    ep._offlineReason = null;
+                    api._resetEndpointBackoff?.(ep);
+                    anyReadyToProbe = true;
+                } else if (!api._isPlaceholderEndpointUrl?.(ep.url)) {
+                    ep._offlineReason = null;
+                    if (manual || api._canProbeEndpoint?.(ep, false)) anyReadyToProbe = true;
+                }
+            }
+
+            if (anyReadyToProbe) {
+                try { await api.syncAccounts(true); } catch (_) {}
+                api.ensureWebSocket?.();
+            } else {
+                api.notifyAccountListeners?.();
+            }
+            const onlineNow = (api.endpoints || []).filter(e => e && e.enabled && e.status === 'online').length;
+            return { recovered: onlineNow, nxdomainCount };
+        };
+        _fastRecoverPromise = run().finally(() => { _fastRecoverPromise = null; });
+        return _fastRecoverPromise;
+    }
+
+    /**
+     * Manual Ping/Test helper with DoH pre-flight so checking an offline Quick Tunnel
+     * syncs Gist automatically without flooding Console Logs with NXDOMAIN fetches.
+     */
+    async function testSingleEndpointSmart(api, endpointId, retry = false, opts = {}) {
+        const ep = (api.endpoints || []).find(e => e.id === endpointId);
+        if (!ep) return { success: false, error: 'Endpoint not found' };
+        api._resetEndpointBackoff?.(ep);
+
+        if (isQuickTunnelHost(extractQuickTunnelHost(ep.url))) {
+            const maxDnsWait = opts.waitForTunnel ? 3 : 1;
+            let dns = await checkQuickTunnelDns(ep.url, { force: true });
+            if (dns && dns.nxdomain && ep.gistId && !retry) {
+                const sync = await api.syncEndpointFromGist?.(endpointId, false).catch(() => null);
+                if (sync && sync.success && sync.changed) {
+                    invalidateDnsCache(ep.url);
+                    return testSingleEndpointSmart(api, endpointId, true, { waitForTunnel: true });
+                }
+            }
+            for (let i = 1; i < maxDnsWait && dns && dns.nxdomain; i++) {
+                await new Promise(r => setTimeout(r, 1500));
+                dns = await checkQuickTunnelDns(ep.url, { force: true });
+            }
+            if (dns && dns.nxdomain) {
+                ep.status = 'offline';
+                ep._offlineReason = 'tunnel_dns_nxdomain';
+                ep.error = 'Quick Tunnel DNS not reachable (NXDOMAIN) — auto-recovery monitoring Gist';
+                api.saveConfig?.();
+                api.notifyAccountListeners?.();
+                return { success: false, nxdomain: true, error: ep.error };
+            }
+            ep._offlineReason = null;
+        }
+        return null; // Caller falls through to live /health + /api/accounts HTTP check
+    }
+
     global.TVMt5TunnelGuard = {
         isQuickTunnelHost,
         extractQuickTunnelHost,
@@ -174,5 +292,8 @@
         invalidateDnsCache,
         peekQuickTunnelDns,
         checkQuickTunnelDns,
+        canFetchEndpointResource,
+        fastRecoverEndpoints,
+        testSingleEndpointSmart,
     };
 })(typeof window !== 'undefined' ? window : globalThis);
