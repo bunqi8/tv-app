@@ -11374,27 +11374,35 @@
             }
 
             // 5. Single API verification call (cached straight into window._barsCache so TV Datafeed doesn't refetch)
-            if (isFyersSym) {
-                if (!window.FyersAPI || (!window.FyersAPI.token && !window.FyersAPI.hasWebuiHistoryAuth?.()) || typeof window.FyersAPI.getHistory !== 'function') {
+                if (isFyersSym) {
+                if (!window.FyersAPI || (!window.FyersAPI.token && !window.FyersAPI.hasWebuiHistoryAuth?.()) || (typeof window.FyersAPI.getDeepHistory !== 'function' && typeof window.FyersAPI.getHistory !== 'function')) {
                     return { ok: false, reason: `No local chart data for ${targetSym} (FYERS API is not connected).` };
                 }
                 const isIntraday = /^\d+$/.test(String(resStr));
                 const maxSpanSec = isIntraday ? (85 * 86400) : (350 * 86400);
                 const spanTo = Math.min(nowSec, (nowSec - baseFromSec) <= maxSpanSec ? nowSec : baseToSec);
                 const spanFrom = Math.max(0, Math.min(baseFromSec, spanTo - 5 * 86400));
+                let lastErr = '';
                 try {
-                    const bars = await window.FyersAPI.getHistory(targetSym, resStr, spanFrom, spanTo);
-                    if (Array.isArray(bars) && bars.length > 0) {
+                    if (typeof window.FyersAPI._ensureBarHistoryHooks === 'function') await window.FyersAPI._ensureBarHistoryHooks();
+                    const res = typeof window.FyersAPI.getDeepHistory === 'function'
+                        ? await window.FyersAPI.getDeepHistory(targetSym, resStr, spanFrom, spanTo)
+                        : { data: await window.FyersAPI.getHistory(targetSym, resStr, spanFrom, spanTo) };
+                    const bars = Array.isArray(res) ? res : (res && Array.isArray(res.data) ? res.data : []);
+                    if (bars.length > 0) {
                         seedPreloadedBars(bars, 'fyers_api');
                         return { ok: true, source: 'fyers_api' };
                     }
+                    if (res && res.errorMsg) lastErr = res.errorMsg;
                 } catch (_) {}
                 const looksOptOrFut = isExpiredHint || /\d{2}(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|[1-9OND]\d{2})\d*(CE|PE|FUT)$/i.test(rawSym);
                 return {
                     ok: false,
-                    reason: looksOptOrFut
-                        ? `Chart data not available for ${targetSym} — expired option/futures contracts require a separate historical endpoint (not configured yet).`
-                        : `No historical chart data found for ${targetSym} on local cache or FYERS API.`
+                    reason: (looksOptOrFut && !window.FyersAPI.token)
+                        ? `Chart data not available for ${targetSym} — expired F&O endpoint requires an active FYERS API Access Token.`
+                        : (lastErr
+                            ? `No historical chart data for ${targetSym}: ${lastErr}`
+                            : `No historical chart data found for ${targetSym} on local cache or FYERS API.`)
                 };
             }
 

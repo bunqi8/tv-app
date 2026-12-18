@@ -621,3 +621,83 @@ test('Zero-extension default makes 0 unproxied /indus or /gk CORS calls; Cloudfl
     assert.equal(upstreamCalls[0].target.includes('extra_bad'), false);
     assert.equal(upstreamCalls[0].init.headers.Origin, 'https://trade.fyers.in');
 });
+
+test('Bridge relay runs first, fails over to Worker then Data API, and NIFTY2631024500CE opens cleanly via Expired F&O', async () => {
+    const bp = fs.readFileSync(path.join(ROOT, 'public/features/broker_panel.js'), 'utf8');
+    assert.equal(bp.includes('not configured yet'), false);
+
+    const jwtWithAtHash = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_BR_TEST', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const reqLog = [];
+    let bridgeFail = false;
+    const lsStore = new Map([['tv_fyers_cors_proxy_url', 'https://my-relay.workers.dev']]);
+    const mar10Sec = Math.floor(Date.UTC(2026, 2, 10, 9, 15, 0) / 1000);
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: (k) => lsStore.get(k) ?? null, setItem: (k, v) => lsStore.set(k, String(v)) },
+        indexedDB: makeFakeIndexedDb(),
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        MT5API: {
+            endpoints: [{ id: 'ep1', enabled: true, status: 'online', url: 'https://my-bridge.example.com/gw_abc' }],
+            getActiveEndpoint: () => ({ id: 'ep1', enabled: true, status: 'online', url: 'https://my-bridge.example.com/gw_abc' }),
+            getReqHeaders: () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer br_k', 'X-Bridge-Key': 'br_k', 'X-Shield-Token': 'sh_t' })
+        },
+        fetch: async (url, init = {}) => {
+            const u = String(url);
+            reqLog.push({ url: u, headers: init.headers || {} });
+            if (u.startsWith('https://my-bridge.example.com/gw_abc/api/fyers-relay/')) {
+                if (bridgeFail) return { ok: false, status: 502, json: async () => ({ s: 'error' }) };
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', candles: [[mar10Sec, 100, 110, 95, 108, 1200]] }) };
+            }
+            if (u.startsWith('https://my-relay.workers.dev/history')) {
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', candles: [[mar10Sec - 300, 99, 105, 98, 104, 800]] }) };
+            }
+            if (u.includes('/data/history/fno/expired/historical-data')) {
+                const parsedU = new URL(u);
+                assert.equal(parsedU.searchParams.get('date_format'), '1');
+                assert.equal(parsedU.searchParams.get('resolution'), '1D');
+                return { ok: true, status: 200, json: async () => ({ s: 'ok', code: 200, columns: ['timestamp', 'open', 'high', 'low', 'close', 'volume'], candles: [[mar10Sec, 101, 112, 99, 111, 2000]] }) };
+            }
+            return { ok: false, status: 422, json: async () => ({ s: 'error', code: -300, message: 'Please provide a valid symbol' }) };
+        },
+        FyersAPI: {
+            token: 'APP123:API_TOK',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }],
+            getActiveAccount: () => ({ id: 'a1', webuiAccessToken: jwtWithAtHash, webuiExpiresAt: Math.floor(Date.now() / 1000) + 10800 }),
+            isWebuiExpired: () => false,
+            isRefreshExpired: () => true,
+            getHistory: async () => [],
+            getDeepHistory: async () => ({ data: [], hadError: true })
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_expired_fno.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // 1. Bridge primary runs first for Indus
+    const rBridge = await sb.FyersAPI.getDeepHistory('NSE:NIFTY50-INDEX', '5', mar10Sec - 1800, mar10Sec + 300);
+    assert.equal(rBridge.data.length, 1);
+    assert.equal(reqLog[0].url.startsWith('https://my-bridge.example.com/gw_abc/api/fyers-relay/history'), true);
+    assert.equal(reqLog[0].headers['X-Bridge-Key'], 'br_k');
+
+    // 2. When Bridge fails, it immediately fails over to Worker relay
+    bridgeFail = true;
+    const rWorker = await sb.FyersAPI.getDeepHistory('NSE:BANKNIFTY-INDEX', '5', mar10Sec - 1800, mar10Sec + 300);
+    assert.equal(rWorker.data.length, 1);
+    assert.equal(reqLog.some((x) => x.url.startsWith('https://my-relay.workers.dev/history')), true);
+
+    // 3. Weekly expired option NIFTY2631024500CE routes cleanly to Expired F&O with date_format=1 and resolution=1D
+    const expMod = sb.FyersExpiredFno;
+    assert.equal(expMod.isFnoContractSymbol('NSE:NIFTY2631024500CE'), true);
+    const eRes = await expMod.fetchExpiredFnoChunk({ symbol: 'NSE:NIFTY2631024500CE', resolution: 'D', fromSec: mar10Sec - 86400, toSec: mar10Sec }, sb.FyersAPI);
+    assert.equal(eRes.ok, true);
+    assert.equal(eRes.bars[0].close, 111);
+});

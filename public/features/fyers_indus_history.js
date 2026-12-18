@@ -27,6 +27,7 @@
     let _cachedTokenId = '';
     let _indusCorsBlockedUntil = 0;
     let _verifyCorsBlockedUntil = 0;
+    let _bridgeRelayCooldownUntil = 0;
     let _corsNoticeShown = false;
     let _verifiedTokenSig = '';
     let _verifiedTokenOkAt = 0;
@@ -38,9 +39,38 @@
     async function ensureExpiredFnoLoaded() {
         if (global.FyersExpiredFno) return global.FyersExpiredFno;
         if (typeof global.TVLazyLoadFeature === 'function') {
-            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef1', { immediate: true }); } catch (_) {}
+            try { await global.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef2', { immediate: true }); } catch (_) {}
         }
         return global.FyersExpiredFno || null;
+    }
+
+    function resolveBridgeRelay() {
+        if (Date.now() < _bridgeRelayCooldownUntil) return null;
+        const mt5 = global.MT5API;
+        if (!mt5) return null;
+        const ep = (typeof mt5.getActiveEndpoint === 'function' ? mt5.getActiveEndpoint() : null)
+            || (Array.isArray(mt5.endpoints) ? mt5.endpoints.find((e) => e && e.enabled && e.status === 'online' && e.status !== 'unauthorized' && !(mt5._isPlaceholderEndpointUrl && mt5._isPlaceholderEndpointUrl(e.url))) : null);
+        if (!ep || ep.status !== 'online' || !ep.url) return null;
+        const clean = String(ep.url).trim().replace(/\/+$/, '');
+        if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
+        const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
+        delete hdrs.Authorization;
+        delete hdrs['Content-Type'];
+        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs };
+    }
+
+    function resolveIndusTransports() {
+        const list = [];
+        const br = resolveBridgeRelay();
+        if (br) list.push(br);
+        const worker = resolveIndusRelayUrl();
+        if (worker && Date.now() >= _indusCorsBlockedUntil) {
+            list.push({ kind: 'worker', base: worker, headers: getRelayHeaders() });
+        }
+        if ((!isThirdPartyWebOrigin() || isIndusExtensionEnabled()) && Date.now() >= _indusCorsBlockedUntil) {
+            list.push({ kind: 'direct', base: '', headers: {} });
+        }
+        return list;
     }
 
     function resolveIndusRelayUrl() {
@@ -71,14 +101,13 @@
     }
 
     function isCorsBlocked() {
-        const relay = resolveIndusRelayUrl();
-        if (isThirdPartyWebOrigin() && !relay && !isIndusExtensionEnabled()) return true;
-        return Date.now() < _indusCorsBlockedUntil;
+        return resolveIndusTransports().length === 0;
     }
 
     function resetCorsState() {
         _indusCorsBlockedUntil = 0;
         _verifyCorsBlockedUntil = 0;
+        _bridgeRelayCooldownUntil = 0;
         _corsNoticeShown = false;
     }
 
@@ -166,34 +195,41 @@
         if (!isWebuiAccessJwt(tok)) {
             return { ok: false, unsupportedTokenType: true, error: 'verify_token_webui_access_only' };
         }
-        const relay = resolveIndusRelayUrl();
-        if ((isThirdPartyWebOrigin() && !relay && !isIndusExtensionEnabled()) || (!relay && Date.now() < _verifyCorsBlockedUntil)) {
-            return { ok: false, inconclusive: true };
-        }
+        const transports = resolveIndusTransports();
+        if (!transports.length) return { ok: false, inconclusive: true };
         const sig = tok.slice(-24);
         if (_verifiedTokenSig === sig && (Date.now() - _verifiedTokenOkAt) < 15 * 60 * 1000) {
             return { ok: true, cached: true };
         }
-        try {
-            const url = relay ? `${relay}/verify_token` : VERIFY_TOKEN_URL;
-            const res = await fetch(url, {
-                method: 'GET',
-                credentials: 'omit',
-                headers: { authorization: tok, ...(relay ? getRelayHeaders() : {}) },
-                _tvFrSilent: true,
-                signal: AbortSignal.timeout(6000)
-            });
-            const json = await res.json().catch(() => null);
-            if (res && res.status === 200 && json && (json.s === 'ok' || Number(json.code) === 200)) {
-                _verifiedTokenSig = sig;
-                _verifiedTokenOkAt = Date.now();
-                return { ok: true, fy_id: json.fy_id, app_id: json.app_id };
+        for (const tr of transports) {
+            if (tr.kind === 'direct' && Date.now() < _verifyCorsBlockedUntil) continue;
+            try {
+                const url = tr.base ? `${tr.base}/verify_token` : VERIFY_TOKEN_URL;
+                const hdrs = { ...tr.headers, ...(tr.kind === 'bridge' ? { 'X-Fyers-Auth': tok } : { authorization: tok }) };
+                const res = await fetch(url, {
+                    method: 'GET',
+                    credentials: 'omit',
+                    headers: hdrs,
+                    _tvFrSilent: true,
+                    signal: AbortSignal.timeout(6000)
+                });
+                const json = await res.json().catch(() => null);
+                if (res && res.status === 200 && json && (json.s === 'ok' || Number(json.code) === 200)) {
+                    _verifiedTokenSig = sig;
+                    _verifiedTokenOkAt = Date.now();
+                    return { ok: true, fy_id: json.fy_id, app_id: json.app_id };
+                }
+                if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status >= 500)) {
+                    _bridgeRelayCooldownUntil = Date.now() + 120000;
+                    continue;
+                }
+                return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
+            } catch (e) {
+                if (tr.kind === 'bridge') { _bridgeRelayCooldownUntil = Date.now() + 120000; continue; }
+                if (e && e.name === 'TypeError' && tr.kind === 'direct') _verifyCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
             }
-            return { ok: false, status: res ? res.status : 0, error: (json && json.message) || 'invalid_token' };
-        } catch (e) {
-            if (e && e.name === 'TypeError' && !relay) _verifyCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
-            return { ok: false, inconclusive: true };
         }
+        return { ok: false, inconclusive: true };
     }
 
     async function resolveWebuiTokenId(api = global.FyersAPI, forceRefresh = false) {
@@ -304,7 +340,7 @@
         return { ok: true, bars, noData: bars.length === 0, isEnd: false };
     }
 
-    function buildIndusUrl({ symbol, resolution, fromSec, toSec, tokenId, countback = 500, contFlag = 0 }) {
+    function buildIndusUrl({ symbol, resolution, fromSec, toSec, tokenId, countback = 500, contFlag = 0, baseOverride = null }) {
         const params = new URLSearchParams({
             symbol: String(symbol),
             resolution: normalizeIndusResolution(resolution),
@@ -316,48 +352,62 @@
             countback: String(Math.max(300, Number(countback) || 500)),
             currencyCode: 'INR'
         });
-        const relay = resolveIndusRelayUrl();
+        const relay = baseOverride != null ? baseOverride : (resolveIndusTransports()[0]?.base || '');
         const base = relay ? `${relay}/history` : INDUS_HISTORY_URL;
         return `${base}?${params.toString()}`;
     }
 
     async function fetchIndusChunk(opts = {}, api = global.FyersAPI) {
-        if (!canUseIndusDirect()) return { ok: false, bars: [], error: 'indus_cors_origin_restricted', corsBlocked: true };
-        const relay = resolveIndusRelayUrl();
+        const transports = resolveIndusTransports();
+        if (!transports.length) return { ok: false, bars: [], error: 'indus_cors_origin_restricted', corsBlocked: true };
         let tokenId = await resolveWebuiTokenId(api, false);
         if (!tokenId) return { ok: false, bars: [], error: 'no_webui_token_id', noAuth: true };
 
-        for (let attempt = 0; attempt < 2; attempt++) {
-            const url = buildIndusUrl({ ...opts, tokenId });
-            try {
-                const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
-                if (relay) {
-                    const rh = getRelayHeaders();
-                    if (Object.keys(rh).length) fetchOpts.headers = rh;
+        let lastErr = { ok: false, bars: [], verifiedHttp200: false, error: 'network_error' };
+        for (const tr of transports) {
+            let authRetried = false;
+            while (true) {
+                const url = buildIndusUrl({ ...opts, tokenId, baseOverride: tr.base });
+                try {
+                    const fetchOpts = { method: 'GET', credentials: 'omit', _tvFrSilent: true };
+                    if (tr.headers && Object.keys(tr.headers).length) fetchOpts.headers = tr.headers;
+                    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+                        fetchOpts.signal = AbortSignal.timeout(15000);
+                    }
+                    const res = await fetch(url, fetchOpts);
+                    const json = await res.json().catch(() => null);
+                    const isFyersTokenErr = res && (res.status === 401 || res.status === 403 || (json && /token|expired|unauthori/i.test(String(json.message || '')))) && !(tr.kind === 'bridge' && res.status === 403);
+                    if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status === 502 || res.status === 503)) {
+                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        break; // Fall over cleanly to Worker / Direct
+                    }
+                    if (isFyersTokenErr && !authRetried) {
+                        authRetried = true;
+                        const refreshed = await resolveWebuiTokenId(api, true);
+                        if (refreshed && refreshed !== tokenId) { tokenId = refreshed; continue; }
+                    }
+                    if (!res || res.status !== 200) {
+                        return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
+                    }
+                    const parsed = parseIndusHistoryPayload(json);
+                    return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
+                } catch (e) {
+                    if (tr.kind === 'bridge') {
+                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        lastErr = { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'bridge_relay_unreachable' };
+                        break;
+                    }
+                    if (e && e.name === 'TypeError' && tr.kind === 'direct') {
+                        _indusCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
+                        lastErr = { ok: false, bars: [], verifiedHttp200: false, corsBlocked: true, error: (e && e.message) || 'indus_cors_origin_restricted' };
+                        break;
+                    }
+                    lastErr = { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'network_error' };
+                    break;
                 }
-                if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-                    fetchOpts.signal = AbortSignal.timeout(15000);
-                }
-                const res = await fetch(url, fetchOpts);
-                const json = await res.json().catch(() => null);
-                if (res && (res.status === 401 || res.status === 403 || (json && /token|expired|unauthori/i.test(String(json.message || '')))) && attempt === 0) {
-                    const refreshed = await resolveWebuiTokenId(api, true);
-                    if (refreshed && refreshed !== tokenId) { tokenId = refreshed; continue; }
-                }
-                if (!res || res.status !== 200) {
-                    return { ok: false, bars: [], verifiedHttp200: false, status: res ? res.status : 0, code: json && json.code, error: (json && (json.message || json.errmsg)) || `HTTP ${res ? res.status : 0}` };
-                }
-                const parsed = parseIndusHistoryPayload(json);
-                return { ...parsed, verifiedHttp200: Boolean(parsed.ok && res.status === 200), status: res.status };
-            } catch (e) {
-                if (e && e.name === 'TypeError' && !relay) {
-                    _indusCorsBlockedUntil = Date.now() + CORS_COOLDOWN_MS;
-                    return { ok: false, bars: [], verifiedHttp200: false, corsBlocked: true, error: (e && e.message) || 'indus_cors_origin_restricted' };
-                }
-                return { ok: false, bars: [], verifiedHttp200: false, error: (e && e.message) || 'network_error' };
             }
         }
-        return { ok: false, bars: [], error: 'indus_auth_failed' };
+        return lastErr;
     }
 
     function installFyersHistoryHooks(api = global.FyersAPI) {
@@ -377,6 +427,7 @@
         api.getDeepHistory = async function (symbol, resolution, from, to) {
             const normSym = typeof this.normalizeSymbol === 'function' ? this.normalizeSymbol(symbol) : String(symbol || '').toUpperCase().trim();
             if (!normSym) return { data: [], isEnd: false };
+            const expMod = await ensureExpiredFnoLoaded();
             const inv = checkInvalidSymbol(this, normSym);
             const bc = global.TVBarCache;
             const nowSec = Math.floor(Date.now() / 1000);
@@ -391,7 +442,6 @@
 
             const canIndus = hasWebuiHistoryAuth(this);
             const windowSec = getMaxChunkWindowSec(resolution);
-            const expMod = await ensureExpiredFnoLoaded();
             const isFno = Boolean(expMod && expMod.isFnoContractSymbol(normSym));
             let useExpiredFno = Boolean(isFno && expMod.isKnownExpiredFno(normSym));
             let isEnd = Boolean((existing.ranges || []).some((r) => r.isEnd && r.start <= from));
@@ -581,7 +631,7 @@
         }
         const expMod = getExpiredMod();
         const hit = api._invalidSymbols?.get(n);
-        if (hit && ((hit.expiresAt && Date.now() > hit.expiresAt) || (expMod && expMod.isFnoContractSymbol(n) && api.token && !hit.expiredFnoChecked))) {
+        if (hit && ((hit.expiresAt && Date.now() > hit.expiresAt) || (expMod && expMod.isFnoContractSymbol(n) && api.token && (!hit.expiredFnoChecked || Number(hit.fefV || 0) < 2)))) {
             api._invalidSymbols.delete(n);
             return null;
         }
@@ -601,7 +651,7 @@
         checkInvalidSymbol(api, n);
         api._invalidSymbols ||= new Map();
         if (!api._invalidSymbols.has(n)) {
-            api._invalidSymbols.set(n, { invalid: true, code: c || -300, at: Date.now(), expiresAt: Date.now() + 43200000, expiredFnoChecked: Boolean(opts.expiredFnoChecked), msg: `${m} (expired/unavailable symbol)` });
+            api._invalidSymbols.set(n, { invalid: true, code: c || -300, at: Date.now(), expiresAt: Date.now() + 43200000, expiredFnoChecked: Boolean(opts.expiredFnoChecked), fefV: 2, msg: `${m} (expired/unavailable symbol)` });
             saveInvalidSymbols(api._invalidSymbols);
             console.warn(`[FyersEngine] Skipping repeat calls for ${n}: ${m}`);
         }

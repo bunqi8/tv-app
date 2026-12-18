@@ -2147,8 +2147,8 @@ class FyersUI {
                     <div style="background: ${theme.cardBg}; border: 1px solid ${theme.border}; border-radius: 8px; padding: 12px 14px;">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
                             <label style="font-size: 12px; font-weight: 600;">Indus WebUI / 5S CORS Relay URL <span style="color:${theme.textMuted};font-weight:400;">(No Extension)</span></label>
-                            <span style="font-size:11px;font-weight:600;color:${(localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? theme.success : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? theme.primary : theme.textMuted)};">
-                                ${(localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? '🟢 Cloud Relay Active' : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? '🔵 Extension Mode' : '⚪ Official CORS-Open APIs Only')}
+                            <span style="font-size:11px;font-weight:600;color:${(window.MT5API?.isConnected || localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? theme.success : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? theme.primary : theme.textMuted)};">
+                                ${(window.MT5API?.isConnected) ? '🟢 Own Bridge Primary (+ Worker Fallback)' : ((localStorage.getItem('tv_fyers_cors_proxy_url') || window.TV_FYERS_INDUS_PROXY) ? '🟢 Worker Relay Active' : (localStorage.getItem('tv_fyers_cors_ext_enabled') === '1' ? '🔵 Extension Mode' : '⚪ Official CORS-Open APIs Only'))}
                             </span>
                         </div>
                         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;">

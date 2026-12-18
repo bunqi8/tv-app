@@ -275,14 +275,45 @@
         return /^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(s) ? s : '';
     }
 
-    function canUseIndusDirect() {
+    let _bridgeRelayCooldownUntil = 0;
+
+    function resolveBridgeRelay() {
+        if (Date.now() < _bridgeRelayCooldownUntil) return null;
+        const mt5 = global.MT5API;
+        if (!mt5) return null;
+        const ep = (typeof mt5.getActiveEndpoint === 'function' ? mt5.getActiveEndpoint() : null)
+            || (Array.isArray(mt5.endpoints) ? mt5.endpoints.find((e) => e && e.enabled && e.status === 'online' && e.status !== 'unauthorized' && !(mt5._isPlaceholderEndpointUrl && mt5._isPlaceholderEndpointUrl(e.url))) : null);
+        if (!ep || ep.status !== 'online' || !ep.url) return null;
+        const clean = String(ep.url).trim().replace(/\/+$/, '');
+        if (!/^(?:https:\/\/|http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)/i.test(clean)) return null;
+        const hdrs = typeof mt5.getReqHeaders === 'function' ? { ...mt5.getReqHeaders(ep) } : {};
+        delete hdrs.Authorization;
+        delete hdrs['Content-Type'];
+        return { kind: 'bridge', base: `${clean}/api/fyers-relay`, headers: hdrs };
+    }
+
+    function resolveSpecTransports() {
+        const list = [];
+        const br = resolveBridgeRelay();
+        if (br) list.push(br);
         const relay = resolveIndusRelayUrl();
+        if (relay && Date.now() >= _indusCorsBlockedUntil) {
+            let relayKey = '';
+            try { relayKey = typeof localStorage !== 'undefined' ? String(localStorage.getItem('tv_fyers_cors_relay_key') || '').trim() : ''; } catch (_) {}
+            list.push({ kind: 'worker', base: relay, headers: relayKey ? { 'X-Relay-Key': relayKey } : {} });
+        }
         const h = String(global.location?.hostname || '').toLowerCase().trim();
         const isThirdParty = Boolean(h && !h.endsWith('.fyers.in'));
         let extOn = false;
         try { extOn = typeof localStorage !== 'undefined' && localStorage.getItem('tv_fyers_cors_ext_enabled') === '1'; } catch (_) {}
-        if (isThirdParty && !relay && !extOn) return false;
-        return Date.now() >= _indusCorsBlockedUntil;
+        if ((!isThirdParty || extOn) && Date.now() >= _indusCorsBlockedUntil) {
+            list.push({ kind: 'direct', base: '', headers: {} });
+        }
+        return list;
+    }
+
+    function canUseIndusDirect() {
+        return resolveSpecTransports().length > 0;
     }
 
     function parseMcxJsonToMap(jsonObj) {
@@ -338,49 +369,53 @@
 
         const out = {};
         const chunkSize = 25;
-        const relay = resolveIndusRelayUrl();
-        let relayKey = '';
-        try { relayKey = typeof localStorage !== 'undefined' ? String(localStorage.getItem('tv_fyers_cors_relay_key') || '').trim() : ''; } catch (_) {}
-        const doFetch = async (url, tokenStr) => fetch(url, {
+        const doFetch = async (tr, url, tokenStr) => fetch(url, {
             method: 'GET',
             credentials: 'omit',
-            headers: { authorization: tokenStr, ...(relay && relayKey ? { 'X-Relay-Key': relayKey } : {}) },
+            headers: { ...tr.headers, ...(tr.kind === 'bridge' ? { 'X-Fyers-Auth': tokenStr } : { authorization: tokenStr }) },
             _tvFrSilent: true,
             signal: AbortSignal.timeout(8000)
         });
 
         for (let i = 0; i < cleanList.length; i += chunkSize) {
             const batch = cleanList.slice(i, i + chunkSize);
-            const baseEndpoint = relay ? `${relay}/multiSymbols` : MULTI_URL;
-            const url = `${baseEndpoint}?symbol=${encodeURIComponent(batch.join(','))}`;
-            try {
-                let res = await doFetch(url, tok);
-                if (res && res.status === 401 && global.FyersAPI && typeof global.FyersAPI.refreshAccountToken === 'function') {
-                    const act = global.FyersAPI.getActiveAccount && global.FyersAPI.getActiveAccount();
-                    if (act && act.id && !(global.FyersAPI.isRefreshExpired && global.FyersAPI.isRefreshExpired(act))) {
-                        const rf = await global.FyersAPI.refreshAccountToken(act.id, false).catch(() => null);
-                        if (rf && rf.success) {
-                            const nextTok = await getWebuiToken();
-                            if (nextTok) { tok = nextTok; res = await doFetch(url, tok); }
+            const q = encodeURIComponent(batch.join(','));
+            for (const tr of resolveSpecTransports()) {
+                const baseEndpoint = tr.base ? `${tr.base}/multiSymbols` : MULTI_URL;
+                const url = `${baseEndpoint}?symbol=${q}`;
+                try {
+                    let res = await doFetch(tr, url, tok);
+                    if (tr.kind === 'bridge' && (!res || res.status === 404 || res.status >= 500)) {
+                        _bridgeRelayCooldownUntil = Date.now() + 120000;
+                        continue;
+                    }
+                    if (res && res.status === 401 && global.FyersAPI && typeof global.FyersAPI.refreshAccountToken === 'function') {
+                        const act = global.FyersAPI.getActiveAccount && global.FyersAPI.getActiveAccount();
+                        if (act && act.id && !(global.FyersAPI.isRefreshExpired && global.FyersAPI.isRefreshExpired(act))) {
+                            const rf = await global.FyersAPI.refreshAccountToken(act.id, false).catch(() => null);
+                            if (rf && rf.success) {
+                                const nextTok = await getWebuiToken();
+                                if (nextTok) { tok = nextTok; res = await doFetch(tr, url, tok); }
+                            }
                         }
                     }
-                }
-                if (!res || !res.ok) continue;
-                const json = await res.json();
-                if (!json || json.s !== 'ok' || !Array.isArray(json.data)) continue;
-                for (const item of json.data) {
-                    if (!item || item.s !== 'ok' || !Array.isArray(item.value) || !item.value[0]) continue;
-                    const v = item.value[0];
-                    const sym = String(v.symbol || '').toUpperCase().trim();
-                    if (!sym) continue;
-                    const norm = buildNormalizedSpec(sym, { ...v, updatedAt: Date.now(), source: 'fyers_indus_multiSymbols' });
-                    setMemSpec(sym, norm);
-                    out[sym] = norm;
-                    await idbPut(SYM_STORE, norm);
-                }
-            } catch (err) {
-                if (err && err.name === 'TypeError' && !global.TV_FYERS_INDUS_PROXY) {
-                    _indusCorsBlockedUntil = Date.now() + 60000;
+                    if (!res || !res.ok) break;
+                    const json = await res.json();
+                    if (!json || json.s !== 'ok' || !Array.isArray(json.data)) break;
+                    for (const item of json.data) {
+                        if (!item || item.s !== 'ok' || !Array.isArray(item.value) || !item.value[0]) continue;
+                        const v = item.value[0];
+                        const sym = String(v.symbol || '').toUpperCase().trim();
+                        if (!sym) continue;
+                        const norm = buildNormalizedSpec(sym, { ...v, updatedAt: Date.now(), source: 'fyers_indus_multiSymbols' });
+                        setMemSpec(sym, norm);
+                        out[sym] = norm;
+                        await idbPut(SYM_STORE, norm);
+                    }
+                    break;
+                } catch (err) {
+                    if (tr.kind === 'bridge') { _bridgeRelayCooldownUntil = Date.now() + 120000; continue; }
+                    if (err && err.name === 'TypeError' && tr.kind === 'direct') { _indusCorsBlockedUntil = Date.now() + 60000; }
                     break;
                 }
             }

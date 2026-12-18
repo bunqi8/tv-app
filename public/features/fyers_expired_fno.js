@@ -106,16 +106,21 @@
 
     function normalizeExpiredFnoResolution(resolution) {
         const s = String(resolution || '1').toUpperCase().trim();
-        if (s === '1D' || s === 'D') return 'D';
-        if (s === '1W' || s === 'W') return 'W';
+        if (s === '1D' || s === 'D') return '1D';
+        if (s === '1W' || s === 'W') return '1W';
+        if (s === '1M' || s === 'M') return '1M';
         return s || '1';
+    }
+
+    function toIstYmd(sec) {
+        return new Date((Math.floor(Number(sec) || 0) + 19800) * 1000).toISOString().slice(0, 10);
     }
 
     function getExpiredFnoChunkWindowSec(resolution) {
         const s = String(resolution || '1').toUpperCase().trim();
-        if (/^\d*(S|T)$/.test(s)) return 30 * SEC_PER_DAY;
-        if (/^\d*(D|W|M)$/.test(s)) return 300 * SEC_PER_DAY;
-        return 100 * SEC_PER_DAY;
+        if (/^\d*(S|T)$/.test(s)) return 28 * SEC_PER_DAY;
+        if (/^\d*(D|W|M)$/.test(s)) return 350 * SEC_PER_DAY;
+        return 90 * SEC_PER_DAY;
     }
 
     function parseExpiredFnoPayload(data) {
@@ -155,12 +160,14 @@
 
     async function fetchExpiredFnoChunk(opts = {}, api = global.FyersAPI) {
         if (!api || !api.token) return { ok: false, bars: [], error: 'api_token_required_for_expired_fno', noAuth: true };
+        const fromYmd = toIstYmd(opts.fromSec);
+        const toYmd = toIstYmd(Math.max(Number(opts.fromSec) || 0, Number(opts.toSec) || 0));
         const params = new URLSearchParams({
             symbol: String(opts.symbol || ''),
             resolution: normalizeExpiredFnoResolution(opts.resolution),
-            date_format: '0',
-            range_from: String(Math.floor(Number(opts.fromSec))),
-            range_to: String(Math.ceil(Number(opts.toSec))),
+            date_format: '1',
+            range_from: fromYmd,
+            range_to: toYmd,
             include_oi: opts.includeOi === false ? '0' : '1'
         });
         try {

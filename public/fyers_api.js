@@ -367,8 +367,8 @@ class FyersEngine {
         if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
         try {
             await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc3', { immediate: true })
-                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef1', { immediate: true }))
-                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih8', { immediate: true })));
+                .then(() => window.TVLazyLoadFeature('features/fyers_expired_fno.js?v=20261219fef2', { immediate: true }))
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih9', { immediate: true })));
         } catch (_) {}
     }
 
