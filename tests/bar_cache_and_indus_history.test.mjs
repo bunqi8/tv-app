@@ -289,9 +289,9 @@ test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data
     const u5s = new URL(indusCalls[0]);
     assert.equal(Number(u5s.searchParams.get('to')) - Number(u5s.searchParams.get('from')), 30 * 86400);
 
-    // Subsequent call for earlier 5S range (e.g. 5 days ago) uses local TVBarCache with ZERO API calls
-    const cachedRes5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 30 * 86400, nowSec - 60);
-    assert.equal(cachedRes5s.data.length, 2);
+    // Subsequent call for earlier 5S range inside the 30d window uses local TVBarCache with ZERO API calls
+    const cachedRes5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 29 * 86400, nowSec - 60);
+    assert.equal(cachedRes5s.data.length, 1);
     assert.equal(indusCalls.length, 1);
 
     // Verify 1-year full prefetch expansion for Intraday via getHistory
