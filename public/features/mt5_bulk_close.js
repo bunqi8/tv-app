@@ -54,7 +54,16 @@
                     closedIds.forEach(id => api._intentionalCloseTickets.add(id));
                 }
                 applyClosedBatchPatch(closedIds);
-                return { ...resObj, transport };
+                const executedAtMs = Date.now();
+                const srvExec = resObj && (resObj.worker_exec_ms != null ? Number(resObj.worker_exec_ms) : (resObj.elapsed_ms != null ? Number(resObj.elapsed_ms) : null));
+                return {
+                    ...resObj,
+                    transport,
+                    calledAtMs: startedAt,
+                    executedAtMs,
+                    latencyMs: executedAtMs - startedAt,
+                    serverExecMs: Number.isFinite(srvExec) ? srvExec : null
+                };
             };
 
             const startedAt = Date.now();
@@ -96,6 +105,9 @@
                 const allFailed = [];
                 const allCancelled = [];
                 let balAfter = null;
+                let workerExecMs = 0;
+                let srvStartedAt = null;
+                let srvCompletedAt = null;
                 let done = 0;
                 for (let idx = 0; idx < chunks.length; idx++) {
                     const cTkts = chunks[idx];
@@ -122,6 +134,10 @@
                         (data.failed || []).forEach(f => allFailed.push(f));
                         (data.cancelled || []).forEach(o => allCancelled.push(o));
                         if (data.balance_after != null) balAfter = data.balance_after;
+                        const wMs = data.worker_exec_ms != null ? data.worker_exec_ms : data.elapsed_ms;
+                        if (wMs != null && Number.isFinite(Number(wMs))) workerExecMs += Number(wMs);
+                        if (data.started_at_ms != null && srvStartedAt == null) srvStartedAt = Number(data.started_at_ms);
+                        if (data.completed_at_ms != null) srvCompletedAt = Number(data.completed_at_ms);
                     }
                     done += cTkts.length;
                     if (typeof onProgress === 'function') {
@@ -139,7 +155,10 @@
                         failed_count: allFailed.length,
                         cancelled_count: allCancelled.filter(c => c && c.success !== false).length,
                         balance_after: balAfter,
-                        latencyMs: Date.now() - startedAt
+                        elapsed_ms: workerExecMs || (Date.now() - startedAt),
+                        worker_exec_ms: workerExecMs || null,
+                        started_at_ms: srvStartedAt,
+                        completed_at_ms: srvCompletedAt
                     };
                     return finalizeSuccess(out, 'http_batch');
                 }
@@ -171,6 +190,7 @@
                     cancelled.push(cr);
                 }
             }
+            const executedAtMs = Date.now();
             return {
                 success: failed.length === 0,
                 closed,
@@ -181,7 +201,9 @@
                 failed_count: failed.length,
                 cancelled_count: cancelled.filter(c => c && c.success !== false).length,
                 transport: 'legacy_pool',
-                latencyMs: Date.now() - startedAt
+                calledAtMs: startedAt,
+                executedAtMs,
+                latencyMs: executedAtMs - startedAt
             };
         } catch (e) {
             return { success: false, error: e.message, closed: [], failed: [], cancelled: [], results: [], closed_count: 0, failed_count: 0, cancelled_count: 0 };

@@ -10601,26 +10601,31 @@
                 const pos = window.PaperTrading.getPositions().slice().filter(symMatch);
                 const ords = window.PaperTrading.getOrders().slice().filter(symMatch);
                 if (!pos.length && !ords.length) return;
+                const calledAtMs = Date.now();
                 const balBefore = Number(window.PaperTrading.state ? window.PaperTrading.state.balance : NaN);
                 const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                     ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
                     : [];
                 const closeResponses = pos.map(p => window.PaperTrading.closePosition(p.ticket));
                 for (const o of ords) window.PaperTrading.cancelOrder(o.ticket || o.id);
+                const executedAtMs = Date.now();
+                const diffMs = Math.max(0, executedAtMs - calledAtMs);
+                const diffLabel = diffMs < 1000 ? `${diffMs}ms` : `${(diffMs / 1000).toFixed(2)}s`;
                 const balAfter = Number(window.PaperTrading.state ? window.PaperTrading.state.balance : NaN);
                 const slip = (pos.length > 0 && ui && typeof ui._summarizeExitAllSlippage === 'function')
                     ? ui._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: '$', balanceBefore: balBefore, balanceAfter: balAfter })
                     : null;
                 if (ui) {
-                    ui.logActivity('Paper Exit All', `Exited ${pos.length} pos, ${ords.length} ord${slip ? ` · ${slip.toastClause}` : ''}`);
+                    ui.logActivity('Paper Exit All', `Exited ${pos.length} pos, ${ords.length} ord in ${diffLabel}${slip ? ` · ${slip.toastClause}` : ''}`);
                     ui.syncNativeChartLines();
                     if (slip) {
-                        const receipt = { closed: pos.length, failed: 0, cancelled: ords.length, accBadgeLabel: 'Paper Trading', currencySym: '$', slippage: slip };
+                        const receipt = { closed: pos.length, failed: 0, cancelled: ords.length, accBadgeLabel: 'Paper Trading', currencySym: '$', slippage: slip, timing: { calledAtMs, executedAtMs, diffMs, serverExecMs: null } };
                         ui._exitAllReceipt = receipt;
                         ui._lastExitAllReceipt = receipt;
+                        ui._lastExitAllReceiptAt = Date.now();
                         if (typeof ui._renderExitAllReceiptModal === 'function') ui._renderExitAllReceiptModal(receipt);
                         if (typeof ui._showPersistentExitSlippageNotice === 'function') {
-                            ui._showPersistentExitSlippageNotice(`Exited ${pos.length} paper trade${pos.length === 1 ? '' : 's'} · ${slip.toastClause}`, slip, receipt);
+                            ui._showPersistentExitSlippageNotice(`Exited ${pos.length} paper trade${pos.length === 1 ? '' : 's'} (${diffLabel}) · ${slip.toastClause}`, slip, receipt);
                         }
                     }
                 }
@@ -10640,19 +10645,22 @@
             this.renderOrPatch('mt5', true);
             const totalCnt = pos.length + ords.length;
             const accLabel = acc.nickname || `MT5 #${acc.login || acc.id}`;
+            if (ui) ui._suppressMt5CloseNotifUntil = Date.now() + 300000;
             const updateBarMsg = (txt) => {
                 if (window.TVNotify && typeof window.TVNotify.show === 'function') {
-                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', durationMs: 0, message: txt });
+                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', execKind: 'none', durationMs: 0, message: txt });
                 }
             };
             updateBarMsg(`Exiting ${totalCnt} trade${totalCnt === 1 ? '' : 's'} on ${accLabel}…`);
             let showedFinalBar = false;
             try {
+                const calledAtMs = Date.now();
                 const balBefore = Number(acc.balance);
                 const preSnapshots = (ui && typeof ui._snapshotPositionsForExit === 'function')
                     ? (await (typeof ui._ensureExitAllSlippageFeature === 'function' ? ui._ensureExitAllSlippageFeature() : Promise.resolve()), ui._snapshotPositionsForExit(pos))
                     : [];
                 let closeResponses = [];
+                let serverExecMs = null;
                 if (typeof window.MT5API.closeAllPositions === 'function') {
                     const batchRes = await window.MT5API.closeAllPositions({
                         accountId: String(acc.id),
@@ -10665,6 +10673,9 @@
                             }
                         }
                     });
+                    if (batchRes && batchRes.serverExecMs != null && Number.isFinite(Number(batchRes.serverExecMs))) {
+                        serverExecMs = Number(batchRes.serverExecMs);
+                    }
                     const rawResList = Array.isArray(batchRes && batchRes.results) ? batchRes.results : [];
                     const byTkt = new Map(rawResList.filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
                     closeResponses = pos.map(p => byTkt.get(String(p.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: p.ticket });
@@ -10677,6 +10688,9 @@
                     }
                     closeResponses = closeSettled.map(r => (r.status === 'fulfilled' && r.value) ? r.value : { success: false });
                 }
+                const executedAtMs = Date.now();
+                const diffMs = Math.max(0, executedAtMs - calledAtMs);
+                const diffLabel = diffMs < 1000 ? `${diffMs}ms` : `${(diffMs / 1000).toFixed(2)}s`;
                 await Promise.allSettled([
                     window.MT5API.fetchPositions(String(acc.id), { _confirmCloseCheck: true }),
                     window.MT5API.fetchOrders(String(acc.id)),
@@ -10692,7 +10706,7 @@
                 const closedOk = closeResponses.filter(r => r && r.success !== false).length;
                 const failedCnt = closeResponses.length - closedOk;
                 if (ui) {
-                    ui.logActivity('MT5 Exit All', `Exited ${pos.length} pos, ${ords.length} ord on ${accLabel}${slip ? ` · ${slip.toastClause}` : ''}`);
+                    ui.logActivity('MT5 Exit All', `Exited ${pos.length} pos, ${ords.length} ord on ${accLabel} in ${diffLabel}${slip ? ` · ${slip.toastClause}` : ''}`);
                     ui.syncNativeChartLines();
                     if (closedOk > 0 && slip) {
                         const receipt = {
@@ -10701,17 +10715,19 @@
                             cancelled: ords.length,
                             accBadgeLabel: accLabel,
                             currencySym: curSym,
-                            slippage: slip
+                            slippage: slip,
+                            timing: { calledAtMs, executedAtMs, diffMs, serverExecMs }
                         };
                         ui._exitAllReceipt = receipt;
                         ui._lastExitAllReceipt = receipt;
+                        ui._lastExitAllReceiptAt = Date.now();
                         if (typeof ui._renderExitAllReceiptModal === 'function') ui._renderExitAllReceiptModal(receipt);
                         if (typeof ui._showPersistentExitSlippageNotice === 'function') {
-                            ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} · ${slip.toastClause}`, slip, receipt);
+                            ui._showPersistentExitSlippageNotice(`Exited ${closedOk} trade${closedOk === 1 ? '' : 's'} (${diffLabel}) · ${slip.toastClause}`, slip, receipt);
                             showedFinalBar = true;
                         }
                     } else if (ords.length > 0 && window.TVNotify && typeof window.TVNotify.show === 'function') {
-                        window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'success', icon: '✓', durationMs: 4500, message: `Cancelled ${ords.length} pending order${ords.length === 1 ? '' : 's'} on ${accLabel}` });
+                        window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'success', icon: '✓', execKind: 'closed', durationMs: 4500, message: `Cancelled ${ords.length} pending order${ords.length === 1 ? '' : 's'} on ${accLabel} (${diffLabel})` });
                         showedFinalBar = true;
                     }
                 }

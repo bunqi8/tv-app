@@ -97,7 +97,8 @@ test('closeAllPositions streams WS order_close_all, patches closed tickets only,
             ],
             closed_count: 2,
             failed_count: 0,
-            cancelled_count: 0
+            cancelled_count: 0,
+            worker_exec_ms: 412
         }
     });
 
@@ -109,6 +110,9 @@ test('closeAllPositions streams WS order_close_all, patches closed tickets only,
     assert.equal(res.success, true);
     assert.equal(res.transport, 'websocket');
     assert.equal(res.closed_count, 2);
+    assert.equal(res.serverExecMs, 412);
+    assert.equal(typeof res.calledAtMs, 'number');
+    assert.equal(res.executedAtMs >= res.calledAtMs, true);
     assert.equal(progressSeen.length, 1);
     assert.deepEqual(h.sent[0].payload.tickets, [101, 102]);
     assert.equal(h.api._intentionalCloseTickets.has('101'), true);

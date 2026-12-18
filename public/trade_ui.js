@@ -4838,7 +4838,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 modal.style.display = 'none';
                 modal._structKey = null;
             }
-            if (wasReceipt && typeof window !== 'undefined' && window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
+            if (wasReceipt && window.TVExitAllSlippage && typeof window.TVExitAllSlippage.flushDeferredNotice === 'function') {
+                window.TVExitAllSlippage.flushDeferredNotice(this);
+            } else if (wasReceipt && typeof window !== 'undefined' && window.TVNotify && typeof window.TVNotify.dismiss === 'function') {
                 window.TVNotify.dismiss('tv-exit-all-slippage-bar');
             }
         }
@@ -4957,24 +4959,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
 
             if (modal._structKey !== structKey) {
                 modal._structKey = structKey;
-                modal.style.cssText = [
-                    'position: fixed',
-                    'inset: 0',
-                    'z-index: 100060',
-                    'background: rgba(15, 23, 42, 0.56)',
-                    'backdrop-filter: blur(2px)',
-                    'display: flex',
-                    'align-items: center',
-                    'justify-content: center',
-                    'padding: 16px',
-                    'font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif'
-                ].join(';');
+                modal.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:100060;background:rgba(15,23,42,0.56);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,sans-serif';
 
+                const isBulkModal = posRows.length > 4;
                 const pill = (bgC, col, txt, fs = 10) => txt ? `<span style="padding:1px 5px;border-radius:4px;background:${bgC};color:${col};font-size:${fs}px;font-weight:700;">${this._escHtml(txt)}</span>` : '';
                 const chipCss = (on, col) => `height:22px;padding:0 8px;border-radius:5px;border:1px solid ${on ? col : border};background:${on ? (col === '#2962ff' ? 'rgba(41,98,255,0.12)' : 'rgba(242,54,69,0.12)') : cardBg};color:${on ? col : fg};font-size:10.5px;font-weight:700;cursor:pointer;`;
                 const renderTags = (r, fs) => pill('rgba(8,153,129,0.12)', '#089981', r.tpTag, fs) + pill('rgba(242,54,69,0.12)', '#f23645', r.slTag, fs) + pill('rgba(139,92,246,0.12)', '#8b5cf6', r.dynTag, fs);
-                const renderPosRow = (r) => {
+                const renderPosRow = (r, idx) => {
                     const checked = selSet.has(r.symbol);
+                    if (isBulkModal) {
+                        const rowAlt = idx % 2 === 1 ? cardBg : rowBg;
+                        return `<div class="tv-exit-pos-row" data-ticket="${this._escHtml(r.ticket)}" data-symbol="${this._escHtml(r.symbol)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border-bottom:1px solid ${border};background:${rowAlt};opacity:${checked ? '1' : '0.42'};font-variant-numeric:tabular-nums;"><div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 auto;"><span style="padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:800;flex-shrink:0;background:${r.isBuy ? 'rgba(41,98,255,0.14)' : 'rgba(242,54,69,0.14)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${r.isBuy ? 'B' : 'S'}</span><span style="font-weight:700;font-size:11.5px;color:${fg};white-space:nowrap;">${this._escHtml(r.symbol)}</span><span style="font-size:10.5px;color:${muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.lots} · #${this._escHtml(r.ticket)}</span></div><div style="display:flex;align-items:center;gap:8px;flex-shrink:0;"><span style="font-size:10.5px;color:${muted};white-space:nowrap;">${this._escHtml(r.openStr)}→<strong data-exit-px style="color:${fg};">${this._escHtml(r.exitStr)}</strong></span><span style="min-width:58px;text-align:right;"><span data-row-pnl style="display:block;font-size:11.5px;font-weight:800;color:${r.pnl >= 0 ? '#089981' : '#f23645'};">${this._escHtml(r.pnlStr)}</span><span data-row-status style="display:block;font-size:9.5px;font-weight:700;color:${checked ? (r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted)) : muted};">${checked ? this._escHtml(r.statusText) : 'Skipped'}</span></span></div></div>`;
+                    }
                     return `<div class="tv-exit-pos-row" data-ticket="${this._escHtml(r.ticket)}" data-symbol="${this._escHtml(r.symbol)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;margin-bottom:6px;border-radius:8px;border:1px solid ${border};background:${rowBg};opacity:${checked ? '1' : '0.42'};transition:opacity 0.14s ease;"><div style="min-width:0;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span style="padding:1px 6px;border-radius:4px;font-size:10px;font-weight:800;background:${r.isBuy ? 'rgba(41,98,255,0.14)' : 'rgba(242,54,69,0.14)'};color:${r.isBuy ? '#2962ff' : '#f23645'};">${r.isBuy ? 'BUY' : 'SELL'}</span><span style="font-weight:800;font-size:12px;color:${fg};">${this._escHtml(r.symbol)}</span><span style="font-size:11px;font-weight:700;color:${muted};">${r.lots} lot</span><span style="font-size:10.5px;color:${muted};">#${this._escHtml(r.ticket)}</span>${r.stealthArmed ? pill('rgba(139,92,246,0.14)', '#8b5cf6', 'Arming', 9.5) : ''}</div><div style="font-size:11px;color:${muted};margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><span>Entry ${this._escHtml(r.openStr)} → Exit @ <strong data-exit-px style="color:${fg};font-variant-numeric:tabular-nums;">${this._escHtml(r.exitStr)}</strong></span>${renderTags(r, 10)}</div></div><div style="text-align:right;flex-shrink:0;"><div data-row-pnl style="font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;color:${r.pnl >= 0 ? '#089981' : '#f23645'};">${this._escHtml(r.pnlStr)}</div><div data-row-status style="font-size:10px;font-weight:700;color:${checked ? (r.pnl > 0.005 ? '#089981' : (r.pnl < -0.005 ? '#f23645' : muted)) : muted};">${checked ? this._escHtml(r.statusText) : 'Skipped'}</div></div></div>`;
                 };
                 const renderOrdRow = (r) => {
@@ -4984,7 +4980,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const tickerBarHtml = allTickers.length > 1 ? `<div id="tv-exit-all-ticker-bar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:8px 15px;border-bottom:1px solid ${border};background:${rowBg};"><span style="font-size:10.5px;font-weight:800;color:${muted};margin-right:2px;">Tickers (${selSet.size}/${allTickers.length}):</span><button id="tv-exit-tick-all" type="button" style="${chipCss(selSet.size === allTickers.length, '#2962ff')}">All</button><button id="tv-exit-tick-none" type="button" style="${chipCss(selSet.size === 0, '#f23645')}">None</button>${allTickers.map(sym => { const on = selSet.has(sym); const cnt = posRows.filter(r => r.symbol === sym).length + (includePending ? ordRows.filter(r => r.symbol === sym).length : 0); return `<button type="button" class="tv-exit-tick-chip" data-ticker="${this._escHtml(sym)}" style="${chipCss(on, '#f23645')}">${on ? '✓ ' : ''}${this._escHtml(sym)} (${cnt})</button>`; }).join('')}</div>` : '';
 
                 modal.innerHTML = `
-                    <div id="tv-exit-all-card" style="width:580px;max-width:100%;max-height:calc(100vh - 48px);display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;box-shadow:0 24px 56px rgba(0,0,0,0.45);overflow:hidden;">
+                    <div id="tv-exit-all-card" style="width:min(600px,100%);margin:0 auto;max-height:calc(100dvh - 24px);display:flex;flex-direction:column;background:${bg};color:${fg};border:1px solid ${border};border-radius:12px;box-shadow:0 24px 56px rgba(0,0,0,0.45);overflow:hidden;">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 15px;border-bottom:1px solid ${border};background:${cardBg};">
                             <div>
                                 <div style="display:flex;align-items:center;gap:8px;">
@@ -5188,6 +5184,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             }
 
             await this._ensureExitAllSlippageFeature();
+            const calledAtMs = Date.now();
             const preBalance = accDisp.closedBalance != null ? Number(accDisp.closedBalance) : NaN;
             const preSnapshots = this._snapshotPositionsForExit(openPositions);
             this._suppressMt5CloseNotifUntil = Date.now() + 300000;
@@ -5200,6 +5197,7 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
             let closed = 0;
             let failed = 0;
             let cancelled = 0;
+            let serverExecMs = null;
             const closeResponses = [];
             try {
                 if (openPositions.length > 0 && typeof window.TradingEngine.closeAllPositions === 'function' && accDisp.activeBrokerKey === 'mt5') {
@@ -5210,10 +5208,13 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         includePending: Boolean(includePending && rawOrders.length > 0),
                         onProgress: (prog) => {
                             if (prog && prog.total > 0 && window.TVNotify && typeof window.TVNotify.show === 'function') {
-                                window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', durationMs: 0, message: `Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accDisp.accBadgeLabel || 'Account'}…` });
+                                window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: 'info', icon: '⏳', execKind: 'none', durationMs: 0, message: `Exiting ${Math.min(prog.done || 0, prog.total)}/${prog.total} on ${accDisp.accBadgeLabel || 'Account'}…` });
                             }
                         }
                     });
+                    if (batchRes && batchRes.serverExecMs != null && Number.isFinite(Number(batchRes.serverExecMs))) {
+                        serverExecMs = Number(batchRes.serverExecMs);
+                    }
                     const byTkt = new Map(((batchRes && batchRes.results) || []).filter(r => r && r.ticket != null).map(r => [String(r.ticket), r]));
                     for (const pos of openPositions) {
                         const r = byTkt.get(String(pos.ticket)) || { success: Boolean(batchRes && batchRes.success), ticket: pos.ticket };
@@ -5250,6 +5251,9 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                         }
                     }
                 }
+                const executedAtMs = Date.now();
+                const diffMs = Math.max(0, executedAtMs - calledAtMs);
+                const diffLabel = diffMs < 1000 ? `${diffMs}ms` : `${(diffMs / 1000).toFixed(2)}s`;
                 if (accDisp.activeBrokerKey === 'mt5' && window.MT5API) {
                     await Promise.allSettled([
                         typeof window.MT5API.fetchPositions === 'function' ? window.MT5API.fetchPositions(accId, { _confirmCloseCheck: true }) : Promise.resolve(),
@@ -5260,45 +5264,18 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 const accAfterDisp = this._getLiveAccountStatusDisplay();
                 const balFromResp = closeResponses.reduce((accB, r) => (r && r.balance_after != null && Number.isFinite(Number(r.balance_after)) ? Number(r.balance_after) : accB), NaN);
                 const postBalance = (accAfterDisp && accAfterDisp.closedBalance != null) ? Number(accAfterDisp.closedBalance) : balFromResp;
-                const slippageInfo = closed > 0
-                    ? this._summarizeExitAllSlippage({
-                        preSnapshots,
-                        closeResponses,
-                        currencySym: accDisp.currencySym || '$',
-                        balanceBefore: preBalance,
-                        balanceAfter: postBalance
-                    })
-                    : null;
-                const receipt = (closed > 0 && slippageInfo)
-                    ? {
-                        closed,
-                        failed,
-                        cancelled,
-                        accBadgeLabel: accDisp.accBadgeLabel || 'Account',
-                        currencySym: accDisp.currencySym || '$',
-                        slippage: slippageInfo
-                    }
-                    : null;
+                const slippageInfo = closed > 0 ? this._summarizeExitAllSlippage({ preSnapshots, closeResponses, currencySym: accDisp.currencySym || '$', balanceBefore: preBalance, balanceAfter: postBalance }) : null;
+                const receipt = (closed > 0 && slippageInfo) ? { closed, failed, cancelled, accBadgeLabel: accDisp.accBadgeLabel || 'Account', currencySym: accDisp.currencySym || '$', slippage: slippageInfo, timing: { calledAtMs, executedAtMs, diffMs, serverExecMs } } : null;
                 this._exitAllReceipt = receipt;
-                if (receipt) this._lastExitAllReceipt = receipt;
+                if (receipt) { this._lastExitAllReceipt = receipt; this._lastExitAllReceiptAt = Date.now(); }
                 this.syncNativeChartLines();
                 this.renderOnChartWidget();
                 if (this.isBottomPanelOpen) this.renderBottomTradingPanel();
                 this.updateBottomLauncherBadge();
-                if (receipt) {
-                    this._renderExitAllReceiptModal(receipt);
-                } else {
-                    this.closeExitAllConfirmModal();
-                }
-                if (slippageInfo && typeof this.logActivity === 'function') {
-                    this.logActivity(
-                        'Exit All Slippage',
-                        `${slippageInfo.toastClause}${slippageInfo.breakdownText ? ' — ' + slippageInfo.breakdownText : ''}`,
-                        accDisp.accBadgeLabel || 'Broker'
-                    );
-                }
+                if (receipt) this._renderExitAllReceiptModal(receipt); else this.closeExitAllConfirmModal();
+                if (slippageInfo && typeof this.logActivity === 'function') this.logActivity('Exit All Slippage', `${diffLabel} · ${slippageInfo.toastClause}${slippageInfo.breakdownText ? ' — ' + slippageInfo.breakdownText : ''}`, accDisp.accBadgeLabel || 'Broker');
                 const parts = [];
-                if (closed > 0) parts.push(`Exited ${closed} trade${closed === 1 ? '' : 's'}`);
+                if (closed > 0) parts.push(`Exited ${closed} trade${closed === 1 ? '' : 's'} (${diffLabel})`);
                 if (slippageInfo) parts.push(slippageInfo.toastClause);
                 if (cancelled > 0) parts.push(`cancelled ${cancelled} pending`);
                 if (failed > 0) parts.push(`${failed} failed`);
@@ -5306,11 +5283,11 @@ flex-direction:row!important;align-items:stretch!important;pointer-events:auto!i
                 if (slippageInfo) {
                     this._showPersistentExitSlippageNotice(summaryMsg, slippageInfo, receipt);
                 } else if (window.TVNotify && typeof window.TVNotify.show === 'function') {
-                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: failed > 0 ? 'warning' : 'success', durationMs: 4500, message: summaryMsg });
+                    window.TVNotify.show({ id: 'tv-exit-all-slippage-bar', type: failed > 0 ? 'warning' : 'success', execKind: 'closed', durationMs: 4500, message: summaryMsg });
                 } else if (window.FyersAPI && typeof window.FyersAPI.showToast === 'function') {
                     window.FyersAPI.showToast(summaryMsg, failed > 0 ? 'warning' : 'success');
                 }
-                return { success: failed === 0, closed, cancelled, failed, slippage: slippageInfo };
+                return { success: failed === 0, closed, cancelled, failed, slippage: slippageInfo, timing: { calledAtMs, executedAtMs, diffMs, serverExecMs } };
             } finally {
                 if (this._exitAllScopes) this._exitAllScopes.delete(exitScopeKey);
                 this._isExitingAll = Boolean(this._exitAllScopes && this._exitAllScopes.size > 0);

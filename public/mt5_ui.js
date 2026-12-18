@@ -3885,12 +3885,12 @@
                 container.style.cssText = `
                     position: fixed;
                     top: 65px;
-                    right: 20px;
-                    z-index: 9999999;
+                    right: 12px;
+                    z-index: 100055;
                     display: flex;
                     flex-direction: column;
                     gap: 8px;
-                    max-width: 380px;
+                    max-width: min(380px, calc(100vw - 24px));
                     pointer-events: none;
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
                 `;

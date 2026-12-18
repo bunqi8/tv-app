@@ -2029,9 +2029,10 @@
             ['tv-top-notice-hub', 'tv-back-notice-hub'].forEach((hid) => {
                 const hub = document.getElementById(hid);
                 if (!hub) return;
-                hub.style.bottom = `${hubBottom}px`;
-                hub.style.left = (isSideDocked && ui.dockSide === 'left') ? `${sideWidth + 12}px` : '12px';
-                hub.style.right = (isSideDocked && ui.dockSide === 'right') ? `${sideWidth + 12}px` : '12px';
+                const mobPad = (window.innerWidth || 1200) <= 720 ? 8 : 12;
+                hub.style.bottom = `calc(${hubBottom}px + env(safe-area-inset-bottom, 0px))`;
+                hub.style.left = (isSideDocked && ui.dockSide === 'left') ? `${sideWidth + mobPad}px` : `${mobPad}px`;
+                hub.style.right = (isSideDocked && ui.dockSide === 'right') ? `${sideWidth + mobPad}px` : `${mobPad}px`;
                 hub.style.width = 'auto';
             });
 

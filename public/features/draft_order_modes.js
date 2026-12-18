@@ -4053,13 +4053,14 @@
         };
 
         const inferExecKind = (opts = {}) => {
+            if (opts && opts.execKind === 'none') return null;
             if (opts && opts.execKind) return opts.execKind;
             const m = String((opts && opts.message) || '').toLowerCase();
-            if (!m) return null;
-            if (/pending|limit armed|buy_limit|sell_limit|buy_stop|sell_stop|merged order|placed|pending order/i.test(m) && !/filled|executed|opened/i.test(m)) return 'pending';
+            if (!m || /\bexiting\b/.test(m)) return null;
+            if (/pending|limit armed|buy_limit|sell_limit|buy_stop|sell_stop|merged order|pending order/i.test(m) && !/filled|executed|opened/i.test(m)) return 'pending';
             if (/filled|executed|1-click|position opened|opened:|merged execution|mkt trigger/i.test(m)) return 'executed';
-            if (/closed|cancelled|canceled|reverse/i.test(m)) return 'closed';
-            if (/sl|tp|modified|dynamic sl|protection updated|target set/i.test(m)) return 'modified';
+            if (/\b(closed|exited|cancelled|canceled|reverse)\b/i.test(m) || /slippage cost/i.test(m)) return 'closed';
+            if (/\bsl\b|\btp\b|\bmodified\b|dynamic sl|protection updated|target set/i.test(m)) return 'modified';
             return null;
         };
 

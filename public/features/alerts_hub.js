@@ -156,6 +156,9 @@
             window.addEventListener('mt5_alert_event', (e) => {
                 const ev = e && e.detail;
                 if (!ev || !window.TVNotify || typeof window.TVNotify.show !== 'function') return;
+                if (ev.title === 'Exit All Completed' && window.TradeUIInstance && (Date.now() - Number(window.TradeUIInstance._lastExitAllReceiptAt || 0)) < 15000) {
+                    return;
+                }
                 const sev = String(ev.severity || 'NORMAL').toUpperCase();
                 const cfg = SEV_TO_NOTIFY[sev] || SEV_TO_NOTIFY.NORMAL;
                 const txt = ev.title ? `${ev.title}: ${ev.message || ''}` : (ev.message || '');
@@ -164,6 +167,7 @@
                     priority: cfg.priority,
                     icon: cfg.icon,
                     message: txt,
+                    execKind: ev.title === 'Exit All Completed' ? 'closed' : undefined,
                     groupKey: ev.category ? `hub_${ev.category}` : undefined
                 });
             });
