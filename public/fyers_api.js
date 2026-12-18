@@ -354,8 +354,21 @@ class FyersEngine {
             displayName: payload.display_name || payload.name || payload.fullName || null,
             appId: payload.app_id || payload.client_id || payload.aud || null,
             exp: payload.exp ? Number(payload.exp) : null,
-            iat: payload.iat ? Number(payload.iat) : null
+            iat: payload.iat ? Number(payload.iat) : null,
+            tokenId: payload.token_id || payload.tokenId || null
         };
+    }
+
+    hasWebuiHistoryAuth() {
+        return (this.getAccounts() || []).some((a) => a && a.webuiAccessToken && !this.isWebuiExpired(a));
+    }
+
+    async _ensureBarHistoryHooks() {
+        if (this._indusHistoryHooked || typeof window === 'undefined' || typeof window.TVLazyLoadFeature !== 'function') return;
+        try {
+            await (window.__tvBarCacheLoad || window.TVLazyLoadFeature('features/tv_bar_cache.js?v=20261219tvc1', { immediate: true })
+                .then(() => window.TVLazyLoadFeature('features/fyers_indus_history.js?v=20261219fih1', { immediate: true })));
+        } catch (_) {}
     }
 
     getInitials(name, fallbackId) {
@@ -1878,6 +1891,7 @@ class FyersEngine {
     isSymbolHistoryInvalid(s){const n=this.normalizeSymbol(s);return(n&&this._invalidSymbols?.get(n))||null;}
     _markSymbolInvalid(s,d,st){const m=String(d?.message||`HTTP ${st||422}`);if(!s||(Number(d?.code)!==-300&&!/invalid symbol/i.test(m)))return false;this._invalidSymbols||=new Map();if(!this._invalidSymbols.has(s)){this._invalidSymbols.set(s,{invalid:true,code:Number(d?.code||-300),at:Date.now(),msg:`${m} (expired contract — historical options API not configured)`});console.warn(`[FyersEngine] Skipping repeat history calls for ${s}: ${m}`);}return true;}
     async getHistory(symbol, resolution, from, to) {
+        if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getHistory(symbol, resolution, from, to); }
         symbol = this.normalizeSymbol(symbol);
         if (!symbol || this._invalidSymbols?.has(symbol)) return [];
         const mx=(resolution==='1D'||resolution==='D'?360:resolution.includes('S')?28:95)*86400;
@@ -1915,6 +1929,7 @@ class FyersEngine {
 
 
     async getDeepHistory(symbol, resolution, from, to) {
+        if (!this._indusHistoryHooked) { await this._ensureBarHistoryHooks(); if (this._indusHistoryHooked) return this.getDeepHistory(symbol, resolution, from, to); }
         if (!this.token) return { data: [], isEnd: false };
         symbol = this.normalizeSymbol(symbol);
         if (!symbol) return { data: [], isEnd: false };

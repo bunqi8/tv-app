@@ -17,8 +17,19 @@
     const DB_VERSION = 2;
     const SYM_STORE = 'symbols';
     const SEG_STORE = 'segments';
-    const SYM_TTL_MS = 4 * 60 * 60 * 1000;
-    const SEG_TTL_MS = 12 * 60 * 60 * 1000;
+    const SYM_TTL_MS = 24 * 60 * 60 * 1000;
+    const SEG_TTL_MS = 24 * 60 * 60 * 1000;
+
+    function getIstDateKey(tsMs = Date.now()) {
+        const ms = Number(tsMs);
+        if (!Number.isFinite(ms) || ms <= 0) return '';
+        try {
+            if (typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function') {
+                return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+            }
+        } catch (_) {}
+        return new Date(ms + 19800000).toISOString().slice(0, 10);
+    }
     const MAX_MEM_SPECS = 800;
     const MULTI_URL = 'https://api-t1.fyers.in/indus/data/v1/multiSymbols';
 
@@ -388,15 +399,15 @@
 
         const result = {};
         const needApi = [];
-        const now = Date.now();
+        const todayIst = getIstDateKey(Date.now());
         for (const sym of normalized) {
             let cached = getCachedOnly(sym);
             if (!cached) {
                 const row = await idbGet(SYM_STORE, sym);
                 if (row && row.symbol) { cached = buildNormalizedSpec(sym, row); setMemSpec(sym, cached); }
             }
-            const isFreshMulti = Boolean(cached && cached.source === 'fyers_indus_multiSymbols' && cached.updatedAt && (now - cached.updatedAt) < SYM_TTL_MS);
-            if (force || !isFreshMulti) needApi.push(sym);
+            const isFreshToday = Boolean(cached && cached.source === 'fyers_indus_multiSymbols' && cached.updatedAt && getIstDateKey(cached.updatedAt) === todayIst);
+            if (force || !isFreshToday) needApi.push(sym);
             if (cached) result[sym] = cached;
         }
 
@@ -441,6 +452,7 @@
     global.FyersSymbolSpec = {
         MULTI_URL,
         SEGMENT_URLS,
+        getIstDateKey,
         classifySegmentForSymbol,
         getCachedOnly,
         getSymbolSpec,

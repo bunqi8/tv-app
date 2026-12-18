@@ -130,19 +130,21 @@
         }
         if (inflight.has(host)) return inflight.get(host);
 
-        const timeoutMs = Math.max(500, Math.min(4000, Number(opts.timeoutMs) || 1500));
+        const timeoutMs = Math.max(500, Math.min(4000, Number(opts.timeoutMs) || 2500));
         const p = (async () => {
             try {
                 if (typeof fetch !== 'function') {
                     return { ok: true, reason: 'doh_unavailable', inconclusive: true, nxdomain: false };
                 }
-                const fetchOpts = { headers: { Accept: 'application/dns-json' } };
+                const fetchOpts = { headers: { Accept: 'application/dns-json' }, _tvFrSilent: true };
                 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
                     fetchOpts.signal = AbortSignal.timeout(timeoutMs);
                 }
                 const res = await fetch(`${DOH_ENDPOINT}?name=${encodeURIComponent(host)}&type=A`, fetchOpts);
                 if (!res || !res.ok) {
-                    return { ok: true, reason: `doh_http_${res ? res.status : 0}`, inconclusive: true, nxdomain: false };
+                    const out = { ok: true, reason: `doh_http_${res ? res.status : 0}`, inconclusive: true, nxdomain: false };
+                    dnsCache.set(host, { result: out, expiresAt: Date.now() + 15000 });
+                    return out;
                 }
                 const data = await res.json();
                 const status = Number(data && data.Status);
@@ -157,7 +159,10 @@
                 _pruneCache();
                 return out;
             } catch (_) {
-                return { ok: true, reason: 'doh_inconclusive', inconclusive: true, nxdomain: false };
+                const out = { ok: true, reason: 'doh_inconclusive', inconclusive: true, nxdomain: false };
+                dnsCache.set(host, { result: out, expiresAt: Date.now() + 15000 });
+                _pruneCache();
+                return out;
             } finally {
                 inflight.delete(host);
             }

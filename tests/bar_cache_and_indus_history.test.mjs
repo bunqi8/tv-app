@@ -1,0 +1,287 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeJwt(payload) {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.sig`;
+}
+
+function makeFakeIndexedDb() {
+    const dbs = new Map();
+    return {
+        open: (name) => {
+            const req = { result: null, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+            setTimeout(() => {
+                let stores = dbs.get(name);
+                const isNew = !stores;
+                if (!stores) { stores = new Map(); dbs.set(name, stores); }
+                const fakeDb = {
+                    objectStoreNames: { contains: (s) => stores.has(s) },
+                    createObjectStore: (s, opts) => {
+                        const obj = { keyPath: opts?.keyPath || 'key', map: new Map() };
+                        stores.set(s, obj);
+                        return { createIndex: () => {} };
+                    },
+                    transaction: (names) => {
+                        const tx = { oncomplete: null, onerror: null };
+                        const stObj = (sName) => {
+                            const st = stores.get(sName) || { keyPath: 'key', map: new Map() };
+                            return {
+                                get: (k) => { const r = { result: st.map.get(k) || null }; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
+                                getAll: () => { const r = { result: Array.from(st.map.values()) }; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
+                                put: (v) => { st.map.set(v[st.keyPath], v); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; },
+                                delete: (k) => { st.map.delete(k); const r = {}; setTimeout(() => r.onsuccess && r.onsuccess({ target: r }), 0); return r; }
+                            };
+                        };
+                        setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 2);
+                        return {
+                            objectStore: stObj,
+                            set oncomplete(fn) { tx.oncomplete = fn; },
+                            get oncomplete() { return tx.oncomplete; },
+                            set onerror(fn) { tx.onerror = fn; },
+                            get onerror() { return tx.onerror; }
+                        };
+                    }
+                };
+                req.result = fakeDb;
+                if (isNew && req.onupgradeneeded) req.onupgradeneeded({ target: req });
+                if (req.onsuccess) req.onsuccess({ target: req });
+            }, 0);
+            return req;
+        }
+    };
+}
+
+test('mt5_tunnel_guard marks DoH DNS checks _tvFrSilent and caches inconclusive timeout for 15s', async () => {
+    const seenInits = [];
+    const sb = {
+        window: {},
+        URL,
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (_url, init) => {
+            seenInits.push(init);
+            throw Object.assign(new Error('signal timed out'), { name: 'TimeoutError' });
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/mt5_tunnel_guard.js'), 'utf8'), sb);
+
+    const r1 = await sb.TVMt5TunnelGuard.checkQuickTunnelDns('https://your-dead-bridge.trycloudflare.com');
+    const r2 = await sb.TVMt5TunnelGuard.checkQuickTunnelDns('https://your-dead-bridge.trycloudflare.com');
+
+    assert.equal(r1.ok, true);
+    assert.equal(r1.inconclusive, true);
+    assert.equal(r2.cached, true);
+    assert.equal(seenInits.length, 1);
+    assert.equal(seenInits[0]._tvFrSilent, true);
+});
+
+test('FyersSymbolSpec fetches once per IST day and preserves cached specs forever when token offline', async () => {
+    const indexedDB = makeFakeIndexedDb();
+    let apiHits = 0;
+    let onlineMode = true;
+    const sb = {
+        window: {},
+        indexedDB,
+        FyersAPI: {
+            getActiveAccount: () => onlineMode ? { id: 'FY1', webuiAccessToken: 'tok_abc' } : null
+        },
+        fetch: async (url) => {
+            apiHits++;
+            if (!onlineMode) throw new Error('offline');
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    s: 'ok',
+                    data: [{
+                        s: 'ok',
+                        value: [{
+                            symbol: 'NSE:NIFTY26DECFUT',
+                            description: 'NIFTY 29 Dec 26 FUT',
+                            lot_size: 65,
+                            tick_size: 0.1
+                        }]
+                    }]
+                })
+            };
+        },
+        AbortSignal: { timeout: () => undefined },
+        CustomEvent: function (n, d) { return { n, d }; },
+        dispatchEvent: () => {},
+        Intl,
+        URL,
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_symbol_spec.js'), 'utf8'), sb);
+
+    await sb.FyersSymbolSpec.ensureMultiSymbolSpecs(['NSE:NIFTY26DECFUT']);
+    assert.equal(apiHits, 1);
+
+    // Same IST day -> 0 extra API calls
+    await sb.FyersSymbolSpec.ensureMultiSymbolSpecs(['NSE:NIFTY26DECFUT']);
+    assert.equal(apiHits, 1);
+
+    // Simulate token gone / offline -> cached spec MUST stay available and not be cleared
+    onlineMode = false;
+    const offlineSpec = await sb.FyersSymbolSpec.ensureSymbolSpec('NSE:NIFTY26DECFUT');
+    assert.equal(offlineSpec.lot_size, 65);
+    assert.equal(offlineSpec.description, 'NIFTY 29 Dec 26 FUT');
+});
+
+test('TVBarCache encodes Parquet ZSTD level 7 via DuckDB, enforces 1d seconds / 7d intraday / forever daily, and avoids gaps', async () => {
+    const indexedDB = makeFakeIndexedDb();
+    const copySqls = [];
+    const memFiles = new Map();
+    const fakeDb = {
+        registerFileText: async (n, t) => memFiles.set(n, t),
+        registerFileBuffer: async (n, b) => memFiles.set(n, b),
+        copyFileToBuffer: async (n) => Buffer.from(memFiles.get('tv_in') || JSON.stringify([{ time: 1, open: 1, high: 2, low: 1, close: 2, volume: 10 }])),
+        dropFile: async () => {},
+        connect: async () => ({
+            query: async (sql) => {
+                copySqls.push(sql);
+                if (sql.includes('COPY')) {
+                    const m = sql.match(/read_csv_auto\('([^']+)'/);
+                    const csv = memFiles.get(m[1]) || '';
+                    const rows = csv.split('\n').slice(1).filter(Boolean).map((ln) => {
+                        const [time, open, high, low, close, volume] = ln.split(',').map(Number);
+                        return { time, open, high, low, close, volume };
+                    });
+                    memFiles.set('tv_in', JSON.stringify(rows));
+                    return { toArray: () => [] };
+                }
+                const parsed = JSON.parse(String(memFiles.get('tv_in') || '[]'));
+                return { toArray: () => parsed };
+            },
+            close: async () => {}
+        })
+    };
+
+    const sb = { window: {}, indexedDB, db: fakeDb, setTimeout, clearTimeout, console };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+
+    const bc = sb.TVBarCache;
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 1. Verify Parquet ZSTD level 7 SQL & MT5 Daily saved forever
+    const dailyBars = [
+        { time: (nowSec - 15 * 86400) * 1000, open: 2600, high: 2610, low: 2595, close: 2605, volume: 100 }
+    ];
+    const dSave = await bc.saveBars('MT5', 'XAUUSD', 'D', dailyBars, { fromSec: nowSec - 20 * 86400, toSec: nowSec - 86400 });
+    assert.equal(dSave.codec, 'parquet_zstd_7');
+    assert.ok(copySqls.some((s) => s.includes('FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7')));
+
+    // 2. Verify Seconds keeps max last 1 day
+    const secBars = [
+        { time: (nowSec - 2 * 86400) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 5 },
+        { time: (nowSec - 600) * 1000, open: 101, high: 102, low: 100, close: 101.5, volume: 8 }
+    ];
+    await bc.saveBars('FYERS', 'NSE:NIFTY26DECFUT', '5S', secBars, { fromSec: nowSec - 2 * 86400, toSec: nowSec - 60 });
+    const secRead = await bc.readBars('FYERS', 'NSE:NIFTY26DECFUT', '5S');
+    assert.equal(secRead.bars.length, 1);
+    assert.equal(secRead.bars[0].close, 101.5);
+
+    // 3. Verify Intraday +7d eviction cleans old intraday ONLY, preserving Daily forever
+    await bc.saveBars('MT5', 'EURUSD', '5', [{ time: (nowSec - 7200) * 1000, open: 1.1, high: 1.2, low: 1.0, close: 1.15, volume: 20 }], { fromSec: nowSec - 10000, toSec: nowSec - 3600 });
+    const pruneFuture = await bc.pruneStaleCaches(Date.now() + 8 * 86400 * 1000);
+    assert.ok(pruneFuture.removed >= 1);
+    const dailyStillThere = await bc.readBars('MT5', 'XAUUSD', 'D', null, null, { touch: false });
+    assert.equal(dailyStillThere.bars.length, 1);
+    const intraEvicted = await bc.readBars('MT5', 'EURUSD', '5', null, null, { touch: false });
+    assert.equal(intraEvicted.bars.length, 0);
+
+    // 4. Verify gapless coverage guards: unfinalized candle clamped & uncovered gaps reported strictly
+    const safeCov = bc.computeSafeCoveredRange({ reqFromSec: nowSec - 3600, reqToSec: nowSec + 300, bars: [], intervalSec: 300, nowSec });
+    assert.equal(safeCov.end, nowSec - 300);
+    const gaps = bc.findUncoveredGaps([{ start: 1000, end: 2000 }, { start: 3000, end: 4000 }], 500, 4500, { nowSec: 10000 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(gaps)), [{ from: 500, to: 1000 }, { from: 2000, to: 3000 }, { from: 4000, to: 4500 }]);
+});
+
+test('FyersIndusHistory uses indus/history with extracted token_id first (0 Data API calls) and falls back cleanly', async () => {
+    const indexedDB = makeFakeIndexedDb();
+    const indusCalls = [];
+    let backupCalls = 0;
+    let indusShouldFail = false;
+
+    const webuiJwt = makeJwt({ fy_id: 'TEST1', token_id: 'mock_token_id_for_unit_test', exp: Math.floor(Date.now() / 1000) + 7200 });
+    const sb = {
+        window: {},
+        indexedDB,
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            indusCalls.push(String(url));
+            if (indusShouldFail) return { ok: false, status: 500, json: async () => ({ s: 'error', message: 'upstream down' }) };
+            const u = new URL(url);
+            const fromSec = Number(u.searchParams.get('from'));
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    s: 'ok',
+                    candles: [[fromSec + 60, 25600, 25620, 25590, 25615, 500]]
+                })
+            };
+        },
+        FyersAPI: {
+            token: 'APP:API_TOKEN',
+            normalizeSymbol: (s) => String(s || '').toUpperCase().trim(),
+            getAccounts: () => [{ id: 'acc1', webuiAccessToken: webuiJwt }],
+            getActiveAccount: () => ({ id: 'acc1', webuiAccessToken: webuiJwt }),
+            isWebuiExpired: () => false,
+            getHistory: async () => [],
+            getDeepHistory: async (_sym, _res, f, t) => {
+                backupCalls++;
+                return { data: [{ time: (f + 120) * 1000, open: 25500, high: 25550, low: 25490, close: 25540, volume: 100 }], isEnd: false };
+            }
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    assert.equal(sb.FyersIndusHistory.getMaxChunkWindowSec('1D'), 20 * 365 * 86400);
+    assert.equal(sb.FyersIndusHistory.getMaxChunkWindowSec('1'), 365 * 86400);
+    assert.equal(sb.FyersIndusHistory.getMaxChunkWindowSec('5S'), 30 * 86400);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const res5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 3600, nowSec - 60);
+    assert.equal(res5s.data.length, 1);
+    assert.equal(res5s.data[0].close, 25615);
+    assert.equal(backupCalls, 0);
+    assert.equal(indusCalls.length, 1);
+    assert.match(indusCalls[0], /indus\/history/);
+    assert.match(indusCalls[0], /token_id=mock_token_id_for_unit_test/);
+    assert.match(indusCalls[0], /currencyCode=INR/);
+    assert.match(indusCalls[0], /resolution=5S/);
+
+    // Subsequent call for same covered 5S range uses local TVBarCache with ZERO API calls
+    const cachedRes5s = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '5S', nowSec - 3600, nowSec - 60);
+    assert.equal(cachedRes5s.data.length, 1);
+    assert.equal(indusCalls.length, 1);
+
+    // Backup official Data API kicks in cleanly ONLY when Indus fails
+    indusShouldFail = true;
+    const backupRes = await sb.FyersAPI.getDeepHistory('NSE:NIFTY26DECFUT', '1', nowSec - 7200, nowSec - 3600);
+    assert.equal(backupCalls, 1);
+    assert.equal(backupRes.data[0].close, 25540);
+});

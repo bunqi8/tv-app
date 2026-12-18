@@ -2503,8 +2503,8 @@ const Datafeed = {
                                     return alignFyersDwmTime(Array.isArray(r) ? r : (r.data || []), resolution);
                                 } catch (e) { hadGapErr = true; if (isL) leftGapErr = true; gapErrMsg = e?.message || gapErrMsg; return []; }
                             };
-                            if (rawFrom < ep && window.FyersAPI?.token) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
-                            if (rawTo > lp && window.FyersAPI?.token) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
+                            if (rawFrom < ep && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = (await fetchGap(rawFrom, ep, 1)).concat(finalBars);
+                            if (rawTo > lp && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.())) finalBars = finalBars.concat(await fetchGap(lp, rawTo, 0));
                         }
                         if (hadGapErr && ((_rByp && (leftGapErr || !finalBars.some(b => b && b.time >= rawFrom * 1000))) || !_rByp) && _rpErr(gapErrMsg, finalBars.length)) return;
                     }
@@ -2513,7 +2513,7 @@ const Datafeed = {
             let isEnd = false, deepHadError = false, deepErrMsg = '';
             const isIndianSymbol = /^(NSE|BSE|MCX|NFO|BFO|CDS)$/.test(symbolInfo.exchange || '') || Boolean(window.__tvIsIndianSymbol?.(symbolInfo.name || fyersSymbol));
             const isNotMt5 = !fyersSymbol.includes('MT5') && !symbolInfo.name.startsWith('MT5:') && !(window.MT5API?.isMt5Symbol(symbolInfo.name));
-            if (!duckdbHit && isIndianSymbol && isNotMt5 && window.FyersAPI?.token) {
+            if (!duckdbHit && isIndianSymbol && isNotMt5 && (window.FyersAPI?.token || window.FyersAPI?.hasWebuiHistoryAuth?.() || window.TVBarCache?.hasCachedSymbol?.('FYERS', fyersSymbol, fetchRes))) {
                 const isSubSec = String(resolution || '').toUpperCase() === '1S' || /T$/i.test(String(resolution || ''));
                 const fetchRes = (_isReplaying && isSubSec) ? '1' : resolution;
                 const res = await window.FyersAPI.getDeepHistory(fyersSymbol, fetchRes, rawFrom, rawTo);

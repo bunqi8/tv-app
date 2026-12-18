@@ -1,0 +1,592 @@
+/**
+ * Unified Compressed Local Bar Cache (IndexedDB + DuckDB Parquet ZSTD Level 7)
+ * ---------------------------------------------------------------------------
+ * Caches OHLCV chart bars locally for both FYERS and MT5 tickers:
+ *   - Seconds (*S / *T): retained for max 1 day (24h) to keep DB lean
+ *   - Intraday (1..240): retained across sessions while opened, pruned if unused > 7 days
+ *   - Daily+ (D/W/M): retained FOREVER (survives >7d inactivity & offline/expired tokens)
+ *   - Compression: Parquet ZSTD level 7 via DuckDB-WASM when active, native gzip columnar fallback
+ *   - Consistency: gapless interval tracking, unfinalized live-candle guard, per-key write lock
+ */
+(function (global) {
+    'use strict';
+
+    const DB_NAME = 'tv_compressed_bar_cache_v1';
+    const DB_VERSION = 1;
+    const META_STORE = 'meta';
+    const BLOB_STORE = 'blobs';
+    const ONE_DAY_MS = 86400 * 1000;
+    const INTRADAY_IDLE_TTL_MS = 7 * ONE_DAY_MS;
+    const MAX_MEM_META = 400;
+
+    let _dbPromise = null;
+    const _metaCache = new Map();
+    const _writeLocks = new Map();
+    let _hydrated = false;
+    let _hydratePromise = null;
+    let _pruneScheduled = false;
+
+    function canonResolution(res) {
+        const s = String(res || '1').toUpperCase().trim();
+        if (s === '1D' || s === 'D') return 'D';
+        if (s === '1W' || s === 'W') return 'W';
+        if (s === '1M' || s === 'M') return 'M';
+        return s || '1';
+    }
+
+    function classifyResolution(res) {
+        const s = canonResolution(res);
+        if (/^(\d*S|\d*T)$/.test(s)) return 'seconds';
+        if (/^(\d*[DWM])$/.test(s)) return 'daily';
+        return 'intraday';
+    }
+
+    function getResolutionIntervalSec(res) {
+        const s = canonResolution(res);
+        if (s === 'D') return 86400;
+        if (s === 'W') return 7 * 86400;
+        if (s === 'M') return 30 * 86400;
+        if (s.endsWith('S')) return Math.max(1, parseInt(s, 10) || 5);
+        if (s.endsWith('T')) return 1;
+        return Math.max(60, (parseInt(s, 10) || 1) * 60);
+    }
+
+    function makeSeriesKey(broker, symbol, res) {
+        const br = String(broker || 'FYERS').toUpperCase().trim();
+        const sym = String(symbol || '').toUpperCase().trim();
+        return `${br}:${sym}::${canonResolution(res)}`;
+    }
+
+    function openDb() {
+        if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+        if (_dbPromise) return _dbPromise;
+        _dbPromise = new Promise((resolve) => {
+            try {
+                const req = indexedDB.open(DB_NAME, DB_VERSION);
+                req.onupgradeneeded = (e) => {
+                    const db = e.target.result;
+                    if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' });
+                    if (!db.objectStoreNames.contains(BLOB_STORE)) db.createObjectStore(BLOB_STORE, { keyPath: 'key' });
+                };
+                req.onsuccess = (e) => resolve(e.target.result);
+                req.onerror = () => resolve(null);
+            } catch (_) { resolve(null); }
+        });
+        return _dbPromise;
+    }
+
+    async function idbGet(storeName, key) {
+        const db = await openDb();
+        if (!db) return null;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(storeName, 'readonly');
+                const req = tx.objectStore(storeName).get(key);
+                req.onsuccess = () => resolve(req.result || null);
+                req.onerror = () => resolve(null);
+            } catch (_) { resolve(null); }
+        });
+    }
+
+    async function idbGetAll(storeName) {
+        const db = await openDb();
+        if (!db) return [];
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(storeName, 'readonly');
+                const req = tx.objectStore(storeName).getAll();
+                req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+                req.onerror = () => resolve([]);
+            } catch (_) { resolve([]); }
+        });
+    }
+
+    async function idbPutMany(writes) {
+        const db = await openDb();
+        if (!db || !writes.length) return false;
+        return new Promise((resolve) => {
+            try {
+                const names = Array.from(new Set(writes.map((w) => w.store)));
+                const tx = db.transaction(names, 'readwrite');
+                for (const w of writes) {
+                    const st = tx.objectStore(w.store);
+                    if (w.op === 'delete') st.delete(w.key);
+                    else st.put(w.val);
+                }
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch (_) { resolve(false); }
+        });
+    }
+
+    function setMemMeta(meta) {
+        if (!meta || !meta.key) return;
+        if (_metaCache.size >= MAX_MEM_META && !_metaCache.has(meta.key)) {
+            const first = _metaCache.keys().next().value;
+            if (first) _metaCache.delete(first);
+        }
+        _metaCache.set(meta.key, meta);
+    }
+
+    async function hydrateMeta() {
+        if (_hydrated) return true;
+        if (_hydratePromise) return await _hydratePromise;
+        _hydratePromise = (async () => {
+            const rows = await idbGetAll(META_STORE);
+            for (let i = 0; i < rows.length && i < MAX_MEM_META; i++) {
+                if (rows[i] && rows[i].key) setMemMeta(rows[i]);
+            }
+            _hydrated = true;
+            if (!_pruneScheduled && typeof setTimeout === 'function') {
+                _pruneScheduled = true;
+                setTimeout(() => { pruneStaleCaches().catch(() => {}); }, 6000);
+            }
+            return true;
+        })();
+        return await _hydratePromise;
+    }
+
+    function sanitizeBars(bars) {
+        if (!Array.isArray(bars) || !bars.length) return [];
+        const map = new Map();
+        for (let i = 0; i < bars.length; i++) {
+            const b = bars[i];
+            if (!b) continue;
+            let t = Number(b.time ?? b.t ?? b[0]);
+            if (!Number.isFinite(t) || t <= 0) continue;
+            if (t < 1e12) t = Math.round(t * 1000);
+            const o = Number(b.open ?? b.o ?? b[1]);
+            const h = Number(b.high ?? b.h ?? b[2]);
+            const l = Number(b.low ?? b.l ?? b[3]);
+            const c = Number(b.close ?? b.c ?? b[4]);
+            const v = Number(b.volume ?? b.v ?? b[5] ?? 0);
+            if (!Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) continue;
+            map.set(t, { time: t, open: o, high: h, low: l, close: c, volume: Number.isFinite(v) && v >= 0 ? v : 0 });
+        }
+        return Array.from(map.values()).sort((a, b) => a.time - b.time);
+    }
+
+    function applySecondsRetention(bars, ranges, nowMs = Date.now()) {
+        const cutoffMs = nowMs - ONE_DAY_MS;
+        const cutoffSec = Math.floor(cutoffMs / 1000);
+        const keptBars = bars.filter((b) => b.time >= cutoffMs);
+        const keptRanges = [];
+        for (const r of (ranges || [])) {
+            if (!r || Number(r.end) <= cutoffSec) continue;
+            keptRanges.push({ start: Math.max(Number(r.start), cutoffSec), end: Number(r.end), isEnd: false });
+        }
+        return { bars: keptBars, ranges: keptRanges };
+    }
+
+    function mergeCoverageRanges(existingRanges = [], newRange = null) {
+        const all = [];
+        for (const r of existingRanges) {
+            if (r && Number.isFinite(r.start) && Number.isFinite(r.end) && r.end > r.start) {
+                all.push({ start: Number(r.start), end: Number(r.end), isEnd: Boolean(r.isEnd) });
+            }
+        }
+        if (newRange && Number.isFinite(newRange.start) && Number.isFinite(newRange.end) && newRange.end > newRange.start) {
+            all.push({ start: Number(newRange.start), end: Number(newRange.end), isEnd: Boolean(newRange.isEnd) });
+        }
+        all.sort((a, b) => a.start - b.start || a.end - b.end);
+        const merged = [];
+        for (const r of all) {
+            const prev = merged[merged.length - 1];
+            if (prev && r.start <= prev.end) {
+                prev.end = Math.max(prev.end, r.end);
+                prev.isEnd = prev.isEnd || r.isEnd;
+            } else {
+                merged.push({ ...r });
+            }
+        }
+        return merged;
+    }
+
+    function computeSafeCoveredRange({ reqFromSec, reqToSec, bars = [], isEnd = false, intervalSec = 60, maxBarsInChunk = 4500, nowSec = Math.floor(Date.now() / 1000) }) {
+        const finalizedCap = nowSec - Math.max(1, Number(intervalSec) || 60);
+        const endSec = Math.min(Number(reqToSec), finalizedCap);
+        let startSec = Number(reqFromSec);
+        // Guard against silent server countback truncation creating an invisible gap at startSec
+        if (!isEnd && maxBarsInChunk > 0 && bars.length >= maxBarsInChunk && bars[0]) {
+            const firstBarSec = Math.floor(Number(bars[0].time) / 1000);
+            if (firstBarSec > startSec) startSec = firstBarSec;
+        }
+        if (!(endSec > startSec)) {
+            return isEnd && reqToSec > reqFromSec ? { start: Number(reqFromSec), end: Math.min(Number(reqToSec), Math.max(Number(reqFromSec) + 1, finalizedCap)), isEnd: true } : null;
+        }
+        return { start: startSec, end: endSec, isEnd: Boolean(isEnd) };
+    }
+
+    function findUncoveredGaps(ranges = [], reqFromSec, reqToSec, opts = {}) {
+        const from = Math.floor(Number(reqFromSec));
+        const to = Math.ceil(Number(reqToSec));
+        if (!(to > from)) return [];
+        const sorted = mergeCoverageRanges(ranges);
+        const gaps = [];
+        let cursor = from;
+        for (const r of sorted) {
+            if (r.end <= cursor) continue;
+            if (r.start >= to) break;
+            if (r.start > cursor) gaps.push({ from: cursor, to: Math.min(to, r.start) });
+            cursor = Math.max(cursor, r.end);
+            if (cursor >= to) break;
+        }
+        if (cursor < to) gaps.push({ from: cursor, to });
+        const nowSec = Number(opts.nowSec || Math.floor(Date.now() / 1000));
+        const liveTailSec = Number(opts.liveTailSec || 0);
+        if (liveTailSec > 0 && to > nowSec - liveTailSec) {
+            const tailStart = Math.max(from, nowSec - liveTailSec);
+            if (!gaps.some((g) => g.from <= tailStart && g.to >= to)) {
+                gaps.push({ from: tailStart, to });
+            }
+        }
+        gaps.sort((a, b) => a.from - b.from);
+        const coalesced = [];
+        for (const g of gaps) {
+            const prev = coalesced[coalesced.length - 1];
+            if (prev && g.from <= prev.to) prev.to = Math.max(prev.to, g.to);
+            else coalesced.push({ ...g });
+        }
+        return coalesced;
+    }
+
+    function isRangeCovered(ranges = [], fromSec, toSec) {
+        return findUncoveredGaps(ranges, fromSec, toSec).length === 0;
+    }
+
+    function packColumnar(bars) {
+        const n = bars.length;
+        const arr = new Float64Array(n * 6);
+        for (let i = 0; i < n; i++) {
+            const b = bars[i];
+            const off = i * 6;
+            arr[off] = b.time;
+            arr[off + 1] = b.open;
+            arr[off + 2] = b.high;
+            arr[off + 3] = b.low;
+            arr[off + 4] = b.close;
+            arr[off + 5] = b.volume;
+        }
+        return new Uint8Array(arr.buffer);
+    }
+
+    function unpackColumnar(u8) {
+        const buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+        const arr = new Float64Array(buf);
+        const n = Math.floor(arr.length / 6);
+        const out = new Array(n);
+        for (let i = 0; i < n; i++) {
+            const off = i * 6;
+            out[i] = { time: arr[off], open: arr[off + 1], high: arr[off + 2], low: arr[off + 3], close: arr[off + 4], volume: arr[off + 5] };
+        }
+        return out;
+    }
+
+    async function gzipBytes(u8, mode) {
+        const StreamCtor = mode === 'compress' ? global.CompressionStream : global.DecompressionStream;
+        if (typeof StreamCtor !== 'function') return null;
+        try {
+            const cs = new StreamCtor('gzip');
+            const writer = cs.writable.getWriter();
+            const writePromise = writer.write(u8).then(() => writer.close());
+            const resp = new global.Response(cs.readable);
+            const buf = await resp.arrayBuffer();
+            await writePromise;
+            return new Uint8Array(buf);
+        } catch (_) { return null; }
+    }
+
+    async function encodeWithDuckParquetZstd7(bars, keyHash) {
+        const db = global.db;
+        if (!db || typeof db.connect !== 'function' || typeof db.registerFileText !== 'function' || typeof db.copyFileToBuffer !== 'function') return null;
+        const csvName = `tv_bc_${keyHash}.csv`;
+        const pqName = `tv_bc_${keyHash}.parquet`;
+        let conn = null;
+        try {
+            const lines = ['time,open,high,low,close,volume'];
+            for (let i = 0; i < bars.length; i++) {
+                const b = bars[i];
+                lines.push(`${Math.round(b.time)},${b.open},${b.high},${b.low},${b.close},${b.volume}`);
+            }
+            await db.registerFileText(csvName, lines.join('\n'));
+            conn = await db.connect();
+            const baseSql = `SELECT CAST(time AS BIGINT) AS time, CAST(open AS DOUBLE) AS open, CAST(high AS DOUBLE) AS high, CAST(low AS DOUBLE) AS low, CAST(close AS DOUBLE) AS close, CAST(volume AS DOUBLE) AS volume FROM read_csv_auto('${csvName}', header=true) ORDER BY time`;
+            try {
+                await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD, COMPRESSION_LEVEL 7)`);
+            } catch (_) {
+                await conn.query(`COPY (${baseSql}) TO '${pqName}' (FORMAT PARQUET, COMPRESSION ZSTD)`);
+            }
+            const u8 = await db.copyFileToBuffer(pqName);
+            return u8 && u8.byteLength > 0 ? new Uint8Array(u8) : null;
+        } catch (_) { return null; } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(csvName); } catch (_) {}
+            try { await db.dropFile?.(pqName); } catch (_) {}
+        }
+    }
+
+    async function decodeDuckParquet(u8, keyHash) {
+        let db = global.db;
+        if (!db && typeof global._tvWaitForDuckDB === 'function') {
+            db = await global._tvWaitForDuckDB(6000);
+        }
+        if (!db || typeof db.connect !== 'function' || typeof db.registerFileBuffer !== 'function') return [];
+        const pqName = `tv_rd_${keyHash}.parquet`;
+        let conn = null;
+        try {
+            await db.registerFileBuffer(pqName, u8 instanceof Uint8Array ? u8 : new Uint8Array(u8));
+            conn = await db.connect();
+            const res = await conn.query(`SELECT time, open, high, low, close, volume FROM read_parquet('${pqName}') ORDER BY time`);
+            const rows = res.toArray();
+            return rows.map((r) => ({ time: Number(r.time), open: Number(r.open), high: Number(r.high), low: Number(r.low), close: Number(r.close), volume: Number(r.volume) }));
+        } catch (_) { return []; } finally {
+            try { if (conn) await conn.close(); } catch (_) {}
+            try { await db.dropFile?.(pqName); } catch (_) {}
+        }
+    }
+
+    function hashKey(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+        return (h >>> 0).toString(36);
+    }
+
+    async function encodeBars(bars, key) {
+        const clean = sanitizeBars(bars);
+        const pq = await encodeWithDuckParquetZstd7(clean, hashKey(key));
+        if (pq) return { codec: 'parquet_zstd_7', payload: pq };
+        const packed = packColumnar(clean);
+        const gz = await gzipBytes(packed, 'compress');
+        if (gz) return { codec: 'tvpq_gzip', payload: gz };
+        return { codec: 'tvpq_raw', payload: packed };
+    }
+
+    async function decodeBars(blobRec, key) {
+        if (!blobRec || !blobRec.payload) return [];
+        const u8 = blobRec.payload instanceof Uint8Array ? blobRec.payload : new Uint8Array(blobRec.payload);
+        if (blobRec.codec === 'parquet_zstd_7') return sanitizeBars(await decodeDuckParquet(u8, hashKey(key)));
+        if (blobRec.codec === 'tvpq_gzip') {
+            const raw = await gzipBytes(u8, 'decompress');
+            return raw ? sanitizeBars(unpackColumnar(raw)) : [];
+        }
+        return sanitizeBars(unpackColumnar(u8));
+    }
+
+    async function withKeyLock(key, fn) {
+        const prev = _writeLocks.get(key) || Promise.resolve();
+        const next = prev.then(fn, fn);
+        _writeLocks.set(key, next);
+        try { return await next; } finally {
+            if (_writeLocks.get(key) === next) _writeLocks.delete(key);
+        }
+    }
+
+    async function saveBars(broker, symbol, res, newBars, coverageInfo = null) {
+        await hydrateMeta();
+        const key = makeSeriesKey(broker, symbol, res);
+        const tier = classifyResolution(res);
+        const nowMs = Date.now();
+        return withKeyLock(key, async () => {
+            const existingMeta = _metaCache.get(key) || await idbGet(META_STORE, key);
+            const existingBlob = existingMeta ? await idbGet(BLOB_STORE, key) : null;
+            const existingBars = existingBlob ? await decodeBars(existingBlob, key) : [];
+
+            const cleanIncoming = sanitizeBars(newBars);
+            const map = new Map();
+            for (const b of existingBars) map.set(b.time, b);
+            for (const b of cleanIncoming) map.set(b.time, b);
+            let mergedBars = Array.from(map.values()).sort((a, b) => a.time - b.time);
+
+            let newRange = null;
+            if (coverageInfo && Number.isFinite(coverageInfo.fromSec) && Number.isFinite(coverageInfo.toSec)) {
+                newRange = computeSafeCoveredRange({
+                    reqFromSec: coverageInfo.fromSec,
+                    reqToSec: coverageInfo.toSec,
+                    bars: cleanIncoming,
+                    isEnd: Boolean(coverageInfo.isEnd),
+                    intervalSec: getResolutionIntervalSec(res),
+                    maxBarsInChunk: Number(coverageInfo.maxBarsInChunk || 4500),
+                    nowSec: Math.floor(nowMs / 1000)
+                });
+            }
+            let mergedRanges = mergeCoverageRanges(existingMeta ? existingMeta.ranges : [], newRange);
+
+            if (tier === 'seconds') {
+                const trimmed = applySecondsRetention(mergedBars, mergedRanges, nowMs);
+                mergedBars = trimmed.bars;
+                mergedRanges = trimmed.ranges;
+            }
+
+            if (mergedBars.length === 0 && mergedRanges.length === 0) return { saved: 0, codec: 'none' };
+
+            const encoded = await encodeBars(mergedBars, key);
+            const meta = {
+                key,
+                broker: String(broker || 'FYERS').toUpperCase(),
+                symbol: String(symbol || '').toUpperCase().trim(),
+                res: canonResolution(res),
+                tier,
+                ranges: mergedRanges,
+                barCount: mergedBars.length,
+                codec: encoded.codec,
+                compressedBytes: encoded.payload.byteLength,
+                earliestMs: mergedBars.length ? mergedBars[0].time : 0,
+                latestMs: mergedBars.length ? mergedBars[mergedBars.length - 1].time : 0,
+                lastOpenedAt: nowMs,
+                updatedAt: nowMs
+            };
+            setMemMeta(meta);
+            await idbPutMany([
+                { store: META_STORE, key, val: meta },
+                { store: BLOB_STORE, key, val: { key, codec: encoded.codec, payload: encoded.payload, updatedAt: nowMs } }
+            ]);
+            return { saved: mergedBars.length, codec: encoded.codec, ranges: mergedRanges };
+        });
+    }
+
+    async function readBars(broker, symbol, res, fromSec = null, toSec = null, opts = {}) {
+        await hydrateMeta();
+        const key = makeSeriesKey(broker, symbol, res);
+        const nowMs = Number(opts.nowMs || Date.now());
+        const meta = _metaCache.get(key) || await idbGet(META_STORE, key);
+        if (!meta) return { bars: [], ranges: [], tier: classifyResolution(res), covered: false };
+
+        const blob = await idbGet(BLOB_STORE, key);
+        let bars = blob ? await decodeBars(blob, key) : [];
+        let ranges = meta.ranges || [];
+        if (meta.tier === 'seconds') {
+            const trimmed = applySecondsRetention(bars, ranges, nowMs);
+            bars = trimmed.bars;
+            ranges = trimmed.ranges;
+        }
+        // Touch lastOpenedAt so actively visited tickers are never evicted by the 7-day sweep
+        if (opts.touch !== false) {
+            meta.lastOpenedAt = nowMs;
+            setMemMeta(meta);
+            idbPutMany([{ store: META_STORE, key, val: meta }]).catch(() => {});
+        }
+
+        const filtered = (fromSec != null && toSec != null)
+            ? bars.filter((b) => b.time >= Number(fromSec) * 1000 && b.time <= Number(toSec) * 1000)
+            : bars;
+        const covered = (fromSec != null && toSec != null)
+            ? isRangeCovered(ranges, fromSec, Number(toSec))
+            : false;
+        return { bars: filtered, allBars: bars, ranges, tier: meta.tier, covered, codec: meta.codec };
+    }
+
+    async function getMeta(broker, symbol, res) {
+        await hydrateMeta();
+        const key = makeSeriesKey(broker, symbol, res);
+        return _metaCache.get(key) || await idbGet(META_STORE, key);
+    }
+
+    function hasCachedSymbol(broker, symbol, res) {
+        const meta = _metaCache.get(makeSeriesKey(broker, symbol, res));
+        return Boolean(meta && meta.barCount > 0);
+    }
+
+    async function pruneStaleCaches(nowMs = Date.now()) {
+        await hydrateMeta();
+        const allMeta = await idbGetAll(META_STORE);
+        const writes = [];
+        let removed = 0;
+        let trimmedSeconds = 0;
+        const idleCutoff = nowMs - INTRADAY_IDLE_TTL_MS;
+
+        for (const m of allMeta) {
+            if (!m || !m.key) continue;
+            // Rule: Daily+ data NEVER deleted regardless of inactivity or offline tokens
+            if (m.tier === 'daily') continue;
+
+            const lastAccess = Number(m.lastOpenedAt || m.updatedAt || 0);
+            if (lastAccess > 0 && lastAccess < idleCutoff) {
+                _metaCache.delete(m.key);
+                writes.push({ store: META_STORE, op: 'delete', key: m.key });
+                writes.push({ store: BLOB_STORE, op: 'delete', key: m.key });
+                removed++;
+                continue;
+            }
+            if (m.tier === 'seconds' && m.earliestMs > 0 && m.earliestMs < nowMs - ONE_DAY_MS) {
+                const blob = await idbGet(BLOB_STORE, m.key);
+                if (blob) {
+                    const bars = await decodeBars(blob, m.key);
+                    const trimmed = applySecondsRetention(bars, m.ranges, nowMs);
+                    if (trimmed.bars.length === 0) {
+                        _metaCache.delete(m.key);
+                        writes.push({ store: META_STORE, op: 'delete', key: m.key });
+                        writes.push({ store: BLOB_STORE, op: 'delete', key: m.key });
+                        removed++;
+                    } else if (trimmed.bars.length < bars.length) {
+                        const enc = await encodeBars(trimmed.bars, m.key);
+                        const nextMeta = { ...m, ranges: trimmed.ranges, barCount: trimmed.bars.length, codec: enc.codec, compressedBytes: enc.payload.byteLength, earliestMs: trimmed.bars[0].time, latestMs: trimmed.bars[trimmed.bars.length - 1].time, updatedAt: nowMs };
+                        setMemMeta(nextMeta);
+                        writes.push({ store: META_STORE, key: m.key, val: nextMeta });
+                        writes.push({ store: BLOB_STORE, key: m.key, val: { key: m.key, codec: enc.codec, payload: enc.payload, updatedAt: nowMs } });
+                        trimmedSeconds++;
+                    }
+                }
+            }
+        }
+        if (writes.length > 0) await idbPutMany(writes);
+        return { removed, trimmedSeconds };
+    }
+
+    function wrapMt5Api(mt5Api = global.MT5API) {
+        if (!mt5Api || typeof mt5Api.fetchBars !== 'function' || mt5Api._tvBarCacheWrapped) return;
+        const origFetchBars = mt5Api.fetchBars.bind(mt5Api);
+        mt5Api.fetchBars = async function (symbol, resolution, from = null, to = null, count = 500, accountId = null, opts = {}) {
+            const cleanSym = String(symbol || 'EURUSD').split(':').pop().toUpperCase().trim();
+            const isRanged = Boolean(from && to && Number(to) > Number(from) && !(opts && opts.fastBoot));
+            if (isRanged) {
+                const cached = await readBars('MT5', cleanSym, resolution, from, to);
+                if (cached.covered && cached.bars.length > 0) return cached.bars;
+            }
+            const liveBars = await origFetchBars(symbol, resolution, from, to, count, accountId, opts);
+            if (Array.isArray(liveBars) && liveBars.length > 0) {
+                const reqFrom = isRanged ? Number(from) : Math.floor(liveBars[0].time / 1000);
+                const reqTo = isRanged ? Number(to) : Math.ceil(liveBars[liveBars.length - 1].time / 1000);
+                saveBars('MT5', cleanSym, resolution, liveBars, {
+                    fromSec: reqFrom,
+                    toSec: reqTo,
+                    isEnd: false,
+                    maxBarsInChunk: Math.max(4000, Number(count) || 500)
+                }).catch(() => {});
+                return liveBars;
+            }
+            // Offline fallback when MT5 bridge unavailable
+            if (!(opts && opts.noCacheFallback)) {
+                const nowSec = Math.floor(Date.now() / 1000);
+                const cFrom = from != null ? Number(from) : (nowSec - 90 * 86400);
+                const cTo = to != null ? Number(to) : nowSec;
+                const cached = await readBars('MT5', cleanSym, resolution, cFrom, cTo);
+                if (cached.bars.length > 0) return cached.bars;
+            }
+            return liveBars;
+        };
+        mt5Api._tvBarCacheWrapped = true;
+    }
+
+    hydrateMeta().catch(() => {});
+    wrapMt5Api();
+
+    global.TVBarCache = {
+        canonResolution,
+        classifyResolution,
+        getResolutionIntervalSec,
+        makeSeriesKey,
+        sanitizeBars,
+        mergeCoverageRanges,
+        computeSafeCoveredRange,
+        findUncoveredGaps,
+        isRangeCovered,
+        saveBars,
+        readBars,
+        getMeta,
+        hasCachedSymbol,
+        pruneStaleCaches,
+        wrapMt5Api,
+        encodeBars,
+        decodeBars
+    };
+})(typeof window !== 'undefined' ? window : globalThis);
