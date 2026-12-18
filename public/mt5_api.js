@@ -3246,17 +3246,19 @@
             let cachedHistory = [];
             let liveHistory = [];
 
-            try {
-                const cached = localStorage.getItem(`mt5_history_cache_${targetId}`);
-                if (cached) {
-                    const parsed = JSON.parse(cached);
-                    if (Array.isArray(parsed)) cachedHistory = parsed;
-                }
-            } catch (_) {}
-            if (!cachedHistory.length && targetId && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.getRecords === 'function') {
+            if (targetId && window.TVAccountArchiveDB && typeof window.TVAccountArchiveDB.getRecords === 'function') {
                 try {
                     const idbRec = await window.TVAccountArchiveDB.getRecords('mt5', targetId);
                     if (idbRec && Array.isArray(idbRec.history) && idbRec.history.length > 0) cachedHistory = idbRec.history;
+                } catch (_) {}
+            }
+            if (!cachedHistory.length) {
+                try {
+                    const cached = localStorage.getItem(`mt5_history_cache_${targetId}`);
+                    if (cached) {
+                        const parsed = JSON.parse(cached);
+                        if (Array.isArray(parsed)) cachedHistory = parsed;
+                    }
                 } catch (_) {}
             }
 
@@ -3264,37 +3266,37 @@
                 try {
                     const ep = this.getEndpointForAccount(targetId);
                     if (ep) {
-                        // 1. Try WebSocket RPC first
+                        const saveCompactCache = (rows) => {
+                            try { localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify((rows || []).slice(0, 300))); } catch (_) {}
+                        };
+                        // 1. Try WebSocket RPC first (limit=0 fetches complete deal history without 1000-row cutoff)
                         try {
                             const wsRes = await this.wsRequest(ep.id, {
                                 action: 'get_history',
                                 account_id: targetId ? String(targetId) : null,
                                 days: 3650,
-                                limit: 1000
-                            }, 4000);
+                                limit: 0
+                            }, 18000);
                             if (wsRes && wsRes.history && Array.isArray(wsRes.history) && wsRes.history.length > 0) {
                                 liveHistory = wsRes.history;
                                 this._historyEndpointSupported = true;
-                                try {
-                                    localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify(liveHistory));
-                                } catch (_) {}
+                                saveCompactCache(liveHistory);
                             }
                         } catch (_) {}
 
-                        // 2. HTTP REST fallback (when WS failed or returned empty, regardless of offline cache)
+                        // 2. HTTP REST fallback (when WS failed or returned empty)
                         if (liveHistory.length === 0 && ep.url) {
-                            const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=1000` : '?days=3650&limit=1000';
+                            const accParam = targetId ? `?account_id=${encodeURIComponent(targetId)}&days=3650&limit=0` : '?days=3650&limit=0';
                             const res = await fetch(`${ep.url}/api/history${accParam}`, {
-                                headers: this.getReqHeaders(ep)
+                                headers: this.getReqHeaders(ep),
+                                signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined
                             });
                             if (res.ok) {
                                 const data = await res.json();
                                 if (data.history && data.history.length > 0) {
                                     liveHistory = data.history;
                                     this._historyEndpointSupported = true;
-                                    try {
-                                        localStorage.setItem(`mt5_history_cache_${targetId}`, JSON.stringify(liveHistory));
-                                    } catch (_) {}
+                                    saveCompactCache(liveHistory);
                                 }
                             } else if (res.status === 404) {
                                 this._historyEndpointSupported = false;

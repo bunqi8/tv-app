@@ -205,4 +205,72 @@ test('TVBrokerUIKit and FyersUI render minimal Indicators-style buttons, hover/a
     assert.ok(mt5Css.includes('@media (max-width: 768px)'));
     assert.ok(mt5Css.includes('.tv-fm-filter-chip'));
     assert.ok(mt5Css.includes('.tv-fm-btn:active'));
+
+    // Pagination helper renders when total > shown and hides when complete
+    const pagerHtml = sb.window.TVBrokerUIKit.renderTablePagerHtml(200, 16182, 'tv-bp-hist-more', 'tv-bp-hist-all', theme);
+    assert.ok(pagerHtml.includes('200'));
+    assert.ok(pagerHtml.includes('16,182'));
+    assert.ok(pagerHtml.includes('tv-bp-hist-more'));
+    assert.ok(pagerHtml.includes('tv-bp-hist-all'));
+    assert.equal(sb.window.TVBrokerUIKit.renderTablePagerHtml(50, 50, 'a', 'b', theme), '');
+});
+
+test('MT5Client.fetchOrderHistory fetches unlimited deals (limit=0), prefers IndexedDB cache, and caps localStorage at 300', async () => {
+    const store = new Map();
+    const seenUrls = [];
+    const seenWsReqs = [];
+    const sampleDeals = Array.from({ length: 1250 }, (_, i) => ({
+        ticket: 900000 + i,
+        symbol: 'XAUUSD',
+        entry: i % 2 === 0 ? 'IN' : 'OUT',
+        type: 'BUY',
+        volume: 0.01,
+        price: 3650,
+        profit: i % 2 === 0 ? 0 : 0.25,
+        time: 1797610000000 + i * 1000,
+    }));
+    let savedToIdb = null;
+    const sb = {
+        window: {},
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
+        document: { visibilityState: 'visible', hidden: false, addEventListener: () => {} },
+        navigator: { onLine: true },
+        addEventListener: () => {},
+        dispatchEvent: () => {},
+        console,
+        setTimeout: (fn, ms, ...a) => { const id = setTimeout(fn, ms, ...a); id.unref?.(); return id; },
+        clearTimeout,
+        setInterval: () => 0,
+        clearInterval: () => {},
+        URLSearchParams,
+        performance,
+        AbortController,
+        AbortSignal,
+        TVAccountArchiveDB: {
+            getRecords: async () => ({ history: sampleDeals }),
+            saveAccountSnapshot: async (_b, _a, rec) => { savedToIdb = rec.history; },
+        },
+        fetch: async (url) => {
+            seenUrls.push(String(url));
+            return { ok: true, status: 200, json: async () => ({ success: true, history: sampleDeals }) };
+        },
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/mt5_api.js'), 'utf8'), sb);
+    const api = sb.window.MT5API;
+    api.endpoints = [{ id: 'ep1', name: 'oracle', url: 'https://your-live-bridge.trycloudflare.com/gw_1', enabled: true, status: 'online', apiKey: 'k' }];
+    api.accounts = [{ id: 'acc1', endpointId: 'ep1', login: 202905108, server: 'Deriv-Demo', is_connected: true }];
+    api.activeAccountId = 'acc1';
+    api.wsRequest = async (_epId, payload) => {
+        seenWsReqs.push(payload);
+        throw new Error('force REST fallback check');
+    };
+
+    const rows = await api.fetchOrderHistory('acc1');
+    assert.equal(rows.length, 1250);
+    assert.equal(seenWsReqs[0]?.limit, 0);
+    assert.ok(seenUrls.some(u => u.includes('limit=0')));
+    assert.equal(savedToIdb?.length, 1250);
+    const lsCached = JSON.parse(store.get('mt5_history_cache_acc1'));
+    assert.equal(lsCached.length, 300);
 });

@@ -173,5 +173,19 @@
         `;
     }
 
-    global.TVBrokerUIKit = { FONT_STACK, SVG, buildFyersCss };
+    function renderTablePagerHtml(shown, total, moreCls, allCls, theme = {}) {
+        const s = Number(shown || 0), t = Number(total || 0);
+        if (!(t > s)) return '';
+        const rem = t - s, step = Math.min(500, rem);
+        const brd = theme.border || '#e0e3eb', bg = theme.subBg || theme.cardBg || 'transparent';
+        const txt = theme.text || '#131722', mut = theme.muted || theme.textMuted || '#787b86', acc = theme.accent || theme.primary || '#2962FF';
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-top:1px solid ${brd};background:${bg};font-size:11px;flex-wrap:wrap;">`
+            + `<span style="color:${mut};font-variant-numeric:tabular-nums;">Showing <strong style="color:${txt};">${s.toLocaleString()}</strong> of <strong style="color:${txt};">${t.toLocaleString()}</strong></span>`
+            + `<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">`
+            + `<button type="button" class="tv-bp-btn ${moreCls}" style="height:24px;min-block-size:24px;padding:0 9px;background:rgba(41,98,255,0.1);color:${acc};border-color:rgba(41,98,255,0.3);font-size:11px;">+ Show ${step.toLocaleString()} More</button>`
+            + `<button type="button" class="tv-bp-btn ${allCls}" style="height:24px;min-block-size:24px;padding:0 9px;background:transparent;color:${txt};border-color:${brd};font-size:11px;">Show All (${t.toLocaleString()})</button>`
+            + `</span></div>`;
+    }
+
+    global.TVBrokerUIKit = { FONT_STACK, SVG, buildFyersCss, renderTablePagerHtml };
 })(typeof window !== 'undefined' ? window : globalThis);

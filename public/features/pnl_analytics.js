@@ -1596,6 +1596,9 @@
                                     </tbody>
                                 </table>
                             </div>
+                            ${(typeof window !== 'undefined' && window.TVBrokerUIKit && typeof window.TVBrokerUIKit.renderTablePagerHtml === 'function')
+                                ? window.TVBrokerUIKit.renderTablePagerHtml(Math.min(shownTrades.length, Number(state && state.tradesLimit) || 150), shownTrades.length, 'tv-bp-pnl-more', 'tv-bp-pnl-all', theme)
+                                : ''}
                         </div>
 
                         ${symPanelHtml}
@@ -1616,7 +1619,7 @@
                                         <th style="${thStyle};text-align:right;">Explore</th>
                                     </tr></thead>
                                     <tbody>
-                                        ${shownTrades.length ? shownTrades.slice(0, 100).map((t, tIdx) => {
+                                        ${shownTrades.length ? shownTrades.slice(0, Number(state && state.tradesLimit) || 150).map((t, tIdx) => {
                                             const net = Number(t.profit || 0);
                                             const gross = Number(t.gross_profit != null ? t.gross_profit : net);
                                             const chg = isFyers ? Math.abs(Number(t.commission || 0)) : Math.abs(Number(t.commission || 0) + Number(t.swap || 0));
@@ -1643,6 +1646,9 @@
                                     </tbody>
                                 </table>
                             </div>
+                            ${(typeof window !== 'undefined' && window.TVBrokerUIKit && typeof window.TVBrokerUIKit.renderTablePagerHtml === 'function')
+                                ? window.TVBrokerUIKit.renderTablePagerHtml(Math.min(shownTrades.length, Number(state && state.tradesLimit) || 150), shownTrades.length, 'tv-bp-pnl-more', 'tv-bp-pnl-all', theme)
+                                : ''}
                         </div>
                     </div>
 

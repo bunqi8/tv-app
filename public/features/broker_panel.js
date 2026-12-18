@@ -6209,7 +6209,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6262,7 +6262,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6298,7 +6298,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6337,7 +6337,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6440,7 +6440,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6557,9 +6557,9 @@
             const pairedColCount = 8 + (showProd ? 1 : 0) + (showSlTp ? 1 : 0) + (showSwap ? 1 : 0) + (showComm ? 1 : 0);
             const tzLabel = this.getHistoryTzLabel(snap);
             const tzHeaderBtn = `<button type="button" class="tv-bp-btn tv-bp-hist-tz" title="Click to switch timezone: IST → Server → UTC" style="height:20px;min-block-size:20px;padding:0 6px;background:${theme.bg};color:${theme.accent};border-color:${theme.border};font-size:10.5px;"><span>Time (${escHtml(tzLabel)})</span>${BP_SVG.sync}</button>`;
-            const sliceRows = rowsList.slice(0, 150);
-            this._renderedHistoryRows = sliceRows;
-            this._renderedHistoryIsPaired = usePaired;
+            const sliceRows = rowsList.slice(0, this.histDisplayLimit || 200);
+            const histPager = window.TVBrokerUIKit?.renderTablePagerHtml?.(sliceRows.length, rowsList.length, 'tv-bp-hist-more', 'tv-bp-hist-all', theme) || '';
+            this._renderedHistoryRows = sliceRows; this._renderedHistoryIsPaired = usePaired;
 
             if (usePaired) {
                 return `
@@ -6801,7 +6801,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -6895,7 +6895,7 @@
                             `;
                         }).join('')}
                     </tbody>
-                </table>
+                </table>${histPager}
             `;
         }
 
@@ -6926,7 +6926,7 @@
                     inspectReturnContext: (this._pnlInspectReturn && this.pnlInspectedTrade)
                         ? { label: this._pnlInspectReturn.subTab === 'orders' ? 'Back to Orders' : 'Back to History' }
                         : null,
-                    symbolFilter: this.symbolFilter || '',
+                    symbolFilter: this.symbolFilter || '', tradesLimit: this.pnlTradesLimit || 150,
                     selectedSymbols: this.selectedSymbols ? Array.from(this.selectedSymbols) : []
                 },
                 formatTime: (tMs, ref) => this.formatHistoryTime(tMs, snap, ref),
@@ -7314,7 +7314,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -7358,7 +7358,7 @@
                                 `;
                             }).join('')}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -7494,7 +7494,7 @@
                                 </td></tr>
                             ` : ''}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -7620,7 +7620,7 @@
                                 </td></tr>
                             ` : ''}
                         </tbody>
-                    </table>
+                    </table>${histPager}
                 `;
             }
 
@@ -7833,7 +7833,7 @@
                             </tr>
                         `).join('')}
                     </tbody>
-                </table>
+                </table>${histPager}
             `;
         }
 
@@ -9014,9 +9014,9 @@
                     slot._tvCompactCollapseLockUntil = 0;
                     this.syncPnlAutoFullscreen(brokerKey, nextSub);
                     const snapNow = this.getBrokerSnapshot(brokerKey);
-                    if ((nextSub === 'history' || nextSub === 'prop_rules') && brokerKey === 'mt5' && snapNow && snapNow.targetAccount && !this.historyCache.has(String(snapNow.targetAccount.id))) {
-                        this.loadMt5History(String(snapNow.targetAccount.id));
-                    } else if ((nextSub === 'history' || nextSub === 'pnl') && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
+                    const aidNow = snapNow && snapNow.targetAccount ? String(snapNow.targetAccount.id) : '';
+                    const histStale = !this.historyCache.has(aidNow) || (Date.now() - Number(this._histFetchedAt?.get(aidNow) || 0) > 8000);
+                    if ((nextSub === 'history' || nextSub === 'pnl' || nextSub === 'prop_rules') && brokerKey === 'mt5' && aidNow && histStale) this.loadMt5History(aidNow); else if ((nextSub === 'history' || nextSub === 'pnl') && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.fetchFyersHistory === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.loadedOnce && !snapNow.historyMeta.loading))) {
                         window.FyersAPI.fetchFyersHistory({ pageNo: 1 }).catch(() => {});
                     } else if (nextSub === 'ledger' && brokerKey === 'fyers' && window.FyersAPI && typeof window.FyersAPI.syncOfficialReports === 'function' && (!snapNow || !snapNow.historyMeta || (!snapNow.historyMeta.reportsLoadedOnce && !snapNow.historyMeta.reportsLoading))) {
                         window.FyersAPI.syncOfficialReports({}).catch(() => {});
@@ -10109,20 +10109,12 @@
                 };
             });
 
-            slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => {
-                btn.onclick = () => {
-                    this.pnlGranularity = btn.getAttribute('data-gran') || 'month';
-                    this.pnlSelectedPeriodKey = '';
-                    this.pnlInspectedTrade = null;
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
-            slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => {
-                btn.onclick = () => {
-                    this.pnlMobSection = btn.getAttribute('data-sec') || 'all';
-                    this.renderOrPatch(brokerKey, true);
-                };
-            });
+            slot.querySelectorAll('.tv-bp-pnl-gran').forEach((btn) => { btn.onclick = () => { this.pnlGranularity = btn.getAttribute('data-gran') || 'month'; this.pnlSelectedPeriodKey = ''; this.pnlInspectedTrade = null; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-pnl-mob-sec-btn').forEach((btn) => { btn.onclick = () => { this.pnlMobSection = btn.getAttribute('data-sec') || 'all'; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-bp-hist-more').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = (this.histDisplayLimit || 200) + 500; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-bp-hist-all').forEach((btn) => { btn.onclick = () => { this.histDisplayLimit = 1e9; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-bp-pnl-more').forEach((btn) => { btn.onclick = () => { this.pnlTradesLimit = (this.pnlTradesLimit || 150) + 500; this.renderOrPatch(brokerKey, true); }; });
+            slot.querySelectorAll('.tv-bp-pnl-all').forEach((btn) => { btn.onclick = () => { this.pnlTradesLimit = 1e9; this.renderOrPatch(brokerKey, true); }; });
 
             const togglePnlPeriod = (key) => {
                 if (!key) return;
@@ -10577,6 +10569,7 @@
 
         async loadMt5History(accountId) {
             if (!window.MT5API || !accountId) return;
+            (this._histFetchedAt || (this._histFetchedAt = new Map())).set(String(accountId), Date.now());
             const deals = await window.MT5API.fetchOrderHistory(accountId);
             this.historyCache.set(accountId, Array.isArray(deals) ? deals : []);
             this.renderOrPatch('mt5', true);
