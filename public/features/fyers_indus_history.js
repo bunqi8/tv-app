@@ -32,6 +32,9 @@
     let _corsNoticeShown = false;
     let _verifiedTokenSig = '';
     let _verifiedTokenOkAt = 0;
+    let _lastVerifyForceAt = 0;
+    let _lastRefreshAt = 0;
+    let _authInFlight = null;
 
     function getExpiredMod() {
         return global.FyersExpiredFno || null;
@@ -190,7 +193,7 @@
         return Boolean(p.at_hash || p.athash || (d && d.athash));
     }
 
-    async function verifyWebuiToken(rawWebui) {
+    async function verifyWebuiToken(rawWebui, opts = {}) {
         const tok = String(rawWebui || '').trim().replace(/^\./, '');
         if (!tok) return { ok: false, inconclusive: true };
         if (!isWebuiAccessJwt(tok)) {
@@ -199,9 +202,15 @@
         const transports = resolveIndusTransports();
         if (!transports.length) return { ok: false, inconclusive: true };
         const sig = tok.slice(-24);
-        if (_verifiedTokenSig === sig && (Date.now() - _verifiedTokenOkAt) < 15 * 60 * 1000) {
+        const now = Date.now();
+        const ttlMs = opts && opts.force ? 10 * 1000 : 15 * 60 * 1000;
+        if (_verifiedTokenSig === sig && (now - _verifiedTokenOkAt) < ttlMs) {
             return { ok: true, cached: true };
         }
+        if (opts && opts.force && _verifiedTokenSig === sig && (now - _lastVerifyForceAt) < 10 * 1000) {
+            return { ok: true, cached: true };
+        }
+        if (opts && opts.force) _lastVerifyForceAt = now;
         for (const tr of transports) {
             if (tr.kind === 'direct' && Date.now() < _verifyCorsBlockedUntil) continue;
             try {
@@ -233,8 +242,7 @@
         return { ok: false, inconclusive: true };
     }
 
-    async function resolveWebuiAuth(api = global.FyersAPI, forceRefresh = false) {
-        if (!api) return { tokenId: '', rawWebui: '' };
+    async function _resolveWebuiAuthInner(api, verifyFirst) {
         let acc = typeof api.getActiveAccount === 'function' ? api.getActiveAccount() : null;
         if ((!acc || !acc.webuiAccessToken) && typeof api.getAccounts === 'function') {
             acc = (api.getAccounts() || []).find((a) => a && a.webuiAccessToken) || acc;
@@ -255,15 +263,26 @@
         };
 
         let rawWebui = await readDecrypted(acc);
+        let tid = extractTokenIdFromJwt(rawWebui);
         const jwtExp = Number((decodeJwtPayload(rawWebui) || {}).exp || 0);
-        const jwtAliveByClaim = jwtExp > 0 && jwtExp > Math.floor(Date.now() / 1000);
-        const isExpired = !jwtAliveByClaim && (typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc));
-        let tokenStillValid = !forceRefresh && !isExpired;
-        if (!tokenStillValid && rawWebui && !forceRefresh) {
-            const vRes = await verifyWebuiToken(rawWebui);
-            if (vRes.ok) tokenStillValid = true;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const jwtAliveByClaim = jwtExp > 0 && jwtExp > nowSec;
+        const isExpired = jwtExp > 0 ? !jwtAliveByClaim : Boolean(typeof api.isWebuiExpired === 'function' && api.isWebuiExpired(acc));
+
+        let shouldRefresh = !rawWebui || !tid || isExpired;
+        if (rawWebui && tid && (verifyFirst || isExpired)) {
+            const vRes = await verifyWebuiToken(rawWebui, { force: Boolean(verifyFirst) });
+            if (vRes && vRes.ok) {
+                shouldRefresh = false;
+            } else if (vRes && !vRes.inconclusive && !vRes.unsupportedTokenType) {
+                shouldRefresh = true;
+            } else if (verifyFirst && jwtAliveByClaim) {
+                shouldRefresh = false; // Do not spam refresh if /gk/verify_token could not conclude & JWT exp is valid
+            }
         }
-        if (!tokenStillValid && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
+
+        if (shouldRefresh && (Date.now() - _lastRefreshAt) >= 45000 && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
+            _lastRefreshAt = Date.now();
             try {
                 const rf = await api.refreshAccountToken(acc.id, false);
                 if (rf && rf.success) {
@@ -272,38 +291,38 @@
                     _cachedTokenId = '';
                     _cachedTokenRaw = '';
                     rawWebui = await readDecrypted(acc);
-                }
-            } catch (_) {}
-        }
-
-        if (!forceRefresh && _cachedTokenId && _cachedTokenRaw && _cachedTokenAccId === String(acc.id || '')) {
-            return { tokenId: _cachedTokenId, rawWebui: _cachedTokenRaw };
-        }
-        let tid = extractTokenIdFromJwt(rawWebui);
-        if (!tid && !forceRefresh && typeof api.refreshAccountToken === 'function' && !(typeof api.isRefreshExpired === 'function' && api.isRefreshExpired(acc))) {
-            try {
-                const rf = await api.refreshAccountToken(acc.id, false);
-                if (rf && rf.success) {
-                    const refreshedAcc = (typeof api.getAccounts === 'function' && api.getAccounts().find((a) => a && a.id === acc.id)) || acc;
-                    rawWebui = await readDecrypted(refreshedAcc);
                     tid = extractTokenIdFromJwt(rawWebui);
                 }
             } catch (_) {}
         }
+
         if (!tid && rawWebui) {
             const p = decodeJwtPayload(rawWebui);
             console.warn('[FyersIndus] Missing at_hash/athash/token_id in WebUI JWT; keys:', p ? Object.keys(p).join(',') : 'unparseable');
         }
-        if (tid) {
+        if (tid && rawWebui) {
             _cachedTokenAccId = String(acc.id || '');
             _cachedTokenId = tid;
             _cachedTokenRaw = rawWebui;
         }
-        return { tokenId: tid, rawWebui };
+        return { tokenId: tid, rawWebui, refreshed: shouldRefresh };
     }
 
-    async function resolveWebuiTokenId(api = global.FyersAPI, forceRefresh = false) {
-        const res = await resolveWebuiAuth(api, forceRefresh);
+    async function resolveWebuiAuth(api = global.FyersAPI, verifyOnIssue = false) {
+        if (!api) return { tokenId: '', rawWebui: '' };
+        if (_authInFlight) return await _authInFlight;
+        if (!verifyOnIssue && _cachedTokenId && _cachedTokenRaw) {
+            const exp = Number((decodeJwtPayload(_cachedTokenRaw) || {}).exp || 0);
+            if (!exp || exp > Math.floor(Date.now() / 1000) + 30) {
+                return { tokenId: _cachedTokenId, rawWebui: _cachedTokenRaw };
+            }
+        }
+        _authInFlight = _resolveWebuiAuthInner(api, Boolean(verifyOnIssue)).finally(() => { _authInFlight = null; });
+        return await _authInFlight;
+    }
+
+    async function resolveWebuiTokenId(api = global.FyersAPI, verifyOnIssue = false) {
+        const res = await resolveWebuiAuth(api, verifyOnIssue);
         return res.tokenId || '';
     }
 
@@ -701,6 +720,7 @@
         normalizeIndusResolution,
         extractTokenIdFromJwt,
         hasWebuiHistoryAuth,
+        resolveWebuiAuth,
         resolveWebuiTokenId,
         parseIndusHistoryPayload,
         buildIndusUrl,

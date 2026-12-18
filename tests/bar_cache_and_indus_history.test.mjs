@@ -709,3 +709,73 @@ test('Bridge relay runs first, fails over to Worker then Data API, and NIFTY2631
     assert.equal(eRes.ok, true);
     assert.equal(eRes.bars[0].close, 111);
 });
+
+test('resolveWebuiAuth checks /gk/verify_token before refreshing, single-flights parallel calls, and never spams refresh', async () => {
+    const validJwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_NO_SPAM', exp: Math.floor(Date.now() / 1000) + 10800 });
+    const expiredJwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_EXPIRED', exp: Math.floor(Date.now() / 1000) - 60 });
+    const rotatedJwt = makeJwt({ account_status: 'ACTIVE', at_hash: 'gAAA_ROTATED', exp: Math.floor(Date.now() / 1000) + 10800 });
+    let activeTok = validJwt;
+    let verifyStatus = 200;
+    let refreshCalls = 0;
+    let verifyCalls = 0;
+    const sb = {
+        window: {},
+        location: { hostname: 'bunqi8.github.io' },
+        localStorage: { getItem: (k) => (k === 'tv_fyers_cors_proxy_url' ? 'https://my-relay.workers.dev' : null), setItem: () => {} },
+        indexedDB: makeFakeIndexedDb(),
+        URLSearchParams,
+        URL,
+        atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+        AbortSignal: { timeout: (ms) => ({ ms }) },
+        fetch: async (url) => {
+            if (String(url).includes('/verify_token')) {
+                verifyCalls++;
+                return verifyStatus === 200
+                    ? { ok: true, status: 200, json: async () => ({ s: 'ok', code: 200 }) }
+                    : { ok: false, status: 401, json: async () => ({ s: 'error', code: -16, message: 'invalid token' }) };
+            }
+            return { ok: true, status: 200, json: async () => ({ s: 'ok' }) };
+        },
+        FyersAPI: {
+            token: 'APP:TOK',
+            getAccounts: () => [{ id: 'a1', webuiAccessToken: activeTok }],
+            getActiveAccount: () => ({ id: 'a1', webuiAccessToken: activeTok }),
+            isWebuiExpired: () => false,
+            isRefreshExpired: () => false,
+            refreshAccountToken: async () => {
+                refreshCalls++;
+                activeTok = rotatedJwt;
+                return { success: true };
+            }
+        },
+        setTimeout,
+        clearTimeout,
+        console
+    };
+    sb.window = sb;
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/tv_bar_cache.js'), 'utf8'), sb);
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/features/fyers_indus_history.js'), 'utf8'), sb);
+
+    // 1. Even if verifyOnIssue=true is called concurrently 3 times on a valid token, /gk/verify_token runs once and refreshCalls stays 0!
+    const [r1, r2, r3] = await Promise.all([
+        sb.FyersIndusHistory.resolveWebuiAuth(sb.FyersAPI, true),
+        sb.FyersIndusHistory.resolveWebuiAuth(sb.FyersAPI, true),
+        sb.FyersIndusHistory.resolveWebuiAuth(sb.FyersAPI, true)
+    ]);
+    assert.equal(verifyCalls, 1);
+    assert.equal(refreshCalls, 0);
+    assert.equal(r1.tokenId, 'gAAA_NO_SPAM');
+    assert.equal(r2.tokenId, 'gAAA_NO_SPAM');
+    assert.equal(r3.tokenId, 'gAAA_NO_SPAM');
+
+    // 2. Only when token is expired / verify fails does it refresh once (and cooldown prevents repeat bursts)
+    activeTok = expiredJwt;
+    verifyStatus = 401;
+    const [e1, e2] = await Promise.all([
+        sb.FyersIndusHistory.resolveWebuiAuth(sb.FyersAPI, true),
+        sb.FyersIndusHistory.resolveWebuiAuth(sb.FyersAPI, true)
+    ]);
+    assert.equal(refreshCalls, 1);
+    assert.equal(e1.tokenId, 'gAAA_ROTATED');
+    assert.equal(e2.tokenId, 'gAAA_ROTATED');
+});

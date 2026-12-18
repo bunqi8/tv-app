@@ -389,15 +389,19 @@
                         _bridgeRelayCooldownUntil = Date.now() + 120000;
                         continue;
                     }
-                    if (res && res.status === 401 && global.FyersAPI && typeof global.FyersAPI.refreshAccountToken === 'function') {
-                        const act = global.FyersAPI.getActiveAccount && global.FyersAPI.getActiveAccount();
-                        if (act && act.id && !(global.FyersAPI.isRefreshExpired && global.FyersAPI.isRefreshExpired(act))) {
-                            const rf = await global.FyersAPI.refreshAccountToken(act.id, false).catch(() => null);
-                            if (rf && rf.success) {
-                                const nextTok = await getWebuiToken();
-                                if (nextTok) { tok = nextTok; res = await doFetch(tr, url, tok); }
+                    if (res && res.status === 401 && global.FyersAPI) {
+                        let nextTok = '';
+                        if (global.FyersIndusHistory && typeof global.FyersIndusHistory.resolveWebuiAuth === 'function') {
+                            const rAuth = await global.FyersIndusHistory.resolveWebuiAuth(global.FyersAPI, true).catch(() => null);
+                            if (rAuth && rAuth.rawWebui && rAuth.rawWebui !== tok) nextTok = rAuth.rawWebui;
+                        } else if (typeof global.FyersAPI.refreshAccountToken === 'function') {
+                            const act = global.FyersAPI.getActiveAccount && global.FyersAPI.getActiveAccount();
+                            if (act && act.id && !(global.FyersAPI.isRefreshExpired && global.FyersAPI.isRefreshExpired(act))) {
+                                const rf = await global.FyersAPI.refreshAccountToken(act.id, false).catch(() => null);
+                                if (rf && rf.success) nextTok = await getWebuiToken();
                             }
                         }
+                        if (nextTok) { tok = nextTok; res = await doFetch(tr, url, tok); }
                     }
                     if (!res || !res.ok) break;
                     const json = await res.json();
