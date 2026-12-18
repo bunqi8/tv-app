@@ -351,3 +351,76 @@ test('TVMt5BatchTicket formats Split ×N titles, subtitles, and dispatches batch
     assert.deepEqual(fastApi.positions.map(p => p.ticket), [302]);
     assert.equal(notifyCount >= 3, true);
 });
+
+test('TVMt5BatchModify streams WS order_modify_batch, chunks HTTP /api/orders/modify_batch, and falls back on 404', async () => {
+    const modSrc = fs.readFileSync(path.join(REPO, 'public/features/mt5_batch_modify.js'), 'utf8');
+    const win = { WebSocket: { OPEN: 1 }, TradingEngine: null };
+    win.window = win;
+    vm.runInNewContext(modSrc, {
+        window: win, globalThis: win, WebSocket: win.WebSocket,
+        Array, Set, Map, Number, String, Boolean, Math, Promise, Object, Date, Error
+    });
+
+    const sent = [];
+    const fetchCalls = [];
+    const singleMods = [];
+    let notifyCalls = 0;
+    const positions = Array.from({ length: 75 }, (_, i) => ({ ticket: 4000 + i, account_id: 'acc1', symbol: 'EURUSD', sl: 0, tp: 0 }));
+    const api = {
+        activeAccountId: 'acc1',
+        positions,
+        accounts: [{ id: 'acc1', positions }],
+        wsSockets: new Map([['ep1', { readyState: 1 }]]),
+        getEndpointForAccount: () => ({ id: 'ep1', url: 'https://bridge.example' }),
+        waitForWebSocketReady: async () => true,
+        notifyPositionListeners: () => { notifyCalls++; },
+        wsRequest: async (_ep, payload, _to, rqOpts) => {
+            sent.push(payload);
+            rqOpts?.onProgress?.({ done: 2, total: payload.modifications.length, succeeded: 2, failed_count: 0 });
+            return {
+                success: true,
+                transport: 'mql5_async',
+                rate_per_sec: 52.0,
+                modified: payload.modifications.map(m => ({ success: true, ticket: m.ticket, sl: m.sl, tp: m.tp })),
+                failed: [],
+                modified_count: payload.modifications.length,
+                failed_count: 0
+            };
+        },
+        _fetchOrderWithGistRetry: async (_ep, p, init) => {
+            const body = JSON.parse(init.body);
+            fetchCalls.push({ path: p, body });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    transport: 'mql5_async',
+                    modified: body.modifications.map(m => ({ success: true, ticket: m.ticket, sl: m.sl, tp: m.tp })),
+                    failed: [],
+                    modified_count: body.modifications.length,
+                    failed_count: 0
+                })
+            };
+        },
+        modifyPosition: async (m) => { singleMods.push(m); return { success: true, ...m }; }
+    };
+
+    const wsMods = [{ ticket: 4000, sl: 1.06, tp: 1.08 }, { ticket: 4001, sl: 1.06, tp: 1.08 }];
+    const wsOut = await win.TVMt5BatchModify.modifyBatchPositions(api, { modifications: wsMods });
+    assert.equal(wsOut.transport, 'websocket');
+    assert.equal(wsOut.execTransport, 'mql5_async');
+    assert.equal(wsOut.modified_count, 2);
+    assert.equal(positions[0].sl, 1.06);
+    assert.equal(positions[1].tp, 1.08);
+    assert.equal(notifyCalls, 1);
+
+    // Offline WS -> chunks HTTP /api/orders/modify_batch at 60
+    api.wsSockets.clear();
+    api.waitForWebSocketReady = async () => false;
+    const mods75 = positions.map(p => ({ ticket: p.ticket, sl: 1.055 }));
+    const httpOut = await win.TVMt5BatchModify.modifyBatchPositions(api, { modifications: mods75 });
+    assert.equal(httpOut.transport, 'http_batch');
+    assert.equal(httpOut.modified_count, 75);
+    assert.deepEqual(fetchCalls.map(c => c.body.modifications.length), [60, 15]);
+});

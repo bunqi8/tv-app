@@ -5554,7 +5554,7 @@
 
                             if (msg.req_id && this._wsPendingRequests && this._wsPendingRequests.has(msg.req_id)) {
                                 const pending = this._wsPendingRequests.get(msg.req_id);
-                                if (msg.type === 'order_close_all_progress' || msg.type === 'order_place_batch_progress') {
+                                if (msg.type === 'order_close_all_progress' || msg.type === 'order_place_batch_progress' || msg.type === 'order_modify_batch_progress') {
                                     pending.resetTimer?.();
                                     try { pending.onProgress?.(msg); } catch (_) {}
                                     return;
@@ -6444,6 +6444,10 @@
         async placeBatchOrders(opts = {}) {
             if (!window.TVMt5BulkClose && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_bulk_close.js');
             return window.TVMt5BulkClose?.placeBatchOrders ? await window.TVMt5BulkClose.placeBatchOrders(this, opts) : { success: false, error: 'Batch order module unavailable', placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
+        }
+        async modifyBatchPositions(opts = {}) {
+            if (!window.TVMt5BatchModify && typeof window.TVLazyLoadFeature === 'function') await window.TVLazyLoadFeature('features/mt5_batch_modify.js');
+            return window.TVMt5BatchModify?.modifyBatchPositions ? await window.TVMt5BatchModify.modifyBatchPositions(this, opts) : { success: false, error: 'Batch modify module unavailable', modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
         }
 
         _normalizeSymbolSpec(raw) {

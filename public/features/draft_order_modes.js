@@ -6781,13 +6781,10 @@
                         const allocLots = Math.min(b.lots, freeLots);
                         if (!(allocLots > 1e-6)) continue;
                         freeLots = Math.max(0, this._roundLots(freeLots - allocLots));
-                        for (const p of b.posList) {
-                            if (adapter && typeof adapter.modifyPosition === 'function') {
-                                await adapter.modifyPosition({ ticket: p.ticket, sl: role === 'sl' ? 0 : (p.sl || 0), tp: role === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
-                            }
-                            if (role === 'sl') p.sl = 0;
-                            else p.tp = 0;
-                        }
+                        const clearMods = b.posList.map(p => ({ ticket: p.ticket, sl: role === 'sl' ? 0 : (p.sl || 0), tp: role === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }));
+                        if (window.TVMt5BatchModify?.dispatchMods) await window.TVMt5BatchModify.dispatchMods(clearMods, m => adapter?.modifyPosition?.(m));
+                        else if (adapter && typeof adapter.modifyPosition === 'function') { for (const m of clearMods) await adapter.modifyPosition(m).catch(() => {}); }
+                        for (const p of b.posList) { if (role === 'sl') p.sl = 0; else p.tp = 0; }
                         seq++;
                         const newId = `POOL_${role.toUpperCase()}_HEDGE_${now}_${seq}`;
                         const mt = {
@@ -6834,15 +6831,16 @@
                 const adapter = engine.getActiveAdapter(cSym);
                 const px = Number(mt.price || 0);
                 if (px > 0) {
+                    const unwrapMods = [];
                     for (const a of allocs) {
                         const pos = symPos.find(p => Number(p.ticket) === Number(a.ticket));
                         if (!pos) continue;
                         if (mt.role === 'sl') pos.sl = px;
                         else pos.tp = px;
-                        if (adapter && typeof adapter.modifyPosition === 'function') {
-                            await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? px : (pos.sl || 0), tp: mt.role === 'tp' ? px : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
-                        }
+                        unwrapMods.push({ ticket: pos.ticket, sl: mt.role === 'sl' ? px : (pos.sl || 0), tp: mt.role === 'tp' ? px : (pos.tp || 0), accountId: pos.account_id });
                     }
+                    if (window.TVMt5BatchModify?.dispatchMods) await window.TVMt5BatchModify.dispatchMods(unwrapMods, m => adapter?.modifyPosition?.(m));
+                    else if (adapter && typeof adapter.modifyPosition === 'function') { for (const m of unwrapMods) await adapter.modifyPosition(m).catch(() => {}); }
                 }
                 delete map[id];
                 unwrapped++;
@@ -6865,11 +6863,9 @@
             const adapter = engine.getActiveAdapter(params.symbol);
             const tSet = new Set((params.tickets || []).map(String));
             const matchingPos = ((ui && ui.positions) || []).filter(p => tSet.has(String(p.ticket)));
-            for (const p of matchingPos) {
-                if (adapter && typeof adapter.modifyPosition === 'function') {
-                    await adapter.modifyPosition({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }).catch(() => {});
-                }
-            }
+            const setMods = matchingPos.map(p => ({ ticket: p.ticket, sl: cleanRole === 'sl' ? 0 : (p.sl || 0), tp: cleanRole === 'tp' ? 0 : (p.tp || 0), accountId: p.account_id }));
+            if (window.TVMt5BatchModify?.dispatchMods) await window.TVMt5BatchModify.dispatchMods(setMods, m => adapter?.modifyPosition?.(m));
+            else if (adapter && typeof adapter.modifyPosition === 'function') { for (const m of setMods) await adapter.modifyPosition(m).catch(() => {}); }
             const map = this._load(key);
             const id = params.id ? String(params.id) : `MT_${cleanRole.toUpperCase()}_${Date.now()}`;
             map[id] = {
@@ -6956,13 +6952,11 @@
             if (!mt) return { success: false, error: 'Merged target not found' };
             const ui = window.TradeUIInstance || window.TradeUI;
             const adapter = engine.getActiveAdapter(mt.symbol || symbol);
-            if (keepTarget && Number(mt.price) > 0 && adapter && typeof adapter.modifyPosition === 'function') {
-                for (const t of (mt.tickets || [])) {
-                    const pos = ((ui && ui.positions) || []).find(p => Number(p.ticket) === Number(t));
-                    if (pos) {
-                        await adapter.modifyPosition({ ticket: pos.ticket, sl: mt.role === 'sl' ? Number(mt.price) : (pos.sl || 0), tp: mt.role === 'tp' ? Number(mt.price) : (pos.tp || 0), accountId: pos.account_id }).catch(() => {});
-                    }
-                }
+            if (keepTarget && Number(mt.price) > 0) {
+                const splitMods = (mt.tickets || []).map(t => ((ui && ui.positions) || []).find(p => Number(p.ticket) === Number(t))).filter(Boolean)
+                    .map(pos => ({ ticket: pos.ticket, sl: mt.role === 'sl' ? Number(mt.price) : (pos.sl || 0), tp: mt.role === 'tp' ? Number(mt.price) : (pos.tp || 0), accountId: pos.account_id }));
+                if (window.TVMt5BatchModify?.dispatchMods) await window.TVMt5BatchModify.dispatchMods(splitMods, m => adapter?.modifyPosition?.(m));
+                else if (adapter && typeof adapter.modifyPosition === 'function') { for (const m of splitMods) await adapter.modifyPosition(m).catch(() => {}); }
             }
             delete map[String(id)];
             this._save(key, map);

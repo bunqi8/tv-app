@@ -164,6 +164,10 @@
                     if (!window.MT5API) return { success: false, placed: [], failed: [], results: [], placed_count: 0, failed_count: 0 };
                     return await window.MT5API.placeBatchOrders(params);
                 },
+                modifyBatchPositions: async (params) => {
+                    if (!window.MT5API) return { success: false, modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
+                    return await window.MT5API.modifyBatchPositions(params);
+                },
                 moveBreakEven: async (position) => {
                     if (!position || !position.ticket) return { success: false };
                     const buffer = (position.type === 'BUY' ? 0.10 : -0.10) * (position.symbol.includes('JPY') ? 0.01 : 0.0001);
@@ -489,6 +493,25 @@
                 else failed.push(v);
             });
             return { success: failed.length === 0, placed, failed, results: [...placed, ...failed], placed_count: placed.length, failed_count: failed.length, transport: 'concurrent_pool' };
+        }
+
+        async modifyBatchPositions(params = {}) {
+            const mods = Array.isArray(params.modifications) ? params.modifications : [];
+            if (!mods.length) return { success: true, modified: [], failed: [], results: [], modified_count: 0, failed_count: 0 };
+            const adapter = this.getActiveAdapter(params.symbol);
+            if (!adapter) return { success: false, error: 'No active broker adapter.', modified: [], failed: [], results: [], modified_count: 0, failed_count: mods.length };
+            if (typeof adapter.modifyBatchPositions === 'function') {
+                return await adapter.modifyBatchPositions(params);
+            }
+            const modified = [];
+            const failed = [];
+            const settled = await Promise.allSettled(mods.map((m) => this.modifyPosition({ ...m, accountId: params.accountId || m.accountId || m.account_id })));
+            settled.forEach((s, idx) => {
+                const v = (s.status === 'fulfilled' && s.value) ? s.value : { success: false, ticket: mods[idx]?.ticket };
+                if (v.success !== false) modified.push(v);
+                else failed.push(v);
+            });
+            return { success: failed.length === 0, modified, failed, results: [...modified, ...failed], modified_count: modified.length, failed_count: failed.length, transport: 'concurrent_pool' };
         }
 
         async moveBreakEven(position) {
